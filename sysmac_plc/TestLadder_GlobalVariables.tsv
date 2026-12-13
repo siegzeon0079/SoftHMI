@@ -44,3 +44,6 @@ HMI_Sts_Busy	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: Axis busy state
 HMI_Sts_AxisError	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: MC_Axis000.MFaultLvl.Active
 HMI_Sts_DriveFault	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: MC_Axis000.DrvStatus.DrvAlarm
 HMI_Sts_ErrorID	WORD	16#0000		FALSE	FALSE	Publish Only	SoftHMI: MC_Axis000.MFaultLvl.Code
+HMI_Heartbeat	UDINT	0		FALSE	FALSE	Publish Only	SoftHMI: heartbeat counter written every 100 ms (PLC watchdog input)
+HMI_Sts_WdTrip	BOOL	FALSE		FALSE	FALSE	Publish Only	PLC watchdog tripped (stale HMI heartbeat): axis stopped, commands cleared
+HMI_Sts_TravelBlocked	BOOL	FALSE		FALSE	FALSE	Publish Only	PLC travel clamp refused a move beyond +/-TRAVEL_LIMIT

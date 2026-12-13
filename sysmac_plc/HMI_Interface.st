@@ -13,7 +13,46 @@
     fbJog     : MC_MoveJog;
     mvr       : MC_MoveRelative;
     fbMoveAbs : MC_MoveAbsolute;
+    wdTon     : TON;      // watchdog timeout timer
+    wd_last   : UDINT;    // previous heartbeat value
+    wd_changed: BOOL;
+    wd_armed  : BOOL;     // latched at first heartbeat change
+    wd_trip   : BOOL;
+    cmdOk     : BOOL;     // motion permissive (no watchdog trip, no stop)
+  Local CONSTANTs (adjust to the axis software limits / gear ratio):
+    TRAVEL_LIMIT : LREAL := 5000000.0;  // +/- pls, mirrors the HMI overtravel check
+    MAX_VEL      : LREAL := 500000.0;   // pls/s (= 3,000 RPM @ 10,000 pls/rev)
+    WD_TIMEOUT   : TIME  := T#1s;
+
+  Global Variables added for watchdog (Publish Only):
+    HMI_Heartbeat   : UDINT  -- written by SoftHMI every 100 ms
+    HMI_Sts_WdTrip  : BOOL   -- PLC watchdog tripped
+    HMI_Sts_TravelBlocked : BOOL -- move refused by PLC travel clamp
+
+  UNVERIFIED ON HARDWARE: this logic has only been reviewed offline.
 *)
+
+// ---------------------------------------------------------------------------
+// 0. HMI Watchdog: stale heartbeat => stop axis, drop momentary commands
+// ---------------------------------------------------------------------------
+wd_changed := HMI_Heartbeat <> wd_last;
+wd_last    := HMI_Heartbeat;
+IF wd_changed THEN
+    wd_armed := TRUE;
+END_IF;
+wdTon(IN := wd_armed AND NOT wd_changed, PT := WD_TIMEOUT);
+wd_trip := wd_armed AND wdTon.Q;
+HMI_Sts_WdTrip := wd_trip;
+cmdOk := NOT wd_trip AND NOT HMI_Cmd_Stop;
+
+IF wd_trip THEN
+    // Prevent a stale latched command from restarting motion when the HMI returns
+    HMI_Cmd_JogFwd  := FALSE;
+    HMI_Cmd_JogRev  := FALSE;
+    HMI_Cmd_MoveRel := FALSE;
+    HMI_Cmd_MoveAbs := FALSE;
+    HMI_Cmd_Home    := FALSE;
+END_IF;
 
 // ---------------------------------------------------------------------------
 // 1. Section0 Rung 0-1: Master Control & Drive Ready Interlock
@@ -47,7 +86,7 @@ fbReset(
 // ---------------------------------------------------------------------------
 fbStop(
     Axis           := MC_Axis000,
-    Execute        := HMI_Cmd_Stop,
+    Execute        := HMI_Cmd_Stop OR wd_trip,
     Deceleration   := MAX(1000.0, ABS(HMI_Param_Decel) * 2.0),
     Jerk           := 0.0,
     Done           => ,
@@ -62,7 +101,7 @@ fbStop(
 // ---------------------------------------------------------------------------
 HM(
     Axis           := MC_Axis000,
-    Execute        := HMI_Cmd_Home AND pwr_Status AND NOT pwr_homed AND NOT HMI_Cmd_Stop,
+    Execute        := HMI_Cmd_Home AND pwr_Status AND NOT pwr_homed AND cmdOk,
     Done           => Hm_D,
     Busy           => Hm_bsy,
     CommandAborted => Hm_Ca,
@@ -75,10 +114,10 @@ HM(
 // ---------------------------------------------------------------------------
 fbJog(
     Axis           := MC_Axis000,
-    PositiveEnable := HMI_Cmd_JogFwd AND NOT HMI_Cmd_JogRev AND pwr_Status AND NOT HMI_Cmd_Stop,
-    NegativeEnable := HMI_Cmd_JogRev AND NOT HMI_Cmd_JogFwd AND pwr_Status AND NOT HMI_Cmd_Stop,
+    PositiveEnable := HMI_Cmd_JogFwd AND NOT HMI_Cmd_JogRev AND pwr_Status AND cmdOk AND (MC_Axis000.Act.Pos < TRAVEL_LIMIT),
+    NegativeEnable := HMI_Cmd_JogRev AND NOT HMI_Cmd_JogFwd AND pwr_Status AND cmdOk AND (MC_Axis000.Act.Pos > -TRAVEL_LIMIT),
     // Cap commanded velocity at 500,000 pls/s (= 3,000 RPM @ 10,000 pls/rev for R88M-K20030H-BS2; adjust if gear ratio differs)
-    Velocity       := MIN(500000.0, ABS(HMI_Param_TargetVel)),
+    Velocity       := MIN(MAX_VEL, ABS(HMI_Param_TargetVel)),
     Acceleration   := MAX(1.0, ABS(HMI_Param_Accel)),
     Deceleration   := MAX(1.0, ABS(HMI_Param_Decel)),
     Jerk           := MAX(0.0, HMI_Param_Jerk),
@@ -94,10 +133,13 @@ fbJog(
 // ---------------------------------------------------------------------------
 mvr(
     Axis           := MC_Axis000,
-    Execute        := (Hm_D OR HMI_Cmd_MoveRel) AND pwr_Status AND NOT HMI_Cmd_Stop,
+    // Only the HMI command starts a move. Do NOT OR in Hm_D: it stays TRUE after homing
+    // and would auto-start a relative move.
+    Execute        := HMI_Cmd_MoveRel AND pwr_Status AND cmdOk
+                      AND (ABS(MC_Axis000.Act.Pos + HMI_Param_TargetPos) <= TRAVEL_LIMIT),
     Distance       := HMI_Param_TargetPos,
     // Cap commanded velocity at 500,000 pls/s (= 3,000 RPM @ 10,000 pls/rev for R88M-K20030H-BS2; adjust if gear ratio differs)
-    Velocity       := MIN(500000.0, ABS(HMI_Param_TargetVel)),
+    Velocity       := MIN(MAX_VEL, ABS(HMI_Param_TargetVel)),
     Acceleration   := MAX(1.0, ABS(HMI_Param_Accel)),
     Deceleration   := MAX(1.0, ABS(HMI_Param_Decel)),
     Jerk           := MAX(0.0, HMI_Param_Jerk),
@@ -112,10 +154,11 @@ mvr(
 
 fbMoveAbs(
     Axis           := MC_Axis000,
-    Execute        := HMI_Cmd_MoveAbs AND pwr_Status AND NOT HMI_Cmd_Stop,
+    Execute        := HMI_Cmd_MoveAbs AND pwr_Status AND cmdOk
+                      AND (ABS(HMI_Param_TargetPos) <= TRAVEL_LIMIT),
     Position       := HMI_Param_TargetPos,
     // Cap commanded velocity at 500,000 pls/s (= 3,000 RPM @ 10,000 pls/rev for R88M-K20030H-BS2; adjust if gear ratio differs)
-    Velocity       := MIN(500000.0, ABS(HMI_Param_TargetVel)),
+    Velocity       := MIN(MAX_VEL, ABS(HMI_Param_TargetVel)),
     Acceleration   := MAX(1.0, ABS(HMI_Param_Accel)),
     Deceleration   := MAX(1.0, ABS(HMI_Param_Decel)),
     Jerk           := MAX(0.0, HMI_Param_Jerk),
@@ -140,6 +183,8 @@ HMI_Sts_Busy       := MC_Axis000.Status.Discrete OR MC_Axis000.Status.Continuous
 HMI_Sts_AxisError  := MC_Axis000.MFaultLvl.Active;
 HMI_Sts_DriveFault := MC_Axis000.DrvStatus.DrvAlarm;
 HMI_Sts_ErrorID    := MC_Axis000.MFaultLvl.Code;
+HMI_Sts_TravelBlocked := (HMI_Cmd_MoveRel AND (ABS(MC_Axis000.Act.Pos + HMI_Param_TargetPos) > TRAVEL_LIMIT))
+                          OR (HMI_Cmd_MoveAbs AND (ABS(HMI_Param_TargetPos) > TRAVEL_LIMIT));
 HMI_Sts_PLCRun     := TRUE;
 HMI_Sts_ECATOk     := NOT _EC_ErrFlag;
 HMI_Sts_DrvMainPwr := MC_Axis000.DrvStatus.MainPower;

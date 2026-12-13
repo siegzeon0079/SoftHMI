@@ -15,8 +15,8 @@ Use this guide to update your existing `Section0` Ladder POU **offline** in Sysm
 In your current `Section0` POU, `mc_en`, `startpg`, `Lock1`, `pwr_Status`, `Hm_D`, `mv_D`, etc. are declared in **Internals**. `aphyt` (EtherNet/IP CIP) can **only** read/write **Global Variables** whose **Network Publish** is set to **`Publish Only`**.
 
 1. Open **Programming → Data → Global Variables** in Sysmac Studio.
-2. Import or paste all **44 variables** from [TestLadder_GlobalVariables.tsv](TestLadder_GlobalVariables.tsv) (tab-separated, ready to paste into the Global Variables grid).
-3. Verify **Network Publish = `Publish Only`** on every row (all 44 variables).
+2. Import or paste all **48 variables** from [TestLadder_GlobalVariables.tsv](TestLadder_GlobalVariables.tsv) (tab-separated, ready to paste into the Global Variables grid).
+3. Verify **Network Publish = `Publish Only`** on every row (all 48 variables).
 4. Open `Section0` → **Internals** tab and **delete** the 19 promoted variables from **Internals** so they do not shadow the Global Variables:
    - `mc_en`, `startpg`, `Lock1`
    - `pwr_Status`, `Pwr_Bsy`, `Pwr_Err`, `Pwr_ErrID`, `pwr_homed`
@@ -56,12 +56,11 @@ In your current `Section0` POU, `mc_en`, `startpg`, `Lock1`, `pwr_Status`, `Hm_D
 - Keep outputs `Done => Hm_D`, `Busy => Hm_bsy`, `CommandAborted => Hm_Ca`, `Error => Hm_Err`, `ErrorID => Hm_ErrID`.
 
 ### Rung 5 (`mvr` — `MC_MoveRelative`)
-1. **Trigger (`Execute`):** Change `Hm_D` alone to `(Hm_D OR HMI_Cmd_MoveRel)` in series with `pwr_Status` and `/HMI_Cmd_Stop` (or use `HMI_Cmd_MoveRel` alone if you do **not** want an automatic relative move right after homing finishes):
+1. **Trigger (`Execute`):** use `HMI_Cmd_MoveRel` **only**, in series with `pwr_Status`, `/HMI_Cmd_Stop` and `/wd_trip`:
    ```text
-   |---[ Hm_D ]------------+---[ pwr_Status ]---[/ HMI_Cmd_Stop ]---[ mvr (MC_MoveRelative) ]---|
-   |                       |
-   |---[ HMI_Cmd_MoveRel ]-+
+   |---[ HMI_Cmd_MoveRel ]---[ pwr_Status ]---[/ HMI_Cmd_Stop ]---[/ wd_trip ]---[ mvr (MC_MoveRelative) ]---|
    ```
+   > **Do not use `Hm_D` as the trigger.** `Hm_D` (MC_Home `Done`) stays TRUE after homing, so `mvr.Execute := Hm_D` starts a relative move by itself as soon as homing finishes. Your `pruebaplc.smc2` ladder currently does this (`Hm_D` -> `mvr.Execute`), with hard-coded `Distance = 100000000.0` and `Velocity = 10000000.0`. Replace it as described here before powering the servo.
 2. **Replace hardcoded literals with `HMI_Param_*` tags:**
    - `Distance` → `HMI_Param_TargetPos` *(replaces `LREAL#500000.0`)*
    - `Velocity` → `MIN(500000.0, ABS(HMI_Param_TargetVel))` *(replaces `LREAL#1000000.0`)*
@@ -83,12 +82,12 @@ In your current `Section0` POU, `mc_en`, `startpg`, `Lock1`, `pwr_Status`, `Hm_D
 - Input `Execute := HMI_Cmd_Reset`, `Axis := MC_Axis000`.
 
 ### Rung 7 — `fbStop` (`MC_Stop`)
-- Input `Execute := HMI_Cmd_Stop`, `Axis := MC_Axis000`, `Deceleration := MAX(1000.0, ABS(HMI_Param_Decel) * 2.0)`, `Jerk := 0.0`.
+- Input `Execute := HMI_Cmd_Stop OR wd_trip`, `Axis := MC_Axis000`, `Deceleration := MAX(1000.0, ABS(HMI_Param_Decel) * 2.0)`, `Jerk := 0.0`.
 
 ### Rung 8 — `fbJog` (`MC_MoveJog`)
 - `Axis := MC_Axis000`
-- `PositiveEnable := HMI_Cmd_JogFwd AND NOT HMI_Cmd_JogRev AND pwr_Status AND NOT HMI_Cmd_Stop`
-- `NegativeEnable := HMI_Cmd_JogRev AND NOT HMI_Cmd_JogFwd AND pwr_Status AND NOT HMI_Cmd_Stop`
+- `PositiveEnable := HMI_Cmd_JogFwd AND NOT HMI_Cmd_JogRev AND pwr_Status AND NOT HMI_Cmd_Stop AND NOT wd_trip AND (MC_Axis000.Act.Pos < 5000000.0)`
+- `NegativeEnable := HMI_Cmd_JogRev AND NOT HMI_Cmd_JogFwd AND pwr_Status AND NOT HMI_Cmd_Stop AND NOT wd_trip AND (MC_Axis000.Act.Pos > -5000000.0)`
 - `Velocity := MIN(500000.0, ABS(HMI_Param_TargetVel))`
 - `Acceleration := MAX(1.0, ABS(HMI_Param_Accel))`
 - `Deceleration := MAX(1.0, ABS(HMI_Param_Decel))`
@@ -113,6 +112,29 @@ HMI_Sts_DrvMainPwr := MC_Axis000.DrvStatus.MainPower;
 HMI_Sts_DrvPOT     := MC_Axis000.DrvStatus.P_OT;
 HMI_Sts_DrvNOT     := MC_Axis000.DrvStatus.N_OT;
 ```
+
+---
+
+## Step 3b — HMI Watchdog & Travel Clamp (UNVERIFIED ON HARDWARE)
+
+SoftHMI writes `HMI_Heartbeat` (UDINT, incremented every 100 ms). If the PC or network dies while a jog is held, the PLC must stop on its own. Add the globals `HMI_Heartbeat`, `HMI_Sts_WdTrip`, `HMI_Sts_TravelBlocked` (already in the TSV files) and put this Inline ST box **first** in `Section0` (locals: `wdTon : TON`, `wd_last : UDINT`, `wd_changed`, `wd_armed`, `wd_trip : BOOL`):
+
+```iecst
+wd_changed := HMI_Heartbeat <> wd_last;
+wd_last    := HMI_Heartbeat;
+IF wd_changed THEN wd_armed := TRUE; END_IF;
+wdTon(IN := wd_armed AND NOT wd_changed, PT := T#1s);
+wd_trip := wd_armed AND wdTon.Q;
+HMI_Sts_WdTrip := wd_trip;
+IF wd_trip THEN
+    HMI_Cmd_JogFwd := FALSE; HMI_Cmd_JogRev := FALSE;
+    HMI_Cmd_MoveRel := FALSE; HMI_Cmd_MoveAbs := FALSE; HMI_Cmd_Home := FALSE;
+END_IF;
+```
+
+Then use `NOT wd_trip` in the `Execute`/`Enable` conditions of `HM`, `mvr`, `fbMoveAbs`, `fbJog`, and `fbStop.Execute := HMI_Cmd_Stop OR wd_trip`. For the travel clamp, add `ABS(MC_Axis000.Act.Pos + HMI_Param_TargetPos) <= 5000000.0` to `mvr.Execute` and `ABS(HMI_Param_TargetPos) <= 5000000.0` to `fbMoveAbs.Execute` (set `5000000.0` to your real software limit). The full version is in [HMI_Interface.st](HMI_Interface.st) sections 0 to 6.
+
+The watchdog arms on the first heartbeat change, so it does not trip while no HMI has ever connected. It clears when the heartbeat resumes. SoftHMI also forces all momentary commands FALSE every time it (re)connects.
 
 ---
 

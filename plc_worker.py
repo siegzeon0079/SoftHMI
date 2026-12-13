@@ -42,6 +42,7 @@ TAG_PROFILES: dict[str, dict[str, str]] = {
         "param_accel": "HMI_Param_Accel",
         "param_decel": "HMI_Param_Decel",
         "param_jerk": "HMI_Param_Jerk",
+        "heartbeat": "HMI_Heartbeat",
         # PLC -> HMI Core Telemetry & Interlocks
         "act_pos": "HMI_Act_Pos",
         "act_vel": "HMI_Act_Vel",
@@ -59,6 +60,8 @@ TAG_PROFILES: dict[str, dict[str, str]] = {
         "sts_axis_error": "HMI_Sts_AxisError",
         "sts_drive_fault": "HMI_Sts_DriveFault",
         "sts_error_id": "HMI_Sts_ErrorID",
+        "sts_wd_trip": "HMI_Sts_WdTrip",
+        "sts_travel_blocked": "HMI_Sts_TravelBlocked",
         # PLC -> HMI Function Block Diagnostics (Section0)
         "fb_pwr_busy": "Pwr_Bsy",
         "fb_pwr_err": "Pwr_Err",
@@ -92,6 +95,7 @@ TAG_PROFILES: dict[str, dict[str, str]] = {
         "param_accel": "HMI_Param_Accel",
         "param_decel": "HMI_Param_Decel",
         "param_jerk": "HMI_Param_Jerk",
+        "heartbeat": "HMI_Heartbeat",
         # PLC -> HMI Core Telemetry & Interlocks
         "act_pos": "HMI_Act_Pos",
         "act_vel": "HMI_Act_Vel",
@@ -109,6 +113,8 @@ TAG_PROFILES: dict[str, dict[str, str]] = {
         "sts_axis_error": "HMI_Sts_AxisError",
         "sts_drive_fault": "HMI_Sts_DriveFault",
         "sts_error_id": "HMI_Sts_ErrorID",
+        "sts_wd_trip": "HMI_Sts_WdTrip",
+        "sts_travel_blocked": "HMI_Sts_TravelBlocked",
         # PLC -> HMI Function Block Diagnostics
         "fb_pwr_busy": "HMI_Sts_PwrBusy",
         "fb_pwr_err": "HMI_Sts_PwrErr",
@@ -143,6 +149,7 @@ CORE_READ_KEYS = (
 )
 
 OPTIONAL_READ_KEYS = (
+    "sts_wd_trip",
     "cmd_mc_en",
     "cmd_start_pg",
     "sts_drv_ready",
@@ -209,6 +216,7 @@ class TelemetrySnapshot:
     move_aborted: bool = False
     move_err: bool = False
     move_err_id: int = 0
+    wd_trip: bool = False
     custom_values: dict[str, Any] = field(default_factory=dict)
 
 
@@ -216,6 +224,7 @@ class MotionSimulator:
     """Realistic pure-Python axis simulator matching Section0 ladder interlocks."""
 
     SOFT_LIMIT_UNITS = 5_000_000.0
+    WATCHDOG_TIMEOUT_S = 1.0
 
     def __init__(self, tags: dict[str, str] | None = None) -> None:
         self.t = tags or TAG_PROFILES[DEFAULT_TAG_PROFILE]
@@ -235,6 +244,9 @@ class MotionSimulator:
             self.t["param_accel"]: 500.0,
             self.t["param_decel"]: 500.0,
             self.t["param_jerk"]: 0.0,
+            self.t["heartbeat"]: 0,
+            self.t["sts_wd_trip"]: False,
+            self.t["sts_travel_blocked"]: False,
             self.t["act_pos"]: 0.0,
             self.t["act_vel"]: 0.0,
             self.t["act_torque"]: 0.0,
@@ -278,6 +290,9 @@ class MotionSimulator:
         self._home_aborted = False
         self._stopping = False
         self._prev_vel = 0.0
+        self._wd_last_hb: Any = 0
+        self._wd_age = 0.0
+        self._wd_armed = False
 
     def write(self, tag_name: str, value: Any) -> None:
         """Apply an HMI write to the simulated PLC tag table."""
@@ -316,13 +331,27 @@ class MotionSimulator:
         """Advance simulated servo physics by ``dt`` seconds."""
         dt = max(0.005, min(dt, 0.5))
 
+        # PLC watchdog (mirrors HMI_Interface.st section 8): stale heartbeat -> stop + clear commands
+        hb = self.tags[self.t["heartbeat"]]
+        if hb != self._wd_last_hb:
+            self._wd_last_hb = hb
+            self._wd_age = 0.0
+            self._wd_armed = True
+        else:
+            self._wd_age += dt
+        wd_trip = self._wd_armed and self._wd_age > self.WATCHDOG_TIMEOUT_S
+        self.tags[self.t["sts_wd_trip"]] = wd_trip
+        if wd_trip:
+            for key in ("cmd_jog_fwd", "cmd_jog_rev", "cmd_move_rel", "cmd_move_abs", "cmd_home"):
+                self.tags[self.t[key]] = False
+
         mc_en = bool(self.tags[self.t["cmd_mc_en"]])
         startpg = bool(self.tags[self.t["cmd_start_pg"]])
         drv_ready = bool(self.tags[self.t["sts_drv_ready"]])
         cmd_servo = bool(self.tags[self.t["cmd_servo_on"]])
         cmd_reset = bool(self.tags[self.t["cmd_reset"]])
         cmd_home = bool(self.tags[self.t["cmd_home"]])
-        cmd_stop = bool(self.tags[self.t["cmd_stop"]])
+        cmd_stop = bool(self.tags[self.t["cmd_stop"]]) or wd_trip
         jog_fwd = bool(self.tags[self.t["cmd_jog_fwd"]])
         jog_rev = bool(self.tags[self.t["cmd_jog_rev"]])
         cmd_move_rel = bool(self.tags[self.t["cmd_move_rel"]])
@@ -571,6 +600,8 @@ class PlcWorker(QThread):
         self._eip: Any = None
         self._missing_optional_tags: set[str] = set()
         self._extra_read_tags: list[str] = list(dict.fromkeys(t for t in (extra_read_tags or []) if t))
+        self._heartbeat = 0
+        self._heartbeat_enabled = True
 
     def set_extra_read_tags(self, tags: list[str]) -> None:
         """Thread-safe update of custom PLC tags to poll every 100 ms."""
@@ -658,6 +689,7 @@ class PlcWorker(QThread):
 
                 self._process_scheduled_resets(cycle_start)
                 self._drain_write_queue()
+                self._write_heartbeat()
 
                 if self.sim_mode:
                     assert self._simulator is not None
@@ -757,6 +789,33 @@ class PlcWorker(QThread):
             else:
                 self._write_single(tag_name, payload)
 
+    def _write_heartbeat(self) -> None:
+        """Increment the HMI heartbeat counter the PLC watchdog monitors."""
+        if not self._heartbeat_enabled:
+            return
+        self._heartbeat = (self._heartbeat + 1) % 1_000_000
+        tag = self.tags["heartbeat"]
+        if self.sim_mode:
+            assert self._simulator is not None
+            self._simulator.write(tag, self._heartbeat)
+            return
+        if self._eip is None:
+            return
+        try:
+            self._eip.write_variable(tag, self._heartbeat)
+        except Exception as exc:
+            self._heartbeat_enabled = False
+            log.warning("Heartbeat tag %s not writable; PLC watchdog inactive: %s", tag, exc)
+            self.log_message.emit(f"Heartbeat tag {tag} not writable - PLC watchdog inactive.")
+
+    def _clear_motion_commands(self) -> None:
+        """Force momentary motion commands FALSE after (re)connecting so nothing stale can move the axis."""
+        for key in ("cmd_jog_fwd", "cmd_jog_rev", "cmd_move_rel", "cmd_move_abs", "cmd_home"):
+            try:
+                self._eip.write_variable(self.tags[key], False)
+            except Exception:
+                pass  # optional tag may be absent; connection errors surface on the next read
+
     def _write_single(self, tag_name: str, value: Any) -> None:
         if self.sim_mode:
             assert self._simulator is not None
@@ -790,6 +849,8 @@ class PlcWorker(QThread):
                 eip.register_session()
             eip.update_variable_dictionary()
             self._eip = eip
+            self._heartbeat_enabled = True
+            self._clear_motion_commands()
             return True
         except Exception as exc:
             log.error("PLC connection error (%s): %s", self.ip_address, exc)
@@ -899,5 +960,6 @@ class PlcWorker(QThread):
             move_aborted=bool(raw.get(t["fb_mv_ca"], False)),
             move_err=bool(raw.get(t["fb_mv_err"], False)),
             move_err_id=int(raw.get(t["fb_mv_errid"], 0) or 0),
+            wd_trip=bool(raw.get(t["sts_wd_trip"], False)),
             custom_values={tag: raw.get(tag) for tag in self._extra_read_tags},
         )

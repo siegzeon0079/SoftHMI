@@ -306,6 +306,97 @@ def test_worker_reconnects_after_link_loss() -> None:
     print("[PASS] 4b. PlcWorker auto-reconnect after link loss")
 
 
+def test_simulator_watchdog_trip_and_recovery() -> None:
+    """Stale heartbeat stops the axis and clears jog commands; resumed heartbeat recovers."""
+    from plc_worker import MotionSimulator
+
+    sim = MotionSimulator(TAG_PROFILES["Test Ladder (Section0)"])
+    t = sim.t
+    sim.write(t["cmd_servo_on"], True)
+    sim.write(t["param_target_vel"], 1000.0)
+    sim.write(t["heartbeat"], 1)
+    sim.step(0.1)
+    sim.write(t["cmd_jog_fwd"], True)
+    for _ in range(5):
+        sim.write(t["heartbeat"], sim.tags[t["heartbeat"]] + 1)
+        sim.step(0.1)
+    assert sim.tags[t["act_vel"]] > 0.0 and not sim.tags[t["sts_wd_trip"]]
+
+    # Heartbeat stops (PC lost) while jog is still commanded
+    for _ in range(15):
+        sim.step(0.1)
+    assert sim.tags[t["sts_wd_trip"]] is True
+    assert sim.tags[t["cmd_jog_fwd"]] is False, "PLC must drop the stale jog command"
+    for _ in range(20):
+        sim.step(0.1)
+    assert abs(sim.tags[t["act_vel"]]) < 0.5, "axis must be stopped after watchdog trip"
+
+    # Heartbeat resumes: trip clears, but the axis must not restart by itself
+    sim.write(t["heartbeat"], sim.tags[t["heartbeat"]] + 1)
+    sim.step(0.1)
+    assert sim.tags[t["sts_wd_trip"]] is False
+    for _ in range(5):
+        sim.write(t["heartbeat"], sim.tags[t["heartbeat"]] + 1)
+        sim.step(0.1)
+    assert abs(sim.tags[t["act_vel"]]) < 0.5
+    print("[PASS] 4c. Simulator watchdog trip & safe recovery")
+
+
+def test_worker_writes_heartbeat_and_clears_commands_on_connect() -> None:
+    """Live worker increments HMI_Heartbeat and forces motion commands FALSE on connect."""
+    mem: dict[str, object] = {
+        "HMI_Act_Pos": 0.0, "HMI_Act_Vel": 0.0, "HMI_Act_Torque": 0.0, "pwr_Status": False,
+        "pwr_homed": False, "HMI_Sts_Busy": False, "HMI_Sts_AxisError": False,
+        "HMI_Sts_DriveFault": False, "HMI_Sts_ErrorID": 0,
+        "HMI_Cmd_JogFwd": True,  # stale value left in the PLC
+    }
+
+    class Fake:
+        def connect_explicit(self, host, connection_timeout=None):
+            pass
+
+        def register_session(self):
+            pass
+
+        def update_variable_dictionary(self):
+            pass
+
+        def read_variable(self, name):
+            return mem[name]
+
+        def write_variable(self, name, value):
+            mem[name] = value
+
+        def close_explicit(self):
+            pass
+
+    fake_aphyt = types.ModuleType("aphyt")
+    fake_omron = types.ModuleType("aphyt.omron")
+    fake_omron.NSeries = Fake
+    fake_aphyt.omron = fake_omron
+    orig = (sys.modules.get("aphyt"), sys.modules.get("aphyt.omron"))
+    sys.modules["aphyt"], sys.modules["aphyt.omron"] = fake_aphyt, fake_omron
+    app = QApplication.instance() or QApplication(sys.argv)
+    worker = PlcWorker(ip_address="192.168.250.10", sim_mode=False, tag_profile="Test Ladder (Section0)")
+    try:
+        worker.start()
+        deadline = time.monotonic() + 2.5
+        while time.monotonic() < deadline and int(mem.get("HMI_Heartbeat", 0) or 0) < 3:
+            app.processEvents()
+            time.sleep(0.02)
+        assert int(mem.get("HMI_Heartbeat", 0)) >= 3, "heartbeat must increment every poll"
+        assert mem["HMI_Cmd_JogFwd"] is False, "stale jog command must be cleared on connect"
+    finally:
+        worker.stop_worker()
+        worker.wait(2000)
+        for name, mod in zip(("aphyt", "aphyt.omron"), orig):
+            if mod is not None:
+                sys.modules[name] = mod
+            else:
+                sys.modules.pop(name, None)
+    print("[PASS] 4d. Live heartbeat write & stale-command clear on connect")
+
+
 def test_designer_and_topology_widget() -> None:
     from PySide6.QtWidgets import QApplication
     from designer_launcher import ensure_editable_ui_files, find_designer_executable
@@ -498,6 +589,8 @@ def main() -> int:
     test_tag_auditor()
     test_mocked_live_plc_worker()
     test_worker_reconnects_after_link_loss()
+    test_simulator_watchdog_trip_and_recovery()
+    test_worker_writes_heartbeat_and_clears_commands_on_connect()
     test_designer_and_topology_widget()
     test_hmi_designer_studio()
     test_sequence_runner_and_recipes()

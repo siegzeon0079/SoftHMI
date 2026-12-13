@@ -31,7 +31,7 @@ Run the tag auditor before opening SoftHMI:
 ```powershell
 .venv\Scripts\python.exe tools\plc_tag_checker.py --ip 192.168.250.1 --profile "Test Ladder (Section0)"
 ```
-- [ ] Confirm **`Matched SoftHMI tags: 44/44`** and **`All SoftHMI tags verified on PLC!`**.
+- [ ] Confirm **`Matched SoftHMI tags: 48/48`** and **`All SoftHMI tags verified on PLC!`**.
 
 ## 5. First Live Connection in SoftHMI
 - [ ] Launch `dist\SoftHMI.exe` (or `python main.py`).
@@ -57,12 +57,21 @@ Run the tag auditor before opening SoftHMI:
 
 ---
 
+## 6a. Safety Logic Verification (offline-drafted, NOT yet verified on hardware)
+Do these with the servo **disabled / motor uncoupled** before any real motion:
+- [ ] Confirm `mvr.Execute` is driven by `HMI_Cmd_MoveRel` only: finish homing and verify **no relative move starts by itself** (`Hm_D` must not trigger `mvr`).
+- [ ] Confirm `Distance`, `Velocity`, `Acceleration`, `Deceleration` come from `HMI_Param_*` (no hard-coded `100000000.0` / `10000000.0` literals).
+- [ ] Watchdog: connect SoftHMI, confirm `HMI_Heartbeat` increments in Sysmac Studio watch. Hold jog, then unplug the Ethernet cable: the axis must stop within ~1 s and `HMI_Sts_WdTrip` must go TRUE; `HMI_Cmd_JogFwd` must read FALSE after the PLC trips.
+- [ ] Reconnect: after the cable is back, confirm the axis does **not** resume jogging and SoftHMI logs `PLC watchdog recovered`.
+- [ ] Travel clamp: command a relative move that would exceed the `TRAVEL_LIMIT` constant; confirm it is refused and `HMI_Sts_TravelBlocked` is TRUE.
+- [ ] Confirm `MAX_VEL` / `TRAVEL_LIMIT` constants match `MC_Axis000` unit conversion and software limits.
+
 ## 7. Quick Troubleshooting
 
 | Symptom | Likely Cause | Fix |
 |---|---|---|
 | `Connect` times out / `DISCONNECTED` | Wrong PC subnet or cable in Port 2 | Set PC NIC to `192.168.250.x / 255.255.255.0` and use NJ301 Built-in EIP Port. |
-| `plc_tag_checker.py` reports `[MISSING]` tags | Variables still in POU `Internals` or `Network Publish` is `Do not publish` | Move all 44 tags to **Global Variables** with `Publish Only`, delete from `Internals`, rebuild & transfer. |
+| `plc_tag_checker.py` reports `[MISSING]` tags | Variables still in POU `Internals` or `Network Publish` is `Do not publish` | Move all 48 tags to **Global Variables** with `Publish Only`, delete from `Internals`, rebuild & transfer. |
 | `DrvReady = FALSE` / G5 shows `nrd` | Main power off, STO open, or EtherCAT not `OP` | Check L1/L2/L3 main power, STO jumper/safety relay, and EtherCAT ring status. |
 | `lbl_fault_banner` shows `0xXXXX` / G5 `E.xx` | Overtravel (`0x5430`), following error, or drive alarm | Check Tab 3 **Diagnostics & Alarm Log** for decoded cause, clear physical condition, click **`RESET FAULT`**. |
 | RPM readout doesn't match actual shaft speed | `spin_pulses_per_rev` != Sysmac `pls/rev` | Match SoftHMI `Motor pls/rev` to `MC_Axis000` Unit Conversion Settings. |

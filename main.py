@@ -1,4 +1,4 @@
-﻿"""SoftHMI desktop application for Omron NJ301-1100 + Accurax G5 training station.
+"""SoftHMI desktop application for Omron NJ301-1100 + Accurax G5 training station.
 
 Loads ``main_window.ui`` at runtime via ``QUiLoader`` so layout changes made in
 Qt Designer (``pyside6-designer``) take effect immediately without regenerating Python code.
@@ -717,6 +717,14 @@ class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObje
         elif not has_fault and self._last_fault_active:
             self._append_alarm("INFO", "AXIS", "Fault cleared.")
         self._last_fault_active = has_fault
+
+        # PLC watchdog trip (heartbeat stale on the PLC side)
+        wd_trip = bool(getattr(snap, "wd_trip", False))
+        if wd_trip and not getattr(self, "_last_wd_trip", False):
+            self._append_alarm("ALARM", "WDOG", "PLC watchdog tripped: axis stopped, motion commands cleared.")
+        elif not wd_trip and getattr(self, "_last_wd_trip", False):
+            self._append_alarm("INFO", "WDOG", "PLC watchdog recovered.")
+        self._last_wd_trip = wd_trip
 
         # Pilot lamps
         self._set_lamp(self.led_mc_en, "blue" if snap.mc_en else "off")

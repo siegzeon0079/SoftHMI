@@ -31,7 +31,7 @@
 ---
 
 ## Phase 2: Sysmac Studio v1.30 PLC Setup
-- [ ] **Option A (Keep `Section0` Ladder):** Follow [sysmac_plc/Section0_Ladder_Guide.md](sysmac_plc/Section0_Ladder_Guide.md) and import all 44 Global Variables from [sysmac_plc/TestLadder_GlobalVariables.tsv](sysmac_plc/TestLadder_GlobalVariables.tsv) (`Network Publish = Publish Only`)
+- [ ] **Option A (Keep `Section0` Ladder):** Follow [sysmac_plc/Section0_Ladder_Guide.md](sysmac_plc/Section0_Ladder_Guide.md) and import all 48 Global Variables from [sysmac_plc/TestLadder_GlobalVariables.tsv](sysmac_plc/TestLadder_GlobalVariables.tsv) (`Network Publish = Publish Only`)
 - [ ] **Option B (Structured Text POU):** Import [sysmac_plc/GlobalVariables_Sysmac.tsv](sysmac_plc/GlobalVariables_Sysmac.tsv) (or [sysmac_plc/TestLadder_GlobalVariables.tsv](sysmac_plc/TestLadder_GlobalVariables.tsv)) into **Sysmac Studio v1.30 -> Programming -> Data -> Global Variables**
 - [ ] Confirm **Network Publish** = `Publish Only` on every published variable so `aphyt` can discover them via `update_variable_dictionary()`
 - [ ] Create an `HMI_Interface` Structured Text POU in the Primary Periodic Task using [sysmac_plc/HMI_Interface.st](sysmac_plc/HMI_Interface.st) (or update `Section0` per [sysmac_plc/Section0_Ladder_Guide.md](sysmac_plc/Section0_Ladder_Guide.md)):
@@ -51,7 +51,7 @@
 Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](sysmac_plc/Commissioning_Checklist.md):
 - [ ] Confirm PC Ethernet NIC is on the same subnet as NJ301-1100 Built-in EtherNet/IP Port (default `192.168.250.1` / `255.255.255.0`)
 - [ ] Verify EtherCAT ring status for `R88D-KN02H-ECT` + `R88M-K20030H-BS2` is `OP` (Operational) in Sysmac Studio
-- [ ] Run read-only CIP pre-flight check: `.venv\Scripts\python.exe tools\plc_tag_checker.py --ip 192.168.250.1 --profile "Test Ladder (Section0)"` (expect `44/44`)
+- [ ] Run read-only CIP pre-flight check: `.venv\Scripts\python.exe tools\plc_tag_checker.py --ip 192.168.250.1 --profile "Test Ladder (Section0)"` (expect `48/48`)
 - [ ] Uncheck `chk_sim_mode`, enter NJ301 IP in `line_plc_ip`, click `btn_connect`
 - [ ] Verify `lbl_conn_status` turns green (`● CONNECTED`) and live `Act.Pos` / `Act.Vel` / `Act.Torque` stream at 100 ms
 - [ ] Perform low-speed (`<= 60 RPM` / `10,000 pls/s`) jog & relative move test with physical E-Stop within reach
@@ -83,8 +83,11 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](sysmac_plc/
 ## Phase 5: Suggested Improvements
 
 ### Safety
-- [ ] Add PLC-side watchdog: HMI writes a heartbeat counter; PLC stops the axis if it stops changing (PC/network loss while jogging)
-- [ ] Enforce limits in the PLC too: clamp the 3,000 RPM cap and ±5000 mm overtravel in [sysmac_plc/HMI_Interface.st](sysmac_plc/HMI_Interface.st), not only in the HMI
+- [x] Add PLC-side watchdog (drafted offline, **unverified on hardware**): HMI writes `HMI_Heartbeat` every 100 ms; PLC logic in [HMI_Interface.st](sysmac_plc/HMI_Interface.st) section 0 stops the axis and clears jog/move commands after 1 s of stale heartbeat; simulator + pytest cover trip and safe recovery; HMI forces commands FALSE on every (re)connect
+  - [ ] Verify on hardware (see Commissioning Checklist section 6a)
+- [x] Enforce limits in the PLC too (drafted offline, **unverified on hardware**): velocity clamp (`MAX_VEL`) and `TRAVEL_LIMIT` check on jog / relative / absolute moves in [sysmac_plc/HMI_Interface.st](sysmac_plc/HMI_Interface.st), `HMI_Sts_TravelBlocked` flag
+  - [ ] Set `TRAVEL_LIMIT` / `MAX_VEL` to the real axis limits and verify on hardware
+- [ ] Fix `pruebaplc.smc2` `Section0`: `mvr.Execute` is driven by `Hm_D` (auto-starts a move after homing) with hard-coded `Distance 100000000.0` / `Velocity 10000000.0`; all variables are local and `NoPublication` (see [Section0_Ladder_Guide.md](sysmac_plc/Section0_Ladder_Guide.md) Step 2 and 3b)
 - [ ] Keep E-Stop hardwired (not HMI-dependent) and display its state in the HMI
 
 ### Engineering
