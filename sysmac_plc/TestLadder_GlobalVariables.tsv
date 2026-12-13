@@ -1,0 +1,46 @@
+Name	Data Type	Initial Value	AT	Retain	Constant	Network Publish	Comment
+mc_en	BOOL	TRUE		FALSE	FALSE	Publish Only	Section0 Rung 0: Master Control enable (MC/MCR)
+startpg	BOOL	FALSE		FALSE	FALSE	Publish Only	Section0 Rung 1: Start permissive (latches Lock1)
+Lock1	BOOL	FALSE		FALSE	FALSE	Publish Only	Section0 Rung 1: Servo power permissive interlock
+pwr_Status	BOOL	FALSE		FALSE	FALSE	Publish Only	Section0 Rung 2: pwr1 (MC_Power) Status output
+Pwr_Bsy	BOOL	FALSE		FALSE	FALSE	Publish Only	Section0 Rung 2: pwr1 (MC_Power) Busy output
+Pwr_Err	BOOL	FALSE		FALSE	FALSE	Publish Only	Section0 Rung 2: pwr1 (MC_Power) Error output
+Pwr_ErrID	WORD	16#0000		FALSE	FALSE	Publish Only	Section0 Rung 2: pwr1 (MC_Power) ErrorID output
+pwr_homed	BOOL	FALSE		FALSE	FALSE	Publish Only	Section0 Rung 4: Homed interlock for HM (MC_Home)
+Hm_D	BOOL	FALSE		FALSE	FALSE	Publish Only	Section0 Rung 4: HM (MC_Home) Done output
+Hm_bsy	BOOL	FALSE		FALSE	FALSE	Publish Only	Section0 Rung 4: HM (MC_Home) Busy output
+Hm_Ca	BOOL	FALSE		FALSE	FALSE	Publish Only	Section0 Rung 4: HM (MC_Home) CommandAborted output
+Hm_Err	BOOL	FALSE		FALSE	FALSE	Publish Only	Section0 Rung 4: HM (MC_Home) Error output
+Hm_ErrID	WORD	16#0000		FALSE	FALSE	Publish Only	Section0 Rung 4: HM (MC_Home) ErrorID output
+mv_D	BOOL	FALSE		FALSE	FALSE	Publish Only	Section0 Rung 5: mvr (MC_MoveRelative) Done output
+mv_Actv	BOOL	FALSE		FALSE	FALSE	Publish Only	Section0 Rung 5: mvr (MC_MoveRelative) Active output
+mv_Bsy	BOOL	FALSE		FALSE	FALSE	Publish Only	Section0 Rung 5: mvr (MC_MoveRelative) Busy output
+mv_Ca	BOOL	FALSE		FALSE	FALSE	Publish Only	Section0 Rung 5: mvr (MC_MoveRelative) CommandAborted output
+mv_Err	BOOL	FALSE		FALSE	FALSE	Publish Only	Section0 Rung 5: mvr (MC_MoveRelative) Error output
+mv_ErrID	WORD	16#0000		FALSE	FALSE	Publish Only	Section0 Rung 5: mvr (MC_MoveRelative) ErrorID output
+HMI_Cmd_ServoOn	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: Servo power request (ORed with startpg)
+HMI_Cmd_Reset	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: MC_Reset.Execute (300 ms pulse)
+HMI_Cmd_Home	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: HM (MC_Home) trigger
+HMI_Cmd_Stop	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: MC_Stop.Execute (300 ms pulse)
+HMI_Cmd_JogFwd	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: MC_MoveJog.PositiveEnable (momentary)
+HMI_Cmd_JogRev	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: MC_MoveJog.NegativeEnable (momentary)
+HMI_Cmd_MoveRel	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: mvr (MC_MoveRelative) trigger
+HMI_Cmd_MoveAbs	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: MC_MoveAbsolute.Execute (300 ms pulse)
+HMI_Param_TargetPos	LREAL	500000.0		FALSE	FALSE	Publish Only	SoftHMI: mvr Distance (pls)
+HMI_Param_TargetVel	LREAL	500000.0		FALSE	FALSE	Publish Only	SoftHMI: Target Velocity (pls/s, max 500,000 = 3,000 RPM @ 10,000 pls/rev)
+HMI_Param_Accel	LREAL	500.0		FALSE	FALSE	FALSE	Publish Only	SoftHMI: Acceleration (pls/s^2)
+HMI_Param_Decel	LREAL	500.0		FALSE	FALSE	FALSE	Publish Only	SoftHMI: Deceleration (pls/s^2)
+HMI_Param_Jerk	LREAL	0.0		FALSE	FALSE	FALSE	Publish Only	SoftHMI: Jerk
+HMI_Act_Pos	LREAL	0.0		FALSE	FALSE	Publish Only	SoftHMI: MC_Axis000.Act.Pos
+HMI_Act_Vel	LREAL	0.0		FALSE	FALSE	Publish Only	SoftHMI: MC_Axis000.Act.Vel
+HMI_Act_Torque	LREAL	0.0		FALSE	FALSE	Publish Only	SoftHMI: MC_Axis000.Act.Trq
+HMI_Sts_DrvReady	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: MC_Axis000.DrvStatus.Ready
+HMI_Sts_PLCRun	BOOL	TRUE		FALSE	FALSE	Publish Only	SoftHMI: NJ301 PLC CPU RUN status
+HMI_Sts_ECATOk	BOOL	TRUE		FALSE	FALSE	Publish Only	SoftHMI: EtherCAT slave ring OP status
+HMI_Sts_DrvMainPwr	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: MC_Axis000.DrvStatus.MainPower
+HMI_Sts_DrvPOT	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: MC_Axis000.DrvStatus.P_OT
+HMI_Sts_DrvNOT	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: MC_Axis000.DrvStatus.N_OT
+HMI_Sts_Busy	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: Axis busy state
+HMI_Sts_AxisError	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: MC_Axis000.MFaultLvl.Active
+HMI_Sts_DriveFault	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: MC_Axis000.DrvStatus.DrvAlarm
+HMI_Sts_ErrorID	WORD	16#0000		FALSE	FALSE	Publish Only	SoftHMI: MC_Axis000.MFaultLvl.Code

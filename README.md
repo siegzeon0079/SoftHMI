@@ -1,0 +1,74 @@
+# SoftHMI — Omron NJ301-1100 & Accurax G5 Desktop HMI
+
+Standalone PySide6 + PyQtGraph desktop HMI replacing Omron NA-Soft for an educational motion-control training station:
+- **PLC:** Omron NJ301-1100 (Sysmac Studio v1.30)
+- **Servo Drive & Motor:** Omron Accurax G5 EtherCAT (`R88D-KN02H-ECT`) + `R88M-K20030H-BS2`
+- **Protocol:** EtherNet/IP CIP symbolic tag read/write via `aphyt` (100 ms polling)
+
+---
+
+## 1. Quick Start
+
+### Option A — Standalone Windows Executable (No Python Required)
+Run **`dist\SoftHMI.exe`** directly.
+- Place an edited `main_window.ui` or `styles.qss` in the same folder as `SoftHMI.exe` to customize the UI without rebuilding.
+- Settings and motion presets are saved automatically to `softhmi_config.json` next to `SoftHMI.exe`.
+- Recorded CSV telemetry logs are saved in `logs\telemetry_*.csv`.
+
+### Option B — Python Development Environment
+```powershell
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+python main.py
+```
+
+Edit the layout visually in Qt Designer:
+```powershell
+.venv\Scripts\pyside6-designer.exe main_window.ui
+```
+
+---
+
+## 2. Features & Safety
+- **Two Tag Profiles:**
+  - `Test Ladder (Section0)` *(default)* — matches Sysmac Studio `Section0` ladder variables (`mc_en`, `startpg`, `Lock1`, `pwr_Status`, `Pwr_Bsy`, `pwr_homed`, `Hm_D`, `mv_D`, etc.).
+  - `Standard (HMI_*)` — structured `HMI_Cmd_*` / `HMI_Param_*` / `HMI_Act_*` / `HMI_Sts_*` naming.
+- **Simulation Mode (`chk_sim_mode`):** Full offline motion physics (`MC_Power`, `MC_Home`, `MC_Stop`, `MC_MoveJog`, `MC_MoveRelative`, torque estimation, and fault injection buttons on Tab 3).
+- **Motion Presets (`cbo_preset` / `btn_save_preset`):** Built-in presets including `Section0 Test (500k pls)` (`500000` distance, `500000` velocity = `3,000 RPM` cap, `500` accel/decel, `0` jerk).
+- **Engineering Unit Scaling & 3,000 RPM Safety Cap:** Display and command in `pls`, `mm`, `deg`, or `rev` (default `1.0 pls/unit`, saved per unit in `softhmi_config.json`) while always transmitting native `pls` to the NJ301. Live equivalent **RPM** readouts appear next to Target Velocity (`lbl_target_vel_rpm`) and Actual Velocity (`lbl_actual_vel_rpm`) based on `Motor pls/rev` (`10,000` default), with a hard **3,000 RPM** velocity clamp for the `R88M-K20030H-BS2` motor.
+- **Responsive Non-Fullscreen Layout:** Tab 1 uses a scrollable `QScrollArea` (`scroll_motion`) so controls never overlap in compact or non-fullscreen windows (`1024×720`) or Touchscreen Mode.
+- **User-Friendly HMI Designer Studio (`HMI Designer` button):** Built-in no-code editor (`hmi_designer.py`) for themes (`Dark Slate`, `Omron NA-Soft Blue`, `High-Contrast Light`, `Control Room Amber`), font size & Touchscreen Mode, panel visibility, 2×2 card order, custom labels, and custom PLC-bound widgets (`Pilot Lamp`, `Toggle Button`, `Momentary Button`, `Numeric Readout`). Also includes one-click **Qt Designer (Advanced)** + **Reload UI** with automatic file-change detection.
+- **Live Hardware Status Mimic (`HardwareTopologyWidget`):** Displays real-time NJ301-1100 PLC (`PWR/RUN/ERR/EIP`), EtherCAT (`ECAT OP/ERR`), Accurax G5 7-segment & LEDs (`--`/`bb`/`run`/`nrd`/`E.xx`, `MAIN/RDY/SVON/ALM/POT/NOT`), and `R88M-K20030H-BS2` motor state.
+- **Motion Control, Travel Bar & Positioning Modes:** Toggle between **`Relative (MC_MoveRelative)`** and **`Absolute (MC_MoveAbsolute)`**, monitor live position against `±5,000,000 pls` software limits (`N_OT`/`P_OT`) on the linear `AxisTravelBarWidget`, or run multi-step recipes in **Sequence & Teach**.
+- **Industrial Visuals & Lab Telemetry Tools:** Animated `ServoMotorGaugeWidget`, glowing circular pilot lamps, dual-Y-axis PyQtGraph trend with **Pause Trend**, **Peak Hold** (Velocity / RPM / Torque + Reset), **Export PNG**, **Load CSV** offline replay + interactive crosshair cursor, **Record CSV**, Tab 3 Function Block diagnostics, **Verify PLC Tags** in-app CIP audit (`tag_audit_dialog.py`), and Omron ErrorID decoder (`error_codes.py`).
+- **Motion Sequence & Teach Tab (`Sequence & Teach`):** Build multi-step routines (`Home`, `MoveRelative`, `Dwell`), **Teach Pos** from live axis position, run Single Cycle or **Loop**, and save/load JSON recipes (`sequence_runner.py`).
+- **Classroom Operator Lock & Release Packaging:** Click **Lock** in the toolbar to lock configuration, scaling, HMI Designer, and sequence editing during lab sessions (unlock with Instructor PIN, default `1234`, configurable in **HMI Designer**). Use **Export Setup...** / **Import Setup...** in **HMI Designer** to copy configs between lab PCs, or run `.\package_release.ps1` to generate a ready-to-distribute `release\SoftHMI_Release_<date>.zip`.
+- **Safety Fail-Safes:**
+  - Press **`Esc`** anytime while connected for instant `MC_Stop`.
+  - Window focus loss (`WindowDeactivate`) automatically releases `HMI_Cmd_JogFwd` and `HMI_Cmd_JogRev`.
+
+---
+
+## 3. Sysmac Studio v1.30 Setup & Pre-Flight Check
+1. Import or paste [sysmac_plc/TestLadder_GlobalVariables.tsv](sysmac_plc/TestLadder_GlobalVariables.tsv) into **Global Variables** with **Network Publish = `Publish Only`**.
+2. Follow [sysmac_plc/Section0_Ladder_Guide.md](sysmac_plc/Section0_Ladder_Guide.md) to update your `Section0` Ladder (or use [sysmac_plc/HMI_Interface.st](sysmac_plc/HMI_Interface.st) in a periodic ST POU), build (`F7`), transfer to the NJ301-1100, and switch to **RUN**.
+3. Follow [sysmac_plc/Commissioning_Checklist.md](sysmac_plc/Commissioning_Checklist.md) and run the read-only tag pre-flight checker before launching the full HMI against hardware:
+   ```powershell
+   .venv\Scripts\python.exe tools\plc_tag_checker.py --ip 192.168.250.1 --profile "Test Ladder (Section0)"
+   ```
+
+---
+
+## 4. Testing & Rebuilding `SoftHMI.exe`
+```powershell
+# Offline unit & mocked-aphyt PLC tests
+$env:QT_QPA_PLATFORM='offscreen'
+.venv\Scripts\python.exe tests\test_offline_suite.py
+
+# Headless Simulation Mode UI integration tests
+.venv\Scripts\python.exe tests\test_sim_mode.py
+
+# Rebuild dist\SoftHMI.exe and run headless smoke test
+.\build_exe.ps1
+```

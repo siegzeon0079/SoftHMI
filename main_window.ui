@@ -1,0 +1,2023 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>MainWindow</class>
+ <widget class="QMainWindow" name="MainWindow">
+  <property name="geometry">
+   <rect>
+    <x>0</x>
+    <y>0</y>
+    <width>1200</width>
+    <height>820</height>
+   </rect>
+  </property>
+  <property name="minimumSize">
+   <size>
+    <width>1020</width>
+    <height>700</height>
+   </size>
+  </property>
+  <property name="windowTitle">
+   <string>SoftHMI — Omron NJ301 / Accurax G5 Motion Station</string>
+  </property>
+  <widget class="QWidget" name="centralwidget">
+   <layout class="QVBoxLayout" name="layout_root">
+    <property name="spacing">
+     <number>10</number>
+    </property>
+    <property name="leftMargin">
+     <number>14</number>
+    </property>
+    <property name="topMargin">
+     <number>12</number>
+    </property>
+    <property name="rightMargin">
+     <number>14</number>
+    </property>
+    <property name="bottomMargin">
+     <number>10</number>
+    </property>
+    <item>
+     <widget class="QFrame" name="frame_header">
+      <property name="frameShape">
+       <enum>QFrame::StyledPanel</enum>
+      </property>
+      <property name="frameShadow">
+       <enum>QFrame::Raised</enum>
+      </property>
+      <layout class="QHBoxLayout" name="layout_header">
+       <property name="spacing">
+        <number>5</number>
+       </property>
+       <property name="leftMargin">
+        <number>8</number>
+       </property>
+       <property name="topMargin">
+        <number>8</number>
+       </property>
+       <property name="rightMargin">
+        <number>8</number>
+       </property>
+       <property name="bottomMargin">
+        <number>8</number>
+       </property>
+       <item>
+        <widget class="QLabel" name="lbl_app_title">
+         <property name="text">
+          <string>SoftHMI | NJ301-1100</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <spacer name="spacer_header_left">
+         <property name="orientation">
+          <enum>Qt::Horizontal</enum>
+         </property>
+         <property name="sizeHint" stdset="0">
+          <size>
+           <width>4</width>
+           <height>20</height>
+          </size>
+         </property>
+        </spacer>
+       </item>
+       <item>
+        <widget class="QLabel" name="lbl_tag_profile">
+         <property name="text">
+          <string>Profile:</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QComboBox" name="cbo_tag_profile">
+         <property name="minimumSize">
+          <size>
+           <width>142</width>
+           <height>0</height>
+          </size>
+         </property>
+         <item>
+          <property name="text">
+           <string>Test Ladder (Section0)</string>
+          </property>
+         </item>
+         <item>
+          <property name="text">
+           <string>Standard (HMI_*)</string>
+          </property>
+         </item>
+        </widget>
+       </item>
+       <item>
+        <widget class="QLabel" name="lbl_plc_ip">
+         <property name="text">
+          <string>PLC IP:</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QLineEdit" name="line_plc_ip">
+         <property name="minimumSize">
+          <size>
+           <width>104</width>
+           <height>0</height>
+          </size>
+         </property>
+         <property name="maximumSize">
+          <size>
+           <width>126</width>
+           <height>16777215</height>
+          </size>
+         </property>
+         <property name="text">
+          <string>192.168.250.1</string>
+         </property>
+         <property name="placeholderText">
+          <string>192.168.250.1</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QCheckBox" name="chk_sim_mode">
+         <property name="text">
+          <string>Simulation Mode</string>
+         </property>
+         <property name="checked">
+          <bool>true</bool>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QPushButton" name="btn_connect">
+         <property name="text">
+          <string>Connect</string>
+         </property>
+         <property name="checkable">
+          <bool>true</bool>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QLabel" name="lbl_conn_status">
+         <property name="text">
+          <string>● DISCONNECTED</string>
+         </property>
+         <property name="alignment">
+          <set>Qt::AlignCenter</set>
+         </property>
+         <property name="status" stdset="0">
+          <string>disconnected</string>
+         </property>
+        </widget>
+       </item>
+      </layout>
+     </widget>
+    </item>
+    <item>
+     <widget class="QLabel" name="lbl_fault_banner">
+      <property name="text">
+       <string>SYSTEM NORMAL — NO ACTIVE FAULTS</string>
+      </property>
+      <property name="alignment">
+       <set>Qt::AlignCenter</set>
+      </property>
+      <property name="fault" stdset="0">
+       <string>false</string>
+      </property>
+     </widget>
+    </item>
+    <item>
+     <widget class="QFrame" name="frame_units">
+      <property name="frameShape">
+       <enum>QFrame::StyledPanel</enum>
+      </property>
+      <layout class="QHBoxLayout" name="layout_units">
+       <property name="spacing">
+        <number>6</number>
+       </property>
+       <property name="leftMargin">
+        <number>10</number>
+       </property>
+       <property name="topMargin">
+        <number>6</number>
+       </property>
+       <property name="rightMargin">
+        <number>10</number>
+       </property>
+       <property name="bottomMargin">
+        <number>6</number>
+       </property>
+       <item>
+        <widget class="QLabel" name="lbl_unit_caption">
+         <property name="text">
+          <string>Unit:</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QComboBox" name="cbo_display_unit">
+         <property name="minimumSize">
+          <size>
+           <width>64</width>
+           <height>0</height>
+          </size>
+         </property>
+         <item>
+          <property name="text">
+           <string>pls</string>
+          </property>
+         </item>
+         <item>
+          <property name="text">
+           <string>mm</string>
+          </property>
+         </item>
+         <item>
+          <property name="text">
+           <string>deg</string>
+          </property>
+         </item>
+         <item>
+          <property name="text">
+           <string>rev</string>
+          </property>
+         </item>
+        </widget>
+       </item>
+       <item>
+        <widget class="QLabel" name="lbl_scale_caption">
+         <property name="text">
+          <string>pls/unit:</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QDoubleSpinBox" name="spin_pulses_per_unit">
+         <property name="minimumSize">
+          <size>
+           <width>86</width>
+           <height>0</height>
+          </size>
+         </property>
+         <property name="maximumSize">
+          <size>
+           <width>96</width>
+           <height>16777215</height>
+          </size>
+         </property>
+         <property name="decimals">
+          <number>4</number>
+         </property>
+         <property name="minimum">
+          <double>0.000100000000000</double>
+         </property>
+         <property name="maximum">
+          <double>10000000.000000000000000</double>
+         </property>
+         <property name="singleStep">
+          <double>100.000000000000000</double>
+         </property>
+         <property name="value">
+          <double>1.000000000000000</double>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QLabel" name="lbl_ppr_caption">
+         <property name="text">
+          <string>pls/rev:</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QDoubleSpinBox" name="spin_pulses_per_rev">
+         <property name="minimumSize">
+          <size>
+           <width>86</width>
+           <height>0</height>
+          </size>
+         </property>
+         <property name="maximumSize">
+          <size>
+           <width>96</width>
+           <height>16777215</height>
+          </size>
+         </property>
+         <property name="decimals">
+          <number>1</number>
+         </property>
+         <property name="minimum">
+          <double>1.000000000000000</double>
+         </property>
+         <property name="maximum">
+          <double>10000000.000000000000000</double>
+         </property>
+         <property name="singleStep">
+          <double>1000.000000000000000</double>
+         </property>
+         <property name="value">
+          <double>10000.000000000000000</double>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QLabel" name="lbl_scale_hint">
+         <property name="text">
+          <string>Raw PLC pulses (1.0 pls = 1 pls)</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <spacer name="spacer_units_right">
+         <property name="orientation">
+          <enum>Qt::Horizontal</enum>
+         </property>
+         <property name="sizeHint" stdset="0">
+          <size>
+           <width>8</width>
+           <height>20</height>
+          </size>
+         </property>
+        </spacer>
+       </item>
+       <item>
+        <widget class="QPushButton" name="btn_open_designer">
+         <property name="sizePolicy">
+          <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
+           <horstretch>0</horstretch>
+           <verstretch>0</verstretch>
+          </sizepolicy>
+         </property>
+         <property name="text">
+          <string>HMI Designer</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QPushButton" name="btn_reload_ui">
+         <property name="sizePolicy">
+          <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
+           <horstretch>0</horstretch>
+           <verstretch>0</verstretch>
+          </sizepolicy>
+         </property>
+         <property name="text">
+          <string>Reload UI</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QPushButton" name="btn_operator_lock">
+         <property name="sizePolicy">
+          <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
+           <horstretch>0</horstretch>
+           <verstretch>0</verstretch>
+          </sizepolicy>
+         </property>
+         <property name="text">
+          <string>Lock</string>
+         </property>
+         <property name="checkable">
+          <bool>true</bool>
+         </property>
+        </widget>
+       </item>
+      </layout>
+     </widget>
+    </item>
+    <item>
+     <widget class="QTabWidget" name="tab_main">
+      <property name="currentIndex">
+       <number>0</number>
+      </property>
+      <widget class="QWidget" name="tab_motion">
+       <attribute name="title">
+        <string>Motion Control</string>
+       </attribute>
+       <layout class="QVBoxLayout" name="layout_tab_motion_outer">
+        <property name="leftMargin">
+         <number>0</number>
+        </property>
+        <property name="topMargin">
+         <number>0</number>
+        </property>
+        <property name="rightMargin">
+         <number>0</number>
+        </property>
+        <property name="bottomMargin">
+         <number>0</number>
+        </property>
+        <item>
+         <widget class="QScrollArea" name="scroll_motion">
+          <property name="frameShape">
+           <enum>QFrame::NoFrame</enum>
+          </property>
+          <property name="widgetResizable">
+           <bool>true</bool>
+          </property>
+          <widget class="QWidget" name="scroll_motion_contents">
+           <layout class="QGridLayout" name="layout_tab_motion">
+            <property name="leftMargin">
+             <number>10</number>
+            </property>
+            <property name="topMargin">
+             <number>10</number>
+            </property>
+            <property name="rightMargin">
+             <number>10</number>
+            </property>
+            <property name="bottomMargin">
+             <number>10</number>
+            </property>
+            <property name="spacing">
+             <number>10</number>
+            </property>
+        <item row="0" column="0" colspan="2">
+         <widget class="QFrame" name="frame_hw_status">
+          <property name="minimumSize">
+           <size>
+            <width>0</width>
+            <height>116</height>
+           </size>
+          </property>
+          <property name="maximumSize">
+           <size>
+            <width>16777215</width>
+            <height>128</height>
+           </size>
+          </property>
+          <property name="frameShape">
+           <enum>QFrame::StyledPanel</enum>
+          </property>
+          <layout class="QVBoxLayout" name="layout_hw_status">
+           <property name="leftMargin">
+            <number>4</number>
+           </property>
+           <property name="topMargin">
+            <number>4</number>
+           </property>
+           <property name="rightMargin">
+            <number>4</number>
+           </property>
+           <property name="bottomMargin">
+            <number>4</number>
+           </property>
+          </layout>
+         </widget>
+        </item>
+        <item row="1" column="0">
+         <widget class="QGroupBox" name="grp_axis_power">
+          <property name="title">
+           <string>Axis Power &amp;&amp; Safety Interlocks (Section0 Rungs 0–4)</string>
+          </property>
+          <layout class="QGridLayout" name="layout_axis_power">
+           <property name="spacing">
+            <number>8</number>
+           </property>
+           <item row="0" column="0">
+            <widget class="QPushButton" name="btn_mc_enable">
+             <property name="text">
+              <string>MC ENABLE (mc_en)</string>
+             </property>
+             <property name="checkable">
+              <bool>true</bool>
+             </property>
+             <property name="checked">
+              <bool>true</bool>
+             </property>
+            </widget>
+           </item>
+           <item row="0" column="1">
+            <widget class="QPushButton" name="btn_start_pg">
+             <property name="text">
+              <string>START PG (startpg)</string>
+             </property>
+             <property name="checkable">
+              <bool>true</bool>
+             </property>
+            </widget>
+           </item>
+           <item row="1" column="0" colspan="2">
+            <widget class="QPushButton" name="btn_servo_on">
+             <property name="text">
+              <string>SERVO OFF (MC_Power)</string>
+             </property>
+             <property name="checkable">
+              <bool>true</bool>
+             </property>
+            </widget>
+           </item>
+           <item row="2" column="0">
+            <widget class="QPushButton" name="btn_home">
+             <property name="text">
+              <string>HOME AXIS (MC_Home)</string>
+             </property>
+            </widget>
+           </item>
+           <item row="2" column="1">
+            <widget class="QPushButton" name="btn_reset">
+             <property name="text">
+              <string>RESET FAULT (MC_Reset)</string>
+             </property>
+            </widget>
+           </item>
+           <item row="3" column="0" colspan="2">
+            <widget class="QPushButton" name="btn_stop">
+             <property name="text">
+              <string>STOP (MC_Stop)</string>
+             </property>
+            </widget>
+           </item>
+          </layout>
+         </widget>
+        </item>
+        <item row="1" column="1">
+         <widget class="QGroupBox" name="grp_jog_control">
+          <property name="title">
+           <string>Manual Jog (MC_MoveJog — Momentary Hold)</string>
+          </property>
+          <layout class="QVBoxLayout" name="layout_jog_control">
+           <property name="spacing">
+            <number>12</number>
+           </property>
+           <item>
+            <widget class="QLabel" name="lbl_jog_hint">
+             <property name="text">
+              <string>Press and hold to jog at Target Velocity using Accel / Decel below. Releasing stops motion.</string>
+             </property>
+             <property name="wordWrap">
+              <bool>true</bool>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <layout class="QHBoxLayout" name="layout_jog_buttons">
+             <property name="spacing">
+              <number>12</number>
+             </property>
+             <item>
+              <widget class="QPushButton" name="btn_jog_rev">
+               <property name="text">
+                <string>JOG REVERSE</string>
+               </property>
+              </widget>
+             </item>
+             <item>
+              <widget class="QPushButton" name="btn_jog_fwd">
+               <property name="text">
+                <string>JOG FORWARD</string>
+               </property>
+              </widget>
+             </item>
+            </layout>
+           </item>
+           <item>
+            <widget class="QFrame" name="frame_travel_bar">
+             <property name="minimumSize">
+              <size>
+               <width>0</width>
+               <height>42</height>
+              </size>
+             </property>
+             <property name="frameShape">
+              <enum>QFrame::StyledPanel</enum>
+             </property>
+             <layout class="QVBoxLayout" name="layout_travel_bar">
+              <property name="leftMargin">
+               <number>4</number>
+              </property>
+              <property name="topMargin">
+               <number>2</number>
+              </property>
+              <property name="rightMargin">
+               <number>4</number>
+              </property>
+              <property name="bottomMargin">
+               <number>2</number>
+              </property>
+             </layout>
+            </widget>
+           </item>
+           <item>
+            <spacer name="spacer_jog_bottom">
+             <property name="orientation">
+              <enum>Qt::Vertical</enum>
+             </property>
+             <property name="sizeHint" stdset="0">
+              <size>
+               <width>20</width>
+               <height>20</height>
+              </size>
+             </property>
+            </spacer>
+           </item>
+          </layout>
+         </widget>
+        </item>
+        <item row="2" column="0">
+         <widget class="QGroupBox" name="grp_move_relative">
+          <property name="title">
+           <string>Relative Move (MC_MoveRelative — Rung 5 mvr)</string>
+          </property>
+          <layout class="QFormLayout" name="layout_move_relative">
+           <property name="horizontalSpacing">
+            <number>14</number>
+           </property>
+           <property name="verticalSpacing">
+            <number>10</number>
+           </property>
+           <item row="0" column="0">
+            <widget class="QLabel" name="lbl_preset">
+             <property name="text">
+              <string>Preset:</string>
+             </property>
+            </widget>
+           </item>
+           <item row="0" column="1">
+            <layout class="QHBoxLayout" name="layout_preset_row">
+             <item>
+              <widget class="QComboBox" name="cbo_preset"/>
+             </item>
+             <item>
+              <widget class="QPushButton" name="btn_save_preset">
+               <property name="text">
+                <string>Save Preset</string>
+               </property>
+              </widget>
+             </item>
+            </layout>
+           </item>
+           <item row="1" column="0">
+            <widget class="QLabel" name="lbl_target_pos">
+             <property name="text">
+              <string>Distance:</string>
+             </property>
+            </widget>
+           </item>
+           <item row="1" column="1">
+            <layout class="QHBoxLayout" name="layout_target_pos_row">
+             <property name="spacing">
+              <number>8</number>
+             </property>
+             <item>
+              <widget class="QComboBox" name="cbo_move_mode">
+               <item>
+                <property name="text">
+                 <string>Relative (MC_MoveRelative)</string>
+                </property>
+               </item>
+               <item>
+                <property name="text">
+                 <string>Absolute (MC_MoveAbsolute)</string>
+                </property>
+               </item>
+              </widget>
+             </item>
+             <item>
+              <widget class="QDoubleSpinBox" name="spin_target_pos">
+               <property name="sizePolicy">
+                <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+                 <horstretch>1</horstretch>
+                 <verstretch>0</verstretch>
+                </sizepolicy>
+               </property>
+               <property name="suffix">
+                <string> pls</string>
+               </property>
+               <property name="decimals">
+                <number>1</number>
+               </property>
+               <property name="minimum">
+                <double>-10000000.000000000000000</double>
+               </property>
+               <property name="maximum">
+                <double>10000000.000000000000000</double>
+               </property>
+               <property name="singleStep">
+                <double>10000.000000000000000</double>
+               </property>
+               <property name="value">
+                <double>500000.000000000000000</double>
+               </property>
+              </widget>
+             </item>
+            </layout>
+           </item>
+           <item row="2" column="0">
+            <widget class="QLabel" name="lbl_target_vel">
+             <property name="text">
+              <string>Velocity:</string>
+             </property>
+            </widget>
+           </item>
+           <item row="2" column="1">
+            <layout class="QHBoxLayout" name="layout_target_vel_row">
+             <property name="spacing">
+              <number>8</number>
+             </property>
+             <item>
+              <widget class="QDoubleSpinBox" name="spin_target_vel">
+               <property name="sizePolicy">
+                <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+                 <horstretch>1</horstretch>
+                 <verstretch>0</verstretch>
+                </sizepolicy>
+               </property>
+               <property name="suffix">
+                <string> pls/s</string>
+               </property>
+               <property name="decimals">
+                <number>1</number>
+               </property>
+               <property name="minimum">
+                <double>1.000000000000000</double>
+               </property>
+               <property name="maximum">
+                <double>500000.000000000000000</double>
+               </property>
+               <property name="singleStep">
+                <double>10000.000000000000000</double>
+               </property>
+               <property name="value">
+                <double>500000.000000000000000</double>
+               </property>
+              </widget>
+             </item>
+             <item>
+              <widget class="QLabel" name="lbl_target_vel_rpm">
+               <property name="minimumSize">
+                <size>
+                 <width>110</width>
+                 <height>0</height>
+                </size>
+               </property>
+               <property name="toolTip">
+                <string>Equivalent motor speed (max 3,000 RPM)</string>
+               </property>
+               <property name="text">
+                <string>(3,000.0 RPM)</string>
+               </property>
+              </widget>
+             </item>
+            </layout>
+           </item>
+           <item row="3" column="0">
+            <widget class="QLabel" name="lbl_accel">
+             <property name="text">
+              <string>Acceleration:</string>
+             </property>
+            </widget>
+           </item>
+           <item row="3" column="1">
+            <widget class="QDoubleSpinBox" name="spin_accel">
+             <property name="suffix">
+              <string> pls/s²</string>
+             </property>
+             <property name="decimals">
+              <number>1</number>
+             </property>
+             <property name="minimum">
+              <double>1.000000000000000</double>
+             </property>
+             <property name="maximum">
+              <double>10000000.000000000000000</double>
+             </property>
+             <property name="singleStep">
+              <double>100.000000000000000</double>
+             </property>
+             <property name="value">
+              <double>500.000000000000000</double>
+             </property>
+            </widget>
+           </item>
+           <item row="4" column="0">
+            <widget class="QLabel" name="lbl_decel">
+             <property name="text">
+              <string>Deceleration:</string>
+             </property>
+            </widget>
+           </item>
+           <item row="4" column="1">
+            <widget class="QDoubleSpinBox" name="spin_decel">
+             <property name="suffix">
+              <string> pls/s²</string>
+             </property>
+             <property name="decimals">
+              <number>1</number>
+             </property>
+             <property name="minimum">
+              <double>1.000000000000000</double>
+             </property>
+             <property name="maximum">
+              <double>10000000.000000000000000</double>
+             </property>
+             <property name="singleStep">
+              <double>100.000000000000000</double>
+             </property>
+             <property name="value">
+              <double>500.000000000000000</double>
+             </property>
+            </widget>
+           </item>
+           <item row="5" column="0">
+            <widget class="QLabel" name="lbl_jerk">
+             <property name="text">
+              <string>Jerk:</string>
+             </property>
+            </widget>
+           </item>
+           <item row="5" column="1">
+            <widget class="QDoubleSpinBox" name="spin_jerk">
+             <property name="decimals">
+              <number>1</number>
+             </property>
+             <property name="minimum">
+              <double>0.000000000000000</double>
+             </property>
+             <property name="maximum">
+              <double>10000000.000000000000000</double>
+             </property>
+             <property name="singleStep">
+              <double>50.000000000000000</double>
+             </property>
+             <property name="value">
+              <double>0.000000000000000</double>
+             </property>
+            </widget>
+           </item>
+           <item row="6" column="0" colspan="2">
+            <widget class="QPushButton" name="btn_move_rel">
+             <property name="text">
+              <string>EXECUTE RELATIVE MOVE</string>
+             </property>
+            </widget>
+           </item>
+          </layout>
+         </widget>
+        </item>
+        <item row="2" column="1">
+         <widget class="QGroupBox" name="grp_motion_status">
+          <property name="title">
+           <string>Live Axis Status &amp;&amp; Pilot Lamps</string>
+          </property>
+          <layout class="QHBoxLayout" name="layout_status_split">
+           <property name="spacing">
+            <number>12</number>
+           </property>
+           <item>
+            <layout class="QVBoxLayout" name="layout_status_left">
+             <property name="spacing">
+              <number>10</number>
+             </property>
+             <item>
+              <layout class="QGridLayout" name="layout_pilot_lamps">
+               <property name="horizontalSpacing">
+                <number>10</number>
+               </property>
+               <property name="verticalSpacing">
+                <number>8</number>
+               </property>
+               <item row="0" column="0">
+                <layout class="QHBoxLayout" name="lay_lamp_1">
+                 <item>
+                  <widget class="QLabel" name="led_mc_en">
+                   <property name="text">
+                    <string/>
+                   </property>
+                   <property name="lamp" stdset="0">
+                    <string>true</string>
+                   </property>
+                   <property name="state" stdset="0">
+                    <string>off</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item>
+                  <widget class="QLabel" name="lbl_lamp_mc_en">
+                   <property name="text">
+                    <string>MC_en</string>
+                   </property>
+                  </widget>
+                 </item>
+                </layout>
+               </item>
+               <item row="0" column="1">
+                <layout class="QHBoxLayout" name="lay_lamp_2">
+                 <item>
+                  <widget class="QLabel" name="led_drv_ready">
+                   <property name="text">
+                    <string/>
+                   </property>
+                   <property name="lamp" stdset="0">
+                    <string>true</string>
+                   </property>
+                   <property name="state" stdset="0">
+                    <string>off</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item>
+                  <widget class="QLabel" name="lbl_lamp_drv_ready">
+                   <property name="text">
+                    <string>DrvReady</string>
+                   </property>
+                  </widget>
+                 </item>
+                </layout>
+               </item>
+               <item row="1" column="0">
+                <layout class="QHBoxLayout" name="lay_lamp_3">
+                 <item>
+                  <widget class="QLabel" name="led_lock1">
+                   <property name="text">
+                    <string/>
+                   </property>
+                   <property name="lamp" stdset="0">
+                    <string>true</string>
+                   </property>
+                   <property name="state" stdset="0">
+                    <string>off</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item>
+                  <widget class="QLabel" name="lbl_lamp_lock1">
+                   <property name="text">
+                    <string>Lock1</string>
+                   </property>
+                  </widget>
+                 </item>
+                </layout>
+               </item>
+               <item row="1" column="1">
+                <layout class="QHBoxLayout" name="lay_lamp_4">
+                 <item>
+                  <widget class="QLabel" name="led_pwr_status">
+                   <property name="text">
+                    <string/>
+                   </property>
+                   <property name="lamp" stdset="0">
+                    <string>true</string>
+                   </property>
+                   <property name="state" stdset="0">
+                    <string>off</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item>
+                  <widget class="QLabel" name="lbl_lamp_pwr_status">
+                   <property name="text">
+                    <string>pwr_Status</string>
+                   </property>
+                  </widget>
+                 </item>
+                </layout>
+               </item>
+               <item row="2" column="0">
+                <layout class="QHBoxLayout" name="lay_lamp_5">
+                 <item>
+                  <widget class="QLabel" name="led_home_done">
+                   <property name="text">
+                    <string/>
+                   </property>
+                   <property name="lamp" stdset="0">
+                    <string>true</string>
+                   </property>
+                   <property name="state" stdset="0">
+                    <string>off</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item>
+                  <widget class="QLabel" name="lbl_lamp_home_done">
+                   <property name="text">
+                    <string>Hm_D</string>
+                   </property>
+                  </widget>
+                 </item>
+                </layout>
+               </item>
+               <item row="2" column="1">
+                <layout class="QHBoxLayout" name="lay_lamp_6">
+                 <item>
+                  <widget class="QLabel" name="led_move_done">
+                   <property name="text">
+                    <string/>
+                   </property>
+                   <property name="lamp" stdset="0">
+                    <string>true</string>
+                   </property>
+                   <property name="state" stdset="0">
+                    <string>off</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item>
+                  <widget class="QLabel" name="lbl_lamp_move_done">
+                   <property name="text">
+                    <string>mv_D</string>
+                   </property>
+                  </widget>
+                 </item>
+                </layout>
+               </item>
+               <item row="3" column="0">
+                <layout class="QHBoxLayout" name="lay_lamp_7">
+                 <item>
+                  <widget class="QLabel" name="led_axis_busy">
+                   <property name="text">
+                    <string/>
+                   </property>
+                   <property name="lamp" stdset="0">
+                    <string>true</string>
+                   </property>
+                   <property name="state" stdset="0">
+                    <string>off</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item>
+                  <widget class="QLabel" name="lbl_lamp_axis_busy">
+                   <property name="text">
+                    <string>Busy</string>
+                   </property>
+                  </widget>
+                 </item>
+                </layout>
+               </item>
+               <item row="3" column="1">
+                <layout class="QHBoxLayout" name="lay_lamp_8">
+                 <item>
+                  <widget class="QLabel" name="led_axis_fault">
+                   <property name="text">
+                    <string/>
+                   </property>
+                   <property name="lamp" stdset="0">
+                    <string>true</string>
+                   </property>
+                   <property name="state" stdset="0">
+                    <string>off</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item>
+                  <widget class="QLabel" name="lbl_lamp_axis_fault">
+                   <property name="text">
+                    <string>Fault</string>
+                   </property>
+                  </widget>
+                 </item>
+                </layout>
+               </item>
+              </layout>
+             </item>
+             <item>
+              <layout class="QFormLayout" name="layout_motion_status">
+               <property name="horizontalSpacing">
+                <number>12</number>
+               </property>
+               <property name="verticalSpacing">
+                <number>8</number>
+               </property>
+               <item row="0" column="0">
+                <widget class="QLabel" name="lbl_cap_servo">
+                 <property name="text">
+                  <string>Servo State:</string>
+                 </property>
+                </widget>
+               </item>
+               <item row="0" column="1">
+                <widget class="QLabel" name="lbl_sts_servo">
+                 <property name="text">
+                  <string>DISABLED</string>
+                 </property>
+                </widget>
+               </item>
+               <item row="1" column="0">
+                <widget class="QLabel" name="lbl_cap_homed">
+                 <property name="text">
+                  <string>Homed:</string>
+                 </property>
+                </widget>
+               </item>
+               <item row="1" column="1">
+                <widget class="QLabel" name="lbl_sts_homed">
+                 <property name="text">
+                  <string>NOT HOMED</string>
+                 </property>
+                </widget>
+               </item>
+               <item row="2" column="0">
+                <widget class="QLabel" name="lbl_cap_busy">
+                 <property name="text">
+                  <string>Motion State:</string>
+                 </property>
+                </widget>
+               </item>
+               <item row="2" column="1">
+                <widget class="QLabel" name="lbl_sts_busy">
+                 <property name="text">
+                  <string>IDLE</string>
+                 </property>
+                </widget>
+               </item>
+               <item row="3" column="0">
+                <widget class="QLabel" name="lbl_cap_pos_quick">
+                 <property name="text">
+                  <string>Actual Pos:</string>
+                 </property>
+                </widget>
+               </item>
+               <item row="3" column="1">
+                <widget class="QLabel" name="lbl_sts_pos_quick">
+                 <property name="text">
+                  <string>0.0 pls</string>
+                 </property>
+                </widget>
+               </item>
+               <item row="4" column="0">
+                <widget class="QLabel" name="lbl_cap_vel_quick">
+                 <property name="text">
+                  <string>Actual Vel:</string>
+                 </property>
+                </widget>
+               </item>
+               <item row="4" column="1">
+                <widget class="QLabel" name="lbl_sts_vel_quick">
+                 <property name="text">
+                  <string>0.0 pls/s</string>
+                 </property>
+                </widget>
+               </item>
+              </layout>
+             </item>
+            </layout>
+           </item>
+           <item>
+            <widget class="QFrame" name="frame_motor_visual">
+             <property name="minimumSize">
+              <size>
+               <width>240</width>
+               <height>220</height>
+              </size>
+             </property>
+             <property name="frameShape">
+              <enum>QFrame::StyledPanel</enum>
+             </property>
+             <layout class="QVBoxLayout" name="layout_motor_visual">
+              <property name="leftMargin">
+               <number>4</number>
+              </property>
+              <property name="topMargin">
+               <number>4</number>
+              </property>
+              <property name="rightMargin">
+               <number>4</number>
+              </property>
+              <property name="bottomMargin">
+               <number>4</number>
+              </property>
+             </layout>
+            </widget>
+           </item>
+          </layout>
+         </widget>
+        </item>
+        <item row="3" column="0" colspan="2">
+         <widget class="QGroupBox" name="grp_custom_widgets">
+          <property name="title">
+           <string>Custom Station Controls</string>
+          </property>
+          <layout class="QGridLayout" name="layout_custom_widgets">
+           <property name="spacing">
+            <number>10</number>
+           </property>
+          </layout>
+         </widget>
+        </item>
+           </layout>
+          </widget>
+         </widget>
+        </item>
+       </layout>
+      </widget>
+      <widget class="QWidget" name="tab_telemetry">
+       <attribute name="title">
+        <string>Telemetry &amp;&amp; Live Trends</string>
+       </attribute>
+       <layout class="QVBoxLayout" name="layout_tab_telemetry">
+        <property name="spacing">
+         <number>12</number>
+        </property>
+        <property name="leftMargin">
+         <number>14</number>
+        </property>
+        <property name="topMargin">
+         <number>14</number>
+        </property>
+        <property name="rightMargin">
+         <number>14</number>
+        </property>
+        <property name="bottomMargin">
+         <number>14</number>
+        </property>
+        <item>
+         <layout class="QHBoxLayout" name="layout_lcd_cards">
+          <property name="spacing">
+           <number>12</number>
+          </property>
+          <item>
+           <widget class="QGroupBox" name="grp_actual_pos">
+            <property name="title">
+             <string>Actual Position (pls)</string>
+            </property>
+            <layout class="QVBoxLayout" name="layout_lcd_pos">
+             <item>
+              <widget class="QLCDNumber" name="lcd_actual_pos">
+               <property name="digitCount">
+                <number>11</number>
+               </property>
+               <property name="segmentStyle">
+                <enum>QLCDNumber::Flat</enum>
+               </property>
+              </widget>
+             </item>
+            </layout>
+           </widget>
+          </item>
+          <item>
+           <widget class="QGroupBox" name="grp_actual_vel">
+            <property name="title">
+             <string>Actual Velocity (pls/s)</string>
+            </property>
+            <layout class="QVBoxLayout" name="layout_lcd_vel">
+             <item>
+              <widget class="QLCDNumber" name="lcd_actual_vel">
+               <property name="digitCount">
+                <number>10</number>
+               </property>
+               <property name="segmentStyle">
+                <enum>QLCDNumber::Flat</enum>
+               </property>
+              </widget>
+             </item>
+             <item>
+              <widget class="QLabel" name="lbl_actual_vel_rpm">
+               <property name="text">
+                <string>0.0 RPM</string>
+               </property>
+               <property name="alignment">
+                <set>Qt::AlignCenter</set>
+               </property>
+              </widget>
+             </item>
+            </layout>
+           </widget>
+          </item>
+          <item>
+           <widget class="QGroupBox" name="grp_actual_torque">
+            <property name="title">
+             <string>Actual Torque (% Rated)</string>
+            </property>
+            <layout class="QVBoxLayout" name="layout_lcd_torque">
+             <item>
+              <widget class="QLCDNumber" name="lcd_actual_torque">
+               <property name="digitCount">
+                <number>7</number>
+               </property>
+               <property name="segmentStyle">
+                <enum>QLCDNumber::Flat</enum>
+               </property>
+              </widget>
+             </item>
+            </layout>
+           </widget>
+          </item>
+         </layout>
+        </item>
+        <item>
+         <layout class="QHBoxLayout" name="layout_telemetry_toolbar">
+          <item>
+           <widget class="QPushButton" name="btn_record_csv">
+            <property name="text">
+             <string>Record CSV</string>
+            </property>
+            <property name="checkable">
+             <bool>true</bool>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QLabel" name="lbl_record_status">
+            <property name="text">
+             <string>Recorder: IDLE</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QPushButton" name="btn_pause_trend">
+            <property name="text">
+             <string>Pause Trend</string>
+            </property>
+            <property name="checkable">
+             <bool>true</bool>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QPushButton" name="btn_export_chart">
+            <property name="text">
+             <string>Export PNG</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QPushButton" name="btn_load_csv">
+            <property name="text">
+             <string>Load CSV</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <spacer name="spacer_telemetry_toolbar">
+            <property name="orientation">
+             <enum>Qt::Horizontal</enum>
+            </property>
+            <property name="sizeHint" stdset="0">
+             <size>
+              <width>40</width>
+              <height>20</height>
+             </size>
+            </property>
+           </spacer>
+          </item>
+          <item>
+           <widget class="QLabel" name="lbl_peak_stats">
+            <property name="text">
+             <string>Peaks: 0.0 pls/s (0.0 RPM) | 0.0% trq</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QPushButton" name="btn_reset_peaks">
+            <property name="text">
+             <string>Reset Peaks</string>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </item>
+        <item>
+         <widget class="QLabel" name="lbl_cursor_readout">
+          <property name="text">
+           <string>Cursor: hover over chart to inspect</string>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QFrame" name="frame_trend_chart">
+          <property name="sizePolicy">
+           <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
+            <horstretch>0</horstretch>
+            <verstretch>1</verstretch>
+           </sizepolicy>
+          </property>
+          <property name="frameShape">
+           <enum>QFrame::StyledPanel</enum>
+          </property>
+          <property name="frameShadow">
+           <enum>QFrame::Sunken</enum>
+          </property>
+          <layout class="QVBoxLayout" name="layout_trend_chart">
+           <property name="leftMargin">
+            <number>6</number>
+           </property>
+           <property name="topMargin">
+            <number>6</number>
+           </property>
+           <property name="rightMargin">
+            <number>6</number>
+           </property>
+           <property name="bottomMargin">
+            <number>6</number>
+           </property>
+          </layout>
+         </widget>
+        </item>
+       </layout>
+      </widget>
+      <widget class="QWidget" name="tab_diagnostics">
+       <attribute name="title">
+        <string>FB Diagnostics &amp;&amp; Alarms</string>
+       </attribute>
+       <layout class="QVBoxLayout" name="layout_tab_diagnostics">
+        <property name="spacing">
+         <number>12</number>
+        </property>
+        <property name="leftMargin">
+         <number>14</number>
+        </property>
+        <property name="topMargin">
+         <number>14</number>
+        </property>
+        <property name="rightMargin">
+         <number>14</number>
+        </property>
+        <property name="bottomMargin">
+         <number>14</number>
+        </property>
+        <item>
+         <layout class="QHBoxLayout" name="layout_fb_cards">
+          <property name="spacing">
+           <number>12</number>
+          </property>
+          <item>
+           <widget class="QGroupBox" name="grp_fb_power">
+            <property name="title">
+             <string>MC_Power (pwr1)</string>
+            </property>
+            <layout class="QFormLayout" name="layout_fb_power">
+             <item row="0" column="0">
+              <widget class="QLabel" name="lbl_c_pwr_status">
+               <property name="text">
+                <string>pwr_Status:</string>
+               </property>
+              </widget>
+             </item>
+             <item row="0" column="1">
+              <widget class="QLabel" name="lbl_fb_pwr_status">
+               <property name="text">
+                <string>FALSE</string>
+               </property>
+              </widget>
+             </item>
+             <item row="1" column="0">
+              <widget class="QLabel" name="lbl_c_pwr_busy">
+               <property name="text">
+                <string>Pwr_Bsy:</string>
+               </property>
+              </widget>
+             </item>
+             <item row="1" column="1">
+              <widget class="QLabel" name="lbl_fb_pwr_busy">
+               <property name="text">
+                <string>FALSE</string>
+               </property>
+              </widget>
+             </item>
+             <item row="2" column="0">
+              <widget class="QLabel" name="lbl_c_pwr_err">
+               <property name="text">
+                <string>Pwr_Err:</string>
+               </property>
+              </widget>
+             </item>
+             <item row="2" column="1">
+              <widget class="QLabel" name="lbl_fb_pwr_err">
+               <property name="text">
+                <string>FALSE</string>
+               </property>
+              </widget>
+             </item>
+             <item row="3" column="0">
+              <widget class="QLabel" name="lbl_c_pwr_errid">
+               <property name="text">
+                <string>Pwr_ErrID:</string>
+               </property>
+              </widget>
+             </item>
+             <item row="3" column="1">
+              <widget class="QLabel" name="lbl_fb_pwr_errid">
+               <property name="text">
+                <string>0x0000</string>
+               </property>
+              </widget>
+             </item>
+            </layout>
+           </widget>
+          </item>
+          <item>
+           <widget class="QGroupBox" name="grp_fb_home">
+            <property name="title">
+             <string>MC_Home (HM)</string>
+            </property>
+            <layout class="QFormLayout" name="layout_fb_home">
+             <item row="0" column="0">
+              <widget class="QLabel" name="lbl_c_hm_done">
+               <property name="text">
+                <string>Hm_D (Done):</string>
+               </property>
+              </widget>
+             </item>
+             <item row="0" column="1">
+              <widget class="QLabel" name="lbl_fb_hm_done">
+               <property name="text">
+                <string>FALSE</string>
+               </property>
+              </widget>
+             </item>
+             <item row="1" column="0">
+              <widget class="QLabel" name="lbl_c_hm_busy">
+               <property name="text">
+                <string>Hm_bsy:</string>
+               </property>
+              </widget>
+             </item>
+             <item row="1" column="1">
+              <widget class="QLabel" name="lbl_fb_hm_busy">
+               <property name="text">
+                <string>FALSE</string>
+               </property>
+              </widget>
+             </item>
+             <item row="2" column="0">
+              <widget class="QLabel" name="lbl_c_hm_ca">
+               <property name="text">
+                <string>Hm_Ca:</string>
+               </property>
+              </widget>
+             </item>
+             <item row="2" column="1">
+              <widget class="QLabel" name="lbl_fb_hm_aborted">
+               <property name="text">
+                <string>FALSE</string>
+               </property>
+              </widget>
+             </item>
+             <item row="3" column="0">
+              <widget class="QLabel" name="lbl_c_hm_err">
+               <property name="text">
+                <string>Hm_Err / ID:</string>
+               </property>
+              </widget>
+             </item>
+             <item row="3" column="1">
+              <layout class="QHBoxLayout" name="lay_hm_err_pair">
+               <item>
+                <widget class="QLabel" name="lbl_fb_hm_err">
+                 <property name="text">
+                  <string>FALSE</string>
+                 </property>
+                </widget>
+               </item>
+               <item>
+                <widget class="QLabel" name="lbl_fb_hm_errid">
+                 <property name="text">
+                  <string>0x0000</string>
+                 </property>
+                </widget>
+               </item>
+              </layout>
+             </item>
+            </layout>
+           </widget>
+          </item>
+          <item>
+           <widget class="QGroupBox" name="grp_fb_move">
+            <property name="title">
+             <string>MC_MoveRelative (mvr)</string>
+            </property>
+            <layout class="QFormLayout" name="layout_fb_move">
+             <item row="0" column="0">
+              <widget class="QLabel" name="lbl_c_mv_done">
+               <property name="text">
+                <string>mv_D (Done):</string>
+               </property>
+              </widget>
+             </item>
+             <item row="0" column="1">
+              <widget class="QLabel" name="lbl_fb_mv_done">
+               <property name="text">
+                <string>FALSE</string>
+               </property>
+              </widget>
+             </item>
+             <item row="1" column="0">
+              <widget class="QLabel" name="lbl_c_mv_busy">
+               <property name="text">
+                <string>mv_Bsy / mv_Actv:</string>
+               </property>
+              </widget>
+             </item>
+             <item row="1" column="1">
+              <layout class="QHBoxLayout" name="lay_mv_bsy_pair">
+               <item>
+                <widget class="QLabel" name="lbl_fb_mv_busy">
+                 <property name="text">
+                  <string>FALSE</string>
+                 </property>
+                </widget>
+               </item>
+               <item>
+                <widget class="QLabel" name="lbl_fb_mv_active">
+                 <property name="text">
+                  <string>FALSE</string>
+                 </property>
+                </widget>
+               </item>
+              </layout>
+             </item>
+             <item row="2" column="0">
+              <widget class="QLabel" name="lbl_c_mv_ca">
+               <property name="text">
+                <string>mv_Ca:</string>
+               </property>
+              </widget>
+             </item>
+             <item row="2" column="1">
+              <widget class="QLabel" name="lbl_fb_mv_aborted">
+               <property name="text">
+                <string>FALSE</string>
+               </property>
+              </widget>
+             </item>
+             <item row="3" column="0">
+              <widget class="QLabel" name="lbl_c_mv_err">
+               <property name="text">
+                <string>mv_Err / ID:</string>
+               </property>
+              </widget>
+             </item>
+             <item row="3" column="1">
+              <layout class="QHBoxLayout" name="lay_mv_err_pair">
+               <item>
+                <widget class="QLabel" name="lbl_fb_mv_err">
+                 <property name="text">
+                  <string>FALSE</string>
+                 </property>
+                </widget>
+               </item>
+               <item>
+                <widget class="QLabel" name="lbl_fb_mv_errid">
+                 <property name="text">
+                  <string>0x0000</string>
+                 </property>
+                </widget>
+               </item>
+              </layout>
+             </item>
+            </layout>
+           </widget>
+          </item>
+         </layout>
+        </item>
+        <item>
+         <widget class="QGroupBox" name="grp_alarm_log">
+          <property name="title">
+           <string>Alarm &amp;&amp; Event History</string>
+          </property>
+          <layout class="QVBoxLayout" name="layout_alarm_log">
+           <item>
+            <layout class="QHBoxLayout" name="layout_alarm_toolbar">
+             <item>
+              <widget class="QPushButton" name="btn_sim_fault_limit">
+               <property name="text">
+                <string>Sim: Soft Limit (0x5430)</string>
+               </property>
+              </widget>
+             </item>
+             <item>
+              <widget class="QPushButton" name="btn_sim_fault_drive">
+               <property name="text">
+                <string>Sim: G5 Overload (0x1600)</string>
+               </property>
+              </widget>
+             </item>
+             <item>
+              <widget class="QPushButton" name="btn_sim_toggle_ready">
+               <property name="text">
+                <string>Sim: Toggle DrvReady</string>
+               </property>
+              </widget>
+             </item>
+             <item>
+              <widget class="QPushButton" name="btn_sim_toggle_ecat">
+               <property name="text">
+                <string>Sim: Toggle ECAT</string>
+               </property>
+              </widget>
+             </item>
+             <item>
+              <spacer name="spacer_alarm_left">
+               <property name="orientation">
+                <enum>Qt::Horizontal</enum>
+               </property>
+               <property name="sizeHint" stdset="0">
+                <size>
+                 <width>40</width>
+                 <height>20</height>
+                </size>
+               </property>
+              </spacer>
+             </item>
+             <item>
+              <widget class="QPushButton" name="btn_verify_tags">
+               <property name="text">
+                <string>Verify PLC Tags</string>
+               </property>
+              </widget>
+             </item>
+             <item>
+              <widget class="QPushButton" name="btn_clear_log">
+               <property name="text">
+                <string>Clear Log</string>
+               </property>
+              </widget>
+             </item>
+            </layout>
+           </item>
+           <item>
+            <widget class="QTableWidget" name="tbl_alarm_log">
+             <property name="alternatingRowColors">
+              <bool>true</bool>
+             </property>
+             <property name="selectionBehavior">
+              <enum>QAbstractItemView::SelectRows</enum>
+             </property>
+             <property name="editTriggers">
+              <set>QAbstractItemView::NoEditTriggers</set>
+             </property>
+             <column>
+              <property name="text">
+               <string>Time</string>
+              </property>
+             </column>
+             <column>
+              <property name="text">
+               <string>Level</string>
+              </property>
+             </column>
+             <column>
+              <property name="text">
+               <string>Source</string>
+              </property>
+             </column>
+             <column>
+              <property name="text">
+               <string>Message</string>
+              </property>
+             </column>
+            </widget>
+           </item>
+          </layout>
+         </widget>
+        </item>
+       </layout>
+      </widget>
+      <widget class="QWidget" name="tab_sequence">
+       <attribute name="title">
+        <string>Sequence &amp;&amp; Teach</string>
+       </attribute>
+       <layout class="QVBoxLayout" name="layout_tab_sequence">
+        <property name="spacing">
+         <number>10</number>
+        </property>
+        <property name="leftMargin">
+         <number>14</number>
+        </property>
+        <property name="topMargin">
+         <number>14</number>
+        </property>
+        <property name="rightMargin">
+         <number>14</number>
+        </property>
+        <property name="bottomMargin">
+         <number>14</number>
+        </property>
+        <item>
+         <widget class="QGroupBox" name="grp_seq_editor">
+          <property name="title">
+           <string>Sequence Step Editor &amp;&amp; Teach</string>
+          </property>
+          <layout class="QHBoxLayout" name="layout_seq_editor">
+           <property name="spacing">
+            <number>8</number>
+           </property>
+           <item>
+            <widget class="QComboBox" name="cbo_seq_type">
+             <item>
+              <property name="text">
+               <string>MoveRelative</string>
+              </property>
+             </item>
+             <item>
+              <property name="text">
+               <string>Home</string>
+              </property>
+             </item>
+             <item>
+              <property name="text">
+               <string>Dwell</string>
+              </property>
+             </item>
+            </widget>
+           </item>
+           <item>
+            <widget class="QDoubleSpinBox" name="spin_seq_dist">
+             <property name="decimals">
+              <number>2</number>
+             </property>
+             <property name="minimum">
+              <double>-10000000.000000000000000</double>
+             </property>
+             <property name="maximum">
+              <double>10000000.000000000000000</double>
+             </property>
+             <property name="value">
+              <double>10000.000000000000000</double>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QDoubleSpinBox" name="spin_seq_vel">
+             <property name="decimals">
+              <number>2</number>
+             </property>
+             <property name="minimum">
+              <double>0.001000000000000</double>
+             </property>
+             <property name="maximum">
+              <double>500000.000000000000000</double>
+             </property>
+             <property name="value">
+              <double>10000.000000000000000</double>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QDoubleSpinBox" name="spin_seq_dwell">
+             <property name="suffix">
+              <string> s</string>
+             </property>
+             <property name="decimals">
+              <number>2</number>
+             </property>
+             <property name="minimum">
+              <double>0.000000000000000</double>
+             </property>
+             <property name="maximum">
+              <double>600.000000000000000</double>
+             </property>
+             <property name="value">
+              <double>1.000000000000000</double>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QPushButton" name="btn_seq_add">
+             <property name="text">
+              <string>Add Step</string>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QPushButton" name="btn_seq_teach">
+             <property name="text">
+              <string>Teach Pos</string>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QPushButton" name="btn_seq_remove">
+             <property name="text">
+              <string>Remove</string>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QPushButton" name="btn_seq_up">
+             <property name="text">
+              <string>Up</string>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QPushButton" name="btn_seq_down">
+             <property name="text">
+              <string>Down</string>
+             </property>
+            </widget>
+           </item>
+          </layout>
+         </widget>
+        </item>
+        <item>
+         <widget class="QTableWidget" name="tbl_sequence">
+          <property name="alternatingRowColors">
+           <bool>true</bool>
+          </property>
+          <property name="selectionMode">
+           <enum>QAbstractItemView::SingleSelection</enum>
+          </property>
+          <property name="selectionBehavior">
+           <enum>QAbstractItemView::SelectRows</enum>
+          </property>
+          <property name="editTriggers">
+           <set>QAbstractItemView::NoEditTriggers</set>
+          </property>
+          <column>
+           <property name="text">
+            <string>#</string>
+           </property>
+          </column>
+          <column>
+           <property name="text">
+            <string>Action</string>
+           </property>
+          </column>
+          <column>
+           <property name="text">
+            <string>Distance</string>
+           </property>
+          </column>
+          <column>
+           <property name="text">
+            <string>Velocity (RPM)</string>
+           </property>
+          </column>
+          <column>
+           <property name="text">
+            <string>Dwell (s)</string>
+           </property>
+          </column>
+          <column>
+           <property name="text">
+            <string>Note</string>
+           </property>
+          </column>
+          <column>
+           <property name="text">
+            <string>Status</string>
+           </property>
+          </column>
+         </widget>
+        </item>
+        <item>
+         <layout class="QHBoxLayout" name="layout_seq_controls">
+          <item>
+           <widget class="QPushButton" name="btn_seq_run">
+            <property name="text">
+             <string>Run Sequence</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QPushButton" name="btn_seq_stop">
+            <property name="text">
+             <string>Stop Sequence</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QCheckBox" name="chk_seq_loop">
+            <property name="text">
+             <string>Loop</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QLabel" name="lbl_seq_status">
+            <property name="text">
+             <string>Sequence: IDLE</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <spacer name="spacer_seq_controls">
+            <property name="orientation">
+             <enum>Qt::Horizontal</enum>
+            </property>
+            <property name="sizeHint" stdset="0">
+             <size>
+              <width>40</width>
+              <height>20</height>
+             </size>
+            </property>
+           </spacer>
+          </item>
+          <item>
+           <widget class="QPushButton" name="btn_seq_save">
+            <property name="text">
+             <string>Save Recipe</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QPushButton" name="btn_seq_load">
+            <property name="text">
+             <string>Load Recipe</string>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </item>
+       </layout>
+      </widget>
+     </widget>
+    </item>
+   </layout>
+  </widget>
+  <widget class="QStatusBar" name="statusbar"/>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>

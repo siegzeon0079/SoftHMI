@@ -1,0 +1,246 @@
+"""In-app read-only EtherNet/IP CIP tag pre-flight audit dialog for SoftHMI."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from PySide6.QtCore import Slot
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QApplication,
+    QDialog,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from plc_worker import DEFAULT_TAG_PROFILE, TAG_PROFILES, MotionSimulator
+
+
+def run_tag_audit(
+    ip: str,
+    profile: str = DEFAULT_TAG_PROFILE,
+    *,
+    sim_mode: bool = False,
+    sim_tags: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Audit published PLC variables against SoftHMI's expected tag profile.
+
+    In ``sim_mode``, audits against ``sim_tags`` (or a fresh ``MotionSimulator``)
+    so the pre-flight workflow can be verified offline without an NJ301.
+    """
+    if profile not in TAG_PROFILES:
+        return {
+            "ok": False,
+            "error": f"Unknown tag profile '{profile}'.",
+            "mode": "ERROR",
+            "published_count": 0,
+            "present": [],
+            "missing": [],
+        }
+
+    expected = TAG_PROFILES[profile]
+    if sim_mode:
+        source_tags = dict(sim_tags) if sim_tags is not None else MotionSimulator(expected).read_all()
+        present: list[tuple[str, str, Any]] = []
+        missing: list[tuple[str, str]] = []
+        for key, tag in expected.items():
+            if tag in source_tags:
+                present.append((key, tag, source_tags[tag]))
+            else:
+                missing.append((key, tag))
+        return {
+            "ok": len(missing) == 0,
+            "error": "",
+            "mode": "SIMULATION",
+            "published_count": len(source_tags),
+            "present": present,
+            "missing": missing,
+        }
+
+    try:
+        from aphyt import omron
+    except ImportError as exc:
+        return {
+            "ok": False,
+            "error": f"aphyt is not installed: {exc}",
+            "mode": "LIVE",
+            "published_count": 0,
+            "present": [],
+            "missing": list(expected.items()),
+        }
+
+    eip_cls = getattr(omron, "NSeries", None) or omron.n_series.NSeriesEIP
+    eip = eip_cls()
+    try:
+        try:
+            eip.connect_explicit(ip, connection_timeout=3.0)
+        except TypeError:
+            eip.connect_explicit(ip)
+        if hasattr(eip, "register_session"):
+            eip.register_session()
+        eip.update_variable_dictionary()
+
+        if hasattr(eip, "user_variable_list"):
+            published = set(eip.user_variable_list())
+        elif hasattr(eip, "variable_list"):
+            published = set(eip.variable_list())
+        else:
+            published = set()
+
+        present = []
+        missing = []
+        for key, tag in expected.items():
+            if tag in published:
+                try:
+                    val = eip.read_variable(tag)
+                except Exception as exc:
+                    val = f"<read error: {exc}>"
+                present.append((key, tag, val))
+            else:
+                missing.append((key, tag))
+
+        return {
+            "ok": len(missing) == 0,
+            "error": "",
+            "mode": "LIVE",
+            "published_count": len(published),
+            "present": present,
+            "missing": missing,
+        }
+    except Exception as exc:
+        return {
+            "ok": False,
+            "error": str(exc),
+            "mode": "LIVE",
+            "published_count": 0,
+            "present": [],
+            "missing": list(expected.items()),
+        }
+    finally:
+        try:
+            eip.close_explicit()
+        except Exception:
+            pass
+
+
+class TagAuditDialog(QDialog):
+    """Modal dialog displaying read-only CIP tag pre-flight results."""
+
+    def __init__(
+        self,
+        ip_address: str,
+        profile: str,
+        *,
+        sim_mode: bool = False,
+        sim_tags: dict[str, Any] | None = None,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Verify PLC Tags — CIP Pre-Flight Audit")
+        self.setMinimumSize(760, 520)
+        self._ip = ip_address.strip()
+        self._profile = profile
+        self._sim_mode = sim_mode
+        self._sim_tags = sim_tags
+        self._last_result: dict[str, Any] = {}
+
+        root = QVBoxLayout(self)
+        root.setSpacing(10)
+
+        self.lbl_summary = QLabel("Running CIP tag audit...")
+        self.lbl_summary.setWordWrap(True)
+        root.addWidget(self.lbl_summary)
+
+        self.tbl_tags = QTableWidget(0, 4)
+        self.tbl_tags.setHorizontalHeaderLabels(["Status", "Logical Key", "PLC Global Tag", "Live Value / Note"])
+        self.tbl_tags.setAlternatingRowColors(True)
+        self.tbl_tags.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.tbl_tags.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        header = self.tbl_tags.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        root.addWidget(self.tbl_tags, 1)
+
+        footer = QHBoxLayout()
+        self.btn_rerun = QPushButton("Re-Run Audit")
+        self.btn_copy_missing = QPushButton("Copy Missing Tags")
+        self.btn_close = QPushButton("Close")
+        footer.addWidget(self.btn_rerun)
+        footer.addWidget(self.btn_copy_missing)
+        footer.addStretch(1)
+        footer.addWidget(self.btn_close)
+        root.addLayout(footer)
+
+        self.btn_rerun.clicked.connect(self.run_audit)
+        self.btn_copy_missing.clicked.connect(self._on_copy_missing)
+        self.btn_close.clicked.connect(self.accept)
+
+        self.run_audit()
+
+    @Slot()
+    def run_audit(self) -> None:
+        """Execute tag audit and populate the checklist table."""
+        res = run_tag_audit(
+            self._ip,
+            self._profile,
+            sim_mode=self._sim_mode,
+            sim_tags=self._sim_tags,
+        )
+        self._last_result = res
+        present = res.get("present", [])
+        missing = res.get("missing", [])
+        total = len(present) + len(missing)
+
+        if res.get("error"):
+            self.lbl_summary.setText(
+                f"[{res.get('mode', 'LIVE')}] Connection/Audit failed for {self._ip} "
+                f"({self._profile}): {res['error']}"
+            )
+            self.lbl_summary.setStyleSheet("color: #fca5a5; font-weight: 700;")
+        elif not missing:
+            self.lbl_summary.setText(
+                f"[{res.get('mode')}] Verified {len(present)}/{total} tags for '{self._profile}' "
+                f"(Published variables on target: {res.get('published_count', total)})."
+            )
+            self.lbl_summary.setStyleSheet("color: #6ee7b7; font-weight: 700;")
+        else:
+            self.lbl_summary.setText(
+                f"[{res.get('mode')}] Matched {len(present)}/{total} tags — "
+                f"{len(missing)} missing! Check Global Variables -> Publish Only in Sysmac Studio."
+            )
+            self.lbl_summary.setStyleSheet("color: #fde68a; font-weight: 700;")
+
+        self.btn_copy_missing.setEnabled(bool(missing))
+        rows: list[tuple[str, str, str, str, QColor]] = []
+        for key, tag in missing:
+            rows.append(("MISSING", key, tag, "Check Global Variables -> Publish Only", QColor("#fca5a5")))
+        for key, tag, val in present:
+            rows.append(("OK", key, tag, repr(val), QColor("#6ee7b7")))
+
+        self.tbl_tags.setRowCount(len(rows))
+        for r_idx, (status, key, tag, val_str, color) in enumerate(rows):
+            for c_idx, text in enumerate((status, key, tag, val_str)):
+                item = QTableWidgetItem(text)
+                if c_idx == 0:
+                    item.setForeground(color)
+                self.tbl_tags.setItem(r_idx, c_idx, item)
+
+    @Slot()
+    def _on_copy_missing(self) -> None:
+        missing = self._last_result.get("missing", [])
+        if not missing:
+            return
+        lines = [f"{tag}\t({key})" for key, tag in missing]
+        cb = QApplication.clipboard()
+        if cb is not None:
+            cb.setText("\n".join(lines))
+        self.lbl_summary.setText(f"Copied {len(missing)} missing tag names to clipboard.")

@@ -1,0 +1,197 @@
+"""Tab 4 motion sequence & teach handlers."""
+
+from pathlib import Path
+
+from PySide6.QtCore import Slot
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import (
+    QFileDialog,
+    QMessageBox,
+    QTableWidgetItem,
+)
+
+from plc_worker import TelemetrySnapshot
+from sequence_runner import (
+    SequenceStep,
+    load_sequence_json,
+    save_sequence_json,
+)
+from app_paths import writable_app_dir
+
+
+class SequenceTabMixin:
+    """Mixin for SoftHMIController (uses controller attributes)."""
+
+    # --- Tab 4: Motion Sequence & Teach ---
+
+    @Slot(str)
+    def _on_seq_type_changed(self, step_type: str) -> None:
+        is_move = step_type == "MoveRelative"
+        is_dwell = step_type == "Dwell"
+        self.spin_seq_dist.setEnabled(is_move)
+        self.spin_seq_vel.setEnabled(is_move)
+        self.spin_seq_dwell.setEnabled(is_dwell)
+
+    @Slot()
+    def _on_seq_add_clicked(self) -> None:
+        stype = self.cbo_seq_type.currentText()
+        vel_pls = self._scaler.clamp_vel_pls_s(self._scaler.to_plc(self.spin_seq_vel.value()))
+        step = SequenceStep(
+            step_type=stype,
+            distance_pls=self._scaler.to_plc(self.spin_seq_dist.value()) if stype == "MoveRelative" else 0.0,
+            velocity_pls=max(1.0, vel_pls),
+            accel_pls=max(1.0, self._scaler.to_plc(self.spin_accel.value())),
+            decel_pls=max(1.0, self._scaler.to_plc(self.spin_decel.value())),
+            dwell_s=float(self.spin_seq_dwell.value()) if stype == "Dwell" else 0.0,
+            note="Manual step",
+        )
+        self._seq_steps.append(step)
+        self._refresh_sequence_table()
+
+    @Slot()
+    def _on_seq_teach_clicked(self) -> None:
+        cur_pos_pls = self._last_snapshot.actual_pos if self._last_snapshot is not None else 0.0
+        taught_pls = sum(s.distance_pls for s in self._seq_steps if s.step_type == "MoveRelative")
+        delta_pls = cur_pos_pls - taught_pls
+        if abs(delta_pls) < 1e-3:
+            delta_pls = cur_pos_pls
+        vel_pls = max(1.0, self._scaler.clamp_vel_pls_s(self._scaler.to_plc(self.spin_seq_vel.value())))
+        self._seq_steps.append(
+            SequenceStep(
+                step_type="MoveRelative",
+                distance_pls=delta_pls,
+                velocity_pls=vel_pls,
+                accel_pls=max(1.0, self._scaler.to_plc(self.spin_accel.value())),
+                decel_pls=max(1.0, self._scaler.to_plc(self.spin_decel.value())),
+                note=f"Taught @ {self._scaler.to_display(cur_pos_pls):,.1f} {self._scaler.unit}",
+            )
+        )
+        self._refresh_sequence_table()
+
+    @Slot()
+    def _on_seq_remove_clicked(self) -> None:
+        row = self.tbl_sequence.currentRow()
+        if 0 <= row < len(self._seq_steps):
+            self._seq_steps.pop(row)
+            self._refresh_sequence_table()
+
+    def _move_seq_step(self, delta: int) -> None:
+        row = self.tbl_sequence.currentRow()
+        new_row = row + delta
+        if 0 <= row < len(self._seq_steps) and 0 <= new_row < len(self._seq_steps):
+            self._seq_steps[row], self._seq_steps[new_row] = self._seq_steps[new_row], self._seq_steps[row]
+            self._refresh_sequence_table()
+            self.tbl_sequence.selectRow(new_row)
+
+    @Slot()
+    def _on_seq_run_clicked(self) -> None:
+        if self.worker is None:
+            self._append_alarm("WARN", "SEQ", "Connect to PLC or Simulator before running a sequence.")
+            return
+        if not self._seq_steps:
+            self._append_alarm("WARN", "SEQ", "Sequence is empty.")
+            return
+        self._seq_runner.start(self._seq_steps, loop=self.chk_seq_loop.isChecked())
+        self.lbl_seq_status.setText(self._seq_runner.status_message)
+        self._refresh_sequence_table()
+        self._append_alarm("INFO", "SEQ", self._seq_runner.status_message)
+
+    @Slot()
+    def _on_seq_stop_clicked(self) -> None:
+        self._abort_sequence("Stopped by operator")
+
+    def _abort_sequence(self, reason: str) -> None:
+        if self._seq_runner.is_running:
+            self._seq_runner.stop(reason)
+            self.lbl_seq_status.setText(self._seq_runner.status_message)
+            self._refresh_sequence_table()
+            self._append_alarm("WARN", "SEQ", self._seq_runner.status_message)
+
+    def _tick_sequence_runner(self, snap: TelemetrySnapshot) -> None:
+        prev_idx = self._seq_runner.current_index
+        cmd = self._seq_runner.tick(snap)
+        if cmd is not None and self.worker is not None:
+            if cmd["action"] == "home":
+                self.worker.enqueue_pulse("cmd_home")
+            elif cmd["action"] == "move_rel":
+                self.worker.enqueue_move_relative(
+                    float(cmd["distance_pls"]),
+                    self._scaler.clamp_vel_pls_s(float(cmd["velocity_pls"])),
+                    float(cmd["accel_pls"]),
+                    float(cmd["decel_pls"]),
+                    0.0,
+                )
+        self.lbl_seq_status.setText(self._seq_runner.status_message)
+        if self._seq_runner.current_index != prev_idx or not self._seq_runner.is_running:
+            self._refresh_sequence_table()
+        if self._seq_runner.state in ("COMPLETED", "FAULTED"):
+            lvl = "INFO" if self._seq_runner.state == "COMPLETED" else "FAULT"
+            self._append_alarm(lvl, "SEQ", self._seq_runner.status_message)
+
+    def _refresh_sequence_table(self) -> None:
+        if not hasattr(self, "tbl_sequence"):
+            return
+        pos_dec = self._scaler.pos_decimals()
+        vel_dec = self._scaler.vel_decimals()
+        self.tbl_sequence.setRowCount(len(self._seq_steps))
+        for idx, step in enumerate(self._seq_steps):
+            if step.step_type == "MoveRelative":
+                dist_txt = f"{self._scaler.to_display(step.distance_pls):,.{pos_dec}f} {self._scaler.unit}"
+                vel_disp = self._scaler.to_display(self._scaler.clamp_vel_pls_s(step.velocity_pls))
+                rpm = self._scaler.to_rpm(self._scaler.clamp_vel_pls_s(step.velocity_pls))
+                vel_txt = f"{vel_disp:,.{vel_dec}f} ({rpm:,.0f} RPM)"
+                dwell_txt = "—"
+            elif step.step_type == "Dwell":
+                dist_txt, vel_txt = "—", "—"
+                dwell_txt = f"{step.dwell_s:.2f}"
+            else:
+                dist_txt, vel_txt, dwell_txt = "0 (Home)", "PLC Home", "—"
+
+            if self._seq_runner.is_running and idx == self._seq_runner.current_index:
+                status_txt = "ACTIVE"
+            elif self._seq_runner.is_running and idx < self._seq_runner.current_index:
+                status_txt = "DONE"
+            elif self._seq_runner.state == "COMPLETED":
+                status_txt = "DONE"
+            else:
+                status_txt = "PENDING"
+
+            row_vals = (str(idx + 1), step.step_type, dist_txt, vel_txt, dwell_txt, step.note, status_txt)
+            for col, val in enumerate(row_vals):
+                item = QTableWidgetItem(val)
+                if status_txt == "ACTIVE":
+                    item.setForeground(QColor("#38bdf8"))
+                elif status_txt == "DONE":
+                    item.setForeground(QColor("#6ee7b7"))
+                self.tbl_sequence.setItem(idx, col, item)
+
+    @Slot()
+    def _on_seq_save_clicked(self) -> None:
+        recipes_dir = writable_app_dir() / "recipes"
+        recipes_dir.mkdir(parents=True, exist_ok=True)
+        path_str, _ = QFileDialog.getSaveFileName(
+            self.window,
+            "Save Sequence Recipe",
+            str(recipes_dir / "sequence_recipe.json"),
+            "JSON Files (*.json)",
+        )
+        if path_str:
+            save_sequence_json(Path(path_str), self._seq_steps)
+            self._append_alarm("INFO", "SEQ", f"Saved sequence recipe: {Path(path_str).name}")
+
+    @Slot()
+    def _on_seq_load_clicked(self) -> None:
+        recipes_dir = writable_app_dir() / "recipes"
+        path_str, _ = QFileDialog.getOpenFileName(
+            self.window,
+            "Load Sequence Recipe",
+            str(recipes_dir if recipes_dir.exists() else writable_app_dir()),
+            "JSON Files (*.json)",
+        )
+        if path_str:
+            try:
+                self._seq_steps = load_sequence_json(Path(path_str))
+                self._refresh_sequence_table()
+                self._append_alarm("INFO", "SEQ", f"Loaded {len(self._seq_steps)} steps from {Path(path_str).name}")
+            except Exception as exc:
+                QMessageBox.warning(self.window, "Load Recipe Failed", str(exc))

@@ -1,0 +1,1742 @@
+﻿"""SoftHMI desktop application for Omron NJ301-1100 + Accurax G5 training station.
+
+Loads ``main_window.ui`` at runtime via ``QUiLoader`` so layout changes made in
+Qt Designer (``pyside6-designer``) take effect immediately without regenerating Python code.
+"""
+
+from __future__ import annotations
+
+import copy
+import logging
+import csv
+import sys
+import time
+from collections import deque
+from datetime import datetime
+from pathlib import Path
+from typing import Any, TextIO, TypeVar
+
+import pyqtgraph as pg
+import shiboken6
+from PySide6.QtCore import QEvent, QFile, QFileSystemWatcher, QIODevice, QObject, QSize, Qt, Slot
+from PySide6.QtGui import QColor, QIcon, QKeySequence, QShortcut
+from PySide6.QtUiTools import QUiLoader
+from PySide6.QtWidgets import (
+    QApplication,
+    QCheckBox,
+    QComboBox,
+    QDoubleSpinBox,
+    QFrame,
+    QGridLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QHeaderView,
+    QLCDNumber,
+    QLabel,
+    QLineEdit,
+    QMainWindow,
+    QMessageBox,
+    QPushButton,
+    QStatusBar,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from app_logging import setup_logging
+from app_paths import bundled_resource_path, resource_path, writable_app_dir  # noqa: F401
+from config_manager import DEFAULT_CARD_ORDER, DEFAULT_UI_CUSTOMIZATION, ConfigManager
+from designer_launcher import ensure_editable_ui_files, find_designer_executable, launch_designer
+from error_codes import decode_error_id
+from hmi_designer import CUSTOMIZABLE_LABELS, HmiDesignerDialog, generate_theme_qss
+from hmi_widgets import AxisTravelBarWidget, HardwareTopologyWidget, ServoMotorGaugeWidget
+from plc_worker import DEFAULT_TAG_PROFILE, MotionSimulator, PlcWorker, TelemetrySnapshot
+from ui_admin import AdminMixin
+from ui_constants import MAX_ALARM_ROWS, TREND_HISTORY_POINTS
+from ui_sequence import SequenceTabMixin
+from ui_telemetry import TelemetryToolsMixin
+from sequence_runner import (
+    DEFAULT_SEQUENCE,
+    SequenceRunner,
+    SequenceStep,
+)
+from unit_scaler import DEFAULT_PULSES_PER_REV, DEFAULT_SCALES_BY_UNIT, UnitScaler
+
+TWidget = TypeVar("TWidget", bound=QWidget)
+
+
+
+
+class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObject):
+    """Binds Qt Designer widgets to PlcWorker, ServoMotorGaugeWidget, and PyQtGraph."""
+
+    def __init__(self, save_on_exit: bool = True, config_path: Path | None = None) -> None:
+        super().__init__()
+        self.worker: PlcWorker | None = None
+        self._save_on_exit = save_on_exit
+        self._start_monotonic = time.monotonic()
+        self._last_fault_active = False
+
+        cfg_file = config_path or (writable_app_dir() / "softhmi_config.json")
+        self._config_mgr = ConfigManager(cfg_file)
+        self._config = self._config_mgr.load()
+        init_unit = str(self._config.get("display_unit", "pls"))
+        scales_map = self._config.get("scales_by_unit", DEFAULT_SCALES_BY_UNIT)
+        init_scale = float(scales_map.get(init_unit, 1.0))
+        init_ppr = float(self._config.get("pulses_per_rev", DEFAULT_PULSES_PER_REV))
+        self._scaler = UnitScaler(init_unit, init_scale, init_ppr)
+        self._last_snapshot: TelemetrySnapshot | None = None
+        self._conn_state = "disconnected"
+        self._default_labels: dict[str, str] = {}
+        self._custom_widget_refs: list[dict[str, Any]] = []
+        self._designer_dialog: HmiDesignerDialog | None = None
+        self._ui_watcher = QFileSystemWatcher(self)
+        self._ui_watcher.fileChanged.connect(self._on_external_ui_changed)
+
+        self._csv_file: TextIO | None = None
+        self._csv_writer: Any = None
+        self._csv_path: Path | None = None
+        self._csv_rows = 0
+
+        self._time_buf: deque[float] = deque(maxlen=TREND_HISTORY_POINTS)
+        self._vel_buf: deque[float] = deque(maxlen=TREND_HISTORY_POINTS)
+        self._torque_buf: deque[float] = deque(maxlen=TREND_HISTORY_POINTS)
+        self._trend_paused: bool = False
+        self._peak_vel_pls: float = 0.0
+        self._peak_torque: float = 0.0
+
+        self._seq_runner = SequenceRunner()
+        self._seq_steps: list[SequenceStep] = [SequenceStep.from_dict(s.to_dict()) for s in DEFAULT_SEQUENCE]
+        op_lock = self._config.get("operator_lock", {})
+        self._operator_locked: bool = bool(op_lock.get("enabled", False))
+
+        ui_fallback_warning: str | None = None
+        self.window = self._load_ui()
+        try:
+            self._bind_widgets()
+        except LookupError as exc:
+            bundled_ui = bundled_resource_path("main_window.ui")
+            if getattr(sys, "frozen", False) and resource_path("main_window.ui") != bundled_ui:
+                if shiboken6.isValid(self.window):
+                    self.window.close()
+                    self.window.deleteLater()
+                self.window = self._load_ui(bundled_ui)
+                self._bind_widgets()
+                ui_fallback_warning = (
+                    f"Side-by-side main_window.ui is outdated ({exc}); loaded built-in UI."
+                )
+            else:
+                raise
+
+        self._apply_stylesheet()
+        self._capture_default_labels()
+        self._apply_icons()
+        self._setup_hw_topology()
+        self._setup_travel_bar()
+        self._setup_motor_gauge()
+        self._setup_trend_chart()
+        self._setup_alarm_table()
+        self._setup_sequence_table()
+        self._load_config_into_ui()
+        self.apply_ui_customization(
+            self._config.get("ui_customization", DEFAULT_UI_CUSTOMIZATION),
+            persist=False,
+        )
+        self._connect_signals()
+        self.set_operator_locked(self._operator_locked, persist=False)
+
+        self._esc_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Escape), self.window)
+        self._esc_shortcut.activated.connect(self._on_escape_stop)
+
+        self.window.installEventFilter(self)
+        self._sync_sim_mode_ui(self.chk_sim_mode.isChecked())
+        self._set_motion_controls_enabled(False)
+        self._set_status_pill("disconnected", "â— DISCONNECTED")
+        self._refresh_hw_topology_offline()
+        if ui_fallback_warning:
+            self._append_alarm("WARN", "UI", ui_fallback_warning)
+        self._append_alarm("INFO", "HMI", "SoftHMI initialized. Press ESC anytime for instant MC_Stop.")
+        self.statusbar.showMessage("Ready. Enable Simulation Mode or enter NJ301 IP and click Connect.")
+
+    def _load_ui(self, ui_path: Path | None = None) -> QMainWindow:
+        resolved_path = ui_path or resource_path("main_window.ui")
+        loader = QUiLoader()
+        ui_file = QFile(str(resolved_path))
+        if not ui_file.open(QIODevice.OpenModeFlag.ReadOnly):
+            raise RuntimeError(f"Failed to open UI file: {resolved_path} ({ui_file.errorString()})")
+        try:
+            loaded = loader.load(ui_file)
+        finally:
+            ui_file.close()
+
+        if not isinstance(loaded, QMainWindow):
+            raise RuntimeError(
+                f"Expected QMainWindow root in {resolved_path}, got {type(loaded).__name__}"
+            )
+        return loaded
+
+    def _apply_stylesheet(self) -> None:
+        qss_path = resource_path("styles.qss")
+        base_qss = qss_path.read_text(encoding="utf-8") if qss_path.exists() else ""
+        ui_cfg = self._config.get("ui_customization", DEFAULT_UI_CUSTOMIZATION)
+        themed_qss = generate_theme_qss(
+            base_qss,
+            theme_name=str(ui_cfg.get("theme", "Dark Slate (Default)")),
+            font_size=int(ui_cfg.get("font_size", 13)),
+            touch_mode=bool(ui_cfg.get("touch_mode", False)),
+        )
+        self.window.setStyleSheet(themed_qss)
+
+    def _get(self, cls: type[TWidget], object_name: str) -> TWidget:
+        widget = self.window.findChild(cls, object_name)
+        if widget is None:
+            raise LookupError(f"Required widget '{object_name}' ({cls.__name__}) not found in main_window.ui")
+        return widget
+
+    def _bind_widgets(self) -> None:
+        # Header
+        self.lbl_app_title = self._get(QLabel, "lbl_app_title")
+        self.cbo_tag_profile = self._get(QComboBox, "cbo_tag_profile")
+        self.line_plc_ip = self._get(QLineEdit, "line_plc_ip")
+        self.chk_sim_mode = self._get(QCheckBox, "chk_sim_mode")
+        self.btn_connect = self._get(QPushButton, "btn_connect")
+        self.lbl_conn_status = self._get(QLabel, "lbl_conn_status")
+        self.lbl_fault_banner = self._get(QLabel, "lbl_fault_banner")
+        self.cbo_display_unit = self._get(QComboBox, "cbo_display_unit")
+        self.spin_pulses_per_unit = self._get(QDoubleSpinBox, "spin_pulses_per_unit")
+        self.spin_pulses_per_rev = self._get(QDoubleSpinBox, "spin_pulses_per_rev")
+        self.lbl_scale_hint = self._get(QLabel, "lbl_scale_hint")
+        self.btn_open_designer = self._get(QPushButton, "btn_open_designer")
+        self.btn_reload_ui = self._get(QPushButton, "btn_reload_ui")
+        self.btn_operator_lock = self._get(QPushButton, "btn_operator_lock")
+        self.frame_hw_status = self._get(QFrame, "frame_hw_status")
+
+        # Tab 1: Motion Control & Interlocks
+        self.tab_motion = self._get(QWidget, "tab_motion")
+        self.motion_grid_host = (
+            self.window.findChild(QWidget, "scroll_motion_contents") or self.tab_motion
+        )
+        self.grp_axis_power = self._get(QGroupBox, "grp_axis_power")
+        self.grp_jog_control = self._get(QGroupBox, "grp_jog_control")
+        self.grp_move_relative = self._get(QGroupBox, "grp_move_relative")
+        self.grp_motion_status = self._get(QGroupBox, "grp_motion_status")
+        grp_cw = self.window.findChild(QGroupBox, "grp_custom_widgets")
+        if grp_cw is None:
+            grp_cw = QGroupBox("Custom Station Controls", self.motion_grid_host)
+            grp_cw.setObjectName("grp_custom_widgets")
+            grp_cw.setLayout(QGridLayout(grp_cw))
+            grid = self.motion_grid_host.layout()
+            if isinstance(grid, QGridLayout):
+                grid.addWidget(grp_cw, 3, 0, 1, 2)
+        self.grp_custom_widgets = grp_cw
+        self.btn_mc_enable = self._get(QPushButton, "btn_mc_enable")
+        self.btn_start_pg = self._get(QPushButton, "btn_start_pg")
+        self.btn_servo_on = self._get(QPushButton, "btn_servo_on")
+        self.btn_reset = self._get(QPushButton, "btn_reset")
+        self.btn_home = self._get(QPushButton, "btn_home")
+        self.btn_stop = self._get(QPushButton, "btn_stop")
+        self.btn_jog_fwd = self._get(QPushButton, "btn_jog_fwd")
+        self.btn_jog_rev = self._get(QPushButton, "btn_jog_rev")
+        self.cbo_preset = self._get(QComboBox, "cbo_preset")
+        self.btn_save_preset = self._get(QPushButton, "btn_save_preset")
+        self.lbl_target_pos = self._get(QLabel, "lbl_target_pos")
+        self.cbo_move_mode = self._get(QComboBox, "cbo_move_mode")
+        self.spin_target_pos = self._get(QDoubleSpinBox, "spin_target_pos")
+        self.spin_target_vel = self._get(QDoubleSpinBox, "spin_target_vel")
+        self.lbl_target_vel_rpm = self._get(QLabel, "lbl_target_vel_rpm")
+        self.lbl_accel = self._get(QLabel, "lbl_accel")
+        self.spin_accel = self._get(QDoubleSpinBox, "spin_accel")
+        self.lbl_decel = self._get(QLabel, "lbl_decel")
+        self.spin_decel = self._get(QDoubleSpinBox, "spin_decel")
+        self.lbl_jerk = self._get(QLabel, "lbl_jerk")
+        self.spin_jerk = self._get(QDoubleSpinBox, "spin_jerk")
+        self.btn_move_rel = self._get(QPushButton, "btn_move_rel")
+        self.frame_travel_bar = self._get(QFrame, "frame_travel_bar")
+
+        # Pilot Lamps
+        self.led_mc_en = self._get(QLabel, "led_mc_en")
+        self.led_drv_ready = self._get(QLabel, "led_drv_ready")
+        self.led_lock1 = self._get(QLabel, "led_lock1")
+        self.led_pwr_status = self._get(QLabel, "led_pwr_status")
+        self.led_home_done = self._get(QLabel, "led_home_done")
+        self.led_move_done = self._get(QLabel, "led_move_done")
+        self.led_axis_busy = self._get(QLabel, "led_axis_busy")
+        self.led_axis_fault = self._get(QLabel, "led_axis_fault")
+
+        # Quick Status Labels
+        self.lbl_sts_servo = self._get(QLabel, "lbl_sts_servo")
+        self.lbl_sts_homed = self._get(QLabel, "lbl_sts_homed")
+        self.lbl_sts_busy = self._get(QLabel, "lbl_sts_busy")
+        self.lbl_sts_pos_quick = self._get(QLabel, "lbl_sts_pos_quick")
+        self.lbl_sts_vel_quick = self._get(QLabel, "lbl_sts_vel_quick")
+        self.frame_motor_visual = self._get(QFrame, "frame_motor_visual")
+
+        # Tab 2: Telemetry
+        self.grp_actual_pos = self._get(QWidget, "grp_actual_pos")
+        self.grp_actual_vel = self._get(QWidget, "grp_actual_vel")
+        self.lcd_actual_pos = self._get(QLCDNumber, "lcd_actual_pos")
+        self.lcd_actual_vel = self._get(QLCDNumber, "lcd_actual_vel")
+        self.lbl_actual_vel_rpm = self._get(QLabel, "lbl_actual_vel_rpm")
+        self.lcd_actual_torque = self._get(QLCDNumber, "lcd_actual_torque")
+        self.btn_record_csv = self._get(QPushButton, "btn_record_csv")
+        self.lbl_record_status = self._get(QLabel, "lbl_record_status")
+        self.btn_pause_trend = self._get(QPushButton, "btn_pause_trend")
+        self.btn_export_chart = self._get(QPushButton, "btn_export_chart")
+        self.btn_load_csv = self._get(QPushButton, "btn_load_csv")
+        self.lbl_cursor_readout = self._get(QLabel, "lbl_cursor_readout")
+        self.lbl_peak_stats = self._get(QLabel, "lbl_peak_stats")
+        self.btn_reset_peaks = self._get(QPushButton, "btn_reset_peaks")
+        self.frame_trend_chart = self._get(QFrame, "frame_trend_chart")
+
+        # Tab 3: FB Diagnostics & Alarm Log
+        self.lbl_fb_pwr_status = self._get(QLabel, "lbl_fb_pwr_status")
+        self.lbl_fb_pwr_busy = self._get(QLabel, "lbl_fb_pwr_busy")
+        self.lbl_fb_pwr_err = self._get(QLabel, "lbl_fb_pwr_err")
+        self.lbl_fb_pwr_errid = self._get(QLabel, "lbl_fb_pwr_errid")
+
+        self.lbl_fb_hm_done = self._get(QLabel, "lbl_fb_hm_done")
+        self.lbl_fb_hm_busy = self._get(QLabel, "lbl_fb_hm_busy")
+        self.lbl_fb_hm_aborted = self._get(QLabel, "lbl_fb_hm_aborted")
+        self.lbl_fb_hm_err = self._get(QLabel, "lbl_fb_hm_err")
+        self.lbl_fb_hm_errid = self._get(QLabel, "lbl_fb_hm_errid")
+
+        self.lbl_fb_mv_done = self._get(QLabel, "lbl_fb_mv_done")
+        self.lbl_fb_mv_busy = self._get(QLabel, "lbl_fb_mv_busy")
+        self.lbl_fb_mv_active = self._get(QLabel, "lbl_fb_mv_active")
+        self.lbl_fb_mv_aborted = self._get(QLabel, "lbl_fb_mv_aborted")
+        self.lbl_fb_mv_err = self._get(QLabel, "lbl_fb_mv_err")
+        self.lbl_fb_mv_errid = self._get(QLabel, "lbl_fb_mv_errid")
+
+        self.btn_sim_fault_limit = self._get(QPushButton, "btn_sim_fault_limit")
+        self.btn_sim_fault_drive = self._get(QPushButton, "btn_sim_fault_drive")
+        self.btn_sim_toggle_ready = self._get(QPushButton, "btn_sim_toggle_ready")
+        self.btn_sim_toggle_ecat = self._get(QPushButton, "btn_sim_toggle_ecat")
+        self.tbl_alarm_log = self._get(QTableWidget, "tbl_alarm_log")
+        self.btn_verify_tags = self._get(QPushButton, "btn_verify_tags")
+        self.btn_clear_log = self._get(QPushButton, "btn_clear_log")
+
+        # Tab 4: Sequence & Teach
+        self.cbo_seq_type = self._get(QComboBox, "cbo_seq_type")
+        self.spin_seq_dist = self._get(QDoubleSpinBox, "spin_seq_dist")
+        self.spin_seq_vel = self._get(QDoubleSpinBox, "spin_seq_vel")
+        self.spin_seq_dwell = self._get(QDoubleSpinBox, "spin_seq_dwell")
+        self.btn_seq_add = self._get(QPushButton, "btn_seq_add")
+        self.btn_seq_teach = self._get(QPushButton, "btn_seq_teach")
+        self.btn_seq_remove = self._get(QPushButton, "btn_seq_remove")
+        self.btn_seq_up = self._get(QPushButton, "btn_seq_up")
+        self.btn_seq_down = self._get(QPushButton, "btn_seq_down")
+        self.tbl_sequence = self._get(QTableWidget, "tbl_sequence")
+        self.btn_seq_run = self._get(QPushButton, "btn_seq_run")
+        self.btn_seq_stop = self._get(QPushButton, "btn_seq_stop")
+        self.chk_seq_loop = self._get(QCheckBox, "chk_seq_loop")
+        self.lbl_seq_status = self._get(QLabel, "lbl_seq_status")
+        self.btn_seq_save = self._get(QPushButton, "btn_seq_save")
+        self.btn_seq_load = self._get(QPushButton, "btn_seq_load")
+
+        self.statusbar = self._get(QStatusBar, "statusbar")
+
+    def _apply_icons(self) -> None:
+        ico_path = resource_path("assets/softhmi.ico")
+        if ico_path.exists():
+            self.window.setWindowIcon(QIcon(str(ico_path)))
+
+        icon_map: list[tuple[QPushButton, str]] = [
+            (self.btn_connect, "connect.svg"),
+            (self.btn_mc_enable, "master_key.svg"),
+            (self.btn_start_pg, "start.svg"),
+            (self.btn_servo_on, "power.svg"),
+            (self.btn_home, "home.svg"),
+            (self.btn_reset, "reset.svg"),
+            (self.btn_stop, "stop.svg"),
+            (self.btn_jog_rev, "jog_rev.svg"),
+            (self.btn_jog_fwd, "jog_fwd.svg"),
+            (self.btn_move_rel, "move_rel.svg"),
+            (self.btn_record_csv, "record.svg"),
+            (self.btn_clear_log, "clear.svg"),
+            (self.btn_open_designer, "designer.svg"),
+            (self.btn_reload_ui, "reload.svg"),
+        ]
+        for btn, filename in icon_map:
+            svg_path = resource_path(f"assets/icons/{filename}")
+            if svg_path.exists():
+                btn.setIcon(QIcon(str(svg_path)))
+                btn.setIconSize(QSize(18, 18))
+
+    def _setup_hw_topology(self) -> None:
+        self.hw_topology = HardwareTopologyWidget(self.frame_hw_status)
+        layout = self.frame_hw_status.layout()
+        if layout is None:
+            layout = QVBoxLayout(self.frame_hw_status)
+        layout.addWidget(self.hw_topology)
+
+    def _setup_travel_bar(self) -> None:
+        self.travel_bar = AxisTravelBarWidget(self.frame_travel_bar)
+        layout = self.frame_travel_bar.layout()
+        if layout is None:
+            layout = QVBoxLayout(self.frame_travel_bar)
+        layout.addWidget(self.travel_bar)
+
+    def _setup_motor_gauge(self) -> None:
+        self.motor_gauge = ServoMotorGaugeWidget(self.frame_motor_visual)
+        layout = self.frame_motor_visual.layout()
+        if layout is None:
+            layout = QVBoxLayout(self.frame_motor_visual)
+        layout.addWidget(self.motor_gauge)
+
+    def _setup_trend_chart(self) -> None:
+        pg.setConfigOptions(antialias=True, background="#12161f", foreground="#dce3ee")
+
+        self.plot_widget = pg.PlotWidget(title="Real-Time Velocity & Torque Trend (30s Window)")
+        self.plot_widget.showGrid(x=True, y=True, alpha=0.25)
+        self.plot_widget.setLabel("bottom", "Elapsed Time", units="s")
+        self.plot_widget.setLabel("left", "Velocity", units="pls/s", color="#38bdf8")
+
+        plot_item = self.plot_widget.getPlotItem()
+        plot_item.showAxis("right")
+        plot_item.getAxis("right").setLabel("Torque", units="%", color="#fbbf24")
+        plot_item.addLine(y=0, pen=pg.mkPen("#475569", width=1, style=Qt.PenStyle.DashLine))
+
+        self._legend = plot_item.addLegend(offset=(10, 10))
+        self.curve_vel = plot_item.plot(
+            pen=pg.mkPen("#38bdf8", width=2.2),
+            name="Actual Velocity (pls/s)",
+        )
+
+        # Secondary ViewBox for Torque (%) on the right Y-axis
+        self._torque_vb = pg.ViewBox()
+        plot_item.scene().addItem(self._torque_vb)
+        plot_item.getAxis("right").linkToView(self._torque_vb)
+        self._torque_vb.setXLink(plot_item)
+
+        self.curve_torque = pg.PlotCurveItem(
+            pen=pg.mkPen("#fbbf24", width=2.0),
+            name="Actual Torque (%)",
+        )
+        self._torque_vb.addItem(self.curve_torque)
+        self._legend.addItem(self.curve_torque, "Actual Torque (%)")
+
+        plot_item.vb.sigResized.connect(self._sync_right_viewbox)
+
+        self._cursor_vline = pg.InfiniteLine(
+            angle=90,
+            movable=False,
+            pen=pg.mkPen("#94a3b8", width=1, style=Qt.PenStyle.DashLine),
+        )
+        self._cursor_vline.setVisible(False)
+        plot_item.addItem(self._cursor_vline, ignoreBounds=True)
+        self.plot_widget.scene().sigMouseMoved.connect(self._on_trend_mouse_moved)
+
+        layout = self.frame_trend_chart.layout()
+        if layout is None:
+            layout = QVBoxLayout(self.frame_trend_chart)
+        layout.addWidget(self.plot_widget)
+
+    def _sync_right_viewbox(self) -> None:
+        plot_item = self.plot_widget.getPlotItem()
+        self._torque_vb.setGeometry(plot_item.vb.sceneBoundingRect())
+        self._torque_vb.linkedViewChanged(plot_item.vb, self._torque_vb.XAxis)
+
+    def _setup_alarm_table(self) -> None:
+        header = self.tbl_alarm_log.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+
+    def _setup_sequence_table(self) -> None:
+        header = self.tbl_sequence.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(6, QHeaderView.ResizeMode.ResizeToContents)
+        self._refresh_sequence_table()
+
+    def _load_config_into_ui(self) -> None:
+        self.line_plc_ip.setText(str(self._config.get("plc_ip", "192.168.250.1")))
+        self.chk_sim_mode.setChecked(bool(self._config.get("sim_mode", True)))
+
+        profile = str(self._config.get("tag_profile", DEFAULT_TAG_PROFILE))
+        idx = self.cbo_tag_profile.findText(profile)
+        if idx >= 0:
+            self.cbo_tag_profile.setCurrentIndex(idx)
+
+        presets = self._config.get("presets", {})
+        self.cbo_preset.blockSignals(True)
+        self.cbo_preset.clear()
+        for name in presets:
+            self.cbo_preset.addItem(name)
+        selected_preset = str(self._config.get("selected_preset", ""))
+        p_idx = self.cbo_preset.findText(selected_preset)
+        if p_idx >= 0:
+            self.cbo_preset.setCurrentIndex(p_idx)
+        self.cbo_preset.blockSignals(False)
+
+        self.cbo_display_unit.blockSignals(True)
+        u_idx = self.cbo_display_unit.findText(self._scaler.unit)
+        if u_idx >= 0:
+            self.cbo_display_unit.setCurrentIndex(u_idx)
+        self.cbo_display_unit.blockSignals(False)
+
+        self.spin_pulses_per_unit.blockSignals(True)
+        self.spin_pulses_per_unit.setValue(self._scaler.effective_scale)
+        self.spin_pulses_per_unit.setEnabled(self._scaler.unit != "pls")
+        self.spin_pulses_per_unit.blockSignals(False)
+
+        self.spin_pulses_per_rev.blockSignals(True)
+        self.spin_pulses_per_rev.setValue(self._scaler.pulses_per_rev)
+        self.spin_pulses_per_rev.blockSignals(False)
+
+        self._apply_unit_formatting()
+
+        self._set_motion_spinboxes_from_plc(
+            distance_pls=float(self._config.get("distance", 500_000.0)),
+            velocity_pls=float(self._config.get("velocity", 500_000.0)),
+            accel_pls=float(self._config.get("accel", 500.0)),
+            decel_pls=float(self._config.get("decel", 500.0)),
+            jerk=float(self._config.get("jerk", 0.0)),
+        )
+
+    def _save_ui_to_config(self) -> None:
+        self._config["plc_ip"] = self.line_plc_ip.text().strip()
+        self._config["sim_mode"] = self.chk_sim_mode.isChecked()
+        self._config["tag_profile"] = self.cbo_tag_profile.currentText()
+        self._config["selected_preset"] = self.cbo_preset.currentText()
+        self._config["display_unit"] = self._scaler.unit
+        scales = self._config.setdefault("scales_by_unit", dict(DEFAULT_SCALES_BY_UNIT))
+        scales[self._scaler.unit] = self._scaler.effective_scale
+        self._config["pulses_per_rev"] = self._scaler.pulses_per_rev
+        self._config["distance"] = self._scaler.to_plc(self.spin_target_pos.value())
+        self._config["velocity"] = self._scaler.clamp_vel_pls_s(
+            self._scaler.to_plc(self.spin_target_vel.value())
+        )
+        self._config["accel"] = self._scaler.to_plc(self.spin_accel.value())
+        self._config["decel"] = self._scaler.to_plc(self.spin_decel.value())
+        self._config["jerk"] = float(self.spin_jerk.value())
+        self._config_mgr.save(self._config)
+
+    def _connect_signals(self) -> None:
+        self.cbo_display_unit.currentTextChanged.connect(self._on_unit_changed)
+        self.spin_pulses_per_unit.valueChanged.connect(self._on_scale_changed)
+        self.spin_pulses_per_rev.valueChanged.connect(self._on_ppr_changed)
+        self.spin_target_vel.valueChanged.connect(self._update_target_vel_rpm)
+        self.btn_open_designer.clicked.connect(self._on_open_designer_clicked)
+        self.btn_reload_ui.clicked.connect(self.reload_ui)
+        self.btn_operator_lock.clicked.connect(self._on_operator_lock_clicked)
+        self.chk_sim_mode.toggled.connect(self._on_sim_mode_toggled)
+        self.btn_connect.clicked.connect(self._on_connect_clicked)
+
+        # Use clicked (not toggled) so programmatic feedback updates don't re-write the PLC
+        self.btn_mc_enable.clicked.connect(self._on_mc_enable_clicked)
+        self.btn_start_pg.clicked.connect(self._on_start_pg_clicked)
+        self.btn_servo_on.clicked.connect(self._on_servo_clicked)
+        self.btn_reset.clicked.connect(self._on_reset_clicked)
+        self.btn_home.clicked.connect(self._on_home_clicked)
+        self.btn_stop.clicked.connect(self._on_stop_clicked)
+
+        self.btn_jog_fwd.pressed.connect(self._on_jog_fwd_pressed)
+        self.btn_jog_fwd.released.connect(self._on_jog_fwd_released)
+        self.btn_jog_rev.pressed.connect(self._on_jog_rev_pressed)
+        self.btn_jog_rev.released.connect(self._on_jog_rev_released)
+
+        self.cbo_preset.currentTextChanged.connect(self._on_preset_changed)
+        self.btn_save_preset.clicked.connect(self._on_save_preset_clicked)
+        self.cbo_move_mode.currentTextChanged.connect(self._on_move_mode_changed)
+        self.btn_move_rel.clicked.connect(self._on_move_rel_clicked)
+        self.btn_record_csv.clicked.connect(self._on_record_csv_clicked)
+        self.btn_pause_trend.clicked.connect(self._on_pause_trend_clicked)
+        self.btn_export_chart.clicked.connect(self._on_export_chart_clicked)
+        self.btn_load_csv.clicked.connect(self._on_load_csv_clicked)
+        self.btn_reset_peaks.clicked.connect(self._on_reset_peaks_clicked)
+        self.btn_verify_tags.clicked.connect(self._on_verify_tags_clicked)
+        self.btn_clear_log.clicked.connect(self._on_clear_log_clicked)
+
+        self.cbo_seq_type.currentTextChanged.connect(self._on_seq_type_changed)
+        self.btn_seq_add.clicked.connect(self._on_seq_add_clicked)
+        self.btn_seq_teach.clicked.connect(self._on_seq_teach_clicked)
+        self.btn_seq_remove.clicked.connect(self._on_seq_remove_clicked)
+        self.btn_seq_up.clicked.connect(lambda: self._move_seq_step(-1))
+        self.btn_seq_down.clicked.connect(lambda: self._move_seq_step(1))
+        self.btn_seq_run.clicked.connect(self._on_seq_run_clicked)
+        self.btn_seq_stop.clicked.connect(self._on_seq_stop_clicked)
+        self.btn_seq_save.clicked.connect(self._on_seq_save_clicked)
+        self.btn_seq_load.clicked.connect(self._on_seq_load_clicked)
+        self._on_seq_type_changed(self.cbo_seq_type.currentText())
+
+        self.btn_sim_fault_limit.clicked.connect(self._on_sim_fault_limit_clicked)
+        self.btn_sim_fault_drive.clicked.connect(self._on_sim_fault_drive_clicked)
+        self.btn_sim_toggle_ready.clicked.connect(self._on_sim_toggle_ready_clicked)
+        self.btn_sim_toggle_ecat.clicked.connect(self._on_sim_toggle_ecat_clicked)
+
+    @Slot(bool)
+    def _on_sim_mode_toggled(self, checked: bool) -> None:
+        if self.worker is not None:
+            self._disconnect()
+        self._sync_sim_mode_ui(checked)
+
+    def _sync_sim_mode_ui(self, sim_enabled: bool) -> None:
+        self.line_plc_ip.setEnabled(not sim_enabled)
+        mode_label = "Simulation Mode" if sim_enabled else f"Live PLC ({self.line_plc_ip.text().strip()})"
+        self.statusbar.showMessage(f"Mode selected: {mode_label}")
+
+    @Slot()
+    def _on_connect_clicked(self) -> None:
+        if self.worker is None:
+            self._connect()
+        else:
+            self._disconnect()
+
+    def _connect(self) -> None:
+        sim_mode = self.chk_sim_mode.isChecked()
+        ip_addr = self.line_plc_ip.text().strip()
+        profile = self.cbo_tag_profile.currentText() or DEFAULT_TAG_PROFILE
+        if not sim_mode and not ip_addr:
+            self._set_status_pill("error", "â— ENTER PLC IP")
+            self.btn_connect.setChecked(False)
+            self.statusbar.showMessage("Enter the Omron NJ301 IP address before connecting.")
+            return
+
+        self._time_buf.clear()
+        self._vel_buf.clear()
+        self._torque_buf.clear()
+        self._start_monotonic = time.monotonic()
+        self._last_fault_active = False
+
+        self.worker = PlcWorker(
+            ip_address=ip_addr,
+            sim_mode=sim_mode,
+            tag_profile=profile,
+            extra_read_tags=self._collect_extra_read_tags(),
+            parent=self,
+        )
+        self.worker.telemetry_updated.connect(self._on_telemetry_updated)
+        self.worker.connection_changed.connect(self._on_connection_changed)
+        self.worker.log_message.connect(self._on_worker_log)
+        self.worker.finished.connect(self._on_worker_finished)
+
+        self.btn_connect.setChecked(True)
+        self.btn_connect.setText("Disconnect")
+        self.chk_sim_mode.setEnabled(False)
+        self.cbo_tag_profile.setEnabled(False)
+        self.line_plc_ip.setEnabled(False)
+        self.worker.start()
+
+    def _disconnect(self) -> None:
+        self._abort_sequence("Disconnected")
+        self._stop_csv_recording()
+        if self.worker is not None:
+            self.statusbar.showMessage("Disconnecting...")
+            self.worker.stop_worker()
+            self.worker.wait(2500)
+            self.worker = None
+
+        self._set_motion_controls_enabled(False)
+        self.btn_connect.setChecked(False)
+        self.btn_connect.setText("Connect")
+        self.chk_sim_mode.setEnabled(not self._operator_locked)
+        self.cbo_tag_profile.setEnabled(not self._operator_locked)
+        self._sync_sim_mode_ui(self.chk_sim_mode.isChecked())
+        self._set_status_pill("disconnected", "â— DISCONNECTED")
+        self._conn_state = "disconnected"
+        self._reset_lamps()
+        self._refresh_hw_topology_offline()
+
+    @Slot()
+    def _on_worker_finished(self) -> None:
+        if self.worker is not None and not self.worker.isRunning():
+            self.worker = None
+            self._set_motion_controls_enabled(False)
+            self.btn_connect.setChecked(False)
+            self.btn_connect.setText("Connect")
+            self.chk_sim_mode.setEnabled(not self._operator_locked)
+            self.cbo_tag_profile.setEnabled(not self._operator_locked)
+            self._sync_sim_mode_ui(self.chk_sim_mode.isChecked())
+
+    @Slot(str, str)
+    def _on_connection_changed(self, status_key: str, status_text: str) -> None:
+        self._conn_state = status_key
+        self._set_status_pill(status_key, status_text)
+        is_online = status_key in ("connected", "sim")
+        self._set_motion_controls_enabled(is_online)
+        if not is_online:
+            self._refresh_hw_topology_offline()
+        level = "ALARM" if status_key == "error" else "INFO"
+        self._append_alarm(level, "COMM", status_text.replace("â— ", ""))
+
+    @Slot(str)
+    def _on_worker_log(self, msg: str) -> None:
+        logging.getLogger("softhmi.ui").info(msg)
+        self.statusbar.showMessage(msg)
+
+    @Slot(object)
+    def _on_telemetry_updated(self, snap: TelemetrySnapshot) -> None:
+        self._last_snapshot = snap
+        disp_pos = self._scaler.to_display(snap.actual_pos)
+        disp_vel = self._scaler.to_display(snap.actual_vel)
+        actual_rpm = self._scaler.to_rpm(snap.actual_vel)
+        pos_dec = self._scaler.pos_decimals()
+        vel_dec = self._scaler.vel_decimals()
+
+        # Digital LCDs
+        self.lcd_actual_pos.display(f"{disp_pos:10.{pos_dec}f}")
+        self.lcd_actual_vel.display(f"{disp_vel:9.{vel_dec}f}")
+        self.lbl_actual_vel_rpm.setText(f"{actual_rpm:,.1f} RPM")
+        self.lcd_actual_torque.display(f"{snap.actual_torque:6.1f}")
+
+        # Quick status labels on Tab 1
+        self.lbl_sts_servo.setText("ENABLED" if snap.servo_on else "DISABLED")
+        self.lbl_sts_homed.setText("HOMED" if snap.homed else "NOT HOMED")
+        self.lbl_sts_busy.setText("BUSY" if snap.busy else "IDLE")
+        self.lbl_sts_pos_quick.setText(f"{disp_pos:,.{pos_dec}f} {self._scaler.unit}")
+        self.lbl_sts_vel_quick.setText(
+            f"{disp_vel:,.{vel_dec}f} {self._scaler.unit}/s ({actual_rpm:,.1f} RPM)"
+        )
+
+        # Sync toggle buttons from PLC feedback without triggering clicked()
+        self.btn_mc_enable.setChecked(snap.mc_en)
+        self.btn_start_pg.setChecked(snap.startpg)
+        self.btn_servo_on.setChecked(snap.servo_on)
+        self.btn_servo_on.setText(
+            "SERVO ON (MC_Power)" if snap.servo_on else "SERVO OFF (MC_Power)"
+        )
+
+        # Fault banner & Alarm log edge detection
+        has_fault = snap.axis_error or snap.drive_fault or snap.error_id != 0
+        self._set_fault_banner(has_fault, snap.fault_message)
+        if has_fault and not self._last_fault_active:
+            info = decode_error_id(snap.error_id)
+            detail = (
+                f"{snap.fault_message} | Action: {info.action}"
+                if info is not None
+                else snap.fault_message
+            )
+            self._append_alarm("FAULT", "AXIS", detail)
+        elif not has_fault and self._last_fault_active:
+            self._append_alarm("INFO", "AXIS", "Fault cleared.")
+        self._last_fault_active = has_fault
+
+        # Pilot lamps
+        self._set_lamp(self.led_mc_en, "blue" if snap.mc_en else "off")
+        self._set_lamp(self.led_drv_ready, "green" if snap.drv_ready else "amber")
+        self._set_lamp(self.led_lock1, "green" if snap.lock1 else "off")
+        self._set_lamp(self.led_pwr_status, "green" if snap.servo_on else "off")
+        self._set_lamp(self.led_home_done, "green" if snap.home_done else "off")
+        self._set_lamp(self.led_move_done, "green" if snap.move_done else "off")
+        self._set_lamp(self.led_axis_busy, "blue" if snap.busy else "off")
+        self._set_lamp(self.led_axis_fault, "red" if has_fault else "off")
+
+        # Animated Hardware Topology Mimic & Servo Motor Gauge
+        self.hw_topology.update_state(
+            conn_state=self._conn_state,
+            ip_address=self.line_plc_ip.text().strip(),
+            poll_ms=snap.poll_ms,
+            plc_run=snap.plc_run,
+            ecat_ok=snap.ecat_ok,
+            drv_main_pwr=snap.drv_main_pwr,
+            drv_ready=snap.drv_ready,
+            servo_on=snap.servo_on,
+            drive_fault=snap.drive_fault,
+            axis_error=snap.axis_error,
+            error_id=snap.error_id,
+            drv_pot=snap.drv_pot,
+            drv_not=snap.drv_not,
+            busy=snap.busy,
+            homed=snap.homed,
+            torque=snap.actual_torque,
+        )
+        self.motor_gauge.update_state(
+            pos=disp_pos if self._scaler.unit == "rev" else snap.actual_pos,
+            vel=disp_vel,
+            target_vel=float(self.spin_target_vel.value()),
+            torque=snap.actual_torque,
+            servo_on=snap.servo_on,
+            busy=snap.busy,
+            fault=has_fault,
+            homed=snap.homed,
+            units_per_rev=1.0 if self._scaler.unit == "rev" else self._scaler.pulses_per_rev,
+        )
+        self.travel_bar.update_state(
+            pos_pls=snap.actual_pos,
+            limit_pls=MotionSimulator.SOFT_LIMIT_UNITS,
+            display_scale=self._scaler.effective_scale,
+            unit=self._scaler.unit,
+            drv_pot=snap.drv_pot,
+            drv_not=snap.drv_not,
+            homed=snap.homed,
+            fault=has_fault,
+        )
+
+        # Tab 3 Function Block Diagnostics & Custom PLC Widgets
+        self._update_fb_diagnostics(snap)
+        self._update_custom_widgets(snap.custom_values)
+
+        # Live trend chart & Lab Peak Hold
+        if abs(snap.actual_vel) > self._peak_vel_pls:
+            self._peak_vel_pls = abs(snap.actual_vel)
+        if abs(snap.actual_torque) > self._peak_torque:
+            self._peak_torque = abs(snap.actual_torque)
+        self._refresh_peak_stats_label()
+
+        t_rel = snap.timestamp - self._start_monotonic
+        self._time_buf.append(t_rel)
+        self._vel_buf.append(disp_vel)
+        self._torque_buf.append(snap.actual_torque)
+
+        if not self._trend_paused:
+            t_list = list(self._time_buf)
+            self.curve_vel.setData(t_list, list(self._vel_buf))
+            self.curve_torque.setData(t_list, list(self._torque_buf))
+
+        # Sequence Runner state machine tick
+        if self._seq_runner.is_running:
+            self._tick_sequence_runner(snap)
+
+        # CSV Telemetry Recorder
+        if self._csv_writer is not None:
+            self._csv_writer.writerow([
+                datetime.now().isoformat(timespec="milliseconds"),
+                f"{t_rel:.3f}",
+                f"{snap.actual_pos:.2f}",
+                f"{snap.actual_vel:.2f}",
+                self._scaler.unit,
+                f"{disp_pos:.{pos_dec}f}",
+                f"{disp_vel:.{vel_dec}f}",
+                f"{snap.actual_torque:.2f}",
+                int(snap.servo_on),
+                int(snap.homed),
+                int(snap.busy),
+                f"0x{snap.error_id:04X}",
+            ])
+            self._csv_rows += 1
+            if self._csv_rows % 10 == 0 and self._csv_path is not None:
+                self._csv_file.flush()
+                self.lbl_record_status.setText(
+                    f"Recording: {self._csv_path.name} ({self._csv_rows} rows)"
+                )
+
+        self.statusbar.showMessage(
+            f"Poll: {snap.poll_ms:.1f} ms | Pos: {disp_pos:,.{pos_dec}f} {self._scaler.unit} | "
+            f"Vel: {disp_vel:,.{vel_dec}f} {self._scaler.unit}/s ({actual_rpm:,.1f} RPM) | "
+            f"Torque: {snap.actual_torque:.1f}%"
+        )
+
+    def _update_fb_diagnostics(self, snap: TelemetrySnapshot) -> None:
+        self.lbl_fb_pwr_status.setText("TRUE" if snap.servo_on else "FALSE")
+        self.lbl_fb_pwr_busy.setText("TRUE" if snap.pwr_busy else "FALSE")
+        self.lbl_fb_pwr_err.setText("TRUE" if snap.pwr_err else "FALSE")
+        self.lbl_fb_pwr_errid.setText(f"0x{snap.pwr_err_id:04X}")
+
+        self.lbl_fb_hm_done.setText("TRUE" if snap.home_done else "FALSE")
+        self.lbl_fb_hm_busy.setText("TRUE" if snap.home_busy else "FALSE")
+        self.lbl_fb_hm_aborted.setText("TRUE" if snap.home_aborted else "FALSE")
+        self.lbl_fb_hm_err.setText("TRUE" if snap.home_err else "FALSE")
+        self.lbl_fb_hm_errid.setText(f"0x{snap.home_err_id:04X}")
+
+        self.lbl_fb_mv_done.setText("TRUE" if snap.move_done else "FALSE")
+        self.lbl_fb_mv_busy.setText("TRUE" if snap.move_busy else "FALSE")
+        self.lbl_fb_mv_active.setText("TRUE" if snap.move_active else "FALSE")
+        self.lbl_fb_mv_aborted.setText("TRUE" if snap.move_aborted else "FALSE")
+        self.lbl_fb_mv_err.setText("TRUE" if snap.move_err else "FALSE")
+        self.lbl_fb_mv_errid.setText(f"0x{snap.move_err_id:04X}")
+
+    @Slot()
+    def _on_mc_enable_clicked(self) -> None:
+        if self.worker is None:
+            return
+        state = self.btn_mc_enable.isChecked()
+        self.worker.enqueue_write("cmd_mc_en", state)
+        self._append_alarm("INFO", "CMD", f"MC Master Control set to {'ENABLED' if state else 'TRIPPED'}.")
+
+    @Slot()
+    def _on_start_pg_clicked(self) -> None:
+        if self.worker is None:
+            return
+        state = self.btn_start_pg.isChecked()
+        self.worker.enqueue_write("cmd_start_pg", state)
+        self._append_alarm("INFO", "CMD", f"startpg set to {state}.")
+
+    @Slot()
+    def _on_servo_clicked(self) -> None:
+        if self.worker is None:
+            return
+        cmd_state = self.btn_servo_on.isChecked()
+        self.worker.enqueue_write("cmd_servo_on", cmd_state)
+
+    @Slot()
+    def _on_reset_clicked(self) -> None:
+        if self.worker is not None:
+            self.worker.enqueue_pulse("cmd_reset")
+            self._append_alarm("INFO", "CMD", "MC_Reset pulsed.")
+
+    @Slot()
+    def _on_home_clicked(self) -> None:
+        if self.worker is not None:
+            self.worker.enqueue_pulse("cmd_home")
+            self._append_alarm("INFO", "CMD", "MC_Home pulsed.")
+
+    @Slot()
+    def _on_stop_clicked(self) -> None:
+        self._abort_sequence("Aborted by MC_Stop")
+        if self.worker is None:
+            return
+        self.worker.enqueue_write("cmd_jog_fwd", False)
+        self.worker.enqueue_write("cmd_jog_rev", False)
+        self.worker.enqueue_pulse("cmd_stop")
+        self._append_alarm("WARN", "CMD", "MC_Stop commanded.")
+
+    @Slot()
+    def _on_jog_fwd_pressed(self) -> None:
+        if self.worker is None:
+            return
+        self._sync_motion_profile()
+        self.worker.enqueue_write("cmd_jog_rev", False)
+        self.worker.enqueue_write("cmd_jog_fwd", True)
+
+    @Slot()
+    def _on_jog_fwd_released(self) -> None:
+        if self.worker is not None:
+            self.worker.enqueue_write("cmd_jog_fwd", False)
+
+    @Slot()
+    def _on_jog_rev_pressed(self) -> None:
+        if self.worker is None:
+            return
+        self._sync_motion_profile()
+        self.worker.enqueue_write("cmd_jog_fwd", False)
+        self.worker.enqueue_write("cmd_jog_rev", True)
+
+    @Slot()
+    def _on_jog_rev_released(self) -> None:
+        if self.worker is not None:
+            self.worker.enqueue_write("cmd_jog_rev", False)
+
+    def _sync_motion_profile(self) -> None:
+        if self.worker is None:
+            return
+        vel_pls = self._scaler.clamp_vel_pls_s(self._scaler.to_plc(self.spin_target_vel.value()))
+        self.worker.enqueue_write("param_target_vel", vel_pls)
+        self.worker.enqueue_write("param_accel", self._scaler.to_plc(self.spin_accel.value()))
+        self.worker.enqueue_write("param_decel", self._scaler.to_plc(self.spin_decel.value()))
+        self.worker.enqueue_write("param_jerk", float(self.spin_jerk.value()))
+
+    @Slot(str)
+    def _on_move_mode_changed(self, mode_text: str) -> None:
+        is_abs = mode_text.startswith("Absolute")
+        self.lbl_target_pos.setText("Position:" if is_abs else "Distance:")
+        self.btn_move_rel.setText(
+            "EXECUTE ABSOLUTE MOVE" if is_abs else "EXECUTE RELATIVE MOVE"
+        )
+
+    @Slot()
+    def _on_move_rel_clicked(self) -> None:
+        if self.worker is None:
+            return
+        vel_pls = self._scaler.clamp_vel_pls_s(self._scaler.to_plc(self.spin_target_vel.value()))
+        target_pls = self._scaler.to_plc(self.spin_target_pos.value())
+        accel_pls = self._scaler.to_plc(self.spin_accel.value())
+        decel_pls = self._scaler.to_plc(self.spin_decel.value())
+        jerk = float(self.spin_jerk.value())
+        if self.cbo_move_mode.currentText().startswith("Absolute"):
+            self.worker.enqueue_move_absolute(target_pls, vel_pls, accel_pls, decel_pls, jerk)
+        else:
+            self.worker.enqueue_move_relative(target_pls, vel_pls, accel_pls, decel_pls, jerk)
+
+    @Slot()
+    def _on_record_csv_clicked(self) -> None:
+        if self.btn_record_csv.isChecked():
+            self._start_csv_recording()
+        else:
+            self._stop_csv_recording()
+
+    def _start_csv_recording(self) -> None:
+        logs_dir = writable_app_dir() / "logs"
+        logs_dir.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        self._csv_path = logs_dir / f"telemetry_{stamp}.csv"
+        self._csv_file = self._csv_path.open("w", newline="", encoding="utf-8")
+        self._csv_writer = csv.writer(self._csv_file)
+        self._csv_writer.writerow([
+            "timestamp_iso",
+            "elapsed_s",
+            "actual_pos_pls",
+            "actual_vel_pls_s",
+            "display_unit",
+            "actual_pos_scaled",
+            "actual_vel_scaled",
+            "actual_torque_pct",
+            "servo_on",
+            "homed",
+            "busy",
+            "error_id",
+        ])
+        self._csv_rows = 0
+        self.btn_record_csv.setText("Stop Recording")
+        self.lbl_record_status.setText(f"Recording: {self._csv_path.name}")
+        self._append_alarm("INFO", "CSV", f"Started recording to {self._csv_path.name}")
+
+    def _stop_csv_recording(self) -> None:
+        if self._csv_file is not None:
+            self._csv_file.flush()
+            self._csv_file.close()
+            path_name = self._csv_path.name if self._csv_path else "telemetry.csv"
+            self._append_alarm("INFO", "CSV", f"Saved {self._csv_rows} rows to {path_name}")
+            self.lbl_record_status.setText(f"Saved: {path_name} ({self._csv_rows} rows)")
+        else:
+            self.lbl_record_status.setText("Recorder: IDLE")
+
+        self._csv_file = None
+        self._csv_writer = None
+        self.btn_record_csv.setChecked(False)
+        self.btn_record_csv.setText("Record CSV")
+
+    @Slot()
+    def _on_clear_log_clicked(self) -> None:
+        self.tbl_alarm_log.setRowCount(0)
+
+    def _append_alarm(self, level: str, source: str, message: str) -> None:
+        if self.tbl_alarm_log.rowCount() >= MAX_ALARM_ROWS:
+            self.tbl_alarm_log.removeRow(self.tbl_alarm_log.rowCount() - 1)
+
+        self.tbl_alarm_log.insertRow(0)
+        ts = datetime.now().strftime("%H:%M:%S")
+        values = (ts, level, source, message)
+        color_map = {
+            "FAULT": QColor("#fca5a5"),
+            "ALARM": QColor("#fca5a5"),
+            "WARN": QColor("#fde68a"),
+            "INFO": QColor("#cbd5e1"),
+        }
+        fg = color_map.get(level, QColor("#cbd5e1"))
+
+        for col, text in enumerate(values):
+            item = QTableWidgetItem(text)
+            item.setForeground(fg)
+            self.tbl_alarm_log.setItem(0, col, item)
+
+    @Slot(str)
+    def _on_preset_changed(self, preset_name: str) -> None:
+        presets = self._config.get("presets", {})
+        if preset_name not in presets:
+            return
+        vals = presets[preset_name]
+        self._set_motion_spinboxes_from_plc(
+            distance_pls=float(vals.get("distance", 500_000.0)),
+            velocity_pls=float(vals.get("velocity", 1_000_000.0)),
+            accel_pls=float(vals.get("accel", 500.0)),
+            decel_pls=float(vals.get("decel", 500.0)),
+            jerk=float(vals.get("jerk", 0.0)),
+        )
+        self._append_alarm("INFO", "PRESET", f"Loaded preset '{preset_name}'.")
+
+    @Slot()
+    def _on_save_preset_clicked(self) -> None:
+        preset_name = self.cbo_preset.currentText().strip() or "Custom"
+        presets = self._config.setdefault("presets", {})
+        presets[preset_name] = {
+            "distance": self._scaler.to_plc(self.spin_target_pos.value()),
+            "velocity": self._scaler.to_plc(self.spin_target_vel.value()),
+            "accel": self._scaler.to_plc(self.spin_accel.value()),
+            "decel": self._scaler.to_plc(self.spin_decel.value()),
+            "jerk": float(self.spin_jerk.value()),
+        }
+        self._save_ui_to_config()
+        self._append_alarm("INFO", "PRESET", f"Saved preset '{preset_name}' to softhmi_config.json.")
+
+    @Slot(str)
+    def _on_unit_changed(self, new_unit: str) -> None:
+        scales = self._config.setdefault("scales_by_unit", dict(DEFAULT_SCALES_BY_UNIT))
+        new_scale = float(scales.get(new_unit, 1.0))
+        self._switch_scaler(new_unit, new_scale)
+
+    @Slot(float)
+    def _on_scale_changed(self, new_scale: float) -> None:
+        unit = self._scaler.unit
+        scales = self._config.setdefault("scales_by_unit", dict(DEFAULT_SCALES_BY_UNIT))
+        scales[unit] = max(1e-6, float(new_scale))
+        self._switch_scaler(unit, scales[unit])
+
+    def _switch_scaler(self, new_unit: str, new_scale: float) -> None:
+        old_scaler = self._scaler
+        dist_pls = old_scaler.to_plc(self.spin_target_pos.value())
+        vel_pls = old_scaler.to_plc(self.spin_target_vel.value())
+        accel_pls = old_scaler.to_plc(self.spin_accel.value())
+        decel_pls = old_scaler.to_plc(self.spin_decel.value())
+        jerk = float(self.spin_jerk.value())
+
+        self._scaler = UnitScaler(new_unit, new_scale, self._scaler.pulses_per_rev)
+
+        self.spin_pulses_per_unit.blockSignals(True)
+        self.spin_pulses_per_unit.setValue(self._scaler.effective_scale)
+        self.spin_pulses_per_unit.setEnabled(self._scaler.unit != "pls")
+        self.spin_pulses_per_unit.blockSignals(False)
+
+        self._apply_unit_formatting()
+        self._set_motion_spinboxes_from_plc(dist_pls, vel_pls, accel_pls, decel_pls, jerk)
+
+        if self._vel_buf:
+            ratio = old_scaler.effective_scale / self._scaler.effective_scale
+            self._vel_buf = deque((v * ratio for v in self._vel_buf), maxlen=TREND_HISTORY_POINTS)
+            self.curve_vel.setData(list(self._time_buf), list(self._vel_buf))
+
+        if self._last_snapshot is not None:
+            self._on_telemetry_updated(self._last_snapshot)
+
+    @Slot(float)
+    def _on_ppr_changed(self, new_ppr: float) -> None:
+        ppr = max(1.0, float(new_ppr))
+        self._scaler.pulses_per_rev = ppr
+        self._config["pulses_per_rev"] = ppr
+        self.spin_target_vel.setMaximum(max(0.001, self._scaler.max_vel_display()))
+        self.spin_seq_vel.setMaximum(max(0.001, self._scaler.max_vel_display()))
+        self._update_target_vel_rpm()
+        self._refresh_peak_stats_label()
+        self._refresh_sequence_table()
+        if hasattr(self, "travel_bar"):
+            self.travel_bar.update_state(
+                pos_pls=self._last_snapshot.actual_pos if self._last_snapshot is not None else 0.0,
+                limit_pls=MotionSimulator.SOFT_LIMIT_UNITS,
+                display_scale=self._scaler.effective_scale,
+                unit=self._scaler.unit,
+                drv_pot=self._last_snapshot.drv_pot if self._last_snapshot is not None else False,
+                drv_not=self._last_snapshot.drv_not if self._last_snapshot is not None else False,
+                homed=self._last_snapshot.homed if self._last_snapshot is not None else False,
+                fault=False,
+            )
+        if self._last_snapshot is not None:
+            self._on_telemetry_updated(self._last_snapshot)
+
+    @Slot()
+    def _update_target_vel_rpm(self) -> None:
+        raw_vel = self._scaler.clamp_vel_pls_s(self._scaler.to_plc(self.spin_target_vel.value()))
+        rpm = self._scaler.to_rpm(raw_vel)
+        self.lbl_target_vel_rpm.setText(f"({rpm:,.1f} RPM)")
+
+    def _apply_unit_formatting(self) -> None:
+        pos_dec = self._scaler.pos_decimals()
+        vel_dec = self._scaler.vel_decimals()
+
+        for sp in (self.spin_target_pos, self.spin_target_vel, self.spin_accel, self.spin_decel):
+            sp.blockSignals(True)
+
+        self.spin_target_pos.setSuffix(self._scaler.pos_suffix())
+        self.spin_target_pos.setDecimals(pos_dec)
+        self.spin_target_pos.setRange(-10_000_000.0, 10_000_000.0)
+
+        self.spin_target_vel.setSuffix(self._scaler.vel_suffix())
+        self.spin_target_vel.setDecimals(vel_dec)
+        self.spin_target_vel.setRange(0.001, max(0.001, self._scaler.max_vel_display()))
+
+        self.spin_accel.setSuffix(self._scaler.accel_suffix())
+        self.spin_accel.setDecimals(vel_dec)
+        self.spin_accel.setRange(0.001, 10_000_000.0)
+
+        self.spin_decel.setSuffix(self._scaler.accel_suffix())
+        self.spin_decel.setDecimals(vel_dec)
+        self.spin_decel.setRange(0.001, 10_000_000.0)
+
+        for sp in (self.spin_target_pos, self.spin_target_vel, self.spin_accel, self.spin_decel):
+            sp.blockSignals(False)
+
+        for sp in (self.spin_seq_dist, self.spin_seq_vel):
+            sp.blockSignals(True)
+        self.spin_seq_dist.setSuffix(self._scaler.pos_suffix())
+        self.spin_seq_dist.setDecimals(pos_dec)
+        self.spin_seq_vel.setSuffix(self._scaler.vel_suffix())
+        self.spin_seq_vel.setDecimals(vel_dec)
+        self.spin_seq_vel.setRange(0.001, max(0.001, self._scaler.max_vel_display()))
+        for sp in (self.spin_seq_dist, self.spin_seq_vel):
+            sp.blockSignals(False)
+
+        self.grp_actual_pos.setTitle(f"Actual Position ({self._scaler.unit})")
+        self.grp_actual_vel.setTitle(f"Actual Velocity ({self._scaler.unit}/s)")
+        self.plot_widget.setLabel("left", "Velocity", units=f"{self._scaler.unit}/s", color="#38bdf8")
+        self.lbl_scale_hint.setText(self._scaler.format_hint())
+        self._refresh_peak_stats_label()
+        self._refresh_sequence_table()
+        if hasattr(self, "travel_bar"):
+            self.travel_bar.update_state(
+                pos_pls=self._last_snapshot.actual_pos if self._last_snapshot is not None else 0.0,
+                limit_pls=MotionSimulator.SOFT_LIMIT_UNITS,
+                display_scale=self._scaler.effective_scale,
+                unit=self._scaler.unit,
+                drv_pot=self._last_snapshot.drv_pot if self._last_snapshot is not None else False,
+                drv_not=self._last_snapshot.drv_not if self._last_snapshot is not None else False,
+                homed=self._last_snapshot.homed if self._last_snapshot is not None else False,
+                fault=False,
+            )
+        if self._last_snapshot is None:
+            self.lbl_sts_pos_quick.setText(f"{0.0:.{pos_dec}f} {self._scaler.unit}")
+            self.lbl_sts_vel_quick.setText(f"{0.0:.{vel_dec}f} {self._scaler.unit}/s (0.0 RPM)")
+            self.lbl_actual_vel_rpm.setText("(0.0 RPM)")
+
+    def _set_motion_spinboxes_from_plc(
+        self,
+        distance_pls: float,
+        velocity_pls: float,
+        accel_pls: float,
+        decel_pls: float,
+        jerk: float,
+    ) -> None:
+        for sp in (
+            self.spin_target_pos,
+            self.spin_target_vel,
+            self.spin_accel,
+            self.spin_decel,
+            self.spin_jerk,
+        ):
+            sp.blockSignals(True)
+
+        self.spin_target_pos.setValue(self._scaler.to_display(distance_pls))
+        self.spin_target_vel.setValue(
+            self._scaler.to_display(self._scaler.clamp_vel_pls_s(velocity_pls))
+        )
+        self.spin_accel.setValue(self._scaler.to_display(accel_pls))
+        self.spin_decel.setValue(self._scaler.to_display(decel_pls))
+        self.spin_jerk.setValue(jerk)
+
+        for sp in (
+            self.spin_target_pos,
+            self.spin_target_vel,
+            self.spin_accel,
+            self.spin_decel,
+            self.spin_jerk,
+        ):
+            sp.blockSignals(False)
+
+        self._update_target_vel_rpm()
+
+    @Slot()
+    def _on_sim_fault_limit_clicked(self) -> None:
+        if self.worker is not None:
+            self.worker.inject_sim_fault(0x5430, drive_fault=False)
+
+    @Slot()
+    def _on_sim_fault_drive_clicked(self) -> None:
+        if self.worker is not None:
+            self.worker.inject_sim_fault(0x1600, drive_fault=True)
+
+    @Slot()
+    def _on_sim_toggle_ready_clicked(self) -> None:
+        if self.worker is not None:
+            self.worker.toggle_sim_drv_ready()
+            self._append_alarm("WARN", "SIM", "Toggled simulated G5 DrvStatus.Ready.")
+
+    @Slot()
+    def _on_sim_toggle_ecat_clicked(self) -> None:
+        if self.worker is not None:
+            self.worker.toggle_sim_ecat()
+            self._append_alarm("WARN", "SIM", "Toggled simulated EtherCAT link.")
+
+    @Slot()
+    def _on_open_designer_clicked(self) -> None:
+        if self._designer_dialog is not None and self._designer_dialog.isVisible():
+            self._designer_dialog.raise_()
+            self._designer_dialog.activateWindow()
+            return
+
+        current_ui_cfg = self._config.get("ui_customization", DEFAULT_UI_CUSTOMIZATION)
+        pin = str(self._config.get("operator_lock", {}).get("pin", "1234"))
+        dlg = HmiDesignerDialog(current_ui_cfg, self._default_labels, lock_pin=pin, parent=self.window)
+        dlg.customization_applied.connect(
+            lambda cfg, d=dlg: self._apply_designer_changes(cfg, d.get_lock_pin())
+        )
+        dlg.reset_requested.connect(self.reset_ui_customization)
+        dlg.open_qt_designer_requested.connect(self._launch_external_qt_designer)
+        dlg.export_setup_requested.connect(self._on_export_setup_clicked)
+        dlg.import_setup_requested.connect(self._on_import_setup_clicked)
+        self._designer_dialog = dlg
+        dlg.show()
+
+    def _apply_designer_changes(self, cfg: dict[str, Any], lock_pin: str) -> None:
+        op_lock = self._config.setdefault("operator_lock", {"enabled": False, "pin": "1234"})
+        op_lock["pin"] = str(lock_pin or "1234")
+        self.apply_ui_customization(cfg, persist=True)
+
+    @Slot()
+    def _launch_external_qt_designer(self) -> None:
+        try:
+            ui_target = ensure_editable_ui_files(
+                writable_app_dir(),
+                resource_path("main_window.ui"),
+                resource_path("styles.qss"),
+            )
+            watched = set(self._ui_watcher.files())
+            if str(ui_target) not in watched:
+                self._ui_watcher.addPath(str(ui_target))
+            launch_designer(ui_target)
+            self._append_alarm("INFO", "DESIGNER", f"Opened {ui_target.name} in Qt Designer (Advanced).")
+            self.statusbar.showMessage(f"Qt Designer launched ({ui_target}). Save and click 'Reload UI'.")
+        except Exception as exc:
+            QMessageBox.warning(self.window, "Qt Designer Launch Error", str(exc))
+
+    @Slot(str)
+    def _on_external_ui_changed(self, path_str: str) -> None:
+        if shiboken6.isValid(self.btn_reload_ui):
+            self.btn_reload_ui.setText("Reload UI *")
+        self.statusbar.showMessage(f"Detected changes in {Path(path_str).name}. Click 'Reload UI *' to apply.")
+        if path_str not in self._ui_watcher.files() and Path(path_str).exists():
+            self._ui_watcher.addPath(path_str)
+
+    def _capture_default_labels(self) -> None:
+        defaults: dict[str, str] = {}
+        for obj_name, _ in CUSTOMIZABLE_LABELS:
+            w = self.window.findChild(QWidget, obj_name)
+            if isinstance(w, QGroupBox):
+                defaults[obj_name] = w.title()
+            elif isinstance(w, QPushButton):
+                defaults[obj_name] = w.text()
+        self._default_labels = defaults
+
+    def _collect_extra_read_tags(self) -> list[str]:
+        ui_cfg = self._config.get("ui_customization", DEFAULT_UI_CUSTOMIZATION)
+        tags: list[str] = []
+        for cw in ui_cfg.get("custom_widgets", []):
+            tag = str(cw.get("plc_tag", "")).strip()
+            if tag:
+                tags.append(tag)
+        return list(dict.fromkeys(tags))
+
+    def apply_ui_customization(self, custom_cfg: dict[str, Any], persist: bool = True) -> None:
+        """Apply theme, visibility, 2x2 card order, labels, and custom PLC widgets live."""
+        cfg = copy.deepcopy(DEFAULT_UI_CUSTOMIZATION)
+        cfg.update(custom_cfg)
+        self._config["ui_customization"] = cfg
+
+        # 1. Branding & Theme
+        station_title = str(cfg.get("station_title", "SoftHMI | NJ301-1100")).strip() or "SoftHMI | NJ301-1100"
+        self.lbl_app_title.setText(station_title)
+        self.window.setWindowTitle(f"{station_title} â€” Omron NJ301 / Accurax G5")
+        self._apply_stylesheet()
+
+        # 2. Panel Visibility
+        self.frame_hw_status.setVisible(bool(cfg.get("show_hw_mimic", True)))
+        self.frame_motor_visual.setVisible(bool(cfg.get("show_motor_gauge", True)))
+        show_mc = bool(cfg.get("show_mc_interlocks", True))
+        self.btn_mc_enable.setVisible(show_mc)
+        self.btn_start_pg.setVisible(show_mc)
+
+        show_adv = bool(cfg.get("show_advanced_profile", True))
+        for w in (
+            self.lbl_accel,
+            self.spin_accel,
+            self.lbl_decel,
+            self.spin_decel,
+            self.lbl_jerk,
+            self.spin_jerk,
+        ):
+            w.setVisible(show_adv)
+
+        show_csv = bool(cfg.get("show_csv_bar", True))
+        self.btn_record_csv.setVisible(show_csv)
+        self.lbl_record_status.setVisible(show_csv)
+
+        # 3. 2x2 Card Order on Motion Tab
+        card_map: dict[str, QGroupBox] = {
+            "grp_axis_power": self.grp_axis_power,
+            "grp_jog_control": self.grp_jog_control,
+            "grp_move_relative": self.grp_move_relative,
+            "grp_motion_status": self.grp_motion_status,
+        }
+        order = cfg.get("card_order", DEFAULT_CARD_ORDER)
+        if not isinstance(order, list) or set(order) != set(DEFAULT_CARD_ORDER):
+            order = list(DEFAULT_CARD_ORDER)
+        grid = self.motion_grid_host.layout()
+        if isinstance(grid, QGridLayout):
+            positions = [(1, 0), (1, 1), (2, 0), (2, 1)]
+            for key in DEFAULT_CARD_ORDER:
+                grid.removeWidget(card_map[key])
+            for key, (r, c) in zip(order, positions):
+                grid.addWidget(card_map[key], r, c)
+
+        # 4. Friendly Label Overrides
+        overrides = cfg.get("label_overrides", {})
+        for obj_name, _ in CUSTOMIZABLE_LABELS:
+            w = self.window.findChild(QWidget, obj_name)
+            text = str(overrides.get(obj_name, "")).strip() or self._default_labels.get(obj_name, "")
+            if isinstance(w, QGroupBox):
+                w.setTitle(text)
+            elif isinstance(w, QPushButton):
+                w.setText(text)
+
+        # 5. Custom PLC-Bound Widgets
+        self._rebuild_custom_widgets(cfg.get("custom_widgets", []))
+        if self.worker is not None:
+            self.worker.set_extra_read_tags(self._collect_extra_read_tags())
+
+        if persist and self._save_on_exit:
+            self._save_ui_to_config()
+
+    @Slot()
+    def reset_ui_customization(self) -> None:
+        """Restore all UI customization settings to factory defaults."""
+        if getattr(sys, "frozen", False):
+            for fname in ("main_window.ui", "styles.qss"):
+                override = writable_app_dir() / fname
+                if override.exists():
+                    override.unlink(missing_ok=True)
+        self.apply_ui_customization(copy.deepcopy(DEFAULT_UI_CUSTOMIZATION), persist=True)
+        self._append_alarm("INFO", "DESIGNER", "Reset HMI Designer settings to defaults.")
+
+    def _rebuild_custom_widgets(self, custom_widgets: list[dict[str, Any]]) -> None:
+        layout = self.grp_custom_widgets.layout()
+        if not isinstance(layout, QGridLayout):
+            return
+
+        self._custom_widget_refs.clear()
+        while layout.count():
+            item = layout.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.deleteLater()
+
+        if not custom_widgets:
+            self.grp_custom_widgets.setVisible(False)
+            return
+
+        self.grp_custom_widgets.setVisible(True)
+        online = self._conn_state in ("connected", "sim")
+
+        for idx, cw in enumerate(custom_widgets):
+            w_type = str(cw.get("widget_type", "Pilot Lamp"))
+            label = str(cw.get("label", "Custom"))
+            tag = str(cw.get("plc_tag", "")).strip()
+            on_color = str(cw.get("on_color", "green"))
+            unit = str(cw.get("unit", ""))
+
+            row = idx // 3
+            col = idx % 3
+
+            cell = QFrame(self.grp_custom_widgets)
+            cell_lay = QHBoxLayout(cell)
+            cell_lay.setContentsMargins(6, 4, 6, 4)
+            cell_lay.setSpacing(8)
+
+            if w_type == "Pilot Lamp":
+                lamp = QLabel(cell)
+                lamp.setProperty("lamp", "true")
+                lamp.setProperty("state", "off")
+                self._repolish(lamp)
+                lbl = QLabel(label, cell)
+                cell_lay.addWidget(lamp)
+                cell_lay.addWidget(lbl, 1)
+                self._custom_widget_refs.append({
+                    "type": w_type,
+                    "tag": tag,
+                    "color": on_color,
+                    "widget": lamp,
+                })
+            elif w_type == "Toggle Button":
+                btn = QPushButton(label, cell)
+                btn.setCheckable(True)
+                btn.setEnabled(online)
+                btn.clicked.connect(
+                    lambda checked, t=tag: self.worker.enqueue_write(t, bool(checked))
+                    if self.worker is not None
+                    else None
+                )
+                cell_lay.addWidget(btn)
+                self._custom_widget_refs.append({
+                    "type": w_type,
+                    "tag": tag,
+                    "widget": btn,
+                })
+            elif w_type == "Momentary Button":
+                btn = QPushButton(label, cell)
+                btn.setEnabled(online)
+                btn.pressed.connect(
+                    lambda t=tag: self.worker.enqueue_write(t, True)
+                    if self.worker is not None
+                    else None
+                )
+                btn.released.connect(
+                    lambda t=tag: self.worker.enqueue_write(t, False)
+                    if self.worker is not None
+                    else None
+                )
+                cell_lay.addWidget(btn)
+                self._custom_widget_refs.append({
+                    "type": w_type,
+                    "tag": tag,
+                    "widget": btn,
+                })
+            else:  # Numeric Readout
+                lbl_cap = QLabel(f"{label}:", cell)
+                lbl_val = QLabel(f"0.0 {unit}".strip(), cell)
+                lbl_val.setStyleSheet("font-weight: 700; color: #38bdf8;")
+                cell_lay.addWidget(lbl_cap)
+                cell_lay.addWidget(lbl_val, 1)
+                self._custom_widget_refs.append({
+                    "type": w_type,
+                    "tag": tag,
+                    "unit": unit,
+                    "widget": lbl_val,
+                })
+
+            layout.addWidget(cell, row, col)
+
+    def _update_custom_widgets(self, custom_values: dict[str, Any]) -> None:
+        for ref in self._custom_widget_refs:
+            widget = ref.get("widget")
+            if widget is None or not shiboken6.isValid(widget):
+                continue
+            tag = ref["tag"]
+            if tag not in custom_values or custom_values[tag] is None:
+                continue
+            val = custom_values[tag]
+            w_type = ref["type"]
+            if w_type == "Pilot Lamp":
+                self._set_lamp(widget, ref["color"] if bool(val) else "off")
+            elif w_type == "Toggle Button":
+                widget.setChecked(bool(val))
+            elif w_type == "Numeric Readout":
+                unit = ref.get("unit", "")
+                if isinstance(val, float):
+                    txt = f"{val:,.2f} {unit}".strip()
+                else:
+                    txt = f"{val} {unit}".strip()
+                widget.setText(txt)
+
+    @Slot()
+    def reload_ui(self) -> bool:
+        """Reload main_window.ui and styles.qss safely without restarting the app."""
+        old_window = self.window
+        was_visible = old_window.isVisible()
+        self._disconnect()
+        if self._save_on_exit:
+            self._save_ui_to_config()
+
+        try:
+            new_window = self._load_ui()
+        except Exception as exc:
+            QMessageBox.warning(old_window, "Reload UI Failed", str(exc))
+            return False
+
+        try:
+            if shiboken6.isValid(old_window):
+                old_window.removeEventFilter(self)
+            self.window = new_window
+            self._apply_stylesheet()
+            self._bind_widgets()
+            self._capture_default_labels()
+            self._apply_icons()
+            self._setup_hw_topology()
+            self._setup_travel_bar()
+            self._setup_motor_gauge()
+            self._setup_trend_chart()
+            self._setup_alarm_table()
+            self._setup_sequence_table()
+            self._load_config_into_ui()
+            self.apply_ui_customization(
+                self._config.get("ui_customization", DEFAULT_UI_CUSTOMIZATION),
+                persist=False,
+            )
+            self._connect_signals()
+            self.set_operator_locked(self._operator_locked, persist=False)
+            self._esc_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Escape), self.window)
+            self._esc_shortcut.activated.connect(self._on_escape_stop)
+            self.window.installEventFilter(self)
+            self._sync_sim_mode_ui(self.chk_sim_mode.isChecked())
+            self._set_motion_controls_enabled(False)
+            self._set_status_pill("disconnected", "â— DISCONNECTED")
+            self._refresh_hw_topology_offline()
+            self.btn_reload_ui.setText("Reload UI")
+            if was_visible:
+                self.window.show()
+            if shiboken6.isValid(old_window):
+                old_window.close()
+                old_window.deleteLater()
+            self._append_alarm("INFO", "UI", "Reloaded main_window.ui and styles.qss.")
+            return True
+        except Exception as exc:
+            self.window = old_window
+            if shiboken6.isValid(old_window):
+                old_window.installEventFilter(self)
+            QMessageBox.warning(old_window, "Reload UI Failed", f"Reverted to previous UI:\n{exc}")
+            return False
+
+    def _refresh_hw_topology_offline(self) -> None:
+        if hasattr(self, "travel_bar"):
+            self.travel_bar.update_state(
+                pos_pls=0.0,
+                limit_pls=MotionSimulator.SOFT_LIMIT_UNITS,
+                display_scale=self._scaler.effective_scale,
+                unit=self._scaler.unit,
+            )
+        self.hw_topology.update_state(
+            conn_state=self._conn_state,
+            ip_address=self.line_plc_ip.text().strip(),
+            poll_ms=0.0,
+            plc_run=False,
+            ecat_ok=False,
+            drv_main_pwr=False,
+            drv_ready=False,
+            servo_on=False,
+            drive_fault=False,
+            axis_error=False,
+            error_id=0,
+            drv_pot=False,
+            drv_not=False,
+            busy=False,
+            homed=False,
+            torque=0.0,
+        )
+
+    @Slot()
+    def _on_escape_stop(self) -> None:
+        if self.worker is not None:
+            self._on_stop_clicked()
+
+    def _set_motion_controls_enabled(self, enabled: bool) -> None:
+        for widget in (
+            self.btn_mc_enable,
+            self.btn_start_pg,
+            self.btn_servo_on,
+            self.btn_reset,
+            self.btn_home,
+            self.btn_stop,
+            self.btn_jog_fwd,
+            self.btn_jog_rev,
+            self.spin_target_pos,
+            self.spin_target_vel,
+            self.spin_accel,
+            self.spin_decel,
+            self.spin_jerk,
+            self.btn_move_rel,
+            self.btn_record_csv,
+            self.btn_seq_run,
+            self.btn_seq_stop,
+            self.btn_seq_teach,
+        ):
+            widget.setEnabled(enabled)
+
+        sim_online = enabled and self.chk_sim_mode.isChecked()
+        for sim_btn in (
+            self.btn_sim_fault_limit,
+            self.btn_sim_fault_drive,
+            self.btn_sim_toggle_ready,
+            self.btn_sim_toggle_ecat,
+        ):
+            sim_btn.setEnabled(sim_online)
+
+        for ref in self._custom_widget_refs:
+            if ref["type"] in ("Toggle Button", "Momentary Button"):
+                w = ref.get("widget")
+                if w is not None and shiboken6.isValid(w):
+                    w.setEnabled(enabled)
+
+    def _reset_lamps(self) -> None:
+        for lamp in (
+            self.led_mc_en,
+            self.led_drv_ready,
+            self.led_lock1,
+            self.led_pwr_status,
+            self.led_home_done,
+            self.led_move_done,
+            self.led_axis_busy,
+            self.led_axis_fault,
+        ):
+            self._set_lamp(lamp, "off")
+
+    def _set_lamp(self, lamp: QLabel, state: str) -> None:
+        if lamp.property("state") == state:
+            return
+        lamp.setProperty("state", state)
+        self._repolish(lamp)
+
+    def _set_status_pill(self, status_key: str, text: str) -> None:
+        self.lbl_conn_status.setText(text)
+        self.lbl_conn_status.setProperty("status", status_key)
+        self._repolish(self.lbl_conn_status)
+
+    def _set_fault_banner(self, has_fault: bool, message: str) -> None:
+        self.lbl_fault_banner.setText(message)
+        self.lbl_fault_banner.setProperty("fault", "true" if has_fault else "false")
+        self._repolish(self.lbl_fault_banner)
+
+    @staticmethod
+    def _repolish(widget: QWidget) -> None:
+        style = widget.style()
+        style.unpolish(widget)
+        style.polish(widget)
+        widget.update()
+
+    def shutdown(self) -> None:
+        """Cleanly stop the PLC worker, persist settings, and detach event filters."""
+        if shiboken6.isValid(self.window):
+            self.window.removeEventFilter(self)
+            if self._save_on_exit:
+                self._save_ui_to_config()
+        self._disconnect()
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if not shiboken6.isValid(watched) or not shiboken6.isValid(self.window):
+            return False
+        if watched is self.window:
+            etype = event.type()
+            if etype == QEvent.Type.WindowDeactivate and self.worker is not None:
+                # Fail-safe: release momentary jog commands if window loses focus
+                self.worker.enqueue_write("cmd_jog_fwd", False)
+                self.worker.enqueue_write("cmd_jog_rev", False)
+            elif etype == QEvent.Type.Close:
+                self.shutdown()
+        return super().eventFilter(watched, event)
+
+    def show(self) -> None:
+        self.window.show()
+
+
+def main() -> int:
+    smoke_test = "--smoke-test" in sys.argv[1:]
+    if not smoke_test:
+        setup_logging()
+    app = QApplication(sys.argv)
+    app.setStyle("Fusion")
+    app.setApplicationName("SoftHMI")
+    try:
+        controller = SoftHMIController(save_on_exit=not smoke_test)
+    except Exception as exc:
+        if not smoke_test:
+            QMessageBox.critical(None, "SoftHMI Startup Error", str(exc))
+        raise
+
+    app.aboutToQuit.connect(controller.shutdown)
+
+    if smoke_test:
+        try:
+            from aphyt import omron
+
+            assert hasattr(omron, "NSeries"), "aphyt.omron.NSeries missing from bundle"
+            designer_exe = find_designer_executable()
+            assert designer_exe is not None and designer_exe.exists(), (
+                f"Bundled Qt Designer not found: {designer_exe}"
+            )
+            controller.chk_sim_mode.setChecked(True)
+            controller.btn_connect.click()
+            deadline = time.monotonic() + 3.0
+            while time.monotonic() < deadline:
+                app.processEvents()
+                if (
+                    controller.lbl_conn_status.property("status") == "sim"
+                    and len(controller._time_buf) >= 2
+                ):
+                    break
+                time.sleep(0.02)
+            assert controller.lbl_conn_status.property("status") == "sim", (
+                "Smoke test failed to enter Simulation Mode"
+            )
+            assert len(controller._time_buf) >= 2, (
+                "Smoke test did not receive telemetry samples"
+            )
+            return 0
+        finally:
+            controller.shutdown()
+
+    controller.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

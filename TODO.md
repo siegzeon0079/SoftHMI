@@ -1,0 +1,142 @@
+# SoftHMI Planning & Commissioning TODO
+
+**Target System:** Omron NJ301-1100 (Sysmac Studio v1.30) + Accurax G5 EtherCAT Servo Drive (`R88D-KN02H-ECT`) + `R88M-K20030H-BS2` Motor  
+**Protocol:** EtherNet/IP CIP Symbolic Tag Read/Write (`aphyt`)  
+**HMI Stack:** PySide6 + Qt Designer (`main_window.ui`) + PyQtGraph + QThread (100 ms poll)
+
+---
+
+## Phase 1: Starter Codebase & Offline Verification
+- [x] Generate `requirements.txt` (`PySide6`, `pyqtgraph`, `numpy`, `aphyt`)
+- [x] Generate `main_window.ui` (Qt Designer 4.0 XML with standard widgets, no custom plugins)
+- [x] Generate `plc_worker.py` (`PlcWorker` 100 ms QThread + `MotionSimulator`)
+- [x] Generate `styles.qss` (Dark industrial HMI theme)
+- [x] Generate `main.py` (`QUiLoader` runtime loader + dual-axis PyQtGraph live trend)
+- [x] Create Python virtual environment and install dependencies:
+  ```powershell
+  python -m venv .venv
+  .venv\Scripts\Activate.ps1
+  pip install -r requirements.txt
+  ```
+- [x] Launch HMI in **Simulation Mode** (verified headlessly via [tests/test_sim_mode.py](tests/test_sim_mode.py)):
+  - [x] `btn_servo_on` toggles `MC_Power` state and updates `lbl_sts_servo`
+  - [x] `btn_jog_fwd` / `btn_jog_rev` move axis while held and stop on release
+  - [x] `btn_move_rel` executes `MC_MoveRelative` using `spin_target_pos` & `spin_target_vel`
+  - [x] `btn_home` returns axis to `0.00 mm` and sets `HOMED`
+  - [x] `btn_stop` decelerates immediately and clears jogs
+  - [x] Overtravel past `±5000 mm` triggers `lbl_fault_banner` (`0x5430`) and `btn_reset` clears it
+  - [x] Tab 2 (`lcd_actual_pos`, `lcd_actual_vel`, `lcd_actual_torque`, `frame_trend_chart`) updates smoothly at 100 ms
+- [ ] Open `main_window.ui` in `pyside6-designer` to confirm drag-and-drop editing works cleanly
+
+---
+
+## Phase 2: Sysmac Studio v1.30 PLC Setup
+- [ ] **Option A (Keep `Section0` Ladder):** Follow [sysmac_plc/Section0_Ladder_Guide.md](sysmac_plc/Section0_Ladder_Guide.md) and import all 44 Global Variables from [sysmac_plc/TestLadder_GlobalVariables.tsv](sysmac_plc/TestLadder_GlobalVariables.tsv) (`Network Publish = Publish Only`)
+- [ ] **Option B (Structured Text POU):** Import [sysmac_plc/GlobalVariables_Sysmac.tsv](sysmac_plc/GlobalVariables_Sysmac.tsv) (or [sysmac_plc/TestLadder_GlobalVariables.tsv](sysmac_plc/TestLadder_GlobalVariables.tsv)) into **Sysmac Studio v1.30 -> Programming -> Data -> Global Variables**
+- [ ] Confirm **Network Publish** = `Publish Only` on every published variable so `aphyt` can discover them via `update_variable_dictionary()`
+- [ ] Create an `HMI_Interface` Structured Text POU in the Primary Periodic Task using [sysmac_plc/HMI_Interface.st](sysmac_plc/HMI_Interface.st) (or update `Section0` per [sysmac_plc/Section0_Ladder_Guide.md](sysmac_plc/Section0_Ladder_Guide.md)):
+  - [ ] Wire `MC_Power` (`Enable := HMI_Cmd_ServoOn AND NOT MC_Axis000.MFaultLvl.Active AND NOT MC_Axis000.DrvStatus.DrvAlarm`)
+  - [ ] Wire `MC_Reset` (`Execute := HMI_Cmd_Reset`)
+  - [ ] Wire `MC_Home` (`Execute := HMI_Cmd_Home`)
+  - [ ] Wire `MC_Stop` (`Execute := HMI_Cmd_Stop`)
+  - [ ] Wire `MC_MoveJog` (`PositiveEnable := HMI_Cmd_JogFwd`, `NegativeEnable := HMI_Cmd_JogRev`, `Velocity := MIN(500000.0, ABS(HMI_Param_TargetVel))`)
+  - [ ] Wire `MC_MoveRelative` (`Execute := HMI_Cmd_MoveRel`, `Distance := HMI_Param_TargetPos`, `Velocity := MIN(500000.0, ABS(HMI_Param_TargetVel))`)
+  - [ ] Map axis feedback members (`MC_Axis000.Act.Pos`, `MC_Axis000.Act.Vel`, `MC_Axis000.Act.Trq`, `MC_Axis000.DrvStatus.ServoOn`, `MC_Axis000.Details.Homed`, `MC_Axis000.Status.Discrete OR MC_Axis000.Status.Continuous OR MC_Axis000.Details.Homing`, `MC_Axis000.MFaultLvl.Active`, `MC_Axis000.MFaultLvl.Code`) to `HMI_Act_*` and `HMI_Sts_*`
+  - [ ] Map G5 Drive alarm (`MC_Axis000.DrvStatus.DrvAlarm`) to `HMI_Sts_DriveFault`
+- [ ] Build (`F7` -> 0 Errors), Transfer to NJ301-1100, and switch PLC to **RUN** mode
+
+---
+
+## Phase 3: Hardware Commissioning
+Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](sysmac_plc/Commissioning_Checklist.md):
+- [ ] Confirm PC Ethernet NIC is on the same subnet as NJ301-1100 Built-in EtherNet/IP Port (default `192.168.250.1` / `255.255.255.0`)
+- [ ] Verify EtherCAT ring status for `R88D-KN02H-ECT` + `R88M-K20030H-BS2` is `OP` (Operational) in Sysmac Studio
+- [ ] Run read-only CIP pre-flight check: `.venv\Scripts\python.exe tools\plc_tag_checker.py --ip 192.168.250.1 --profile "Test Ladder (Section0)"` (expect `44/44`)
+- [ ] Uncheck `chk_sim_mode`, enter NJ301 IP in `line_plc_ip`, click `btn_connect`
+- [ ] Verify `lbl_conn_status` turns green (`● CONNECTED`) and live `Act.Pos` / `Act.Vel` / `Act.Torque` stream at 100 ms
+- [ ] Perform low-speed (`<= 60 RPM` / `10,000 pls/s`) jog & relative move test with physical E-Stop within reach
+
+---
+
+## Phase 4: Enhancements, Visual Assets & Packaging
+- [x] Add industrial HMI assets (`assets/softhmi.ico`, 12 SVG button icons in `assets/icons/`, glowing pilot lamps, and animated `ServoMotorGaugeWidget`)
+- [x] Add `Test Ladder (Section0)` tag profile matching the Sysmac Studio v1.30 `Section0` ladder (`mc_en`, `startpg`, `Lock1`, `pwr_Status`, `Pwr_Bsy`, `Hm_D`, `mv_D`, etc.) with [sysmac_plc/TestLadder_GlobalVariables.tsv](sysmac_plc/TestLadder_GlobalVariables.tsv)
+- [x] Add CSV telemetry recorder button (`btn_record_csv`) on Tab 2 for student lab reports
+- [x] Add Tab 3 Function Block Diagnostics & Alarm History log (`tbl_alarm_log`) with Omron ErrorID decoder ([error_codes.py](error_codes.py)) and Simulation Fault Injection toolbar
+- [x] Add persistent JSON configuration & motion presets ([config_manager.py](config_manager.py)) + safety fail-safes (`Esc` instant stop, focus-loss jog release)
+- [x] Add Engineering Unit Scaling (`pls` / `mm` / `deg` / `rev` via [unit_scaler.py](unit_scaler.py), default `1.0 pls/unit`, persisted per unit)
+- [x] Bundle Qt Designer (`designer.exe`) into `dist/SoftHMI.exe` via [designer_launcher.py](designer_launcher.py) and add user-friendly in-app **HMI Designer Studio** ([hmi_designer.py](hmi_designer.py)) for no-code themes, touch mode, panel visibility, card order, labels, and custom PLC-bound widgets
+- [x] Add live NJ301 PLC + EtherCAT + Accurax G5 Servo Drive hardware status mimic (`HardwareTopologyWidget` in [hmi_widgets.py](hmi_widgets.py))
+- [x] Add offline unit & mocked-`aphyt` PLC test suite ([tests/test_offline_suite.py](tests/test_offline_suite.py)), read-only CIP tag pre-flight CLI ([tools/plc_tag_checker.py](tools/plc_tag_checker.py)), and [README.md](README.md)
+- [x] Add live equivalent RPM readouts (`lbl_target_vel_rpm`, `lbl_actual_vel_rpm`), configurable `Motor pls/rev` (`spin_pulses_per_rev`, default `10,000`), and hard **3,000 RPM** safety cap for `R88M-K20030H-BS2`
+- [x] Add non-fullscreen responsive scroll layout (`scroll_motion`) with zero-overlap geometry verification at 1024×720
+- [x] Add offline Sysmac Studio `Section0` Ladder Edit Guide ([sysmac_plc/Section0_Ladder_Guide.md](sysmac_plc/Section0_Ladder_Guide.md)) and First-Connection Commissioning Checklist ([sysmac_plc/Commissioning_Checklist.md](sysmac_plc/Commissioning_Checklist.md))
+- [x] Add Tab 2 Lab Telemetry Tools (`btn_pause_trend`, Peak Velocity/RPM/Torque hold + `btn_reset_peaks`, and `btn_export_chart` PNG snapshot)
+- [x] Add Tab 4 Motion Sequence & Teach (`tab_sequence`, [sequence_runner.py](sequence_runner.py), `Teach Pos`, single-cycle / `Loop`, JSON recipe save/load)
+- [x] Add Classroom Operator Lock (`btn_operator_lock` with Instructor PIN) and Setup Bundle Export/Import in [hmi_designer.py](hmi_designer.py) / [config_manager.py](config_manager.py)
+- [x] Add In-App **Verify PLC Tags** CIP pre-flight dialog ([tag_audit_dialog.py](tag_audit_dialog.py)), Linear `AxisTravelBarWidget` + `MC_MoveAbsolute` mode, Tab 2 **Load CSV** replay + crosshair cursor, and [package_release.ps1](package_release.ps1)
+- [x] Package standalone Windows executable (`dist/SoftHMI.exe`) via [SoftHMI.spec](SoftHMI.spec) and [build_exe.ps1](build_exe.ps1) (verified via `--smoke-test`)
+  - Note: Placing an edited `main_window.ui` or `styles.qss` in the same folder as `SoftHMI.exe` overrides the bundled files at runtime without rebuilding.
+
+---
+
+## Phase 5: Suggested Improvements
+
+### Safety
+- [ ] Add PLC-side watchdog: HMI writes a heartbeat counter; PLC stops the axis if it stops changing (PC/network loss while jogging)
+- [ ] Enforce limits in the PLC too: clamp the 3,000 RPM cap and ±5000 mm overtravel in [sysmac_plc/HMI_Interface.st](sysmac_plc/HMI_Interface.st), not only in the HMI
+- [ ] Keep E-Stop hardwired (not HMI-dependent) and display its state in the HMI
+
+### Engineering
+- [ ] Put project under git (`git init`; `.gitignore` covering `build/`, `dist/`, `.venv/`, `__pycache__/`) and commit
+- [ ] Split `main.py` into per-tab modules/classes (motion, telemetry, diagnostics, sequence) for testability
+- [ ] Add CI (GitHub Actions on Windows, `QT_QPA_PLATFORM=offscreen`) running both test files plus `ruff`/`pyflakes`; consider converting tests to `pytest`
+- [ ] Pin exact dependency versions in `requirements.txt` (`aphyt`, `PySide6`, `pyqtgraph`, `numpy`)
+- [ ] Add rotating log files, and automatic PLC reconnect with backoff in [plc_worker.py](plc_worker.py)
+
+### Features
+- [ ] Persist alarm history to disk, add export, and an acknowledge-required workflow
+- [ ] Add user roles (operator / instructor / engineer) extending the operator lock
+- [ ] Extend sequence editor: conditional steps, dwell steps, digital I/O waits
+- [ ] Verify parameter writes by reading back and flagging mismatches
+
+### Packaging
+- [ ] Slim the release: make bundled Qt Designer an optional download; code-sign the exe to reduce SmartScreen warnings
+
+---
+
+## Qt `objectName` ↔ Sysmac Studio 1.30 Global Variable Mapping Table
+
+| Qt `objectName` | Qt Widget Class | Direction | Sysmac Studio Global Variable | IEC Data Type | Network Publish | Sysmac / PLCopen Mapping |
+|---|---|---|---|---|---|---|
+| `line_plc_ip` | `QLineEdit` | HMI Local | *(N/A — EIP Target IP)* | — | — | NJ301 Built-in EtherNet/IP Port IP (e.g. `192.168.250.1`) |
+| `btn_connect` | `QPushButton` | HMI Local | *(N/A — Session Control)* | — | — | Opens/closes `aphyt` CIP explicit session |
+| `lbl_conn_status` | `QLabel` | HMI Local | *(N/A — Worker State)* | — | — | Displays `DISCONNECTED` / `SIMULATION MODE` / `CONNECTED` |
+| `chk_sim_mode` | `QCheckBox` | HMI Local | *(N/A — Mode Toggle)* | — | — | Switches between `MotionSimulator` and live NJ301 |
+| `lbl_fault_banner` | `QLabel` | PLC → HMI | `HMI_Sts_AxisError`, `HMI_Sts_DriveFault`, `HMI_Sts_ErrorID` | `BOOL`, `BOOL`, `WORD` | `Publish Only` | `MC_Axis000.MFaultLvl.Active`, `MC_Axis000.DrvStatus.DrvAlarm`, `MC_Axis000.MFaultLvl.Code` |
+| `btn_servo_on` | `QPushButton` | HMI ↔ PLC | `HMI_Cmd_ServoOn` (W) / `HMI_Sts_ServoOn` (R) | `BOOL` / `BOOL` | `Publish Only` | `MC_Power.Enable` (W) / `MC_Axis000.DrvStatus.ServoOn` (R) |
+| `btn_reset` | `QPushButton` | HMI → PLC | `HMI_Cmd_Reset` | `BOOL` | `Publish Only` | `MC_Reset.Execute` (300 ms pulse) |
+| `btn_home` | `QPushButton` | HMI → PLC | `HMI_Cmd_Home` | `BOOL` | `Publish Only` | `MC_Home.Execute` (300 ms pulse) |
+| `btn_stop` | `QPushButton` | HMI → PLC | `HMI_Cmd_Stop` | `BOOL` | `Publish Only` | `MC_Stop.Execute` (300 ms pulse + clears jogs) |
+| `btn_jog_fwd` | `QPushButton` | HMI → PLC | `HMI_Cmd_JogFwd` | `BOOL` | `Publish Only` | `MC_MoveJog.PositiveEnable` (momentary pressed/released) |
+| `btn_jog_rev` | `QPushButton` | HMI → PLC | `HMI_Cmd_JogRev` | `BOOL` | `Publish Only` | `MC_MoveJog.NegativeEnable` (momentary pressed/released) |
+| `spin_target_pos` | `QDoubleSpinBox` | HMI → PLC | `HMI_Param_TargetPos` | `LREAL` | `Publish Only` | `MC_MoveRelative.Distance` (native `pls`; scaled from `cbo_display_unit`) |
+| `spin_target_vel` | `QDoubleSpinBox` | HMI → PLC | `HMI_Param_TargetVel` | `LREAL` | `Publish Only` | `MC_MoveRelative.Velocity` / `MC_MoveJog.Velocity` (native `pls/s`, capped at `3,000 RPM`) |
+| `lbl_target_vel_rpm` | `QLabel` | HMI Local | *(Computed from `spin_target_vel`)* | — | — | Equivalent commanded speed in `RPM` (`MAX 3,000`) |
+| `cbo_display_unit` | `QComboBox` | HMI Local | *(Unit Selector)* | — | — | Display/command unit (`pls`, `mm`, `deg`, `rev`) |
+| `spin_pulses_per_unit` | `QDoubleSpinBox` | HMI Local | *(Scale Factor)* | — | — | Encoder pulses per selected engineering unit (persisted per unit) |
+| `spin_pulses_per_rev` | `QDoubleSpinBox` | HMI Local | *(Motor Gear Ratio)* | — | — | Motor `pls/rev` (default `10,000`) used for RPM readouts & 3,000 RPM cap |
+| `btn_move_rel` | `QPushButton` | HMI → PLC | `HMI_Cmd_MoveRel` | `BOOL` | `Publish Only` | `MC_MoveRelative.Execute` (300 ms pulse after params) |
+| `lbl_sts_homed` | `QLabel` | PLC → HMI | `HMI_Sts_Homed` | `BOOL` | `Publish Only` | `MC_Axis000.Details.Homed` |
+| `lbl_sts_busy` | `QLabel` | PLC → HMI | `HMI_Sts_Busy` | `BOOL` | `Publish Only` | `MC_Axis000.Status.Discrete OR MC_Axis000.Status.Continuous OR MC_Axis000.Details.Homing` |
+| `lcd_actual_pos` | `QLCDNumber` | PLC → HMI | `HMI_Act_Pos` | `LREAL` | `Publish Only` | `MC_Axis000.Act.Pos` (native `pls`; displayed in `cbo_display_unit`) |
+| `lcd_actual_vel` | `QLCDNumber` | PLC → HMI | `HMI_Act_Vel` | `LREAL` | `Publish Only` | `MC_Axis000.Act.Vel` (native `pls/s`; displayed in `cbo_display_unit/s`) |
+| `lbl_actual_vel_rpm` | `QLabel` | PLC → HMI | `HMI_Act_Vel` | `LREAL` | `Publish Only` | Equivalent actual motor speed in `RPM` |
+| `lcd_actual_torque` | `QLCDNumber` | PLC → HMI | `HMI_Act_Torque` | `LREAL` | `Publish Only` | `MC_Axis000.Act.Trq` (% rated torque) |
+| `cbo_tag_profile` | `QComboBox` | HMI Local | *(Profile Selector)* | — | — | Switches between `Test Ladder (Section0)` and `Standard (HMI_*)` |
+| `btn_mc_enable` | `QPushButton` | HMI ↔ PLC | `mc_en` / `HMI_Cmd_MCEnable` | `BOOL` | `Publish Only` | Section0 Rung 0 Master Control (`MC` / `MCR`) |
+| `btn_start_pg` | `QPushButton` | HMI ↔ PLC | `startpg` / `HMI_Cmd_StartPg` | `BOOL` | `Publish Only` | Section0 Rung 1 Start permissive (`Lock1`) |
+| `spin_accel` | `QDoubleSpinBox` | HMI → PLC | `HMI_Param_Accel` | `LREAL` | `Publish Only` | `MC_MoveRelative.Acceleration` / `MC_MoveJog.Acceleration` (`pls/s²`) |
+| `spin_decel` | `QDoubleSpinBox` | HMI → PLC | `HMI_Param_Decel` | `LREAL` | `Publish Only` | `MC_MoveRelative.Deceleration` / `MC_MoveJog.Deceleration` (`pls/s²`) |
+| `spin_jerk` | `QDoubleSpinBox` | HMI → PLC | `HMI_Param_Jerk` | `LREAL` | `Publish Only` | `MC_MoveRelative.Jerk` / `MC_MoveJog.Jerk` |
+| `frame_trend_chart` | `QFrame` | PLC → HMI | `HMI_Act_Vel`, `HMI_Act_Torque` | `LREAL`, `LREAL` | `Publish Only` | PyQtGraph dual-Y live trend (30 s rolling window) |

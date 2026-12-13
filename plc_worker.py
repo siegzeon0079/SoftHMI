@@ -1,0 +1,903 @@
+"""PLC communication worker and motion simulator for Omron NJ301-1100.
+
+Supports two EtherNet/IP CIP tag profiles:
+1. ``Test Ladder (Section0)`` — matches the user's Sysmac Studio v1.30
+   Section0 test ladder variable names (``mc_en``, ``startpg``, ``Lock1``,
+   ``pwr_Status``, ``Pwr_Bsy``, ``Hm_D``, ``mv_D``, etc.) plus HMI extension tags.
+2. ``Standard (HMI_*)`` — structured ``HMI_Cmd_*`` / ``HMI_Param_*`` /
+   ``HMI_Act_*`` / ``HMI_Sts_*`` naming.
+"""
+
+from __future__ import annotations
+
+import math
+import queue
+import random
+import logging
+import time
+from dataclasses import dataclass, field
+from typing import Any
+
+from PySide6.QtCore import QThread, Signal
+
+from error_codes import format_fault_banner
+
+log = logging.getLogger("softhmi.plc")
+
+TAG_PROFILES: dict[str, dict[str, str]] = {
+    "Test Ladder (Section0)": {
+        # HMI -> PLC Commands & Parameters
+        "cmd_mc_en": "mc_en",
+        "cmd_start_pg": "startpg",
+        "cmd_servo_on": "HMI_Cmd_ServoOn",
+        "cmd_reset": "HMI_Cmd_Reset",
+        "cmd_home": "HMI_Cmd_Home",
+        "cmd_stop": "HMI_Cmd_Stop",
+        "cmd_jog_fwd": "HMI_Cmd_JogFwd",
+        "cmd_jog_rev": "HMI_Cmd_JogRev",
+        "cmd_move_rel": "HMI_Cmd_MoveRel",
+        "cmd_move_abs": "HMI_Cmd_MoveAbs",
+        "param_target_pos": "HMI_Param_TargetPos",
+        "param_target_vel": "HMI_Param_TargetVel",
+        "param_accel": "HMI_Param_Accel",
+        "param_decel": "HMI_Param_Decel",
+        "param_jerk": "HMI_Param_Jerk",
+        # PLC -> HMI Core Telemetry & Interlocks
+        "act_pos": "HMI_Act_Pos",
+        "act_vel": "HMI_Act_Vel",
+        "act_torque": "HMI_Act_Torque",
+        "sts_drv_ready": "HMI_Sts_DrvReady",
+        "sts_plc_run": "HMI_Sts_PLCRun",
+        "sts_ecat_ok": "HMI_Sts_ECATOk",
+        "sts_drv_main_pwr": "HMI_Sts_DrvMainPwr",
+        "sts_drv_pot": "HMI_Sts_DrvPOT",
+        "sts_drv_not": "HMI_Sts_DrvNOT",
+        "sts_lock1": "Lock1",
+        "sts_servo_on": "pwr_Status",
+        "sts_homed": "pwr_homed",
+        "sts_busy": "HMI_Sts_Busy",
+        "sts_axis_error": "HMI_Sts_AxisError",
+        "sts_drive_fault": "HMI_Sts_DriveFault",
+        "sts_error_id": "HMI_Sts_ErrorID",
+        # PLC -> HMI Function Block Diagnostics (Section0)
+        "fb_pwr_busy": "Pwr_Bsy",
+        "fb_pwr_err": "Pwr_Err",
+        "fb_pwr_errid": "Pwr_ErrID",
+        "fb_hm_done": "Hm_D",
+        "fb_hm_busy": "Hm_bsy",
+        "fb_hm_ca": "Hm_Ca",
+        "fb_hm_err": "Hm_Err",
+        "fb_hm_errid": "Hm_ErrID",
+        "fb_mv_done": "mv_D",
+        "fb_mv_busy": "mv_Bsy",
+        "fb_mv_actv": "mv_Actv",
+        "fb_mv_ca": "mv_Ca",
+        "fb_mv_err": "mv_Err",
+        "fb_mv_errid": "mv_ErrID",
+    },
+    "Standard (HMI_*)": {
+        # HMI -> PLC Commands & Parameters
+        "cmd_mc_en": "HMI_Cmd_MCEnable",
+        "cmd_start_pg": "HMI_Cmd_StartPg",
+        "cmd_servo_on": "HMI_Cmd_ServoOn",
+        "cmd_reset": "HMI_Cmd_Reset",
+        "cmd_home": "HMI_Cmd_Home",
+        "cmd_stop": "HMI_Cmd_Stop",
+        "cmd_jog_fwd": "HMI_Cmd_JogFwd",
+        "cmd_jog_rev": "HMI_Cmd_JogRev",
+        "cmd_move_rel": "HMI_Cmd_MoveRel",
+        "cmd_move_abs": "HMI_Cmd_MoveAbs",
+        "param_target_pos": "HMI_Param_TargetPos",
+        "param_target_vel": "HMI_Param_TargetVel",
+        "param_accel": "HMI_Param_Accel",
+        "param_decel": "HMI_Param_Decel",
+        "param_jerk": "HMI_Param_Jerk",
+        # PLC -> HMI Core Telemetry & Interlocks
+        "act_pos": "HMI_Act_Pos",
+        "act_vel": "HMI_Act_Vel",
+        "act_torque": "HMI_Act_Torque",
+        "sts_drv_ready": "HMI_Sts_DrvReady",
+        "sts_plc_run": "HMI_Sts_PLCRun",
+        "sts_ecat_ok": "HMI_Sts_ECATOk",
+        "sts_drv_main_pwr": "HMI_Sts_DrvMainPwr",
+        "sts_drv_pot": "HMI_Sts_DrvPOT",
+        "sts_drv_not": "HMI_Sts_DrvNOT",
+        "sts_lock1": "HMI_Sts_Lock1",
+        "sts_servo_on": "HMI_Sts_ServoOn",
+        "sts_homed": "HMI_Sts_Homed",
+        "sts_busy": "HMI_Sts_Busy",
+        "sts_axis_error": "HMI_Sts_AxisError",
+        "sts_drive_fault": "HMI_Sts_DriveFault",
+        "sts_error_id": "HMI_Sts_ErrorID",
+        # PLC -> HMI Function Block Diagnostics
+        "fb_pwr_busy": "HMI_Sts_PwrBusy",
+        "fb_pwr_err": "HMI_Sts_PwrErr",
+        "fb_pwr_errid": "HMI_Sts_PwrErrID",
+        "fb_hm_done": "HMI_Sts_HomeDone",
+        "fb_hm_busy": "HMI_Sts_HomeBusy",
+        "fb_hm_ca": "HMI_Sts_HomeAborted",
+        "fb_hm_err": "HMI_Sts_HomeErr",
+        "fb_hm_errid": "HMI_Sts_HomeErrID",
+        "fb_mv_done": "HMI_Sts_MoveDone",
+        "fb_mv_busy": "HMI_Sts_MoveBusy",
+        "fb_mv_actv": "HMI_Sts_MoveActive",
+        "fb_mv_ca": "HMI_Sts_MoveAborted",
+        "fb_mv_err": "HMI_Sts_MoveErr",
+        "fb_mv_errid": "HMI_Sts_MoveErrID",
+    },
+}
+
+DEFAULT_TAG_PROFILE = "Test Ladder (Section0)"
+TAGS: dict[str, str] = TAG_PROFILES["Standard (HMI_*)"]
+
+CORE_READ_KEYS = (
+    "act_pos",
+    "act_vel",
+    "act_torque",
+    "sts_servo_on",
+    "sts_homed",
+    "sts_busy",
+    "sts_axis_error",
+    "sts_drive_fault",
+    "sts_error_id",
+)
+
+OPTIONAL_READ_KEYS = (
+    "cmd_mc_en",
+    "cmd_start_pg",
+    "sts_drv_ready",
+    "sts_plc_run",
+    "sts_ecat_ok",
+    "sts_drv_main_pwr",
+    "sts_drv_pot",
+    "sts_drv_not",
+    "sts_lock1",
+    "fb_pwr_busy",
+    "fb_pwr_err",
+    "fb_pwr_errid",
+    "fb_hm_done",
+    "fb_hm_busy",
+    "fb_hm_ca",
+    "fb_hm_err",
+    "fb_hm_errid",
+    "fb_mv_done",
+    "fb_mv_busy",
+    "fb_mv_actv",
+    "fb_mv_ca",
+    "fb_mv_err",
+    "fb_mv_errid",
+)
+
+
+@dataclass(slots=True)
+class TelemetrySnapshot:
+    """Immutable-style snapshot emitted every 100 ms to the Qt UI thread."""
+
+    timestamp: float
+    actual_pos: float
+    actual_vel: float
+    actual_torque: float
+    servo_on: bool
+    homed: bool
+    busy: bool
+    axis_error: bool
+    drive_fault: bool
+    error_id: int
+    fault_message: str
+    poll_ms: float
+    # Section0 Interlocks & Function Block Diagnostics
+    mc_en: bool = True
+    startpg: bool = False
+    drv_ready: bool = True
+    plc_run: bool = True
+    ecat_ok: bool = True
+    drv_main_pwr: bool = True
+    drv_pot: bool = False
+    drv_not: bool = False
+    lock1: bool = False
+    pwr_busy: bool = False
+    pwr_err: bool = False
+    pwr_err_id: int = 0
+    home_done: bool = False
+    home_busy: bool = False
+    home_aborted: bool = False
+    home_err: bool = False
+    home_err_id: int = 0
+    move_done: bool = False
+    move_busy: bool = False
+    move_active: bool = False
+    move_aborted: bool = False
+    move_err: bool = False
+    move_err_id: int = 0
+    custom_values: dict[str, Any] = field(default_factory=dict)
+
+
+class MotionSimulator:
+    """Realistic pure-Python axis simulator matching Section0 ladder interlocks."""
+
+    SOFT_LIMIT_UNITS = 5_000_000.0
+
+    def __init__(self, tags: dict[str, str] | None = None) -> None:
+        self.t = tags or TAG_PROFILES[DEFAULT_TAG_PROFILE]
+        self.tags: dict[str, Any] = {
+            self.t["cmd_mc_en"]: True,
+            self.t["cmd_start_pg"]: False,
+            self.t["cmd_servo_on"]: False,
+            self.t["cmd_reset"]: False,
+            self.t["cmd_home"]: False,
+            self.t["cmd_stop"]: False,
+            self.t["cmd_jog_fwd"]: False,
+            self.t["cmd_jog_rev"]: False,
+            self.t["cmd_move_rel"]: False,
+            self.t["cmd_move_abs"]: False,
+            self.t["param_target_pos"]: 500_000.0,
+            self.t["param_target_vel"]: 1_000_000.0,
+            self.t["param_accel"]: 500.0,
+            self.t["param_decel"]: 500.0,
+            self.t["param_jerk"]: 0.0,
+            self.t["act_pos"]: 0.0,
+            self.t["act_vel"]: 0.0,
+            self.t["act_torque"]: 0.0,
+            self.t["sts_drv_ready"]: True,
+            self.t["sts_plc_run"]: True,
+            self.t["sts_ecat_ok"]: True,
+            self.t["sts_drv_main_pwr"]: True,
+            self.t["sts_drv_pot"]: False,
+            self.t["sts_drv_not"]: False,
+            self.t["sts_lock1"]: False,
+            self.t["sts_servo_on"]: False,
+            self.t["sts_homed"]: False,
+            self.t["sts_busy"]: False,
+            self.t["sts_axis_error"]: False,
+            self.t["sts_drive_fault"]: False,
+            self.t["sts_error_id"]: 0,
+            self.t["fb_pwr_busy"]: False,
+            self.t["fb_pwr_err"]: False,
+            self.t["fb_pwr_errid"]: 0,
+            self.t["fb_hm_done"]: False,
+            self.t["fb_hm_busy"]: False,
+            self.t["fb_hm_ca"]: False,
+            self.t["fb_hm_err"]: False,
+            self.t["fb_hm_errid"]: 0,
+            self.t["fb_mv_done"]: False,
+            self.t["fb_mv_busy"]: False,
+            self.t["fb_mv_actv"]: False,
+            self.t["fb_mv_ca"]: False,
+            self.t["fb_mv_err"]: False,
+            self.t["fb_mv_errid"]: 0,
+        }
+        self._last_move_rel = False
+        self._last_move_abs = False
+        self._last_home = False
+        self._move_remaining = 0.0
+        self._move_active = False
+        self._move_done = False
+        self._move_aborted = False
+        self._homing_active = False
+        self._home_done = False
+        self._home_aborted = False
+        self._stopping = False
+        self._prev_vel = 0.0
+
+    def write(self, tag_name: str, value: Any) -> None:
+        """Apply an HMI write to the simulated PLC tag table."""
+        self.tags[tag_name] = value
+
+    def inject_fault(self, error_id: int, drive_fault: bool = False) -> None:
+        """Inject a simulated axis or G5 drive fault for offline training."""
+        self.tags[self.t["sts_axis_error"]] = True
+        self.tags[self.t["sts_drive_fault"]] = drive_fault
+        self.tags[self.t["sts_error_id"]] = int(error_id)
+        self._move_active = False
+        self._homing_active = False
+
+    def set_drv_ready(self, ready: bool) -> None:
+        """Simulate G5 EtherCAT drive ready status changing."""
+        self.tags[self.t["sts_drv_ready"]] = bool(ready)
+
+    def set_ecat_ok(self, ok: bool) -> None:
+        """Simulate EtherCAT link loss/recovery between NJ301 and G5 drive."""
+        self.tags[self.t["sts_ecat_ok"]] = bool(ok)
+        if not ok:
+            self.tags[self.t["sts_drv_ready"]] = False
+            self.tags[self.t["sts_axis_error"]] = True
+            self.tags[self.t["sts_drive_fault"]] = True
+            self.tags[self.t["sts_error_id"]] = 0x6420
+            self._move_active = False
+            self._homing_active = False
+        else:
+            self.tags[self.t["sts_drv_ready"]] = True
+
+    def read_all(self) -> dict[str, Any]:
+        """Return a shallow copy of current simulated PLC tags."""
+        return dict(self.tags)
+
+    def step(self, dt: float) -> None:
+        """Advance simulated servo physics by ``dt`` seconds."""
+        dt = max(0.005, min(dt, 0.5))
+
+        mc_en = bool(self.tags[self.t["cmd_mc_en"]])
+        startpg = bool(self.tags[self.t["cmd_start_pg"]])
+        drv_ready = bool(self.tags[self.t["sts_drv_ready"]])
+        cmd_servo = bool(self.tags[self.t["cmd_servo_on"]])
+        cmd_reset = bool(self.tags[self.t["cmd_reset"]])
+        cmd_home = bool(self.tags[self.t["cmd_home"]])
+        cmd_stop = bool(self.tags[self.t["cmd_stop"]])
+        jog_fwd = bool(self.tags[self.t["cmd_jog_fwd"]])
+        jog_rev = bool(self.tags[self.t["cmd_jog_rev"]])
+        cmd_move_rel = bool(self.tags[self.t["cmd_move_rel"]])
+        cmd_move_abs = bool(self.tags[self.t["cmd_move_abs"]])
+
+        target_dist = float(self.tags[self.t["param_target_pos"]])
+        target_vel = max(1.0, abs(float(self.tags[self.t["param_target_vel"]])))
+        param_accel = max(1.0, abs(float(self.tags[self.t["param_accel"]])))
+        param_decel = max(1.0, abs(float(self.tags[self.t["param_decel"]])))
+
+        pos = float(self.tags[self.t["act_pos"]])
+        vel = float(self.tags[self.t["act_vel"]])
+        axis_error = bool(self.tags[self.t["sts_axis_error"]])
+        drive_fault = bool(self.tags[self.t["sts_drive_fault"]])
+        error_id = int(self.tags[self.t["sts_error_id"]])
+
+        # Rising edge on MC_Reset clears latched faults and pulls axis inside soft limit
+        if cmd_reset and (axis_error or drive_fault):
+            axis_error = False
+            drive_fault = False
+            error_id = 0
+            if abs(pos) > self.SOFT_LIMIT_UNITS:
+                pos = math.copysign(self.SOFT_LIMIT_UNITS - 50.0, pos)
+
+        # Section0 Rung 0-2: MC_en -> Lock1 -> MC_Power
+        lock1 = mc_en and drv_ready and (startpg or cmd_servo)
+        servo_on = lock1 and not axis_error and not drive_fault
+        if not servo_on:
+            if self._move_active:
+                self._move_aborted = True
+            if self._homing_active:
+                self._home_aborted = True
+            self._move_active = False
+            self._homing_active = False
+            self._move_remaining = 0.0
+
+        # MC_Stop overrides active motion
+        if cmd_stop:
+            self._stopping = True
+            if self._move_active:
+                self._move_aborted = True
+            if self._homing_active:
+                self._home_aborted = True
+            self._move_active = False
+            self._homing_active = False
+            self._move_remaining = 0.0
+        elif abs(vel) < 0.1:
+            self._stopping = False
+
+        # Rising edges for MC_Home, MC_MoveRelative, and MC_MoveAbsolute
+        home_rising = cmd_home and not self._last_home
+        move_rel_rising = cmd_move_rel and not self._last_move_rel
+        move_abs_rising = cmd_move_abs and not self._last_move_abs
+        self._last_home = cmd_home
+        self._last_move_rel = cmd_move_rel
+        self._last_move_abs = cmd_move_abs
+
+        if servo_on and not self._stopping:
+            if home_rising:
+                self._homing_active = True
+                self._home_done = False
+                self._home_aborted = False
+                if self._move_active:
+                    self._move_aborted = True
+                self._move_active = False
+                self._move_remaining = -pos
+            elif move_rel_rising and abs(target_dist) > 0.001:
+                self._move_active = True
+                self._move_done = False
+                self._move_aborted = False
+                if self._homing_active:
+                    self._home_aborted = True
+                self._homing_active = False
+                self._move_remaining = target_dist
+            elif move_abs_rising and abs(target_dist - pos) > 0.001:
+                self._move_active = True
+                self._move_done = False
+                self._move_aborted = False
+                if self._homing_active:
+                    self._home_aborted = True
+                self._homing_active = False
+                self._move_remaining = target_dist - pos
+
+        # Compute desired velocity
+        desired_vel = 0.0
+        if not servo_on or self._stopping:
+            desired_vel = 0.0
+        elif jog_fwd and not jog_rev:
+            if self._move_active:
+                self._move_aborted = True
+            if self._homing_active:
+                self._home_aborted = True
+            self._move_active = False
+            self._homing_active = False
+            desired_vel = target_vel
+        elif jog_rev and not jog_fwd:
+            if self._move_active:
+                self._move_aborted = True
+            if self._homing_active:
+                self._home_aborted = True
+            self._move_active = False
+            self._homing_active = False
+            desired_vel = -target_vel
+        elif self._homing_active:
+            dist_to_zero = -pos
+            if abs(dist_to_zero) <= 0.5:
+                pos = 0.0
+                vel = 0.0
+                self._homing_active = False
+                self._home_done = True
+                self.tags[self.t["sts_homed"]] = True
+                desired_vel = 0.0
+            else:
+                home_speed = min(target_vel, max(50.0, abs(dist_to_zero) * 2.5))
+                desired_vel = math.copysign(home_speed, dist_to_zero)
+        elif self._move_active:
+            if abs(self._move_remaining) <= 0.5:
+                self._move_active = False
+                self._move_done = True
+                self._move_remaining = 0.0
+                desired_vel = 0.0
+            else:
+                ramp_speed = math.sqrt(2.0 * param_decel * abs(self._move_remaining))
+                cmd_speed = min(target_vel, max(5.0, ramp_speed))
+                desired_vel = math.copysign(cmd_speed, self._move_remaining)
+
+        # Apply acceleration / deceleration limits
+        if self._stopping or not servo_on:
+            accel_limit = max(1500.0, param_decel * 3.0)
+        elif abs(desired_vel) > abs(vel) and (desired_vel * vel >= 0):
+            accel_limit = param_accel
+        else:
+            accel_limit = param_decel
+
+        dv_max = accel_limit * dt
+        dv = desired_vel - vel
+        if abs(dv) <= dv_max:
+            vel = desired_vel
+        else:
+            vel += math.copysign(dv_max, dv)
+
+        # Integrate position
+        delta_pos = vel * dt
+        if self._homing_active:
+            if abs(delta_pos) >= abs(pos):
+                pos = 0.0
+                vel = 0.0
+                delta_pos = 0.0
+                self._homing_active = False
+                self._home_done = True
+                self.tags[self.t["sts_homed"]] = True
+        elif self._move_active:
+            if abs(delta_pos) >= abs(self._move_remaining):
+                delta_pos = self._move_remaining
+                self._move_remaining = 0.0
+                self._move_active = False
+                self._move_done = True
+                vel = 0.0
+            else:
+                self._move_remaining -= delta_pos
+
+        pos += delta_pos
+
+        # Check simulated software overtravel limit
+        if abs(pos) > self.SOFT_LIMIT_UNITS and not axis_error:
+            axis_error = True
+            error_id = 0x5430
+            vel = 0.0
+            servo_on = False
+            self._move_active = False
+            self._homing_active = False
+
+        # Estimate motor torque (% rated)
+        accel = (vel - self._prev_vel) / dt
+        self._prev_vel = vel
+        if servo_on:
+            torque = (accel / max(200.0, param_accel * 0.5)) * 18.0 + (
+                vel / max(1000.0, target_vel)
+            ) * 22.0 + random.uniform(-0.35, 0.35)
+        else:
+            torque = random.uniform(-0.08, 0.08)
+
+        busy = servo_on and (
+            self._move_active or self._homing_active or jog_fwd or jog_rev or abs(vel) > 0.5
+        )
+
+        self.tags[self.t["act_pos"]] = round(pos, 2)
+        self.tags[self.t["act_vel"]] = round(vel, 2)
+        self.tags[self.t["act_torque"]] = round(max(-300.0, min(300.0, torque)), 2)
+        self.tags[self.t["sts_lock1"]] = lock1
+        self.tags[self.t["sts_servo_on"]] = servo_on
+        self.tags[self.t["sts_busy"]] = busy
+        self.tags[self.t["sts_axis_error"]] = axis_error
+        self.tags[self.t["sts_drive_fault"]] = drive_fault
+        self.tags[self.t["sts_error_id"]] = error_id
+        self.tags[self.t["sts_drv_pot"]] = pos > self.SOFT_LIMIT_UNITS
+        self.tags[self.t["sts_drv_not"]] = pos < -self.SOFT_LIMIT_UNITS
+
+        # FB Diagnostics matching Section0
+        self.tags[self.t["fb_pwr_busy"]] = servo_on
+        self.tags[self.t["fb_pwr_err"]] = axis_error
+        self.tags[self.t["fb_pwr_errid"]] = error_id if axis_error else 0
+
+        self.tags[self.t["fb_hm_done"]] = self._home_done
+        self.tags[self.t["fb_hm_busy"]] = self._homing_active
+        self.tags[self.t["fb_hm_ca"]] = self._home_aborted
+        self.tags[self.t["fb_hm_err"]] = axis_error
+        self.tags[self.t["fb_hm_errid"]] = error_id if axis_error else 0
+
+        self.tags[self.t["fb_mv_done"]] = self._move_done
+        self.tags[self.t["fb_mv_busy"]] = self._move_active
+        self.tags[self.t["fb_mv_actv"]] = self._move_active
+        self.tags[self.t["fb_mv_ca"]] = self._move_aborted
+        self.tags[self.t["fb_mv_err"]] = axis_error
+        self.tags[self.t["fb_mv_errid"]] = error_id if axis_error else 0
+
+
+class PlcWorker(QThread):
+    """Background QThread polling Omron NJ301 tags every 100 ms."""
+
+    telemetry_updated = Signal(object)
+    connection_changed = Signal(str, str)
+    log_message = Signal(str)
+
+    POLL_INTERVAL_S = 0.10
+    RECONNECT_INITIAL_S = 1.0
+    RECONNECT_MAX_S = 10.0
+
+    def __init__(
+        self,
+        ip_address: str,
+        sim_mode: bool = True,
+        tag_profile: str = DEFAULT_TAG_PROFILE,
+        extra_read_tags: list[str] | None = None,
+        parent: Any = None,
+    ) -> None:
+        super().__init__(parent)
+        self.ip_address = ip_address.strip()
+        self.sim_mode = sim_mode
+        self.tag_profile = tag_profile if tag_profile in TAG_PROFILES else DEFAULT_TAG_PROFILE
+        self.tags = TAG_PROFILES[self.tag_profile]
+        self._running = True
+        self._write_queue: queue.Queue[tuple[str, Any]] = queue.Queue()
+        self._scheduled_resets: list[tuple[float, str, Any]] = []
+        self._simulator = MotionSimulator(self.tags) if sim_mode else None
+        self._eip: Any = None
+        self._missing_optional_tags: set[str] = set()
+        self._extra_read_tags: list[str] = list(dict.fromkeys(t for t in (extra_read_tags or []) if t))
+
+    def set_extra_read_tags(self, tags: list[str]) -> None:
+        """Thread-safe update of custom PLC tags to poll every 100 ms."""
+        clean = list(dict.fromkeys(t.strip() for t in tags if t and t.strip()))
+        self._write_queue.put(("__SET_EXTRA_TAGS__", clean))
+
+    def enqueue_write(self, tag_key_or_name: str, value: Any) -> None:
+        """Thread-safe enqueue of a tag write (accepts profile key or raw PLC tag)."""
+        tag_name = self.tags.get(tag_key_or_name, tag_key_or_name)
+        self._write_queue.put((tag_name, value))
+
+    def enqueue_pulse(self, tag_key_or_name: str, duration_s: float = 0.30) -> None:
+        """Set a BOOL tag True immediately and schedule False after ``duration_s``."""
+        tag_name = self.tags.get(tag_key_or_name, tag_key_or_name)
+        self._write_queue.put((tag_name, True))
+        self._write_queue.put(("__SCHEDULE_RESET__", (time.monotonic() + duration_s, tag_name, False)))
+
+    def enqueue_move_relative(
+        self,
+        distance: float,
+        velocity: float,
+        accel: float = 500.0,
+        decel: float = 500.0,
+        jerk: float = 0.0,
+    ) -> None:
+        """Write motion profile parameters before pulsing MC_MoveRelative execute."""
+        self.enqueue_write("param_target_pos", float(distance))
+        self.enqueue_write("param_target_vel", float(velocity))
+        self.enqueue_write("param_accel", float(accel))
+        self.enqueue_write("param_decel", float(decel))
+        self.enqueue_write("param_jerk", float(jerk))
+        self.enqueue_pulse("cmd_move_rel", duration_s=0.30)
+
+    def enqueue_move_absolute(
+        self,
+        position: float,
+        velocity: float,
+        accel: float = 500.0,
+        decel: float = 500.0,
+        jerk: float = 0.0,
+    ) -> None:
+        """Write motion profile parameters before pulsing MC_MoveAbsolute execute."""
+        self.enqueue_write("param_target_pos", float(position))
+        self.enqueue_write("param_target_vel", float(velocity))
+        self.enqueue_write("param_accel", float(accel))
+        self.enqueue_write("param_decel", float(decel))
+        self.enqueue_write("param_jerk", float(jerk))
+        self.enqueue_pulse("cmd_move_abs", duration_s=0.30)
+
+    def inject_sim_fault(self, error_id: int, drive_fault: bool = False) -> None:
+        """Thread-safe request to inject a fault into Simulation Mode."""
+        if self.sim_mode:
+            self._write_queue.put(("__SIM_INJECT_FAULT__", (int(error_id), bool(drive_fault))))
+
+    def toggle_sim_drv_ready(self) -> None:
+        """Thread-safe request to toggle simulated DrvStatus.Ready."""
+        if self.sim_mode:
+            self._write_queue.put(("__SIM_TOGGLE_DRV_READY__", None))
+
+    def toggle_sim_ecat(self) -> None:
+        """Thread-safe request to toggle simulated EtherCAT link health."""
+        if self.sim_mode:
+            self._write_queue.put(("__SIM_TOGGLE_ECAT__", None))
+
+    def stop_worker(self) -> None:
+        """Request clean shutdown of the polling loop."""
+        self._running = False
+
+    def run(self) -> None:
+        if self.sim_mode:
+            self.connection_changed.emit("sim", "● SIMULATION MODE")
+            self.log_message.emit(f"Simulation Mode active ({self.tag_profile}, 100 ms poll).")
+        else:
+            self.connection_changed.emit("connecting", f"● CONNECTING ({self.ip_address})...")
+            if not self._connect_live():
+                self.connection_changed.emit("error", "● CONNECTION FAILED")
+                return
+            self.connection_changed.emit("connected", f"● CONNECTED ({self.ip_address})")
+            self.log_message.emit(f"Connected to Omron NJ301 at {self.ip_address} ({self.tag_profile}).")
+
+        last_step = time.monotonic()
+        try:
+            while self._running:
+                cycle_start = time.monotonic()
+
+                self._process_scheduled_resets(cycle_start)
+                self._drain_write_queue()
+
+                if self.sim_mode:
+                    assert self._simulator is not None
+                    self._simulator.step(cycle_start - last_step)
+                    last_step = cycle_start
+                    raw = self._simulator.read_all()
+                else:
+                    raw = self._read_live_tags()
+                    if raw is None:
+                        self.connection_changed.emit("error", "● CONNECTION LOST")
+                        log.warning("Connection to %s lost", self.ip_address)
+                        if not self._reconnect_with_backoff():
+                            break
+                        continue
+
+                poll_ms = (time.monotonic() - cycle_start) * 1000.0
+                snapshot = self._build_snapshot(raw, poll_ms)
+                self.telemetry_updated.emit(snapshot)
+
+                elapsed = time.monotonic() - cycle_start
+                remaining = max(0.0, self.POLL_INTERVAL_S - elapsed)
+                self._interruptible_sleep(remaining)
+        finally:
+            self._safe_shutdown_outputs()
+            self._disconnect_live()
+            if not self._running:
+                self.connection_changed.emit("disconnected", "● DISCONNECTED")
+
+    def _reconnect_with_backoff(self) -> bool:
+        """Retry the live connection with exponential backoff until stopped.
+
+        Pending writes and scheduled pulses are discarded so stale motion
+        commands are never replayed after the link returns.
+        """
+        self._disconnect_live()
+        while True:
+            try:
+                self._write_queue.get_nowait()
+            except queue.Empty:
+                break
+        self._scheduled_resets.clear()
+        self._missing_optional_tags.clear()
+
+        delay = self.RECONNECT_INITIAL_S
+        attempt = 0
+        while self._running:
+            self._interruptible_sleep(delay)
+            if not self._running:
+                break
+            attempt += 1
+            self.connection_changed.emit("connecting", f"● RECONNECTING ({self.ip_address}) #{attempt}...")
+            log.info("Reconnect attempt %d to %s", attempt, self.ip_address)
+            if self._connect_live():
+                self.connection_changed.emit("connected", f"● CONNECTED ({self.ip_address})")
+                self.log_message.emit(f"Reconnected to PLC after {attempt} attempt(s).")
+                return True
+            delay = min(delay * 2.0, self.RECONNECT_MAX_S)
+        return False
+
+    def _interruptible_sleep(self, seconds: float) -> None:
+        """Sleep in 20 ms slices so stop_worker() exits promptly."""
+        deadline = time.monotonic() + seconds
+        while self._running and time.monotonic() < deadline:
+            time.sleep(min(0.02, max(0.0, deadline - time.monotonic())))
+
+    def _process_scheduled_resets(self, now: float) -> None:
+        still_pending: list[tuple[float, str, Any]] = []
+        for due_time, tag_name, reset_val in self._scheduled_resets:
+            if now >= due_time:
+                self._write_single(tag_name, reset_val)
+            else:
+                still_pending.append((due_time, tag_name, reset_val))
+        self._scheduled_resets = still_pending
+
+    def _drain_write_queue(self) -> None:
+        while True:
+            try:
+                tag_name, payload = self._write_queue.get_nowait()
+            except queue.Empty:
+                break
+
+            if tag_name == "__SCHEDULE_RESET__":
+                self._scheduled_resets.append(payload)
+            elif tag_name == "__SIM_INJECT_FAULT__":
+                if self._simulator is not None:
+                    self._simulator.inject_fault(*payload)
+            elif tag_name == "__SIM_TOGGLE_DRV_READY__":
+                if self._simulator is not None:
+                    cur = bool(self._simulator.tags[self._simulator.t["sts_drv_ready"]])
+                    self._simulator.set_drv_ready(not cur)
+            elif tag_name == "__SIM_TOGGLE_ECAT__":
+                if self._simulator is not None:
+                    cur = bool(self._simulator.tags[self._simulator.t["sts_ecat_ok"]])
+                    self._simulator.set_ecat_ok(not cur)
+            elif tag_name == "__SET_EXTRA_TAGS__":
+                self._extra_read_tags = list(payload)
+            else:
+                self._write_single(tag_name, payload)
+
+    def _write_single(self, tag_name: str, value: Any) -> None:
+        if self.sim_mode:
+            assert self._simulator is not None
+            self._simulator.write(tag_name, value)
+            return
+
+        if self._eip is None:
+            return
+        try:
+            self._eip.write_variable(tag_name, value)
+        except Exception as exc:
+            log.error("Write failed (%s): %s", tag_name, exc)
+            self.log_message.emit(f"Write failed ({tag_name}): {exc}")
+
+    def _connect_live(self) -> bool:
+        try:
+            from aphyt import omron  # Lazy import so Sim Mode works without aphyt installed
+        except ImportError as exc:
+            self.log_message.emit(f"aphyt library not installed: {exc}")
+            return False
+
+        eip: Any = None
+        try:
+            eip_cls = getattr(omron, "NSeries", None) or omron.n_series.NSeriesEIP
+            eip = eip_cls()
+            try:
+                eip.connect_explicit(self.ip_address, connection_timeout=3.0)
+            except TypeError:
+                eip.connect_explicit(self.ip_address)
+            if hasattr(eip, "register_session"):
+                eip.register_session()
+            eip.update_variable_dictionary()
+            self._eip = eip
+            return True
+        except Exception as exc:
+            log.error("PLC connection error (%s): %s", self.ip_address, exc)
+            self.log_message.emit(f"PLC connection error ({self.ip_address}): {exc}")
+            if eip is not None:
+                try:
+                    eip.close_explicit()
+                except Exception:
+                    pass
+            self._eip = None
+            return False
+
+    def _read_live_tags(self) -> dict[str, Any] | None:
+        if self._eip is None:
+            return None
+
+        data: dict[str, Any] = {}
+        try:
+            for key in CORE_READ_KEYS:
+                tag = self.tags[key]
+                data[tag] = self._eip.read_variable(tag)
+        except Exception as exc:
+            self.log_message.emit(f"Tag read error: {exc}")
+            return None
+
+        for key in OPTIONAL_READ_KEYS:
+            tag = self.tags[key]
+            if tag in self._missing_optional_tags:
+                continue
+            try:
+                data[tag] = self._eip.read_variable(tag)
+            except Exception:
+                self._missing_optional_tags.add(tag)
+                self.log_message.emit(f"Optional PLC tag not published: {tag}")
+
+        for tag in self._extra_read_tags:
+            if tag in data or tag in self._missing_optional_tags:
+                continue
+            try:
+                data[tag] = self._eip.read_variable(tag)
+            except Exception:
+                self._missing_optional_tags.add(tag)
+                self.log_message.emit(f"Custom PLC tag not published: {tag}")
+
+        return data
+
+    def _safe_shutdown_outputs(self) -> None:
+        """Ensure momentary jog commands are cleared on disconnect/exit."""
+        for key in ("cmd_jog_fwd", "cmd_jog_rev"):
+            self._write_single(self.tags[key], False)
+
+    def _disconnect_live(self) -> None:
+        if self._eip is None:
+            return
+        if hasattr(self._eip, "unregister_session"):
+            try:
+                self._eip.unregister_session()
+            except Exception:
+                pass
+        try:
+            self._eip.close_explicit()
+        except Exception:
+            pass
+        self._eip = None
+
+    def _build_snapshot(self, raw: dict[str, Any], poll_ms: float) -> TelemetrySnapshot:
+        t = self.tags
+        axis_error = bool(raw.get(t["sts_axis_error"], False))
+        drive_fault = bool(raw.get(t["sts_drive_fault"], False))
+        error_id = int(raw.get(t["sts_error_id"], 0) or 0)
+
+        fault_msg = format_fault_banner(axis_error, drive_fault, error_id)
+
+        return TelemetrySnapshot(
+            timestamp=time.monotonic(),
+            actual_pos=float(raw.get(t["act_pos"], 0.0) or 0.0),
+            actual_vel=float(raw.get(t["act_vel"], 0.0) or 0.0),
+            actual_torque=float(raw.get(t["act_torque"], 0.0) or 0.0),
+            servo_on=bool(raw.get(t["sts_servo_on"], False)),
+            homed=bool(raw.get(t["sts_homed"], False)),
+            busy=bool(raw.get(t["sts_busy"], False)),
+            axis_error=axis_error,
+            drive_fault=drive_fault,
+            error_id=error_id,
+            fault_message=fault_msg,
+            poll_ms=poll_ms,
+            mc_en=bool(raw.get(t["cmd_mc_en"], True)),
+            startpg=bool(raw.get(t["cmd_start_pg"], False)),
+            drv_ready=bool(raw.get(t["sts_drv_ready"], True)),
+            plc_run=bool(raw.get(t["sts_plc_run"], True)),
+            ecat_ok=bool(raw.get(t["sts_ecat_ok"], True)),
+            drv_main_pwr=bool(raw.get(t["sts_drv_main_pwr"], True)),
+            drv_pot=bool(raw.get(t["sts_drv_pot"], False)),
+            drv_not=bool(raw.get(t["sts_drv_not"], False)),
+            lock1=bool(raw.get(t["sts_lock1"], False)),
+            pwr_busy=bool(raw.get(t["fb_pwr_busy"], False)),
+            pwr_err=bool(raw.get(t["fb_pwr_err"], False)),
+            pwr_err_id=int(raw.get(t["fb_pwr_errid"], 0) or 0),
+            home_done=bool(raw.get(t["fb_hm_done"], False)),
+            home_busy=bool(raw.get(t["fb_hm_busy"], False)),
+            home_aborted=bool(raw.get(t["fb_hm_ca"], False)),
+            home_err=bool(raw.get(t["fb_hm_err"], False)),
+            home_err_id=int(raw.get(t["fb_hm_errid"], 0) or 0),
+            move_done=bool(raw.get(t["fb_mv_done"], False)),
+            move_busy=bool(raw.get(t["fb_mv_busy"], False)),
+            move_active=bool(raw.get(t["fb_mv_actv"], False)),
+            move_aborted=bool(raw.get(t["fb_mv_ca"], False)),
+            move_err=bool(raw.get(t["fb_mv_err"], False)),
+            move_err_id=int(raw.get(t["fb_mv_errid"], 0) or 0),
+            custom_values={tag: raw.get(tag) for tag in self._extra_read_tags},
+        )
