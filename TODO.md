@@ -31,6 +31,7 @@
 ---
 
 ## Phase 2: Sysmac Studio v1.30 PLC Setup
+- [ ] *(Optional shortcut)* Pre-stage the 48 globals in your project offline: `python tools/smc2_tool.py sync pruebaplc.smc2 --tsv sysmac_plc/TestLadder_GlobalVariables.tsv -o pruebaplc_synced.smc2`, then open it in Sysmac Studio
 - [ ] **Option A (Keep `Section0` Ladder):** Follow [sysmac_plc/Section0_Ladder_Guide.md](sysmac_plc/Section0_Ladder_Guide.md) and import all 48 Global Variables from [sysmac_plc/TestLadder_GlobalVariables.tsv](sysmac_plc/TestLadder_GlobalVariables.tsv) (`Network Publish = Publish Only`)
 - [ ] **Option B (Structured Text POU):** Import [sysmac_plc/GlobalVariables_Sysmac.tsv](sysmac_plc/GlobalVariables_Sysmac.tsv) (or [sysmac_plc/TestLadder_GlobalVariables.tsv](sysmac_plc/TestLadder_GlobalVariables.tsv)) into **Sysmac Studio v1.30 -> Programming -> Data -> Global Variables**
 - [ ] Confirm **Network Publish** = `Publish Only` on every published variable so `aphyt` can discover them via `update_variable_dictionary()`
@@ -88,6 +89,8 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](sysmac_plc/
 - [x] Enforce limits in the PLC too (drafted offline, **unverified on hardware**): velocity clamp (`MAX_VEL`) and `TRAVEL_LIMIT` check on jog / relative / absolute moves in [sysmac_plc/HMI_Interface.st](sysmac_plc/HMI_Interface.st), `HMI_Sts_TravelBlocked` flag
   - [ ] Set `TRAVEL_LIMIT` / `MAX_VEL` to the real axis limits and verify on hardware
 - [ ] Fix `pruebaplc.smc2` `Section0`: `mvr.Execute` is driven by `Hm_D` (auto-starts a move after homing) with hard-coded `Distance 100000000.0` / `Velocity 10000000.0`; all variables are local and `NoPublication` (see [Section0_Ladder_Guide.md](sysmac_plc/Section0_Ladder_Guide.md) Step 2 and 3b)
+  - [x] Offline fix drafted: [HMI_Interface.st](sysmac_plc/HMI_Interface.st) and the ladder guide now trigger `mvr` from `HMI_Cmd_MoveRel` only
+  - [ ] Apply the same edits to `Section0` in Sysmac Studio (variables can be pre-staged with `tools/smc2_tool.py sync`)
 - [ ] Keep E-Stop hardwired (not HMI-dependent) and display its state in the HMI
 
 ### Engineering
@@ -97,10 +100,11 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](sysmac_plc/
 - [x] Add CI ([.github/workflows/ci.yml](.github/workflows/ci.yml): Windows, offscreen Qt, `ruff check .` + `pytest`); run locally with `pip install -r requirements-dev.txt` then `python -m pytest -q`
 - [x] Pin exact dependency versions in `requirements.txt`; dev tools in `requirements-dev.txt`
 - [x] Add rotating log files ([app_logging.py](app_logging.py) -> `logs/softhmi.log`) and automatic PLC reconnect with backoff (1 s to 10 s) in [plc_worker.py](plc_worker.py); stale queued writes/pulses are discarded on reconnect
-
 - [x] Add offline Sysmac project tool [tools/smc2_tool.py](tools/smc2_tool.py) (`info` / `list` / `publish` / `sync` / `verify`; writes a new `.smc2`, edits variable tables only) with [tests/test_smc2_tool.py](tests/test_smc2_tool.py)
   - [ ] Open `pruebaplc_synced.smc2` in Sysmac Studio, confirm it loads, `Publish Only` shows on the globals, and `F7` builds; if not, adjust `--publish-value`
   - [ ] Ladder rewiring (`mvr.Execute`, `HMI_Param_*` inputs, watchdog) is still manual in Sysmac Studio
+
+- [x] Fix malformed rows (extra column) for `HMI_Param_Accel/Decel/Jerk` in [TestLadder_GlobalVariables.tsv](sysmac_plc/TestLadder_GlobalVariables.tsv); profile and TSV now both list 48 variables
 
 ### Features
 - [ ] Persist alarm history to disk, add export, and an acknowledge-required workflow
@@ -121,6 +125,8 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](sysmac_plc/
 | `btn_connect` | `QPushButton` | HMI Local | *(N/A — Session Control)* | — | — | Opens/closes `aphyt` CIP explicit session |
 | `lbl_conn_status` | `QLabel` | HMI Local | *(N/A — Worker State)* | — | — | Displays `DISCONNECTED` / `SIMULATION MODE` / `CONNECTED` |
 | `chk_sim_mode` | `QCheckBox` | HMI Local | *(N/A — Mode Toggle)* | — | — | Switches between `MotionSimulator` and live NJ301 |
+| *(no widget)* | — | HMI → PLC | `HMI_Heartbeat` | `UDINT` | `Publish Only` | PLC watchdog input (incremented every 100 ms by `PlcWorker`) |
+| `tbl_alarm_log` (WDOG rows) | `QTableWidget` | PLC → HMI | `HMI_Sts_WdTrip`, `HMI_Sts_TravelBlocked` | `BOOL`, `BOOL` | `Publish Only` | PLC watchdog trip / travel-clamp refusal flags |
 | `lbl_fault_banner` | `QLabel` | PLC → HMI | `HMI_Sts_AxisError`, `HMI_Sts_DriveFault`, `HMI_Sts_ErrorID` | `BOOL`, `BOOL`, `WORD` | `Publish Only` | `MC_Axis000.MFaultLvl.Active`, `MC_Axis000.DrvStatus.DrvAlarm`, `MC_Axis000.MFaultLvl.Code` |
 | `btn_servo_on` | `QPushButton` | HMI ↔ PLC | `HMI_Cmd_ServoOn` (W) / `HMI_Sts_ServoOn` (R) | `BOOL` / `BOOL` | `Publish Only` | `MC_Power.Enable` (W) / `MC_Axis000.DrvStatus.ServoOn` (R) |
 | `btn_reset` | `QPushButton` | HMI → PLC | `HMI_Cmd_Reset` | `BOOL` | `Publish Only` | `MC_Reset.Execute` (300 ms pulse) |
