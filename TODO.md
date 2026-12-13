@@ -98,6 +98,10 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](sysmac_plc/
 - [x] Pin exact dependency versions in `requirements.txt`; dev tools in `requirements-dev.txt`
 - [x] Add rotating log files ([app_logging.py](app_logging.py) -> `logs/softhmi.log`) and automatic PLC reconnect with backoff (1 s to 10 s) in [plc_worker.py](plc_worker.py); stale queued writes/pulses are discarded on reconnect
 
+- [x] Add offline Sysmac project tool [tools/smc2_tool.py](tools/smc2_tool.py) (`info` / `list` / `publish` / `sync` / `verify`; writes a new `.smc2`, edits variable tables only) with [tests/test_smc2_tool.py](tests/test_smc2_tool.py)
+  - [ ] Open `pruebaplc_synced.smc2` in Sysmac Studio, confirm it loads, `Publish Only` shows on the globals, and `F7` builds; if not, adjust `--publish-value`
+  - [ ] Ladder rewiring (`mvr.Execute`, `HMI_Param_*` inputs, watchdog) is still manual in Sysmac Studio
+
 ### Features
 - [ ] Persist alarm history to disk, add export, and an acknowledge-required workflow
 - [ ] Add user roles (operator / instructor / engineer) extending the operator lock

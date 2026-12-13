@@ -60,6 +60,19 @@ Edit the layout visually in Qt Designer:
 
 ---
 
+## 3b. Editing Sysmac project files offline (`tools/smc2_tool.py`)
+
+`.smc2` projects are ZIP archives of XML. The tool edits only the **variable tables** and never touches the source file:
+
+```powershell
+.venv\Scripts\python.exe tools\smc2_tool.py info   pruebaplc.smc2
+.venv\Scripts\python.exe tools\smc2_tool.py list   pruebaplc.smc2 --scope local
+.venv\Scripts\python.exe tools\smc2_tool.py sync   pruebaplc.smc2 --tsv sysmac_plc\TestLadder_GlobalVariables.tsv -o pruebaplc_synced.smc2
+.venv\Scripts\python.exe tools\smc2_tool.py verify pruebaplc.smc2 pruebaplc_synced.smc2
+```
+
+`sync` publishes every TSV variable as a global (`Publish Only`): existing globals are re-published, POU locals are promoted (the POU keeps a `VAR_EXTERNAL` reference) and missing ones are created. Add `--dry-run` to preview. Ladder/ST bodies are **not** edited (do rung changes in Sysmac Studio per the Section0 guide). Always open the result in Sysmac Studio, press `F7`, and keep the original; the XML value used for `Publish Only` is `PublishOnly` and can be changed with `--publish-value` if Studio rejects it.
+
 ## 4. Testing & Rebuilding `SoftHMI.exe`
 ```powershell
 # Offline unit & mocked-aphyt PLC tests

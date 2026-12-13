@@ -28,9 +28,9 @@ HMI_Cmd_MoveRel	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: mvr (MC_MoveRelati
 HMI_Cmd_MoveAbs	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: MC_MoveAbsolute.Execute (300 ms pulse)
 HMI_Param_TargetPos	LREAL	500000.0		FALSE	FALSE	Publish Only	SoftHMI: mvr Distance (pls)
 HMI_Param_TargetVel	LREAL	500000.0		FALSE	FALSE	Publish Only	SoftHMI: Target Velocity (pls/s, max 500,000 = 3,000 RPM @ 10,000 pls/rev)
-HMI_Param_Accel	LREAL	500.0		FALSE	FALSE	FALSE	Publish Only	SoftHMI: Acceleration (pls/s^2)
-HMI_Param_Decel	LREAL	500.0		FALSE	FALSE	FALSE	Publish Only	SoftHMI: Deceleration (pls/s^2)
-HMI_Param_Jerk	LREAL	0.0		FALSE	FALSE	FALSE	Publish Only	SoftHMI: Jerk
+HMI_Param_Accel	LREAL	500.0		FALSE	FALSE	Publish Only	SoftHMI: Acceleration (pls/s^2)
+HMI_Param_Decel	LREAL	500.0		FALSE	FALSE	Publish Only	SoftHMI: Deceleration (pls/s^2)
+HMI_Param_Jerk	LREAL	0.0		FALSE	FALSE	Publish Only	SoftHMI: Jerk
 HMI_Act_Pos	LREAL	0.0		FALSE	FALSE	Publish Only	SoftHMI: MC_Axis000.Act.Pos
 HMI_Act_Vel	LREAL	0.0		FALSE	FALSE	Publish Only	SoftHMI: MC_Axis000.Act.Vel
 HMI_Act_Torque	LREAL	0.0		FALSE	FALSE	Publish Only	SoftHMI: MC_Axis000.Act.Trq
