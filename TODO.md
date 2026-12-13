@@ -88,11 +88,12 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](sysmac_plc/
 - [ ] Keep E-Stop hardwired (not HMI-dependent) and display its state in the HMI
 
 ### Engineering
-- [ ] Put project under git (`git init`; `.gitignore` covering `build/`, `dist/`, `.venv/`, `__pycache__/`) and commit
-- [ ] Split `main.py` into per-tab modules/classes (motion, telemetry, diagnostics, sequence) for testability
-- [ ] Add CI (GitHub Actions on Windows, `QT_QPA_PLATFORM=offscreen`) running both test files plus `ruff`/`pyflakes`; consider converting tests to `pytest`
-- [ ] Pin exact dependency versions in `requirements.txt` (`aphyt`, `PySide6`, `pyqtgraph`, `numpy`)
-- [ ] Add rotating log files, and automatic PLC reconnect with backoff in [plc_worker.py](plc_worker.py)
+- [x] Put project under git (repo exists with `origin`; `.gitignore` covers `build/`, `dist/`, `.venv/`, `__pycache__/`; changes committed)
+- [x] Split `main.py` into mixins: [ui_telemetry.py](ui_telemetry.py), [ui_sequence.py](ui_sequence.py), [ui_admin.py](ui_admin.py), plus [app_paths.py](app_paths.py) / [ui_constants.py](ui_constants.py)
+  - [ ] Optional: also extract motion-control and diagnostics handlers (still in `main.py`, ~1,600 lines)
+- [x] Add CI ([.github/workflows/ci.yml](.github/workflows/ci.yml): Windows, offscreen Qt, `ruff check .` + `pytest`); run locally with `pip install -r requirements-dev.txt` then `python -m pytest -q`
+- [x] Pin exact dependency versions in `requirements.txt`; dev tools in `requirements-dev.txt`
+- [x] Add rotating log files ([app_logging.py](app_logging.py) -> `logs/softhmi.log`) and automatic PLC reconnect with backoff (1 s to 10 s) in [plc_worker.py](plc_worker.py); stale queued writes/pulses are discarded on reconnect
 
 ### Features
 - [ ] Persist alarm history to disk, add export, and an acknowledge-required workflow
