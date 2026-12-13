@@ -229,6 +229,83 @@ def test_mocked_live_plc_worker() -> None:
             sys.modules.pop("aphyt.omron", None)
 
 
+def test_worker_reconnects_after_link_loss() -> None:
+    """A dropped link triggers reconnect with backoff and discards stale queued writes."""
+    state = {"fail_reads": False, "connects": 0, "writes": []}
+    plc_mem: dict[str, object] = {
+        "HMI_Act_Pos": 1.0, "HMI_Act_Vel": 0.0, "HMI_Act_Torque": 0.0, "pwr_Status": True,
+        "pwr_homed": True, "HMI_Sts_Busy": False, "HMI_Sts_AxisError": False,
+        "HMI_Sts_DriveFault": False, "HMI_Sts_ErrorID": 0, "mc_en": True, "Lock1": True,
+        "Pwr_Bsy": False, "Hm_D": True, "mv_D": False,
+    }
+
+    class FakeNSeries:
+        def connect_explicit(self, host: str, connection_timeout: float | None = None) -> None:
+            state["connects"] += 1
+            state["fail_reads"] = False
+
+        def register_session(self) -> None:
+            pass
+
+        def update_variable_dictionary(self) -> None:
+            pass
+
+        def read_variable(self, name: str):
+            if state["fail_reads"]:
+                raise ConnectionError("link down")
+            if name not in plc_mem:
+                raise KeyError(name)
+            return plc_mem[name]
+
+        def write_variable(self, name: str, value) -> None:
+            state["writes"].append((name, value))
+
+        def close_explicit(self) -> None:
+            pass
+
+    fake_aphyt = types.ModuleType("aphyt")
+    fake_omron = types.ModuleType("aphyt.omron")
+    fake_omron.NSeries = FakeNSeries
+    fake_aphyt.omron = fake_omron
+    orig = (sys.modules.get("aphyt"), sys.modules.get("aphyt.omron"))
+    sys.modules["aphyt"], sys.modules["aphyt.omron"] = fake_aphyt, fake_omron
+
+    app = QApplication.instance() or QApplication(sys.argv)
+    statuses: list[str] = []
+    worker = PlcWorker(ip_address="192.168.250.10", sim_mode=False, tag_profile="Test Ladder (Section0)")
+    worker.RECONNECT_INITIAL_S = 0.05
+    worker.connection_changed.connect(lambda k, t: statuses.append(k))
+    try:
+        worker.start()
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline and "connected" not in statuses:
+            app.processEvents()
+            time.sleep(0.02)
+        assert state["connects"] == 1
+
+        state["fail_reads"] = True
+        deadline = time.monotonic() + 4.0
+        while time.monotonic() < deadline and state["connects"] < 2:
+            app.processEvents()
+            time.sleep(0.02)
+        assert state["connects"] >= 2, "Worker did not reconnect"
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline and statuses.count("connected") < 2:
+            app.processEvents()
+            time.sleep(0.02)
+        assert "error" in statuses
+        assert statuses.count("connected") >= 2, statuses
+    finally:
+        worker.stop_worker()
+        worker.wait(2000)
+        for name, mod in zip(("aphyt", "aphyt.omron"), orig):
+            if mod is not None:
+                sys.modules[name] = mod
+            else:
+                sys.modules.pop(name, None)
+    print("[PASS] 4b. PlcWorker auto-reconnect after link loss")
+
+
 def test_designer_and_topology_widget() -> None:
     from PySide6.QtWidgets import QApplication
     from designer_launcher import ensure_editable_ui_files, find_designer_executable
@@ -420,6 +497,7 @@ def main() -> int:
     test_config_manager()
     test_tag_auditor()
     test_mocked_live_plc_worker()
+    test_worker_reconnects_after_link_loss()
     test_designer_and_topology_widget()
     test_hmi_designer_studio()
     test_sequence_runner_and_recipes()

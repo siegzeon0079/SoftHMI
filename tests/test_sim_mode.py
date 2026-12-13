@@ -42,7 +42,7 @@ def wait_until(app: QApplication, predicate, timeout_s: float = 3.5, desc: str =
 
 
 def main() -> int:
-    app = QApplication(sys.argv)
+    app = QApplication.instance() or QApplication(sys.argv)
     app.setStyle("Fusion")
     ctrl = SoftHMIController(save_on_exit=False)
     app.aboutToQuit.connect(ctrl.shutdown)
@@ -581,6 +581,11 @@ def main() -> int:
             created_csv.unlink(missing_ok=True)
         if created_png is not None and created_png.exists():
             created_png.unlink(missing_ok=True)
+
+
+def test_sim_mode_end_to_end() -> None:
+    """pytest entry point wrapping the full headless Simulation Mode walkthrough."""
+    assert main() == 0
 
 
 if __name__ == "__main__":
