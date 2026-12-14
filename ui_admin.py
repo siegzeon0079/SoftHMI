@@ -196,6 +196,8 @@ class AdminMixin:
             self._sync_tuning_permissions()
         if hasattr(self, "_sync_maintenance_permissions"):
             self._sync_maintenance_permissions()
+        if hasattr(self, "_sync_commissioning_permissions"):
+            self._sync_commissioning_permissions()
         self.btn_open_designer.setEnabled(perms.can_use_designer)
         self.btn_reload_ui.setEnabled(perms.can_use_designer)
 

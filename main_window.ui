@@ -930,6 +930,13 @@
              </property>
             </widget>
            </item>
+           <item row="7" column="0" colspan="2">
+            <widget class="QPushButton" name="btn_profile_preview">
+             <property name="text">
+              <string>Profile Preview...</string>
+             </property>
+            </widget>
+           </item>
           </layout>
          </widget>
         </item>
@@ -1954,6 +1961,20 @@
                 </size>
                </property>
               </spacer>
+             </item>
+             <item>
+              <widget class="QPushButton" name="btn_commissioning_wizard">
+               <property name="text">
+                <string>Bench Wizard</string>
+               </property>
+              </widget>
+             </item>
+             <item>
+              <widget class="QPushButton" name="btn_lab_exercises">
+               <property name="text">
+                <string>Lab Exercises</string>
+               </property>
+              </widget>
              </item>
              <item>
               <widget class="QPushButton" name="btn_refresh_drive_io">

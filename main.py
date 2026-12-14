@@ -49,6 +49,8 @@ from alarm_manager import AlarmHistoryManager
 from axis_manager import axis_configs_from_smc2
 from app_logging import setup_logging
 from app_paths import bundled_resource_path, resource_path, writable_app_dir  # noqa: F401
+from commissioning_dialog import CommissioningWizardDialog
+from commissioning_wizard import CommissioningState
 from config_manager import DEFAULT_CARD_ORDER, DEFAULT_UI_CUSTOMIZATION, ConfigManager
 from designer_launcher import ensure_editable_ui_files, find_designer_executable, launch_designer
 from drive_diag_dialog import DriveDiagDialog
@@ -63,6 +65,7 @@ from i18n import get_language, normalize_language, set_language, t
 from maintenance_dialog import MaintenanceDialog
 from maintenance_tracker import DriveMaintenanceRecord, is_absolute_motor
 from plc_worker import DEFAULT_TAG_PROFILE, MotionSimulator, PlcWorker, TelemetrySnapshot
+from profile_dialog import MotionProfileDialog
 from smc2_dialog import DriveParamsDialog, Smc2ImportDialog
 from tag_watch_dialog import TagWatchDialog
 from tuning_dialog import TuningAssistantDialog
@@ -141,6 +144,9 @@ class SoftHMIController(
         self._drive_diag_dialog: DriveDiagDialog | None = None
         self._tuning_dialog: TuningAssistantDialog | None = None
         self._maintenance_dialog: MaintenanceDialog | None = None
+        self._commissioning_dialog: CommissioningWizardDialog | None = None
+        self._commissioning_state = CommissioningState()
+        self._profile_dialog: MotionProfileDialog | None = None
         self._last_maint_ts: float | None = None
         self._last_maint_servo_on: bool = False
         self._watch_tags: list[str] = list(self._config.get("watch_tags", []))
@@ -330,6 +336,7 @@ class SoftHMIController(
         self.lbl_jerk = self._get(QLabel, "lbl_jerk")
         self.spin_jerk = self._get(QDoubleSpinBox, "spin_jerk")
         self.btn_move_rel = self._get(QPushButton, "btn_move_rel")
+        self.btn_profile_preview = self._get(QPushButton, "btn_profile_preview")
         self.frame_travel_bar = self._get(QFrame, "frame_travel_bar")
 
         # Pilot Lamps
@@ -406,6 +413,8 @@ class SoftHMIController(
         self.lbl_g5_warn_banner = self._get(QLabel, "lbl_g5_warn_banner")
         self.btn_refresh_drive_io = self._get(QPushButton, "btn_refresh_drive_io")
         self.btn_drive_history = self._get(QPushButton, "btn_drive_history")
+        self.btn_commissioning_wizard = self._get(QPushButton, "btn_commissioning_wizard")
+        self.btn_lab_exercises = self._get(QPushButton, "btn_lab_exercises")
         self.lbl_unacked_count = self._get(QLabel, "lbl_unacked_count")
         self.chk_require_ack = self._get(QCheckBox, "chk_require_ack")
         self.btn_ack_selected = self._get(QPushButton, "btn_ack_selected")
@@ -666,6 +675,7 @@ class SoftHMIController(
         self.btn_save_preset.clicked.connect(self._on_save_preset_clicked)
         self.cbo_move_mode.currentTextChanged.connect(self._on_move_mode_changed)
         self.btn_move_rel.clicked.connect(self._on_move_rel_clicked)
+        self.btn_profile_preview.clicked.connect(self._on_open_profile_preview)
         self.btn_record_csv.clicked.connect(self._on_record_csv_clicked)
         self.btn_pause_trend.clicked.connect(self._on_pause_trend_clicked)
         self.chk_show_follow_err.toggled.connect(self._on_show_follow_err_toggled)
@@ -681,6 +691,7 @@ class SoftHMIController(
         self.btn_scan_drives.clicked.connect(self._on_scan_drives_clicked)
         self.btn_refresh_drive_io.clicked.connect(self._on_refresh_drive_io_clicked)
         self.btn_drive_history.clicked.connect(self._on_drive_history_clicked)
+        self.btn_commissioning_wizard.clicked.connect(self._on_open_commissioning_wizard)
         self.chk_require_ack.toggled.connect(self._on_require_ack_toggled)
         self.btn_ack_selected.clicked.connect(self._on_ack_selected_clicked)
         self.btn_ack_all.clicked.connect(self._on_ack_all_clicked)
@@ -799,6 +810,7 @@ class SoftHMIController(
         self._sync_drive_diag_permissions()
         self._sync_tuning_permissions()
         self._sync_maintenance_permissions()
+        self._sync_commissioning_permissions()
         self._last_maint_ts = None
         self._last_maint_servo_on = False
 
@@ -826,6 +838,7 @@ class SoftHMIController(
         self._sync_drive_diag_permissions()
         self._sync_tuning_permissions()
         self._sync_maintenance_permissions()
+        self._sync_commissioning_permissions()
         if is_online and self._tag_watch_dialog is not None and shiboken6.isValid(self._tag_watch_dialog):
             if self.worker is not None:
                 self.worker.request_symbol_list()
@@ -1020,6 +1033,8 @@ class SoftHMIController(
             self._tuning_dialog.update_following_error(follow_err, self._peak_follow_err_pls)
 
         self._update_maintenance_counters(snap)
+        if self._commissioning_dialog is not None and shiboken6.isValid(self._commissioning_dialog):
+            self._commissioning_dialog.update_telemetry(snap, self._scaler.pulses_per_rev)
 
         # Sequence Runner state machine tick
         if self._seq_runner.is_running:
@@ -1443,6 +1458,7 @@ class SoftHMIController(
             (self.btn_jog_rev, "btn.jog_rev", "btn_jog_rev"),
             (self.btn_jog_fwd, "btn.jog_fwd", "btn_jog_fwd"),
             (self.btn_move_rel, "btn.move_rel", "btn_move_rel"),
+            (self.btn_profile_preview, "btn.profile_preview", ""),
             (self.chk_sim_mode, "chk.sim_mode", ""),
             (self.btn_open_designer, "btn.open_designer", ""),
             (self.btn_reload_ui, "btn.reload_ui", ""),
@@ -1462,6 +1478,8 @@ class SoftHMIController(
             (self.btn_scan_drives, "btn.scan_drives", ""),
             (self.btn_refresh_drive_io, "btn.refresh_drive_io", ""),
             (self.btn_drive_history, "btn.drive_history", ""),
+            (self.btn_commissioning_wizard, "btn.commissioning_wizard", ""),
+            (self.btn_lab_exercises, "btn.lab_exercises", ""),
             (self.chk_require_ack, "chk.require_ack", ""),
             (self.btn_ack_selected, "btn.ack_selected", ""),
             (self.btn_ack_all, "btn.ack_all", ""),
@@ -2171,6 +2189,83 @@ class SoftHMIController(
         self._maintenance_dialog.show()
         self._maintenance_dialog.raise_()
         self._maintenance_dialog.activateWindow()
+
+    def _sync_commissioning_permissions(self) -> None:
+        if self._commissioning_dialog is not None and shiboken6.isValid(self._commissioning_dialog):
+            is_online = self.worker is not None and self._conn_state in ("connected", "sim")
+            can_write = get_permissions(self._active_role).can_write_drive_sdo
+            self._commissioning_dialog.set_permissions(can_write, is_online)
+
+    @Slot()
+    def _on_open_commissioning_wizard(self) -> None:
+        ax = self._get_active_axis_dict()
+        node = int(ax.get("ecat_node", 1) or 1)
+        drv_model = str(ax.get("drive_model", "R88D-KN02H-ECT") or "R88D-KN02H-ECT")
+        rec = self._get_active_maintenance_record()
+        ip_addr = self.line_plc_ip.text().strip() or "192.168.250.1"
+        if self._commissioning_dialog is None or not shiboken6.isValid(self._commissioning_dialog):
+            self._commissioning_dialog = CommissioningWizardDialog(
+                state=self._commissioning_state,
+                on_write_live=self._request_live_sdo_writes,
+                parent=self.window,
+            )
+        self._commissioning_dialog.set_target(drv_model, rec.motor_model, ip_addr, node)
+        self._sync_commissioning_permissions()
+        self._commissioning_dialog.show()
+        self._commissioning_dialog.raise_()
+        self._commissioning_dialog.activateWindow()
+
+    def _pull_tab1_motion_params(self) -> dict[str, float]:
+        return {
+            "distance": self._scaler.to_plc(self.spin_target_pos.value()),
+            "velocity": self._scaler.to_plc(self.spin_target_vel.value()),
+            "accel": self._scaler.to_plc(self.spin_accel.value()),
+            "decel": self._scaler.to_plc(self.spin_decel.value()),
+            "jerk": float(self.spin_jerk.value()),
+            "pulses_per_rev": self._scaler.pulses_per_rev,
+        }
+
+    def _apply_profile_to_tab1(
+        self,
+        distance_pls: float,
+        velocity_pls_s: float,
+        accel_pls_s2: float,
+        decel_pls_s2: float,
+        jerk_pls_s3: float,
+    ) -> None:
+        self.spin_target_pos.setValue(self._scaler.to_display(distance_pls))
+        self.spin_target_vel.setValue(self._scaler.to_display(velocity_pls_s))
+        self.spin_accel.setValue(self._scaler.to_display(accel_pls_s2))
+        self.spin_decel.setValue(self._scaler.to_display(decel_pls_s2))
+        self.spin_jerk.setValue(float(jerk_pls_s3))
+
+    @Slot()
+    def _on_open_profile_preview(self) -> None:
+        params = self._pull_tab1_motion_params()
+        if self._profile_dialog is None or not shiboken6.isValid(self._profile_dialog):
+            self._profile_dialog = MotionProfileDialog(
+                distance_pls=params["distance"],
+                velocity_pls_s=params["velocity"],
+                accel_pls_s2=params["accel"],
+                decel_pls_s2=params["decel"],
+                jerk_pls_s3=params["jerk"],
+                pulses_per_rev=params["pulses_per_rev"],
+                on_pull_tab1=self._pull_tab1_motion_params,
+                on_apply_tab1=self._apply_profile_to_tab1,
+                parent=self.window,
+            )
+        else:
+            self._profile_dialog.set_parameters(
+                params["distance"],
+                params["velocity"],
+                params["accel"],
+                params["decel"],
+                params["jerk"],
+                params["pulses_per_rev"],
+            )
+        self._profile_dialog.show()
+        self._profile_dialog.raise_()
+        self._profile_dialog.activateWindow()
 
     def _request_live_sdo_reads(self, node_adr: int, items: list[dict[str, Any]]) -> None:
         if self.worker is None:

@@ -62,6 +62,10 @@ hidden_imports = collect_submodules("aphyt") + [
     "tuning_dialog",
     "maintenance_tracker",
     "maintenance_dialog",
+    "commissioning_wizard",
+    "commissioning_dialog",
+    "motion_profile",
+    "profile_dialog",
     "i18n",
 ]
 

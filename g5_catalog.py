@@ -190,6 +190,8 @@ _OBJ_SPECS: tuple[G5ObjectSpec, ...] = (
     G5ObjectSpec(0x3215, 0, "Damping Filter 1 Setting", "INT16", "RW", "B", unit="0.1 Hz", min_val=0, max_val=1000, category="Tuning"),
     G5ObjectSpec(0x3216, 0, "Damping Frequency 2", "INT16", "RW", "B", unit="0.1 Hz", min_val=0, max_val=2000, category="Tuning"),
     G5ObjectSpec(0x3217, 0, "Damping Filter 2 Setting", "INT16", "RW", "B", unit="0.1 Hz", min_val=0, max_val=1000, category="Tuning"),
+    G5ObjectSpec(0x3400, 0, "Input Signal Selection 1 (CN1 SI1-SI8)", "U32", "RW", "C", category="I/O"),
+    G5ObjectSpec(0x3504, 0, "Drive Prohibition Input Selection (POT/NOT)", "INT16", "RW", "C", min_val=0, max_val=2, category="I/O"),
     G5ObjectSpec(0x3521, 0, "Torque Limit Selection", "INT16", "RW", "B", min_val=0, max_val=7, category="Torque"),
     G5ObjectSpec(0x3522, 0, "External Torque Limit 2", "INT16", "RW", "A", unit="%", min_val=0, max_val=500, category="Torque"),
     G5ObjectSpec(0x3525, 0, "Forward External Torque Limit", "INT16", "RW", "A", unit="%", min_val=0, max_val=500, category="Torque"),
