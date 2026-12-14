@@ -167,7 +167,7 @@ class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObje
         self.window.installEventFilter(self)
         self._sync_sim_mode_ui(self.chk_sim_mode.isChecked())
         self._set_motion_controls_enabled(False)
-        self._set_status_pill("disconnected", "â— DISCONNECTED")
+        self._set_status_pill("disconnected", "● DISCONNECTED")
         self._refresh_hw_topology_offline()
         if ui_fallback_warning:
             self._append_alarm("WARN", "UI", ui_fallback_warning)
@@ -620,7 +620,7 @@ class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObje
         ip_addr = self.line_plc_ip.text().strip()
         profile = self.cbo_tag_profile.currentText() or DEFAULT_TAG_PROFILE
         if not sim_mode and not ip_addr:
-            self._set_status_pill("error", "â— ENTER PLC IP")
+            self._set_status_pill("error", "● ENTER PLC IP")
             self.btn_connect.setChecked(False)
             self.statusbar.showMessage("Enter the Omron NJ301 IP address before connecting.")
             return
@@ -668,7 +668,7 @@ class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObje
         self.chk_sim_mode.setEnabled(not self._operator_locked)
         self.cbo_tag_profile.setEnabled(not self._operator_locked)
         self._sync_sim_mode_ui(self.chk_sim_mode.isChecked())
-        self._set_status_pill("disconnected", "â— DISCONNECTED")
+        self._set_status_pill("disconnected", "● DISCONNECTED")
         self._conn_state = "disconnected"
         self._reset_lamps()
         self._refresh_hw_topology_offline()
@@ -693,7 +693,7 @@ class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObje
         if not is_online:
             self._refresh_hw_topology_offline()
         level = "ALARM" if status_key == "error" else "INFO"
-        self._append_alarm(level, "COMM", status_text.replace("â— ", ""))
+        self._append_alarm(level, "COMM", status_text.replace("● ", ""))
 
     @Slot(str)
     def _on_worker_log(self, msg: str) -> None:
@@ -1352,7 +1352,7 @@ class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObje
         # 1. Branding & Theme
         station_title = str(cfg.get("station_title", "SoftHMI | NJ301-1100")).strip() or "SoftHMI | NJ301-1100"
         self.lbl_app_title.setText(station_title)
-        self.window.setWindowTitle(f"{station_title} â€” Omron NJ301 / Accurax G5")
+        self.window.setWindowTitle(f"{station_title} — Omron NJ301 / Accurax G5")
         self._apply_stylesheet()
 
         # 2. Panel Visibility
@@ -1584,7 +1584,7 @@ class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObje
             self.window.installEventFilter(self)
             self._sync_sim_mode_ui(self.chk_sim_mode.isChecked())
             self._set_motion_controls_enabled(False)
-            self._set_status_pill("disconnected", "â— DISCONNECTED")
+            self._set_status_pill("disconnected", "● DISCONNECTED")
             self._refresh_hw_topology_offline()
             self.btn_reload_ui.setText("Reload UI")
             if was_visible:
