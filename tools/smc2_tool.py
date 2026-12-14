@@ -399,6 +399,104 @@ def diff_archives(a: Project, b: Project) -> list[str]:
     return out
 
 
+def audit_project(path: Path, motor_model: str = "R88M-K20030H-BS2") -> list[dict[str, str]]:
+    """Run an offline pre-transfer safety & readiness audit on an ``.smc2`` archive."""
+    root_dir = Path(__file__).resolve().parent.parent
+    if str(root_dir) not in sys.path:
+        sys.path.insert(0, str(root_dir))
+    from g5_catalog import validate_motor_drive_pairing
+    from smc2_reader import read_smc2
+
+    src = Path(path)
+    results: list[dict[str, str]] = []
+
+    # 1. Archive & XML integrity
+    problems = verify_archive(src)
+    results.append(
+        {
+            "check": "Archive & XML Integrity",
+            "status": "PASS" if not problems else "FAIL",
+            "detail": "Valid zip/XML and no duplicate/shadowed globals." if not problems else "; ".join(problems),
+        }
+    )
+    if problems:
+        return results
+
+    proj = Project(src)
+    pub_names = {v.name.lower() for v in proj.global_table().vars if v.publication != "NoPublication"}
+
+    # 2. TestLadder_GlobalVariables.tsv coverage
+    tsv_main = root_dir / "sysmac_plc" / "TestLadder_GlobalVariables.tsv"
+    if tsv_main.is_file():
+        expected_main = [r["Name"] for r in read_tsv(tsv_main)]
+        missing_main = [n for n in expected_main if n.lower() not in pub_names]
+        matched = len(expected_main) - len(missing_main)
+        results.append(
+            {
+                "check": "SoftHMI Published Globals",
+                "status": "PASS" if not missing_main else "FAIL",
+                "detail": f"{matched}/{len(expected_main)} tags published"
+                + ("" if not missing_main else f" (missing: {', '.join(missing_main[:5])})"),
+            }
+        )
+
+    # 3. Optional SDO Mailbox coverage
+    tsv_sdo = root_dir / "sysmac_plc" / "SDO_Mailbox_GlobalVariables.tsv"
+    if tsv_sdo.is_file():
+        expected_sdo = [r["Name"] for r in read_tsv(tsv_sdo)]
+        matched_sdo = sum(1 for n in expected_sdo if n.lower() in pub_names)
+        results.append(
+            {
+                "check": "CoE SDO Mailbox Globals",
+                "status": "PASS" if matched_sdo == len(expected_sdo) else "WARN",
+                "detail": f"{matched_sdo}/{len(expected_sdo)} SDO mailbox tags published (optional for G5 tools).",
+            }
+        )
+
+    # 4. Unsafe Section0 ladder literal & Hm_D -> mvr scan
+    unsafe_hits: list[str] = []
+    for info in proj.infos:
+        if not info.filename.lower().endswith(".xml"):
+            continue
+        raw_txt = proj.data[info.filename].decode("utf-8-sig", errors="ignore")
+        if "100000000.0" in raw_txt or "10000000.0" in raw_txt:
+            unsafe_hits.append("hard-coded 10M/100M motion literal found")
+        if "Hm_D" in raw_txt and "MC_MoveRelative" in raw_txt:
+            unsafe_hits.append("Hm_D present alongside MC_MoveRelative (verify Section0_Ladder_Guide.md Rung 5)")
+    unique_hits = list(dict.fromkeys(unsafe_hits))
+    results.append(
+        {
+            "check": "Section0 Ladder Safety Scan",
+            "status": "PASS" if not unique_hits else "WARN",
+            "detail": "No unsafe 10M/100M literals or Hm_D->mvr patterns detected."
+            if not unique_hits
+            else "; ".join(unique_hits),
+        }
+    )
+
+    # 5. Motor-Drive pairing check
+    summary = read_smc2(src)
+    if summary.drives:
+        drv = summary.drives[0]
+        ok_p, msg_p = validate_motor_drive_pairing(drv.model, motor_model)
+        results.append(
+            {
+                "check": "Motor-Drive Pairing",
+                "status": "PASS" if ok_p else "WARN",
+                "detail": msg_p,
+            }
+        )
+    else:
+        results.append(
+            {
+                "check": "Motor-Drive Pairing",
+                "status": "WARN",
+                "detail": "No EtherCAT servo drive detected in .smc2.",
+            }
+        )
+    return results
+
+
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
@@ -466,6 +564,16 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     return 1 if problems else 0
 
 
+def _cmd_audit(args: argparse.Namespace) -> int:
+    rows = audit_project(Path(args.project), motor_model=args.motor)
+    has_fail = False
+    for r in rows:
+        print(f"[{r['status']}] {r['check']}: {r['detail']}")
+        if r["status"] == "FAIL":
+            has_fail = True
+    return 1 if has_fail else 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -504,6 +612,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("project")
     p.add_argument("other", nargs="?")
     p.set_defaults(fn=_cmd_verify)
+
+    p = sub.add_parser("audit")
+    p.add_argument("project")
+    p.add_argument("--motor", default="R88M-K20030H-BS2")
+    p.set_defaults(fn=_cmd_audit)
     return ap
 
 

@@ -157,10 +157,14 @@ class Smc2ImportDialog(QDialog):
         self.btn_apply.clicked.connect(self._on_apply_clicked)
         self.btn_drive_params = QPushButton("Open Drive Parameters")
         self.btn_drive_params.clicked.connect(self._on_drive_params_clicked)
+        self.btn_pretransfer_audit = QPushButton("Pre-Transfer Audit")
+        self.btn_pretransfer_audit.setObjectName("btn_pretransfer_audit")
+        self.btn_pretransfer_audit.clicked.connect(self._on_pretransfer_audit_clicked)
         self.btn_close = QPushButton("Close")
         self.btn_close.clicked.connect(self.close)
         btn_row.addWidget(self.btn_apply)
         btn_row.addWidget(self.btn_drive_params)
+        btn_row.addWidget(self.btn_pretransfer_audit)
         btn_row.addStretch(1)
         btn_row.addWidget(self.btn_close)
         root.addLayout(btn_row)
@@ -188,6 +192,7 @@ class Smc2ImportDialog(QDialog):
         has_sum = summary is not None
         self.btn_apply.setEnabled(has_sum)
         self.btn_drive_params.setEnabled(has_sum and bool(summary.drives))
+        self.btn_pretransfer_audit.setEnabled(has_sum and summary.path.is_file())
         if summary is None:
             self.lbl_path.setText("No .smc2 file loaded. Click 'Load .smc2...' to inspect a Sysmac project.")
             self.txt_summary.clear()
@@ -309,6 +314,16 @@ class Smc2ImportDialog(QDialog):
             self._on_apply(self._summary, self.apply_options())
         if self._on_open_drive_params is not None:
             self._on_open_drive_params()
+
+    @Slot()
+    def _on_pretransfer_audit_clicked(self) -> None:
+        if self._summary is None or not self._summary.path.is_file():
+            return
+        from tools.smc2_tool import audit_project
+
+        rows = audit_project(self._summary.path, motor_model=self.cbo_motor_model.currentText().strip() or "R88M-K20030H-BS2")
+        lines = [f"[{r['status']}] {r['check']}: {r['detail']}" for r in rows]
+        self.txt_summary.append("\n--- Pre-Transfer Safety Audit ---\n" + "\n".join(lines))
 
 
 class DriveParamsDialog(QDialog):

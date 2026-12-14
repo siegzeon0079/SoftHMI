@@ -125,6 +125,8 @@ class SequenceTabMixin:
             return
         self.worker.set_extra_read_tags(self._collect_extra_read_tags())
         self._seq_runner.start(self._seq_steps, loop=self.chk_seq_loop.isChecked())
+        if hasattr(self, "_lab_tracker"):
+            self._lab_tracker.record_event("sequence_started")
         self.lbl_seq_status.setText(self._seq_runner.status_message)
         self._refresh_sequence_table()
         self._append_alarm("INFO", "SEQ", self._seq_runner.status_message)
@@ -158,6 +160,8 @@ class SequenceTabMixin:
         if self._seq_runner.current_index != prev_idx or not self._seq_runner.is_running:
             self._refresh_sequence_table()
         if self._seq_runner.state in ("COMPLETED", "FAULTED"):
+            if self._seq_runner.state == "COMPLETED" and hasattr(self, "_lab_tracker"):
+                self._lab_tracker.record_event("sequence_completed")
             lvl = "INFO" if self._seq_runner.state == "COMPLETED" else "FAULT"
             self._append_alarm(lvl, "SEQ", self._seq_runner.status_message)
 

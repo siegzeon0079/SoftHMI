@@ -62,6 +62,8 @@ from g5_decoders import DiagHistoryEntry, decode_cia402_statusword, decode_g5_di
 from hmi_designer import CUSTOMIZABLE_LABELS, HmiDesignerDialog, generate_theme_qss
 from hmi_widgets import AxisTravelBarWidget, HardwareTopologyWidget, ServoMotorGaugeWidget
 from i18n import get_language, normalize_language, set_language, t
+from lab_exercises import LabSessionTracker
+from lab_exercises_dialog import LabExercisesDialog
 from maintenance_dialog import MaintenanceDialog
 from maintenance_tracker import DriveMaintenanceRecord, is_absolute_motor
 from plc_worker import DEFAULT_TAG_PROFILE, MotionSimulator, PlcWorker, TelemetrySnapshot
@@ -147,6 +149,8 @@ class SoftHMIController(
         self._commissioning_dialog: CommissioningWizardDialog | None = None
         self._commissioning_state = CommissioningState()
         self._profile_dialog: MotionProfileDialog | None = None
+        self._lab_tracker = LabSessionTracker()
+        self._lab_dialog: LabExercisesDialog | None = None
         self._last_maint_ts: float | None = None
         self._last_maint_servo_on: bool = False
         self._watch_tags: list[str] = list(self._config.get("watch_tags", []))
@@ -692,6 +696,7 @@ class SoftHMIController(
         self.btn_refresh_drive_io.clicked.connect(self._on_refresh_drive_io_clicked)
         self.btn_drive_history.clicked.connect(self._on_drive_history_clicked)
         self.btn_commissioning_wizard.clicked.connect(self._on_open_commissioning_wizard)
+        self.btn_lab_exercises.clicked.connect(self._on_open_lab_exercises)
         self.chk_require_ack.toggled.connect(self._on_require_ack_toggled)
         self.btn_ack_selected.clicked.connect(self._on_ack_selected_clicked)
         self.btn_ack_all.clicked.connect(self._on_ack_all_clicked)
@@ -1035,6 +1040,9 @@ class SoftHMIController(
         self._update_maintenance_counters(snap)
         if self._commissioning_dialog is not None and shiboken6.isValid(self._commissioning_dialog):
             self._commissioning_dialog.update_telemetry(snap, self._scaler.pulses_per_rev)
+        if self._lab_tracker.process_telemetry(snap, self._scaler.pulses_per_rev):
+            if self._lab_dialog is not None and shiboken6.isValid(self._lab_dialog):
+                self._lab_dialog.refresh_ui()
 
         # Sequence Runner state machine tick
         if self._seq_runner.is_running:
@@ -2266,6 +2274,16 @@ class SoftHMIController(
         self._profile_dialog.show()
         self._profile_dialog.raise_()
         self._profile_dialog.activateWindow()
+
+    @Slot()
+    def _on_open_lab_exercises(self) -> None:
+        if self._lab_dialog is None or not shiboken6.isValid(self._lab_dialog):
+            self._lab_dialog = LabExercisesDialog(self._lab_tracker, parent=self.window)
+        else:
+            self._lab_dialog.refresh_ui()
+        self._lab_dialog.show()
+        self._lab_dialog.raise_()
+        self._lab_dialog.activateWindow()
 
     def _request_live_sdo_reads(self, node_adr: int, items: list[dict[str, Any]]) -> None:
         if self.worker is None:

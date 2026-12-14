@@ -66,6 +66,8 @@ hidden_imports = collect_submodules("aphyt") + [
     "commissioning_dialog",
     "motion_profile",
     "profile_dialog",
+    "lab_exercises",
+    "lab_exercises_dialog",
     "i18n",
 ]
 

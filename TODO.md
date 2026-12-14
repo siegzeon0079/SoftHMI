@@ -214,6 +214,14 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](sysmac_plc/
 
 ---
 
+## Phase 9: v1.4.0 — Offline Commissioning, Profile Preview, Classroom Labs & Safety Audit
+- [x] **First-Power-Up Bench Commissioning Wizard (`commissioning_wizard.py`, `commissioning_dialog.py`, `g5_catalog.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:** Guided 9-step bench checklist (CN8 STO, 24 VDC brake, one-click no-CN1 `3504=1` / `3400=0` disable, pairing check, 30% safe torque limits `60E0`/`60E1`, live telemetry auto-verification, and Markdown sign-off export)
+- [x] **Motion Profile Calculator & Preview (`motion_profile.py`, `profile_dialog.py`) `[Model: Gemini Hydrogen]`:** Pre-move Position / Velocity (RPM) / Inertial Torque calculator & 3-plot PyQtGraph preview (Trapezoidal, Triangular, and jerk-limited S-Curve) with `> 3,000 RPM` / `> 100%` rated torque warnings and Tab 1 parameter sync (`btn_profile_preview`)
+- [x] **Classroom Lab Exercises & Auto-Grader (`lab_exercises.py`, `lab_exercises_dialog.py`) `[Model: Gemini Hydrogen]`:** 5 structured labs with live telemetry/event objective auto-grading (`PASS` / `PENDING`), EN/ES localization, and Markdown/HTML submission export (`btn_lab_exercises`)
+- [x] **Offline `.smc2` Pre-Transfer Safety Audit (`tools/smc2_tool.py`, `smc2_dialog.py`) `[Model: Gemini Hydrogen]`:** Added `audit` CLI subcommand and **Pre-Transfer Audit** button in `Smc2ImportDialog` checking archive XML integrity, published globals, unsafe `100000000.0`/`Hm_D` patterns, and motor-drive pairing (`tests/test_lab_exercises_and_audit.py`)
+
+---
+
 ## Qt `objectName` ↔ Sysmac Studio 1.30 Global Variable Mapping Table
 
 | Qt `objectName` | Qt Widget Class | Direction | Sysmac Studio Global Variable | IEC Data Type | Network Publish | Sysmac / PLCopen Mapping |
@@ -262,3 +270,6 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](sysmac_plc/
 | `btn_export_report` | `QPushButton` | HMI Local | *(HTML / Markdown Lab Report)* | — | — | Exports trend PNG, peaks, hardware info, sequence, and alarm history |
 | `btn_scan_drives` | `QPushButton` | HMI ↔ PLC | `HMI_SDO_*` (optional `HMI_SDO_StrData`) | `UINT`/`USINT`/`BOOL`/`DINT` | `Publish Only` | Opens `DriveScannerDialog` ([drive_scanner_dialog.py](drive_scanner_dialog.py)) to discover G5 drives (`1018:01–04`), Unit Version, and bind active axis |
 | `chk_show_follow_err` | `QCheckBox` | PLC → HMI | `HMI_Act_FollowErr` *(optional / `60F4 hex`)* | `LREAL` | `Publish Only` | Toggles Following Error overlay on Tab 2 trend chart and displays Peak Following Error |
+| `btn_profile_preview` | `QPushButton` | HMI Local | *(Motion Profile Preview)* | — | — | Opens [profile_dialog.py](profile_dialog.py) to preview Trapezoidal/S-Curve RPM & torque |
+| `btn_commissioning_wizard` | `QPushButton` | HMI ↔ PLC | `HMI_SDO_*` *(optional)* | — | — | Opens [commissioning_dialog.py](commissioning_dialog.py) 9-step bench commissioning checklist |
+| `btn_lab_exercises` | `QPushButton` | HMI Local | *(Classroom Auto-Grader)* | — | — | Opens [lab_exercises_dialog.py](lab_exercises_dialog.py) 5-lab live objective tracker & export |
