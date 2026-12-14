@@ -132,9 +132,10 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](sysmac_plc/
 - [x] **Multi-Axis Support (`MC_Axis000..N`):** Added [axis_manager.py](axis_manager.py), [axis_dialog.py](axis_dialog.py), [ui_axis.py](ui_axis.py), `MultiAxisSimulator` + `PlcWorker.select_axis()` in [plc_worker.py](plc_worker.py), `frame_axis_bar` (`cbo_active_axis`, `lbl_axis_summary`, `btn_manage_axes`), `.smc2` multi-axis auto-import, and [tests/test_multi_axis.py](tests/test_multi_axis.py) (`ruff` clean, `40/40` pytest passed)
   - [ ] Verify multi-axis prefixed tags (`HMI_Ax1_*` / `Ax1_*`) on live NJ301 PLC
 - [x] **Live PLC Tag Watch & Symbol Browser:** Discover published CIP tags (`update_variable_dictionary()`), live watch table with filtering, and Engineer-gated test writes/toggles ([tag_watch_dialog.py](tag_watch_dialog.py), `PlcWorker.request_symbol_list()`, `btn_tag_watch`, [tests/test_tag_watch.py](tests/test_tag_watch.py))
+  - [ ] Verify CIP symbol discovery (`update_variable_dictionary()`) and Engineer writes on live NJ301 PLC
 - [x] **Drive Parameter Snapshots & Diff:** Save/compare G5 `Pn*` snapshots across `.smc2` files and live reads, filter by group/changes, and export a commissioning diff report ([drive_snapshots.py](drive_snapshots.py), `DriveParamsDialog` in [smc2_dialog.py](smc2_dialog.py), [tests/test_drive_snapshots.py](tests/test_drive_snapshots.py))
 - [x] **One-Click Lab Report Generator:** Export an HTML/Markdown lab report combining `.smc2` hardware info, trend chart snapshot, peak metrics, sequence steps, and alarm history ([lab_report.py](lab_report.py), `btn_export_report` in [ui_telemetry.py](ui_telemetry.py), [tests/test_lab_report.py](tests/test_lab_report.py))
-- [x] **v1.1.0 Release Packaging:** Commit/push `v1.1.0` changes, verify Windows CI green, rebuild `SoftHMI.exe` / `SoftHMI-Lite.exe` / release zip, tag `v1.1.0`, and publish GitHub Release
+- [x] **v1.1.0 Release Packaging:** Tagged `v1.1.0` (`cdd7c2a`), Windows CI green (`49296937396`, `47/47` pytest, `ruff` clean), built & smoke-tested `SoftHMI.exe` (`66.53 MB`), `SoftHMI-Lite.exe` (`62.41 MB`), and `SoftHMI_Release_20261214.zip` (`66.16 MB`), and published GitHub Release `v1.1.0`
 
 ---
 
