@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -28,6 +29,12 @@ from PySide6.QtWidgets import (
 )
 
 from app_paths import writable_app_dir
+from g5_catalog import (
+    G5_MAGIC_CONFIG_APPLY,
+    G5_MAGIC_RESTORE_DEFAULTS,
+    G5_MAGIC_SAVE_EEPROM,
+    lookup_coe_object,
+)
 from drive_snapshots import (
     DriveSnapshot,
     diff_drive_snapshots,
@@ -251,6 +258,8 @@ class DriveParamsDialog(QDialog):
     COL_PROJECT = 4
     COL_LIVE = 5
     COL_STATUS = 6
+    COL_ATTR = 7
+    COL_WRITE = 8
 
     def __init__(
         self,
@@ -258,16 +267,20 @@ class DriveParamsDialog(QDialog):
         project_name: str = "",
         on_read_live: Callable[[int, list[dict[str, Any]]], None] | None = None,
         on_load_smc2: Callable[[], None] | None = None,
+        on_write_live: Callable[[int, list[dict[str, Any]]], None] | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Accurax G5 Servo Drive Parameters")
-        self.resize(860, 560)
+        self.resize(960, 580)
         self._drive_info: ServoDriveInfo | None = None
         self._project_name: str = project_name
         self._compare_snapshot: DriveSnapshot | None = None
         self._on_read_live = on_read_live
         self._on_load_smc2 = on_load_smc2
+        self._on_write_live = on_write_live
+        self._can_write = False
+        self._is_online = False
         self._row_items: list[dict[str, Any]] = []
         self._row_by_coe: dict[tuple[int, int], int] = {}
         self._row_by_key: dict[str, int] = {}
@@ -334,16 +347,47 @@ class DriveParamsDialog(QDialog):
         snap_bar.addStretch(1)
         root.addLayout(snap_bar)
 
-        self.tbl_params = QTableWidget(0, 7)
+        write_bar = QHBoxLayout()
+        self.btn_write_selected = QPushButton("Write Selected")
+        self.btn_write_selected.setObjectName("btn_write_selected")
+        self.btn_write_selected.clicked.connect(self.write_selected_requested)
+        self.btn_apply_config = QPushButton("Apply Config (4100)")
+        self.btn_apply_config.setObjectName("btn_apply_config")
+        self.btn_apply_config.clicked.connect(self._on_apply_config_clicked)
+        self.btn_save_eeprom = QPushButton("Save to EEPROM (1010:01)")
+        self.btn_save_eeprom.setObjectName("btn_save_eeprom")
+        self.btn_save_eeprom.clicked.connect(self._on_save_eeprom_clicked)
+        self.btn_restore_defaults = QPushButton("Restore Defaults (1011:01)")
+        self.btn_restore_defaults.setObjectName("btn_restore_defaults")
+        self.btn_restore_defaults.clicked.connect(self._on_restore_defaults_clicked)
+        write_bar.addWidget(self.btn_write_selected)
+        write_bar.addWidget(self.btn_apply_config)
+        write_bar.addWidget(self.btn_save_eeprom)
+        write_bar.addWidget(self.btn_restore_defaults)
+        write_bar.addStretch(1)
+        root.addLayout(write_bar)
+
+        self.tbl_params = QTableWidget(0, 9)
         self.tbl_params.setHorizontalHeaderLabels(
-            ["Param", "CoE", "Description", "Unit", "Project (.smc2)", "Live Drive", "Status"]
+            ["Param", "CoE", "Description", "Unit", "Project (.smc2)", "Live Drive", "Status", "Attr", "Write Value"]
         )
         self.tbl_params.setAlternatingRowColors(True)
         self.tbl_params.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.tbl_params.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.tbl_params.setEditTriggers(
+            QAbstractItemView.EditTrigger.DoubleClicked | QAbstractItemView.EditTrigger.EditKeyPressed
+        )
         hdr = self.tbl_params.horizontalHeader()
         hdr.setSectionResizeMode(self.COL_DESC, QHeaderView.ResizeMode.Stretch)
-        for col in (self.COL_PARAM, self.COL_COE, self.COL_UNIT, self.COL_PROJECT, self.COL_LIVE, self.COL_STATUS):
+        for col in (
+            self.COL_PARAM,
+            self.COL_COE,
+            self.COL_UNIT,
+            self.COL_PROJECT,
+            self.COL_LIVE,
+            self.COL_STATUS,
+            self.COL_ATTR,
+            self.COL_WRITE,
+        ):
             hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
         root.addWidget(self.tbl_params, 1)
 
@@ -356,6 +400,42 @@ class DriveParamsDialog(QDialog):
         root.addLayout(bottom)
 
         self.set_project_params(drive_info, project_name)
+        self.set_write_permission(False, False)
+
+    @staticmethod
+    def _coe_attr_label(index: int | None, subindex: int) -> str:
+        if index is None:
+            return "-"
+        spec = lookup_coe_object(int(index), int(subindex))
+        if spec is None:
+            return "A" if 0x3000 <= int(index) <= 0x3FFF else "-"
+        if spec.access.upper() == "RO":
+            return "RO"
+        return spec.attribute or "A"
+
+    def set_write_permission(self, can_write: bool, is_online: bool) -> None:
+        self._can_write = bool(can_write)
+        self._is_online = bool(is_online)
+        allow = self._can_write and self._is_online and self._on_write_live is not None
+        for btn in (
+            self.btn_write_selected,
+            self.btn_apply_config,
+            self.btn_save_eeprom,
+            self.btn_restore_defaults,
+        ):
+            btn.setEnabled(allow)
+        for r in range(self.tbl_params.rowCount()):
+            attr_item = self.tbl_params.item(r, self.COL_ATTR)
+            wr_item = self.tbl_params.item(r, self.COL_WRITE)
+            if wr_item is None:
+                continue
+            attr_txt = attr_item.text().strip() if attr_item else "-"
+            editable = self._can_write and attr_txt not in ("RO", "-")
+            flags = wr_item.flags()
+            if editable:
+                wr_item.setFlags(flags | Qt.ItemFlag.ItemIsEditable)
+            else:
+                wr_item.setFlags(flags & ~Qt.ItemFlag.ItemIsEditable)
 
     def set_project_params(self, drive_info: ServoDriveInfo | None, project_name: str = "") -> None:
         self._drive_info = drive_info
@@ -417,6 +497,7 @@ class DriveParamsDialog(QDialog):
         self.tbl_params.setRowCount(len(self._row_items))
         for r, item in enumerate(self._row_items):
             coe_txt = f"0x{item['index']:04X}:{item['subindex']:02X}" if item["index"] is not None else "—"
+            attr_txt = self._coe_attr_label(item["index"], int(item["subindex"]))
             vals = [
                 item["key"],
                 coe_txt,
@@ -425,11 +506,24 @@ class DriveParamsDialog(QDialog):
                 item["project_val"],
                 "—",
                 "PROJECT" if item["project_val"] else "LIVE ONLY",
+                attr_txt,
+                "",
             ]
             for c, txt in enumerate(vals):
                 cell = QTableWidgetItem(txt)
-                if c in (self.COL_PARAM, self.COL_COE, self.COL_UNIT, self.COL_PROJECT, self.COL_LIVE, self.COL_STATUS):
+                if c in (
+                    self.COL_PARAM,
+                    self.COL_COE,
+                    self.COL_UNIT,
+                    self.COL_PROJECT,
+                    self.COL_LIVE,
+                    self.COL_STATUS,
+                    self.COL_ATTR,
+                    self.COL_WRITE,
+                ):
                     cell.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                if c != self.COL_WRITE or (not self._can_write or attr_txt in ("RO", "-")):
+                    cell.setFlags(cell.flags() & ~Qt.ItemFlag.ItemIsEditable)
                 self.tbl_params.setItem(r, c, cell)
             self._row_by_key[item["key"]] = r
             if item["index"] is not None:
@@ -496,6 +590,148 @@ class DriveParamsDialog(QDialog):
         self.lbl_live_progress.setText(
             f"Live read: {self._live_done}/{self._live_total} — {self._live_mismatches} mismatch(es)"
         )
+        self._apply_filter()
+
+    @Slot()
+    def write_selected_requested(self) -> None:
+        if self._on_write_live is None or not self._can_write:
+            return
+        selected_rows = sorted({idx.row() for idx in self.tbl_params.selectionModel().selectedRows()})
+        candidate_rows = selected_rows if selected_rows else list(range(self.tbl_params.rowCount()))
+        items: list[dict[str, Any]] = []
+        for r in candidate_rows:
+            if r >= len(self._row_items):
+                continue
+            wr_item = self.tbl_params.item(r, self.COL_WRITE)
+            raw_txt = wr_item.text().strip() if wr_item else ""
+            if not raw_txt:
+                continue
+            spec = self._row_items[r]
+            if spec["index"] is None:
+                continue
+            try:
+                val = int(raw_txt, 0)
+            except ValueError:
+                QMessageBox.warning(
+                    self,
+                    "Invalid Value",
+                    f"Cannot parse integer write value '{raw_txt}' for {spec['key']}.",
+                )
+                return
+            items.append(
+                {
+                    "key": spec["key"],
+                    "index": int(spec["index"]),
+                    "subindex": int(spec["subindex"]),
+                    "value": val,
+                    "verify": True,
+                }
+            )
+        if not items:
+            QMessageBox.information(
+                self,
+                "Nothing to Write",
+                "Enter one or more integer values in the 'Write Value' column first.",
+            )
+            return
+        node_adr = self._drive_info.node_address if self._drive_info is not None else 1
+        self.lbl_live_progress.setText(f"Writing {len(items)} SDO item(s) to Node {node_adr}...")
+        self._on_write_live(node_adr, items)
+
+    @Slot()
+    def _on_apply_config_clicked(self) -> None:
+        if self._on_write_live is None or not self._can_write:
+            return
+        ans = QMessageBox.question(
+            self,
+            "Apply Config (4100 hex)",
+            "Executing Config (4100 hex = 0x666E6F63) forces Servo OFF and triggers Fault 27.7 "
+            "(reset / power-cycle required to apply Attribute C objects).\n\nProceed?",
+        )
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+        node_adr = self._drive_info.node_address if self._drive_info is not None else 1
+        self._on_write_live(
+            node_adr,
+            [{"key": "Config (4100)", "index": 0x4100, "subindex": 0, "value": G5_MAGIC_CONFIG_APPLY, "verify": False}],
+        )
+
+    @Slot()
+    def _on_save_eeprom_clicked(self) -> None:
+        if self._on_write_live is None or not self._can_write:
+            return
+        ans = QMessageBox.question(
+            self,
+            "Save to EEPROM (1010:01)",
+            "Save all savable parameters to Servo Drive EEPROM (up to 10 seconds; "
+            "do not cycle control power during save)?",
+        )
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+        node_adr = self._drive_info.node_address if self._drive_info is not None else 1
+        self._on_write_live(
+            node_adr,
+            [{"key": "Store EEPROM (1010:01)", "index": 0x1010, "subindex": 1, "value": G5_MAGIC_SAVE_EEPROM, "verify": False}],
+        )
+
+    @Slot()
+    def _on_restore_defaults_clicked(self) -> None:
+        if self._on_write_live is None or not self._can_write:
+            return
+        ans = QMessageBox.warning(
+            self,
+            "Restore Factory Defaults (1011:01)",
+            "This will overwrite Servo Drive EEPROM parameters with factory defaults "
+            "(Servo must be OFF; power-cycle required afterward).\n\nContinue?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+        confirm_txt, ok = QInputDialog.getText(
+            self,
+            "Confirm Factory Restore",
+            "Type RESTORE to confirm writing 1011:01 = 0x64616F6C:",
+        )
+        if not ok or confirm_txt.strip().upper() != "RESTORE":
+            return
+        node_adr = self._drive_info.node_address if self._drive_info is not None else 1
+        self._on_write_live(
+            node_adr,
+            [{"key": "Restore Defaults (1011:01)", "index": 0x1011, "subindex": 1, "value": G5_MAGIC_RESTORE_DEFAULTS, "verify": False}],
+        )
+
+    def on_sdo_write_result(self, result: dict[str, Any]) -> None:
+        key = str(result.get("key", ""))
+        row = self._row_by_key.get(key)
+        if row is None and result.get("index") is not None:
+            row = self._row_by_coe.get((int(result["index"]), int(result.get("subindex", 0))))
+        ok = bool(result.get("ok", False))
+        rb_match = bool(result.get("readback_match", True))
+        note = str(result.get("note", "") or "")
+        err_msg = str(result.get("error", "") or "")
+
+        if row is not None:
+            live_item = self.tbl_params.item(row, self.COL_LIVE)
+            sts_item = self.tbl_params.item(row, self.COL_STATUS)
+            if ok and rb_match:
+                val_str = str(result.get("readback") if result.get("readback") is not None else result.get("value", ""))
+                live_item.setText(val_str)
+                sts_item.setText("WRITTEN")
+                sts_item.setForeground(QColor("#34d399"))
+            elif ok and not rb_match:
+                live_item.setText(str(result.get("readback", "")))
+                sts_item.setText("VERIFY MISMATCH")
+                sts_item.setForeground(QColor("#fbbf24"))
+            else:
+                sts_item.setText("WRITE ERR")
+                sts_item.setForeground(QColor("#ef4444"))
+
+        if ok and rb_match:
+            detail = note or f"{key} written ({result.get('value')})"
+            self.lbl_live_progress.setText(f"SDO Write OK: {detail}")
+        else:
+            self.lbl_live_progress.setText(f"SDO Write Failed ({key}): {err_msg or 'Unknown error'}")
         self._apply_filter()
 
     @Slot()
@@ -606,10 +842,22 @@ class DriveParamsDialog(QDialog):
                     }
                 )
                 coe_txt = f"0x{coe[0]:04X}:{coe[1]:02X}" if coe is not None else "—"
-                for c, txt in enumerate([key, coe_txt, desc, unit, "", val, "ADDED"]):
+                attr_txt = self._coe_attr_label(coe[0] if coe else None, coe[1] if coe else 0)
+                for c, txt in enumerate([key, coe_txt, desc, unit, "", val, "ADDED", attr_txt, ""]):
                     cell = QTableWidgetItem(txt)
-                    if c in (self.COL_PARAM, self.COL_COE, self.COL_UNIT, self.COL_PROJECT, self.COL_LIVE, self.COL_STATUS):
+                    if c in (
+                        self.COL_PARAM,
+                        self.COL_COE,
+                        self.COL_UNIT,
+                        self.COL_PROJECT,
+                        self.COL_LIVE,
+                        self.COL_STATUS,
+                        self.COL_ATTR,
+                        self.COL_WRITE,
+                    ):
                         cell.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                    if c != self.COL_WRITE or (not self._can_write or attr_txt in ("RO", "-")):
+                        cell.setFlags(cell.flags() & ~Qt.ItemFlag.ItemIsEditable)
                     self.tbl_params.setItem(r, c, cell)
                 self._row_by_key[key] = r
 

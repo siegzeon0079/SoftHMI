@@ -1899,6 +1899,58 @@
             </layout>
            </item>
            <item>
+            <layout class="QHBoxLayout" name="layout_g5_diag_bar">
+             <item>
+              <widget class="QLabel" name="lbl_g5_state_pill">
+               <property name="text">
+                <string>CiA 402: --</string>
+               </property>
+              </widget>
+             </item>
+             <item>
+              <widget class="QLabel" name="lbl_g5_sto_pill">
+               <property name="text">
+                <string>STO: --</string>
+               </property>
+              </widget>
+             </item>
+             <item>
+              <widget class="QLabel" name="lbl_g5_warn_banner">
+               <property name="text">
+                <string>G5 Warnings: None</string>
+               </property>
+              </widget>
+             </item>
+             <item>
+              <spacer name="spacer_g5_diag">
+               <property name="orientation">
+                <enum>Qt::Horizontal</enum>
+               </property>
+               <property name="sizeHint" stdset="0">
+                <size>
+                 <width>40</width>
+                 <height>20</height>
+                </size>
+               </property>
+              </spacer>
+             </item>
+             <item>
+              <widget class="QPushButton" name="btn_refresh_drive_io">
+               <property name="text">
+                <string>Refresh Drive I/O</string>
+               </property>
+              </widget>
+             </item>
+             <item>
+              <widget class="QPushButton" name="btn_drive_history">
+               <property name="text">
+                <string>Drive History (10F3)</string>
+               </property>
+              </widget>
+             </item>
+            </layout>
+           </item>
+           <item>
             <widget class="QTableWidget" name="tbl_alarm_log">
              <property name="alternatingRowColors">
               <bool>true</bool>

@@ -29,10 +29,10 @@ def test_role_permissions_and_pin_verification() -> None:
     p_inst = get_permissions(ROLE_INSTRUCTOR)
     p_eng = get_permissions(ROLE_ENGINEER)
 
-    assert not p_op.can_edit_recipes and not p_op.can_use_designer and not p_op.can_load_smc2
+    assert not p_op.can_edit_recipes and not p_op.can_use_designer and not p_op.can_load_smc2 and not p_op.can_write_drive_sdo
     assert p_inst.can_edit_recipes and p_inst.can_edit_scaling and p_inst.can_edit_ack_policy
-    assert not p_inst.can_use_designer and not p_inst.can_load_smc2 and not p_inst.can_edit_tag_profile
-    assert p_eng.can_use_designer and p_eng.can_load_smc2 and p_eng.can_edit_tag_profile
+    assert not p_inst.can_use_designer and not p_inst.can_load_smc2 and not p_inst.can_edit_tag_profile and not p_inst.can_write_drive_sdo
+    assert p_eng.can_use_designer and p_eng.can_load_smc2 and p_eng.can_edit_tag_profile and p_eng.can_write_drive_sdo
 
     # Downgrades succeed without PIN
     assert verify_role_switch(ROLE_ENGINEER, ROLE_OPERATOR, "")[0] is True

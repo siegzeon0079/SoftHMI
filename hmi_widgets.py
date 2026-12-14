@@ -202,6 +202,7 @@ class HardwareTopologyWidget(QWidget):
         self._homed = False
         self._torque = 0.0
         self._estop_active = False
+        self._sto_active = False
         self._plc_label = "OMRON NJ301-1100 PLC"
         self._drive_label = "ACCURAX G5 (R88D-KN02H)"
         self._motor_label = "SERVO MOTOR (R88M-K20030H)"
@@ -244,6 +245,7 @@ class HardwareTopologyWidget(QWidget):
         homed: bool,
         torque: float,
         estop_active: bool = False,
+        sto_active: bool = False,
     ) -> None:
         """Update PLC, EtherCAT, and Accurax G5 drive mimic state."""
         self._conn_state = conn_state
@@ -263,6 +265,7 @@ class HardwareTopologyWidget(QWidget):
         self._homed = homed
         self._torque = torque
         self._estop_active = bool(estop_active)
+        self._sto_active = bool(sto_active)
         self.update()
 
     def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802
@@ -386,6 +389,7 @@ class HardwareTopologyWidget(QWidget):
                 ("ALM", QColor("#ef4444") if (online and (self._drive_fault or self._error_id)) else QColor("#334155")),
                 ("POT", QColor("#f59e0b") if (online and self._drv_pot) else QColor("#334155")),
                 ("NOT", QColor("#f59e0b") if (online and self._drv_not) else QColor("#334155")),
+                ("STO", QColor("#ef4444") if (online and (self._sto_active or self._estop_active)) else (QColor("#10b981") if online else QColor("#334155"))),
             ],
         )
 
@@ -449,7 +453,7 @@ class HardwareTopologyWidget(QWidget):
     def _draw_led_row(p: QPainter, rect: QRectF, leds: list[tuple[str, QColor]]) -> None:
         y = rect.bottom() - 22.0
         x = rect.left() + 8.0
-        step = max(32.0, (rect.width() - 16.0) / max(1, len(leds)))
+        step = max(26.0, (rect.width() - 16.0) / max(1, len(leds)))
         p.setFont(QFont("Segoe UI", 7, QFont.Weight.Bold))
         for label, color in leds:
             p.setPen(QPen(color.lighter(120), 1.0))

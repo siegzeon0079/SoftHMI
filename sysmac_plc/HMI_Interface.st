@@ -19,10 +19,12 @@
     wd_armed  : BOOL;     // latched at first heartbeat change
     wd_trip   : BOOL;
     cmdOk     : BOOL;     // motion permissive (no watchdog trip, no stop)
-    // Optional Section 9 (CoE SDO Parameter Reader):
-    fbCoERead : EC_CoESDORead;
-    sdoObj    : _sSDO_ACCESS;
-    sdoBuf    : DINT;
+    // Optional Section 9 (CoE SDO Parameter Reader / Writer):
+    fbCoERead  : EC_CoESDORead;
+    fbCoEWrite : EC_CoESDOWrite;
+    sdoObj     : _sSDO_ACCESS;
+    sdoBuf     : DINT;
+    sdoWrBuf   : DINT;
   Local CONSTANTs (adjust to the axis software limits / gear ratio):
     TRAVEL_LIMIT : LREAL := 5000000.0;  // +/- pls, mirrors the HMI overtravel check
     MAX_VEL      : LREAL := 500000.0;   // pls/s (= 3,000 RPM @ 10,000 pls/rev)
@@ -202,3 +204,20 @@ END_IF;
 //   If you also publish HMI_SDO_StrData : STRING[32], copy string-typed SDO responses
 //   into HMI_SDO_StrData when HMI_SDO_Done is TRUE. SoftHMI's Drive Scanner works out
 //   of the box without it by resolving the G5 model from 1018:02 Product Code (DINT).
+
+// ---------------------------------------------------------------------------
+// 9b. Optional Accurax G5 CoE SDO Parameter Writer (EC_CoESDOWrite)
+//     UNVERIFIED ON HARDWARE — requires SDO_Mailbox_GlobalVariables.tsv
+//     Shares sdoObj / HMI_SDO_NodeAdr / HMI_SDO_Index / HMI_SDO_SubIndex;
+//     interlocked with NOT HMI_SDO_ReadReq to prevent mailbox collision.
+// ---------------------------------------------------------------------------
+sdoWrBuf := HMI_SDO_WriteData;
+fbCoEWrite(
+    Execute  := HMI_SDO_WriteReq AND NOT HMI_SDO_ReadReq,
+    NodeAdr  := HMI_SDO_NodeAdr,
+    SdoObj   := sdoObj,
+    WriteDat := sdoWrBuf,
+    Size     := HMI_SDO_WriteSize,
+    Done     => HMI_SDO_WriteDone,
+    Error    => HMI_SDO_WriteErr
+);

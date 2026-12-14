@@ -50,9 +50,12 @@ from app_logging import setup_logging
 from app_paths import bundled_resource_path, resource_path, writable_app_dir  # noqa: F401
 from config_manager import DEFAULT_CARD_ORDER, DEFAULT_UI_CUSTOMIZATION, ConfigManager
 from designer_launcher import ensure_editable_ui_files, find_designer_executable, launch_designer
+from drive_diag_dialog import DriveDiagDialog
 from drive_scanner import DriveScanResult
 from drive_scanner_dialog import DriveScannerDialog
-from error_codes import decode_error_id
+from error_codes import decode_error_id, decode_g5_warning
+from g5_catalog import G5_MAGIC_CLEAR_HISTORY, G5_MAGIC_ERROR_RESET
+from g5_decoders import DiagHistoryEntry, decode_cia402_statusword, decode_g5_digital_inputs
 from hmi_designer import CUSTOMIZABLE_LABELS, HmiDesignerDialog, generate_theme_qss
 from hmi_widgets import AxisTravelBarWidget, HardwareTopologyWidget, ServoMotorGaugeWidget
 from plc_worker import DEFAULT_TAG_PROFILE, MotionSimulator, PlcWorker, TelemetrySnapshot
@@ -130,6 +133,7 @@ class SoftHMIController(
         self._drive_params_dialog: DriveParamsDialog | None = None
         self._tag_watch_dialog: TagWatchDialog | None = None
         self._drive_scanner_dialog: DriveScannerDialog | None = None
+        self._drive_diag_dialog: DriveDiagDialog | None = None
         self._watch_tags: list[str] = list(self._config.get("watch_tags", []))
         smc2_cfg = self._config.get("smc2_project", {})
         self._travel_limit_pls: float = max(
@@ -383,6 +387,11 @@ class SoftHMIController(
         self.btn_drive_params = self._get(QPushButton, "btn_drive_params")
         self.btn_tag_watch = self._get(QPushButton, "btn_tag_watch")
         self.btn_scan_drives = self._get(QPushButton, "btn_scan_drives")
+        self.lbl_g5_state_pill = self._get(QLabel, "lbl_g5_state_pill")
+        self.lbl_g5_sto_pill = self._get(QLabel, "lbl_g5_sto_pill")
+        self.lbl_g5_warn_banner = self._get(QLabel, "lbl_g5_warn_banner")
+        self.btn_refresh_drive_io = self._get(QPushButton, "btn_refresh_drive_io")
+        self.btn_drive_history = self._get(QPushButton, "btn_drive_history")
         self.lbl_unacked_count = self._get(QLabel, "lbl_unacked_count")
         self.chk_require_ack = self._get(QCheckBox, "chk_require_ack")
         self.btn_ack_selected = self._get(QPushButton, "btn_ack_selected")
@@ -650,6 +659,8 @@ class SoftHMIController(
         self.btn_drive_params.clicked.connect(self._on_drive_params_clicked)
         self.btn_tag_watch.clicked.connect(self._on_tag_watch_clicked)
         self.btn_scan_drives.clicked.connect(self._on_scan_drives_clicked)
+        self.btn_refresh_drive_io.clicked.connect(self._on_refresh_drive_io_clicked)
+        self.btn_drive_history.clicked.connect(self._on_drive_history_clicked)
         self.chk_require_ack.toggled.connect(self._on_require_ack_toggled)
         self.btn_ack_selected.clicked.connect(self._on_ack_selected_clicked)
         self.btn_ack_all.clicked.connect(self._on_ack_all_clicked)
@@ -721,10 +732,13 @@ class SoftHMIController(
         self.worker.connection_changed.connect(self._on_connection_changed)
         self.worker.log_message.connect(self._on_worker_log)
         self.worker.sdo_read_completed.connect(self._on_sdo_read_completed)
+        self.worker.sdo_write_result.connect(self._on_sdo_write_result)
         self.worker.param_write_mismatch.connect(self._on_param_write_mismatch)
         self.worker.symbols_discovered.connect(self._on_symbols_discovered)
         self.worker.drive_scan_progress.connect(self._on_drive_scan_progress)
         self.worker.drive_scan_finished.connect(self._on_drive_scan_finished)
+        self.worker.drive_io_updated.connect(self._on_drive_io_updated)
+        self.worker.diag_history_loaded.connect(self._on_diag_history_loaded)
         self.worker.finished.connect(self._on_worker_finished)
         if sim_mode:
             self._seed_worker_sdo_from_config()
@@ -758,6 +772,8 @@ class SoftHMIController(
         self._refresh_hw_topology_offline()
         self._sync_tag_watch_permissions()
         self._sync_drive_scanner_permissions()
+        self._sync_drive_params_permissions()
+        self._sync_drive_diag_permissions()
 
     @Slot()
     def _on_worker_finished(self) -> None:
@@ -779,6 +795,8 @@ class SoftHMIController(
         self._set_motion_controls_enabled(is_online)
         self._sync_tag_watch_permissions()
         self._sync_drive_scanner_permissions()
+        self._sync_drive_params_permissions()
+        self._sync_drive_diag_permissions()
         if is_online and self._tag_watch_dialog is not None and shiboken6.isValid(self._tag_watch_dialog):
             if self.worker is not None:
                 self.worker.request_symbol_list()
@@ -893,7 +911,24 @@ class SoftHMIController(
             homed=snap.homed,
             torque=snap.actual_torque,
             estop_active=estop_active,
+            sto_active=snap.sto_active,
         )
+        if snap.active_warning:
+            warn_info = decode_g5_warning(snap.active_warning)
+            warn_txt = warn_info.name if warn_info is not None else f"Warning 0x{snap.active_warning:04X}"
+            self.lbl_g5_warn_banner.setText(warn_txt)
+            self.lbl_g5_warn_banner.setStyleSheet(
+                "color: #fbbf24; background-color: #451a03; padding: 2px 6px; border-radius: 3px; font-weight: 600;"
+            )
+        else:
+            self.lbl_g5_warn_banner.setText("G5 Warnings: None")
+            self.lbl_g5_warn_banner.setStyleSheet("color: #94a3b8;")
+        if snap.sto_active:
+            self.lbl_g5_sto_pill.setText("STO: ACTIVE")
+            self.lbl_g5_sto_pill.setStyleSheet("color: #ef4444; font-weight: 700;")
+        else:
+            self.lbl_g5_sto_pill.setText("STO: SAFE")
+            self.lbl_g5_sto_pill.setStyleSheet("color: #10b981; font-weight: 600;")
         self.motor_gauge.update_state(
             pos=disp_pos if self._scaler.unit == "rev" else snap.actual_pos,
             vel=disp_vel,
@@ -1860,6 +1895,12 @@ class SoftHMIController(
             return drv, str(smc2_cfg.get("project_name", ""))
         return None, ""
 
+    def _sync_drive_params_permissions(self) -> None:
+        if self._drive_params_dialog is not None and shiboken6.isValid(self._drive_params_dialog):
+            is_online = self.worker is not None and self._conn_state in ("connected", "sim")
+            can_write = get_permissions(self._active_role).can_write_drive_sdo
+            self._drive_params_dialog.set_write_permission(can_write, is_online)
+
     @Slot()
     def _on_drive_params_clicked(self) -> None:
         drv, proj_name = self._current_drive_info()
@@ -1869,10 +1910,12 @@ class SoftHMIController(
                 project_name=proj_name,
                 on_read_live=self._request_live_sdo_reads,
                 on_load_smc2=self._on_load_smc2_clicked,
+                on_write_live=self._request_live_sdo_writes,
                 parent=self.window,
             )
         else:
             self._drive_params_dialog.set_project_params(drv, proj_name)
+        self._sync_drive_params_permissions()
         self._drive_params_dialog.show()
         self._drive_params_dialog.raise_()
         self._drive_params_dialog.activateWindow()
@@ -1887,10 +1930,37 @@ class SoftHMIController(
             return
         self.worker.enqueue_sdo_reads(node_adr, items)
 
+    def _request_live_sdo_writes(self, node_adr: int, items: list[dict[str, Any]]) -> None:
+        if not get_permissions(self._active_role).can_write_drive_sdo:
+            QMessageBox.warning(
+                self.window,
+                "Engineer Role Required",
+                "Switch to Engineer role before writing CoE SDO parameters to the Servo Drive.",
+            )
+            return
+        if self.worker is None:
+            QMessageBox.information(
+                self.window,
+                "Not Connected",
+                "Connect in Simulation Mode or to a live NJ301 PLC before writing drive CoE parameters.",
+            )
+            return
+        self.worker.enqueue_sdo_writes(node_adr, items)
+
     @Slot(dict)
     def _on_sdo_read_completed(self, result: dict[str, Any]) -> None:
         if self._drive_params_dialog is not None and shiboken6.isValid(self._drive_params_dialog):
             self._drive_params_dialog.on_sdo_result(result)
+
+    @Slot(dict)
+    def _on_sdo_write_result(self, result: dict[str, Any]) -> None:
+        if self._drive_params_dialog is not None and shiboken6.isValid(self._drive_params_dialog):
+            self._drive_params_dialog.on_sdo_write_result(result)
+        key = str(result.get("key", ""))
+        if result.get("ok") and result.get("readback_match", True):
+            self._append_alarm("INFO", "SDO", f"SDO write OK: {key} = {result.get('value')}")
+        else:
+            self._append_alarm("ALARM", "SDO", f"SDO write failed ({key}): {result.get('error', '')}")
 
     # --- Live PLC Tag Watch & Symbol Browser ---
 
@@ -1994,6 +2064,92 @@ class SoftHMIController(
             f"Bound {ax['axis_id']} to Node {result.node_adr} ({ax['drive_model']}).",
         )
         self.statusbar.showMessage(f"Bound {ax['axis_id']} to Node {result.node_adr} ({ax['drive_model']}).")
+
+    # --- Accurax G5 Statusword, CN1/CN8 I/O & 10F3 Diagnosis History ---
+
+    def _sync_drive_diag_permissions(self) -> None:
+        is_online = self.worker is not None and self._conn_state in ("connected", "sim")
+        if hasattr(self, "btn_refresh_drive_io"):
+            self.btn_refresh_drive_io.setEnabled(is_online)
+        if self._drive_diag_dialog is not None and shiboken6.isValid(self._drive_diag_dialog):
+            can_write = get_permissions(self._active_role).can_write_drive_sdo
+            self._drive_diag_dialog.set_permissions(can_write, is_online)
+
+    @Slot()
+    def _on_refresh_drive_io_clicked(self) -> None:
+        if self.worker is None:
+            return
+        node = int(self._get_active_axis_dict().get("ecat_node", 1) or 1)
+        self.worker.refresh_drive_io_status(node)
+
+    @Slot()
+    def _on_drive_history_clicked(self) -> None:
+        node = int(self._get_active_axis_dict().get("ecat_node", 1) or 1)
+        if self._drive_diag_dialog is None or not shiboken6.isValid(self._drive_diag_dialog):
+            self._drive_diag_dialog = DriveDiagDialog(
+                node_adr=node,
+                on_refresh=self._request_drive_diag_refresh,
+                on_error_reset=self._on_drive_error_reset_requested,
+                on_clear_history=self._on_clear_drive_history_requested,
+                on_merge_alarms=self._on_merge_diag_history_to_alarms,
+                parent=self.window,
+            )
+        else:
+            self._drive_diag_dialog.set_node_adr(node)
+        self._sync_drive_diag_permissions()
+        self._drive_diag_dialog.show()
+        self._drive_diag_dialog.raise_()
+        self._drive_diag_dialog.activateWindow()
+        if self.worker is not None and self._conn_state in ("connected", "sim"):
+            self._request_drive_diag_refresh(node)
+
+    def _request_drive_diag_refresh(self, node_adr: int) -> None:
+        if self.worker is None:
+            return
+        self.worker.refresh_drive_io_status(node_adr)
+        self.worker.enqueue_diag_history_read(node_adr)
+
+    @Slot(dict)
+    def _on_drive_io_updated(self, payload: dict[str, Any]) -> None:
+        sw = decode_cia402_statusword(int(payload.get("statusword", 0)))
+        din = decode_g5_digital_inputs(int(payload.get("digital_inputs", 0)))
+        self.lbl_g5_state_pill.setText(f"CiA 402: {sw.state_name}")
+        if din.sto_active:
+            self.lbl_g5_sto_pill.setText("STO: ACTIVE")
+            self.lbl_g5_sto_pill.setStyleSheet("color: #ef4444; font-weight: 700;")
+        else:
+            self.lbl_g5_sto_pill.setText("STO: SAFE")
+            self.lbl_g5_sto_pill.setStyleSheet("color: #10b981; font-weight: 600;")
+        if self._drive_diag_dialog is not None and shiboken6.isValid(self._drive_diag_dialog):
+            self._drive_diag_dialog.update_drive_io(payload)
+
+    @Slot(dict)
+    def _on_diag_history_loaded(self, payload: dict[str, Any]) -> None:
+        if self._drive_diag_dialog is not None and shiboken6.isValid(self._drive_diag_dialog):
+            self._drive_diag_dialog.update_diag_history(payload)
+
+    def _on_drive_error_reset_requested(self, node_adr: int) -> None:
+        self._request_live_sdo_writes(
+            node_adr,
+            [{"key": "Error Reset (4107)", "index": 0x4107, "subindex": 0, "value": G5_MAGIC_ERROR_RESET, "verify": False}],
+        )
+        if self.worker is not None:
+            self._request_drive_diag_refresh(node_adr)
+
+    def _on_clear_drive_history_requested(self, node_adr: int) -> None:
+        self._request_live_sdo_writes(
+            node_adr,
+            [{"key": "Clear History (2100)", "index": 0x2100, "subindex": 0, "value": G5_MAGIC_CLEAR_HISTORY, "verify": False}],
+        )
+        if self.worker is not None:
+            self.worker.enqueue_diag_history_read(node_adr)
+
+    def _on_merge_diag_history_to_alarms(self, entries: list[DiagHistoryEntry]) -> None:
+        for entry in entries:
+            if entry.severity == "EMPTY":
+                continue
+            lvl = "WARN" if entry.severity == "WARN" else "FAULT"
+            self._append_alarm(lvl, "G5_10F3", f"[{entry.code_hex}] {entry.title}")
 
     def _on_watch_tags_changed(self, tags: list[str]) -> None:
         self._watch_tags = list(dict.fromkeys(str(t).strip() for t in tags if str(t).strip()))

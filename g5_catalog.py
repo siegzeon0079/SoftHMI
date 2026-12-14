@@ -375,3 +375,92 @@ def decode_unit_version(
         ),
         notes="Revision unavailable",
     )
+
+
+G5_MAGIC_SAVE_EEPROM = 0x65766173       # 1010:01 "save"
+G5_MAGIC_RESTORE_DEFAULTS = 0x64616F6C  # 1011:01 "load"
+G5_MAGIC_CONFIG_APPLY = 0x666E6F63      # 4100:00 "conf"
+G5_MAGIC_CLEAR_HISTORY = 0x6C636861     # 2100:00
+G5_MAGIC_ERROR_RESET = 0x74737274       # 4107:00 "trst"
+G5_MAGIC_ABS_ENC_SETUP = 0x6A646165     # 4102:00
+
+_MAGIC_COMMAND_VALUES: dict[tuple[int, int], tuple[int, str]] = {
+    (0x1010, 1): (G5_MAGIC_SAVE_EEPROM, "0x65766173 ('save')"),
+    (0x1011, 1): (G5_MAGIC_RESTORE_DEFAULTS, "0x64616F6C ('load')"),
+    (0x4100, 0): (G5_MAGIC_CONFIG_APPLY, "0x666E6F63 ('conf')"),
+    (0x2100, 0): (G5_MAGIC_CLEAR_HISTORY, "0x6C636861"),
+    (0x4107, 0): (G5_MAGIC_ERROR_RESET, "0x74737274 ('trst')"),
+    (0x4102, 0): (G5_MAGIC_ABS_ENC_SETUP, "0x6A646165"),
+}
+
+
+def coe_byte_size(index: int, subindex: int = 0) -> int:
+    """Return the CoE SDO byte length (1, 2, or 4) for ``(index, subindex)``."""
+    idx = int(index)
+    sub = int(subindex)
+    spec = lookup_coe_object(idx, sub)
+    if spec is not None:
+        dt = spec.data_type.upper()
+        if dt in ("BOOL", "U8", "INT8"):
+            return 1
+        if dt in ("U16", "INT16"):
+            return 2
+        return 4
+    if (idx, sub) in _MAGIC_COMMAND_VALUES:
+        return 4
+    if 0x3000 <= idx <= 0x3FFF:
+        return 2
+    return 4
+
+
+def validate_sdo_write(
+    index: int,
+    subindex: int,
+    value: int,
+    *,
+    servo_on: bool = False,
+    uv_error: bool = False,
+    esm_state: str = "OP",
+) -> tuple[bool, str]:
+    """Validate an Accurax G5 CoE SDO write against access, range, and attribute rules."""
+    idx = int(index)
+    sub = int(subindex)
+    val = int(value)
+    spec = lookup_coe_object(idx, sub)
+
+    if spec is not None and spec.access.upper() == "RO":
+        return (False, f"0x{idx:04X}:{sub:02X} ({spec.name}) is read-only.")
+
+    if (idx, sub) in _MAGIC_COMMAND_VALUES:
+        expected, label = _MAGIC_COMMAND_VALUES[(idx, sub)]
+        if val != expected:
+            return (False, f"0x{idx:04X}:{sub:02X} requires magic value {label}.")
+
+    if (idx, sub) in ((0x1010, 1), (0x1011, 1), (0x4100, 0), (0x2100, 0)) and uv_error:
+        return (False, "Cannot write EEPROM / config during Control Power UV Error (11.0).")
+
+    if (idx, sub) == (0x1011, 1) and servo_on:
+        return (False, "Turn Servo OFF before restoring default parameters (1011:01).")
+
+    if (idx, sub) == (0x4102, 0) and servo_on:
+        return (False, "Turn Servo OFF before Absolute Encoder Setup (4102:00).")
+
+    if spec is not None:
+        if spec.min_val is not None and val < spec.min_val:
+            return (False, f"Value {val} below minimum {spec.min_val} for 0x{idx:04X}:{sub:02X}.")
+        if spec.max_val is not None and val > spec.max_val:
+            return (False, f"Value {val} above maximum {spec.max_val} for 0x{idx:04X}:{sub:02X}.")
+
+        attr = spec.attribute.upper()
+        if attr in ("B", "C", "R") and servo_on and (idx, sub) != (0x4100, 0):
+            return (
+                False,
+                f"0x{idx:04X}:{sub:02X} has attribute '{attr}' — turn Servo OFF before writing.",
+            )
+        if attr == "D" and str(esm_state or "").upper() != "PRE-OP":
+            return (
+                False,
+                f"0x{idx:04X}:{sub:02X} has attribute 'D' — EtherCAT must be in Pre-Op.",
+            )
+
+    return (True, "")

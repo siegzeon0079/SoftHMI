@@ -40,6 +40,7 @@ class RolePermissions:
     can_edit_connection: bool
     can_edit_tag_profile: bool
     can_load_smc2: bool
+    can_write_drive_sdo: bool
     can_use_designer: bool
 
 
@@ -52,6 +53,7 @@ _PERMISSIONS: dict[str, RolePermissions] = {
         can_edit_connection=False,
         can_edit_tag_profile=False,
         can_load_smc2=False,
+        can_write_drive_sdo=False,
         can_use_designer=False,
     ),
     ROLE_INSTRUCTOR: RolePermissions(
@@ -62,6 +64,7 @@ _PERMISSIONS: dict[str, RolePermissions] = {
         can_edit_connection=True,
         can_edit_tag_profile=False,
         can_load_smc2=False,
+        can_write_drive_sdo=False,
         can_use_designer=False,
     ),
     ROLE_ENGINEER: RolePermissions(
@@ -72,6 +75,7 @@ _PERMISSIONS: dict[str, RolePermissions] = {
         can_edit_connection=True,
         can_edit_tag_profile=True,
         can_load_smc2=True,
+        can_write_drive_sdo=True,
         can_use_designer=True,
     ),
 }

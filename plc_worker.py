@@ -23,7 +23,18 @@ from PySide6.QtCore import QThread, Signal
 from axis_manager import SHARED_STATION_TAG_KEYS, default_axis_config, resolve_axis_tags
 from drive_scanner import DriveScanResult, build_scan_result
 from error_codes import format_fault_banner
-from g5_catalog import G5_VENDOR_ID, lookup_drive_by_model
+from g5_catalog import (
+    G5_MAGIC_CLEAR_HISTORY,
+    G5_MAGIC_CONFIG_APPLY,
+    G5_MAGIC_ERROR_RESET,
+    G5_MAGIC_RESTORE_DEFAULTS,
+    G5_MAGIC_SAVE_EEPROM,
+    G5_VENDOR_ID,
+    coe_byte_size,
+    lookup_drive_by_model,
+    validate_sdo_write,
+)
+from g5_decoders import DiagHistoryEntry, decode_diag_history_entry
 
 log = logging.getLogger("softhmi.plc")
 
@@ -189,6 +200,16 @@ SDO_MAILBOX_TAGS: dict[str, str] = {
     "data": "HMI_SDO_Data",
 }
 SDO_STR_DATA_TAG = "HMI_SDO_StrData"
+SDO_WRITE_MAILBOX_TAGS: dict[str, str] = {
+    "node_adr": "HMI_SDO_NodeAdr",
+    "index": "HMI_SDO_Index",
+    "subindex": "HMI_SDO_SubIndex",
+    "data": "HMI_SDO_WriteData",
+    "size": "HMI_SDO_WriteSize",
+    "write_req": "HMI_SDO_WriteReq",
+    "done": "HMI_SDO_WriteDone",
+    "err": "HMI_SDO_WriteErr",
+}
 
 ESTOP_STATUS_TAG = "HMI_Sts_EStop"
 
@@ -266,6 +287,8 @@ class TelemetrySnapshot:
     move_err_id: int = 0
     wd_trip: bool = False
     estop_active: bool = False
+    sto_active: bool = False
+    active_warning: int = 0
     custom_values: dict[str, Any] = field(default_factory=dict)
     axis_id: str = "MC_Axis000"
     all_axes_status: dict[str, dict[str, Any]] = field(default_factory=dict)
@@ -366,6 +389,10 @@ class MotionSimulator:
             (0x1008, 0): "R88D-KN02H-ECT",
             (0x100A, 0): "V2.10",
         }
+        self._default_sdo_store: dict[tuple[int, int], Any] = dict(self._sdo_store)
+        self._eeprom_sdo_store: dict[tuple[int, int], Any] = dict(self._sdo_store)
+        self._active_warning: int = 0
+        self._diag_history: list[int] = []
 
     def seed_sdo_values(self, values: dict[tuple[int, int], Any]) -> None:
         """Seed simulated CoE SDO parameter dictionary (e.g., from a loaded .smc2)."""
@@ -378,14 +405,80 @@ class MotionSimulator:
         idx = int(index)
         sub = int(subindex)
         if idx == 0x603F and sub == 0:
+            if self._active_warning:
+                return (True, f"0x{self._active_warning:04X}", "")
             err_id = int(self.tags.get(self.t["sts_error_id"], 0) or 0)
             return (True, f"0x{err_id:04X}", "")
         if idx == 0x6041 and sub == 0:
             svon = bool(self.tags.get(self.t["sts_servo_on"], False))
             rdy = bool(self.tags.get(self.t["sts_drv_ready"], False))
             flt = bool(self.tags.get(self.t["sts_drive_fault"], False))
-            sw = 0x0021 | (0x0002 if rdy else 0) | (0x0004 if svon else 0) | (0x0008 if flt else 0)
+            wrn = self._active_warning != 0
+            sw = (
+                0x0021
+                | (0x0002 if rdy else 0)
+                | (0x0004 if svon else 0)
+                | (0x0008 if flt else 0)
+                | (0x0080 if wrn else 0)
+            )
             return (True, f"0x{sw:04X}", "")
+        if idx == 0x4000 and sub == 0:
+            pos = float(self.tags.get(self.t["act_pos"], 0.0) or 0.0)
+            vel = float(self.tags.get(self.t["act_vel"], 0.0) or 0.0)
+            trq = float(self.tags.get(self.t["act_torque"], 0.0) or 0.0)
+            homed = bool(self.tags.get(self.t["sts_homed"], False))
+            busy = bool(self.tags.get(self.t["sts_busy"], False))
+            rdy = bool(self.tags.get(self.t["sts_drv_ready"], False))
+            sw1 = (
+                (0x0001 if (homed and abs(pos) < 50.0) else 0)
+                | (0x0002 if not busy else 0)
+                | (0x0004 if abs(vel) < 10.0 else 0)
+                | (0x0008 if abs(trq) >= 295.0 else 0)
+                | (0x0200 if rdy else 0)
+            )
+            return (True, sw1, "")
+        if idx == 0x4001 and sub == 0:
+            if bool(self.tags.get(ESTOP_STATUS_TAG, False)):
+                return (True, 0xF030, "")
+            err_id = int(self.tags.get(self.t["sts_error_id"], 0) or 0)
+            if err_id == 0:
+                return (True, 0, "")
+            if 0xF000 <= err_id <= 0xF999:
+                return (True, err_id, "")
+            return (True, 0xF000 | ((err_id >> 8) & 0xFF) if err_id >= 0x100 else (0xF000 | (err_id & 0xFF)), "")
+        if idx == 0x60FD and sub == 0:
+            pos = float(self.tags.get(self.t["act_pos"], 0.0) or 0.0)
+            homed = bool(self.tags.get(self.t["sts_homed"], False))
+            svon = bool(self.tags.get(self.t["sts_servo_on"], False))
+            estop = bool(self.tags.get(ESTOP_STATUS_TAG, False))
+            pot = bool(self.tags.get(self.t["sts_drv_pot"], False))
+            not_in = bool(self.tags.get(self.t["sts_drv_not"], False))
+            din = (
+                (0x00000001 if not_in else 0)
+                | (0x00000002 if pot else 0)
+                | (0x00000004 if (homed and abs(pos) < 50.0) else 0)
+                | (0x04000000 if not svon else 0)
+                | (0x08000000 if not estop else 0)
+                | (0x10000000 if not estop else 0)
+                | (0x20000000 if estop else 0)
+            )
+            return (True, din, "")
+        if idx == 0x2002 and sub == 1:
+            err_id = int(self.tags.get(self.t["sts_error_id"], 0) or 0)
+            if err_id:
+                return (True, 0x00010000 | (err_id & 0xFFFF), "")
+            if self._active_warning:
+                return (True, 0x00000001, "")
+            return (True, 0, "")
+        if idx == 0x10F3:
+            if sub == 1:
+                return (True, 14, "")
+            if sub == 2:
+                return (True, (0x06 + len(self._diag_history) - 1) if self._diag_history else 0, "")
+            if 0x06 <= sub <= 0x13:
+                slot_idx = sub - 0x06
+                val = self._diag_history[slot_idx] if slot_idx < len(self._diag_history) else 0
+                return (True, val, "")
         if idx == 0x6064 and sub == 0:
             return (True, int(round(float(self.tags.get(self.t["act_pos"], 0.0)))), "")
         if idx == 0x606C and sub == 0:
@@ -396,6 +489,43 @@ class MotionSimulator:
             return (True, self._sdo_store[(idx, sub)], "")
         return (False, None, f"CoE 0x{idx:04X}:{sub:02X} not simulated")
 
+    def write_sdo(self, index: int, subindex: int, value: int) -> tuple[bool, Any, str]:
+        """Validate and apply a simulated CoE SDO write (including magic commands)."""
+        idx = int(index)
+        sub = int(subindex)
+        val = int(value)
+        servo_on = bool(self.tags.get(self.t["sts_servo_on"], False))
+        err_id = int(self.tags.get(self.t["sts_error_id"], 0) or 0)
+        uv_error = err_id in (0x0011, 0x1100, 0xFF11)
+        ok, err_msg = validate_sdo_write(
+            idx, sub, val, servo_on=servo_on, uv_error=uv_error, esm_state="OP"
+        )
+        if not ok:
+            return (False, None, err_msg)
+        if (idx, sub) == (0x1010, 1) and val == G5_MAGIC_SAVE_EEPROM:
+            self._eeprom_sdo_store = dict(self._sdo_store)
+            return (True, val, "Saved parameters to EEPROM")
+        if (idx, sub) == (0x1011, 1) and val == G5_MAGIC_RESTORE_DEFAULTS:
+            self._sdo_store = dict(self._default_sdo_store)
+            self._eeprom_sdo_store = dict(self._default_sdo_store)
+            return (True, val, "Factory default parameters restored")
+        if (idx, sub) == (0x4100, 0) and val == G5_MAGIC_CONFIG_APPLY:
+            self.tags[self.t["cmd_servo_on"]] = False
+            self.tags[self.t["sts_servo_on"]] = False
+            self.inject_fault(0x2707, drive_fault=True)
+            return (True, val, "Config applied (Error 27.7 — reset/power-cycle required)")
+        if (idx, sub) == (0x2100, 0) and val == G5_MAGIC_CLEAR_HISTORY:
+            self._diag_history.clear()
+            return (True, val, "Diagnosis history cleared")
+        if (idx, sub) == (0x4107, 0) and val == G5_MAGIC_ERROR_RESET:
+            self.tags[self.t["sts_axis_error"]] = False
+            self.tags[self.t["sts_drive_fault"]] = False
+            self.tags[self.t["sts_error_id"]] = 0
+            self._active_warning = 0
+            return (True, val, "Drive errors and warnings reset")
+        self._sdo_store[(idx, sub)] = val
+        return (True, val, "")
+
     def write(self, tag_name: str, value: Any) -> None:
         """Apply an HMI write to the simulated PLC tag table."""
         if tag_name in self.write_readback_overrides:
@@ -403,13 +533,30 @@ class MotionSimulator:
         else:
             self.tags[tag_name] = value
 
+    def _push_diag_history(self, code: int) -> None:
+        self._diag_history.append(int(code) & 0xFFFFFFFF)
+        if len(self._diag_history) > 14:
+            self._diag_history = self._diag_history[-14:]
+
+    def inject_warning(self, warning_code: int) -> None:
+        """Inject a simulated Accurax G5 warning (e.g. ``0xFFA0``)."""
+        code = int(warning_code) & 0xFFFF
+        if code < 0xFF00:
+            code = 0xFF00 | (code & 0xFF)
+        self._active_warning = code
+        self._push_diag_history(code)
+
     def inject_fault(self, error_id: int, drive_fault: bool = False) -> None:
         """Inject a simulated axis or G5 drive fault for offline training."""
+        eid = int(error_id)
         self.tags[self.t["sts_axis_error"]] = True
         self.tags[self.t["sts_drive_fault"]] = drive_fault
-        self.tags[self.t["sts_error_id"]] = int(error_id)
+        self.tags[self.t["sts_error_id"]] = eid
         self._move_active = False
         self._homing_active = False
+        if eid:
+            hist_code = eid if 0xF000 <= eid <= 0xF999 else (0xF000 | ((eid >> 8) & 0xFF) if eid >= 0x100 else (0xF000 | (eid & 0xFF)))
+            self._push_diag_history(hist_code)
 
     def set_drv_ready(self, ready: bool) -> None:
         """Simulate G5 EtherCAT drive ready status changing."""
@@ -438,6 +585,7 @@ class MotionSimulator:
             self._move_remaining = 0.0
             for key in ("cmd_jog_fwd", "cmd_jog_rev", "cmd_move_rel", "cmd_move_abs", "cmd_home"):
                 self.tags[self.t[key]] = False
+            self._push_diag_history(0xF030)
 
     def read_all(self) -> dict[str, Any]:
         """Return a shallow copy of current simulated PLC tags."""
@@ -486,10 +634,11 @@ class MotionSimulator:
         error_id = int(self.tags[self.t["sts_error_id"]])
 
         # Rising edge on MC_Reset clears latched faults and pulls axis inside soft limit
-        if cmd_reset and (axis_error or drive_fault):
+        if cmd_reset and (axis_error or drive_fault or self._active_warning):
             axis_error = False
             drive_fault = False
             error_id = 0
+            self._active_warning = 0
             if abs(pos) > self.SOFT_LIMIT_UNITS:
                 pos = math.copysign(self.SOFT_LIMIT_UNITS - 50.0, pos)
 
@@ -856,6 +1005,9 @@ class MultiAxisSimulator:
     def inject_fault(self, error_id: int, drive_fault: bool = False) -> None:
         self.active_sim.inject_fault(error_id, drive_fault=drive_fault)
 
+    def inject_warning(self, warning_code: int) -> None:
+        self.active_sim.inject_warning(warning_code)
+
     def set_drv_ready(self, ready: bool) -> None:
         self.active_sim.set_drv_ready(ready)
 
@@ -888,6 +1040,25 @@ class MultiAxisSimulator:
             return (True, node["sdo"][key], "")
         return (False, None, f"CoE 0x{key[0]:04X}:{key[1]:02X} not simulated on node {int(node_adr)}")
 
+    def write_sdo(
+        self,
+        index: int,
+        subindex: int,
+        value: int,
+        node_adr: int | None = None,
+    ) -> tuple[bool, Any, str]:
+        ok, val, msg = self.active_sim.write_sdo(index, subindex, value)
+        idx = int(index)
+        sub = int(subindex)
+        if (
+            ok
+            and node_adr is not None
+            and int(node_adr) in self._sim_nodes
+            and (idx, sub) not in ((0x1010, 1), (0x1011, 1), (0x4100, 0))
+        ):
+            self._sim_nodes[int(node_adr)]["sdo"][(idx, sub)] = val
+        return (ok, val, msg)
+
 
 class PlcWorker(QThread):
     """Background QThread polling Omron NJ301 tags every 100 ms."""
@@ -896,10 +1067,13 @@ class PlcWorker(QThread):
     connection_changed = Signal(str, str)
     log_message = Signal(str)
     sdo_read_completed = Signal(dict)
+    sdo_write_result = Signal(dict)
     param_write_mismatch = Signal(str, object, object)
     symbols_discovered = Signal(list)
     drive_scan_progress = Signal(int, int, int)
     drive_scan_finished = Signal(list)
+    drive_io_updated = Signal(dict)
+    diag_history_loaded = Signal(dict)
 
     POLL_INTERVAL_S = 0.10
     RECONNECT_INITIAL_S = 1.0
@@ -941,7 +1115,12 @@ class PlcWorker(QThread):
         self._heartbeat_enabled = True
         self._sdo_queue: list[tuple[int, dict[str, Any]]] = []
         self._sdo_active: dict[str, Any] | None = None
+        self._sdo_write_queue: list[tuple[int, dict[str, Any]]] = []
+        self._sdo_write_active: dict[str, Any] | None = None
+        self._last_servo_on: bool = False
         self._drive_scan: dict[str, Any] | None = None
+        self._diag_req_queue: list[tuple[str, int]] = []
+        self._diag_req_active: dict[str, Any] | None = None
         self._verified_param_tags: set[str] = {
             self.tags[k] for k in VERIFIED_PARAM_KEYS if k in self.tags
         }
@@ -1061,6 +1240,10 @@ class PlcWorker(QThread):
         """Queue CoE SDO parameter reads (``[{key, index, subindex}, ...]``)."""
         self._write_queue.put(("__ENQUEUE_SDO__", (int(node_adr), list(items))))
 
+    def enqueue_sdo_writes(self, node_adr: int, items: list[dict[str, Any]]) -> None:
+        """Queue CoE SDO parameter writes (``[{key, index, subindex, value, verify?}, ...]``)."""
+        self._write_queue.put(("__ENQUEUE_SDO_WRITE__", (int(node_adr), list(items))))
+
     def enqueue_drive_scan(
         self,
         node_addresses: list[int],
@@ -1074,6 +1257,19 @@ class PlcWorker(QThread):
     def cancel_drive_scan(self) -> None:
         """Cancel any active EtherCAT drive scan."""
         self._write_queue.put(("__CANCEL_SCAN_DRIVES__", None))
+
+    def refresh_drive_io_status(self, node_adr: int = 1) -> None:
+        """Queue a read of ``6041``, ``4000``, ``60FD``, and ``2002:01`` for ``node_adr``."""
+        self._write_queue.put(("__REFRESH_DRIVE_IO__", int(node_adr)))
+
+    def enqueue_diag_history_read(self, node_adr: int = 1) -> None:
+        """Queue a read of ``603F``, ``4001``, ``2002:01``, and ``10F3:01..13``."""
+        self._write_queue.put(("__READ_DIAG_HISTORY__", int(node_adr)))
+
+    def inject_sim_warning(self, warning_code: int) -> None:
+        """Thread-safe request to inject a simulated G5 warning (e.g. ``0xFFA0``)."""
+        if self.sim_mode:
+            self._write_queue.put(("__SIM_INJECT_WARNING__", int(warning_code)))
 
     def seed_sim_sdo(self, values: dict[tuple[int, int], Any]) -> None:
         """Thread-safe update of simulated CoE SDO values (e.g., from ``.smc2``)."""
@@ -1129,7 +1325,9 @@ class PlcWorker(QThread):
                 snapshot = self._build_snapshot(raw, poll_ms)
                 self.telemetry_updated.emit(snapshot)
                 self._step_sdo_queue(time.monotonic())
+                self._step_sdo_write_queue(time.monotonic())
                 self._step_drive_scan(time.monotonic())
+                self._step_diag_requests(time.monotonic())
 
                 elapsed = time.monotonic() - cycle_start
                 remaining = max(0.0, self.POLL_INTERVAL_S - elapsed)
@@ -1241,6 +1439,13 @@ class PlcWorker(QThread):
             elif tag_name == "__SIM_INJECT_FAULT__":
                 if self._simulator is not None:
                     self._simulator.inject_fault(*payload)
+            elif tag_name == "__SIM_INJECT_WARNING__":
+                if self._simulator is not None:
+                    self._simulator.inject_warning(int(payload))
+            elif tag_name == "__REFRESH_DRIVE_IO__":
+                self._diag_req_queue.append(("io", int(payload)))
+            elif tag_name == "__READ_DIAG_HISTORY__":
+                self._diag_req_queue.append(("history", int(payload)))
             elif tag_name == "__SIM_TOGGLE_DRV_READY__":
                 if self._simulator is not None:
                     cur = bool(self._simulator.tags[self._simulator.t["sts_drv_ready"]])
@@ -1264,6 +1469,10 @@ class PlcWorker(QThread):
                 node_adr, items = payload
                 for item in items:
                     self._sdo_queue.append((node_adr, item))
+            elif tag_name == "__ENQUEUE_SDO_WRITE__":
+                node_adr, items = payload
+                for item in items:
+                    self._sdo_write_queue.append((node_adr, item))
             elif tag_name == "__SCAN_DRIVES__":
                 nodes, exp_serials = payload
                 if not nodes:
@@ -1649,6 +1858,476 @@ class PlcWorker(QThread):
             else:
                 scan["step_idx"] += 1
 
+    def _step_sdo_write_queue(self, now: float) -> None:
+        """Process CoE SDO parameter writes with optional readback verification."""
+        if self.sim_mode:
+            if self._simulator is None or not self._sdo_write_queue:
+                return
+            for _ in range(min(2, len(self._sdo_write_queue))):
+                node_adr, item = self._sdo_write_queue.pop(0)
+                idx = int(item["index"])
+                sub = int(item.get("subindex", 0))
+                target_val = int(item["value"])
+                verify = bool(item.get("verify", (idx, sub) not in ((0x1010, 1), (0x1011, 1), (0x4100, 0))))
+                ok, _val, note = self._simulator.write_sdo(idx, sub, target_val, node_adr=node_adr)
+                if not ok:
+                    self.sdo_write_result.emit(
+                        {
+                            "key": item["key"],
+                            "node_adr": node_adr,
+                            "index": idx,
+                            "subindex": sub,
+                            "value": target_val,
+                            "ok": False,
+                            "readback": None,
+                            "readback_match": False,
+                            "note": "",
+                            "error": note,
+                        }
+                    )
+                    continue
+                rb_val = None
+                rb_match = True
+                if verify:
+                    rb_ok, rb_raw, _ = self._simulator.read_sdo(idx, sub)
+                    if rb_ok and rb_raw is not None:
+                        rb_val = rb_raw
+                        try:
+                            rb_match = int(rb_raw) == int(target_val)
+                        except (TypeError, ValueError):
+                            rb_match = str(rb_raw) == str(target_val)
+                self.sdo_write_result.emit(
+                    {
+                        "key": item["key"],
+                        "node_adr": node_adr,
+                        "index": idx,
+                        "subindex": sub,
+                        "value": target_val,
+                        "ok": True,
+                        "readback": rb_val,
+                        "readback_match": rb_match,
+                        "note": note,
+                        "error": "" if rb_match else f"Readback mismatch: wrote {target_val}, read {rb_val}",
+                    }
+                )
+            return
+
+        if self._eip is None or self._sdo_active is not None or self._drive_scan is not None:
+            return
+
+        if self._sdo_write_active is None:
+            while self._sdo_write_queue:
+                node_adr, item = self._sdo_write_queue.pop(0)
+                idx = int(item["index"])
+                sub = int(item.get("subindex", 0))
+                target_val = int(item["value"])
+                verify = bool(item.get("verify", (idx, sub) not in ((0x1010, 1), (0x1011, 1), (0x4100, 0))))
+                valid, reason = validate_sdo_write(
+                    idx, sub, target_val, servo_on=self._last_servo_on, esm_state="OP"
+                )
+                if not valid:
+                    self.sdo_write_result.emit(
+                        {
+                            "key": item["key"],
+                            "node_adr": node_adr,
+                            "index": idx,
+                            "subindex": sub,
+                            "value": target_val,
+                            "ok": False,
+                            "readback": None,
+                            "readback_match": False,
+                            "note": "",
+                            "error": reason,
+                        }
+                    )
+                    continue
+                size_bytes = int(item.get("size") or coe_byte_size(idx, sub))
+                try:
+                    self._eip.write_variable(SDO_WRITE_MAILBOX_TAGS["node_adr"], int(node_adr))
+                    self._eip.write_variable(SDO_WRITE_MAILBOX_TAGS["index"], idx)
+                    self._eip.write_variable(SDO_WRITE_MAILBOX_TAGS["subindex"], sub)
+                    self._eip.write_variable(SDO_WRITE_MAILBOX_TAGS["data"], target_val)
+                    self._eip.write_variable(SDO_WRITE_MAILBOX_TAGS["size"], size_bytes)
+                    self._eip.write_variable(SDO_WRITE_MAILBOX_TAGS["write_req"], True)
+                except Exception as exc:
+                    msg = (
+                        "HMI_SDO_Write* tags not published on PLC "
+                        f"(import SDO_Mailbox_GlobalVariables.tsv & HMI_Interface.st Section 9b): {exc}"
+                    )
+                    self.sdo_write_result.emit(
+                        {
+                            "key": item["key"],
+                            "node_adr": node_adr,
+                            "index": idx,
+                            "subindex": sub,
+                            "value": target_val,
+                            "ok": False,
+                            "readback": None,
+                            "readback_match": False,
+                            "note": "",
+                            "error": msg,
+                        }
+                    )
+                    while self._sdo_write_queue:
+                        rem_node, rem = self._sdo_write_queue.pop(0)
+                        self.sdo_write_result.emit(
+                            {
+                                "key": rem["key"],
+                                "node_adr": rem_node,
+                                "index": int(rem["index"]),
+                                "subindex": int(rem.get("subindex", 0)),
+                                "value": int(rem["value"]),
+                                "ok": False,
+                                "readback": None,
+                                "readback_match": False,
+                                "note": "",
+                                "error": msg,
+                            }
+                        )
+                    return
+                timeout_s = 12.0 if (idx, sub) in ((0x1010, 1), (0x1011, 1)) else 2.5
+                self._sdo_write_active = {
+                    "node_adr": node_adr,
+                    "item": item,
+                    "verify": verify,
+                    "phase": "write",
+                    "deadline": now + timeout_s,
+                }
+                return
+            return
+
+        active = self._sdo_write_active
+        item = active["item"]
+        node_adr = int(active["node_adr"])
+        idx = int(item["index"])
+        sub = int(item.get("subindex", 0))
+        target_val = int(item["value"])
+
+        if active["phase"] == "write":
+            try:
+                done = bool(self._eip.read_variable(SDO_WRITE_MAILBOX_TAGS["done"]))
+                err = bool(self._eip.read_variable(SDO_WRITE_MAILBOX_TAGS["err"]))
+            except Exception as exc:
+                self._sdo_write_active = None
+                self.sdo_write_result.emit(
+                    {
+                        "key": item["key"],
+                        "node_adr": node_adr,
+                        "index": idx,
+                        "subindex": sub,
+                        "value": target_val,
+                        "ok": False,
+                        "readback": None,
+                        "readback_match": False,
+                        "note": "",
+                        "error": str(exc),
+                    }
+                )
+                return
+
+            if done:
+                try:
+                    self._eip.write_variable(SDO_WRITE_MAILBOX_TAGS["write_req"], False)
+                except Exception:
+                    pass
+                if active["verify"]:
+                    try:
+                        self._eip.write_variable(SDO_MAILBOX_TAGS["read_req"], True)
+                    except Exception:
+                        self._sdo_write_active = None
+                        self.sdo_write_result.emit(
+                            {
+                                "key": item["key"],
+                                "node_adr": node_adr,
+                                "index": idx,
+                                "subindex": sub,
+                                "value": target_val,
+                                "ok": True,
+                                "readback": None,
+                                "readback_match": True,
+                                "note": "Written (readback skipped)",
+                                "error": "",
+                            }
+                        )
+                        return
+                    active["phase"] = "verify"
+                    active["deadline"] = now + 2.0
+                    return
+                self._sdo_write_active = None
+                self.sdo_write_result.emit(
+                    {
+                        "key": item["key"],
+                        "node_adr": node_adr,
+                        "index": idx,
+                        "subindex": sub,
+                        "value": target_val,
+                        "ok": True,
+                        "readback": None,
+                        "readback_match": True,
+                        "note": "Command accepted",
+                        "error": "",
+                    }
+                )
+            elif err or now > active["deadline"]:
+                try:
+                    self._eip.write_variable(SDO_WRITE_MAILBOX_TAGS["write_req"], False)
+                except Exception:
+                    pass
+                self._sdo_write_active = None
+                self.sdo_write_result.emit(
+                    {
+                        "key": item["key"],
+                        "node_adr": node_adr,
+                        "index": idx,
+                        "subindex": sub,
+                        "value": target_val,
+                        "ok": False,
+                        "readback": None,
+                        "readback_match": False,
+                        "note": "",
+                        "error": "EC_CoESDOWrite error" if err else "EC_CoESDOWrite timeout",
+                    }
+                )
+            return
+
+        # Phase == "verify"
+        try:
+            done = bool(self._eip.read_variable(SDO_MAILBOX_TAGS["done"]))
+            err = bool(self._eip.read_variable(SDO_MAILBOX_TAGS["err"]))
+        except Exception as exc:
+            self._sdo_write_active = None
+            self.sdo_write_result.emit(
+                {
+                    "key": item["key"],
+                    "node_adr": node_adr,
+                    "index": idx,
+                    "subindex": sub,
+                    "value": target_val,
+                    "ok": True,
+                    "readback": None,
+                    "readback_match": False,
+                    "note": "",
+                    "error": f"Readback failed: {exc}",
+                }
+            )
+            return
+
+        if done:
+            try:
+                rb_data = self._eip.read_variable(SDO_MAILBOX_TAGS["data"])
+            except Exception as exc:
+                rb_data = None
+                rb_match = False
+                err_txt = f"Readback failed: {exc}"
+            else:
+                rb_match = int(rb_data) == int(target_val)
+                err_txt = "" if rb_match else f"Readback mismatch: wrote {target_val}, read {rb_data}"
+            try:
+                self._eip.write_variable(SDO_MAILBOX_TAGS["read_req"], False)
+            except Exception:
+                pass
+            self._sdo_write_active = None
+            self.sdo_write_result.emit(
+                {
+                    "key": item["key"],
+                    "node_adr": node_adr,
+                    "index": idx,
+                    "subindex": sub,
+                    "value": target_val,
+                    "ok": True,
+                    "readback": rb_data,
+                    "readback_match": rb_match,
+                    "note": "",
+                    "error": err_txt,
+                }
+            )
+        elif err or now > active["deadline"]:
+            try:
+                self._eip.write_variable(SDO_MAILBOX_TAGS["read_req"], False)
+            except Exception:
+                pass
+            self._sdo_write_active = None
+            self.sdo_write_result.emit(
+                {
+                    "key": item["key"],
+                    "node_adr": node_adr,
+                    "index": idx,
+                    "subindex": sub,
+                    "value": target_val,
+                    "ok": True,
+                    "readback": None,
+                    "readback_match": False,
+                    "note": "",
+                    "error": "Readback error" if err else "Readback timeout",
+                }
+            )
+
+    @staticmethod
+    def _parse_int_sdo(val: Any) -> int:
+        if isinstance(val, str):
+            try:
+                return int(val.strip(), 0)
+            except ValueError:
+                return 0
+        try:
+            return int(val or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    def _step_diag_requests(self, now: float) -> None:
+        """Process on-demand Drive I/O (6041/4000/60FD) and 10F3 Diagnosis History reads."""
+        if self.sim_mode:
+            if self._simulator is None or not self._diag_req_queue:
+                return
+            kind, node_adr = self._diag_req_queue.pop(0)
+            if kind == "io":
+                _, sw, _ = self._simulator.read_sdo(0x6041, 0)
+                _, sw1, _ = self._simulator.read_sdo(0x4000, 0)
+                _, din, _ = self._simulator.read_sdo(0x60FD, 0)
+                _, sysmac, _ = self._simulator.read_sdo(0x2002, 1)
+                self.drive_io_updated.emit(
+                    {
+                        "node_adr": node_adr,
+                        "statusword": self._parse_int_sdo(sw),
+                        "statusword1": self._parse_int_sdo(sw1),
+                        "digital_inputs": self._parse_int_sdo(din),
+                        "sysmac_error": self._parse_int_sdo(sysmac),
+                    }
+                )
+            else:
+                _, err_603f, _ = self._simulator.read_sdo(0x603F, 0)
+                _, sub_4001, _ = self._simulator.read_sdo(0x4001, 0)
+                _, sysmac, _ = self._simulator.read_sdo(0x2002, 1)
+                _, newest, _ = self._simulator.read_sdo(0x10F3, 2)
+                entries: list[DiagHistoryEntry] = []
+                for slot, sub in enumerate(range(0x06, 0x14), start=1):
+                    ok_e, raw_e, _ = self._simulator.read_sdo(0x10F3, sub)
+                    if ok_e and raw_e:
+                        entries.append(decode_diag_history_entry(slot, self._parse_int_sdo(raw_e)))
+                self.diag_history_loaded.emit(
+                    {
+                        "node_adr": node_adr,
+                        "error_603f": self._parse_int_sdo(err_603f),
+                        "sub_error_4001": self._parse_int_sdo(sub_4001),
+                        "sysmac_error": self._parse_int_sdo(sysmac),
+                        "newest_sub": self._parse_int_sdo(newest),
+                        "entries": entries,
+                    }
+                )
+            return
+
+        if (
+            self._eip is None
+            or self._sdo_active is not None
+            or self._sdo_write_active is not None
+            or self._drive_scan is not None
+        ):
+            return
+
+        if self._diag_req_active is None:
+            if not self._diag_req_queue:
+                return
+            kind, node_adr = self._diag_req_queue.pop(0)
+            if kind == "io":
+                probes = [
+                    (0x6041, 0, "statusword"),
+                    (0x4000, 0, "statusword1"),
+                    (0x60FD, 0, "digital_inputs"),
+                    (0x2002, 1, "sysmac_error"),
+                ]
+            else:
+                probes = [
+                    (0x603F, 0, "error_603f"),
+                    (0x4001, 0, "sub_error_4001"),
+                    (0x2002, 1, "sysmac_error"),
+                    (0x10F3, 2, "newest_sub"),
+                ] + [(0x10F3, s, f"slot_{s - 5}") for s in range(0x06, 0x14)]
+            self._diag_req_active = {
+                "kind": kind,
+                "node_adr": node_adr,
+                "probes": probes,
+                "step_idx": 0,
+                "data": {},
+                "waiting": False,
+                "deadline": 0.0,
+            }
+            return
+
+        act = self._diag_req_active
+        probes = act["probes"]
+        if not act["waiting"]:
+            if act["step_idx"] >= len(probes):
+                d = act["data"]
+                if act["kind"] == "io":
+                    self.drive_io_updated.emit(
+                        {
+                            "node_adr": act["node_adr"],
+                            "statusword": self._parse_int_sdo(d.get("statusword", 0)),
+                            "statusword1": self._parse_int_sdo(d.get("statusword1", 0)),
+                            "digital_inputs": self._parse_int_sdo(d.get("digital_inputs", 0)),
+                            "sysmac_error": self._parse_int_sdo(d.get("sysmac_error", 0)),
+                        }
+                    )
+                else:
+                    entries = []
+                    for slot in range(1, 15):
+                        raw_e = self._parse_int_sdo(d.get(f"slot_{slot}", 0))
+                        if raw_e:
+                            entries.append(decode_diag_history_entry(slot, raw_e))
+                    self.diag_history_loaded.emit(
+                        {
+                            "node_adr": act["node_adr"],
+                            "error_603f": self._parse_int_sdo(d.get("error_603f", 0)),
+                            "sub_error_4001": self._parse_int_sdo(d.get("sub_error_4001", 0)),
+                            "sysmac_error": self._parse_int_sdo(d.get("sysmac_error", 0)),
+                            "newest_sub": self._parse_int_sdo(d.get("newest_sub", 0)),
+                            "entries": entries,
+                        }
+                    )
+                self._diag_req_active = None
+                return
+
+            idx, sub, _key = probes[act["step_idx"]]
+            try:
+                self._eip.write_variable(SDO_MAILBOX_TAGS["node_adr"], int(act["node_adr"]))
+                self._eip.write_variable(SDO_MAILBOX_TAGS["index"], idx)
+                self._eip.write_variable(SDO_MAILBOX_TAGS["subindex"], sub)
+                self._eip.write_variable(SDO_MAILBOX_TAGS["read_req"], True)
+            except Exception as exc:
+                self.log_message.emit(f"Drive diagnostics SDO read aborted: {exc}")
+                self._diag_req_active = None
+                return
+            act["waiting"] = True
+            act["deadline"] = now + 1.0
+            return
+
+        try:
+            done = bool(self._eip.read_variable(SDO_MAILBOX_TAGS["done"]))
+            err = bool(self._eip.read_variable(SDO_MAILBOX_TAGS["err"]))
+        except Exception:
+            self._diag_req_active = None
+            return
+
+        if done:
+            _idx, _sub, key = probes[act["step_idx"]]
+            try:
+                act["data"][key] = self._eip.read_variable(SDO_MAILBOX_TAGS["data"])
+            except Exception:
+                act["data"][key] = 0
+            try:
+                self._eip.write_variable(SDO_MAILBOX_TAGS["read_req"], False)
+            except Exception:
+                pass
+            act["waiting"] = False
+            act["step_idx"] += 1
+        elif err or now > act["deadline"]:
+            try:
+                self._eip.write_variable(SDO_MAILBOX_TAGS["read_req"], False)
+            except Exception:
+                pass
+            act["waiting"] = False
+            act["step_idx"] += 1
+
     def _write_single(self, tag_name: str, value: Any) -> None:
         if self.sim_mode:
             assert self._simulator is not None
@@ -1803,12 +2482,14 @@ class PlcWorker(QThread):
                 }
             }
 
+        servo_on = bool(raw.get(t["sts_servo_on"], False))
+        self._last_servo_on = servo_on
         return TelemetrySnapshot(
             timestamp=time.monotonic(),
             actual_pos=float(raw.get(t["act_pos"], 0.0) or 0.0),
             actual_vel=float(raw.get(t["act_vel"], 0.0) or 0.0),
             actual_torque=float(raw.get(t["act_torque"], 0.0) or 0.0),
-            servo_on=bool(raw.get(t["sts_servo_on"], False)),
+            servo_on=servo_on,
             homed=bool(raw.get(t["sts_homed"], False)),
             busy=bool(raw.get(t["sts_busy"], False)),
             axis_error=axis_error,
@@ -1841,6 +2522,12 @@ class PlcWorker(QThread):
             move_err_id=int(raw.get(t["fb_mv_errid"], 0) or 0),
             wd_trip=bool(raw.get(t["sts_wd_trip"], False)),
             estop_active=estop_active,
+            sto_active=estop_active,
+            active_warning=(
+                self._simulator.active_sim._active_warning
+                if (self.sim_mode and self._simulator is not None)
+                else 0
+            ),
             custom_values={tag: raw.get(tag) for tag in self._extra_read_tags},
             axis_id=self._active_axis_id,
             all_axes_status=all_axes_status,
