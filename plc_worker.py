@@ -175,6 +175,17 @@ OPTIONAL_READ_KEYS = (
     "fb_mv_errid",
 )
 
+# Optional CoE SDO mailbox tags (only used on-demand by Drive Parameters -> Read Live)
+SDO_MAILBOX_TAGS: dict[str, str] = {
+    "node_adr": "HMI_SDO_NodeAdr",
+    "index": "HMI_SDO_Index",
+    "subindex": "HMI_SDO_SubIndex",
+    "read_req": "HMI_SDO_ReadReq",
+    "done": "HMI_SDO_Done",
+    "err": "HMI_SDO_Err",
+    "data": "HMI_SDO_Data",
+}
+
 
 @dataclass(slots=True)
 class TelemetrySnapshot:
@@ -293,6 +304,49 @@ class MotionSimulator:
         self._wd_last_hb: Any = 0
         self._wd_age = 0.0
         self._wd_armed = False
+        self._sdo_store: dict[tuple[int, int], Any] = {
+            (0x3000, 0): 1,       # Pn000: Rotation direction
+            (0x3002, 0): 0,       # Pn002: Auto-tuning mode
+            (0x3003, 0): 12,      # Pn003: Rigidity
+            (0x3004, 0): 72,      # Pn004: Inertia ratio
+            (0x3100, 0): 39,      # Pn100: Pos loop gain 1
+            (0x3101, 0): 22,      # Pn101: Speed loop gain 1
+            (0x3102, 0): 25,      # Pn102: Speed loop int time 1
+            (0x3104, 0): 1.03,    # Pn104: Torque filter 1
+            (0x371E, 0): 300,     # Pn730: Pos torque limit
+            (0x371F, 0): 300,     # Pn731: Neg torque limit
+            (0x3727, 0): 2097152, # Pn739: Encoder res
+            (0x6072, 0): 3000,    # CiA-402 Max Torque (0.1%)
+        }
+
+    def seed_sdo_values(self, values: dict[tuple[int, int], Any]) -> None:
+        """Seed simulated CoE SDO parameter dictionary (e.g., from a loaded .smc2)."""
+        for k, v in values.items():
+            if isinstance(k, tuple) and len(k) == 2:
+                self._sdo_store[(int(k[0]), int(k[1]))] = v
+
+    def read_sdo(self, index: int, subindex: int = 0) -> tuple[bool, Any, str]:
+        """Return ``(ok, value, error_msg)`` for a simulated CoE SDO read."""
+        idx = int(index)
+        sub = int(subindex)
+        if idx == 0x603F and sub == 0:
+            err_id = int(self.tags.get(self.t["sts_error_id"], 0) or 0)
+            return (True, f"0x{err_id:04X}", "")
+        if idx == 0x6041 and sub == 0:
+            svon = bool(self.tags.get(self.t["sts_servo_on"], False))
+            rdy = bool(self.tags.get(self.t["sts_drv_ready"], False))
+            flt = bool(self.tags.get(self.t["sts_drive_fault"], False))
+            sw = 0x0021 | (0x0002 if rdy else 0) | (0x0004 if svon else 0) | (0x0008 if flt else 0)
+            return (True, f"0x{sw:04X}", "")
+        if idx == 0x6064 and sub == 0:
+            return (True, int(round(float(self.tags.get(self.t["act_pos"], 0.0)))), "")
+        if idx == 0x606C and sub == 0:
+            return (True, int(round(float(self.tags.get(self.t["act_vel"], 0.0)))), "")
+        if idx == 0x6077 and sub == 0:
+            return (True, int(round(float(self.tags.get(self.t["act_torque"], 0.0)) * 10.0)), "")
+        if (idx, sub) in self._sdo_store:
+            return (True, self._sdo_store[(idx, sub)], "")
+        return (False, None, f"CoE 0x{idx:04X}:{sub:02X} not simulated")
 
     def write(self, tag_name: str, value: Any) -> None:
         """Apply an HMI write to the simulated PLC tag table."""
@@ -575,6 +629,7 @@ class PlcWorker(QThread):
     telemetry_updated = Signal(object)
     connection_changed = Signal(str, str)
     log_message = Signal(str)
+    sdo_read_completed = Signal(dict)
 
     POLL_INTERVAL_S = 0.10
     RECONNECT_INITIAL_S = 1.0
@@ -602,6 +657,8 @@ class PlcWorker(QThread):
         self._extra_read_tags: list[str] = list(dict.fromkeys(t for t in (extra_read_tags or []) if t))
         self._heartbeat = 0
         self._heartbeat_enabled = True
+        self._sdo_queue: list[tuple[int, dict[str, Any]]] = []
+        self._sdo_active: dict[str, Any] | None = None
 
     def set_extra_read_tags(self, tags: list[str]) -> None:
         """Thread-safe update of custom PLC tags to poll every 100 ms."""
@@ -666,6 +723,15 @@ class PlcWorker(QThread):
         if self.sim_mode:
             self._write_queue.put(("__SIM_TOGGLE_ECAT__", None))
 
+    def enqueue_sdo_reads(self, node_adr: int, items: list[dict[str, Any]]) -> None:
+        """Queue CoE SDO parameter reads (``[{key, index, subindex}, ...]``)."""
+        self._write_queue.put(("__ENQUEUE_SDO__", (int(node_adr), list(items))))
+
+    def seed_sim_sdo(self, values: dict[tuple[int, int], Any]) -> None:
+        """Thread-safe update of simulated CoE SDO values (e.g., from ``.smc2``)."""
+        if self.sim_mode:
+            self._write_queue.put(("__SIM_SEED_SDO__", dict(values)))
+
     def stop_worker(self) -> None:
         """Request clean shutdown of the polling loop."""
         self._running = False
@@ -708,6 +774,7 @@ class PlcWorker(QThread):
                 poll_ms = (time.monotonic() - cycle_start) * 1000.0
                 snapshot = self._build_snapshot(raw, poll_ms)
                 self.telemetry_updated.emit(snapshot)
+                self._step_sdo_queue(time.monotonic())
 
                 elapsed = time.monotonic() - cycle_start
                 remaining = max(0.0, self.POLL_INTERVAL_S - elapsed)
@@ -732,6 +799,8 @@ class PlcWorker(QThread):
                 break
         self._scheduled_resets.clear()
         self._missing_optional_tags.clear()
+        self._sdo_queue.clear()
+        self._sdo_active = None
 
         delay = self.RECONNECT_INITIAL_S
         attempt = 0
@@ -786,6 +855,13 @@ class PlcWorker(QThread):
                     self._simulator.set_ecat_ok(not cur)
             elif tag_name == "__SET_EXTRA_TAGS__":
                 self._extra_read_tags = list(payload)
+            elif tag_name == "__SIM_SEED_SDO__":
+                if self._simulator is not None:
+                    self._simulator.seed_sdo_values(payload)
+            elif tag_name == "__ENQUEUE_SDO__":
+                node_adr, items = payload
+                for item in items:
+                    self._sdo_queue.append((node_adr, item))
             else:
                 self._write_single(tag_name, payload)
 
@@ -815,6 +891,114 @@ class PlcWorker(QThread):
                 self._eip.write_variable(self.tags[key], False)
             except Exception:
                 pass  # optional tag may be absent; connection errors surface on the next read
+
+    def _step_sdo_queue(self, now: float) -> None:
+        """Process on-demand CoE SDO parameter reads (1-2/tick in sim, handshake in live)."""
+        if self.sim_mode:
+            if self._simulator is None or not self._sdo_queue:
+                return
+            for _ in range(min(2, len(self._sdo_queue))):
+                _node_adr, item = self._sdo_queue.pop(0)
+                idx = int(item["index"])
+                sub = int(item.get("subindex", 0))
+                ok, val, err = self._simulator.read_sdo(idx, sub)
+                self.sdo_read_completed.emit(
+                    {
+                        "key": item["key"],
+                        "index": idx,
+                        "subindex": sub,
+                        "ok": ok,
+                        "value": val,
+                        "error": err,
+                    }
+                )
+            return
+
+        if self._eip is None:
+            return
+
+        if self._sdo_active is None:
+            if not self._sdo_queue:
+                return
+            node_adr, item = self._sdo_queue.pop(0)
+            idx = int(item["index"])
+            sub = int(item.get("subindex", 0))
+            try:
+                self._eip.write_variable(SDO_MAILBOX_TAGS["node_adr"], int(node_adr))
+                self._eip.write_variable(SDO_MAILBOX_TAGS["index"], idx)
+                self._eip.write_variable(SDO_MAILBOX_TAGS["subindex"], sub)
+                self._eip.write_variable(SDO_MAILBOX_TAGS["read_req"], True)
+            except Exception as exc:
+                msg = (
+                    "HMI_SDO_* tags not published on PLC "
+                    f"(import SDO_Mailbox_GlobalVariables.tsv & HMI_Interface.st Section 9): {exc}"
+                )
+                self.sdo_read_completed.emit(
+                    {"key": item["key"], "index": idx, "subindex": sub, "ok": False, "value": None, "error": msg}
+                )
+                while self._sdo_queue:
+                    _, rem = self._sdo_queue.pop(0)
+                    self.sdo_read_completed.emit(
+                        {
+                            "key": rem["key"],
+                            "index": int(rem["index"]),
+                            "subindex": int(rem.get("subindex", 0)),
+                            "ok": False,
+                            "value": None,
+                            "error": msg,
+                        }
+                    )
+                return
+            self._sdo_active = {"node_adr": node_adr, "item": item, "deadline": now + 2.0}
+            return
+
+        active = self._sdo_active
+        item = active["item"]
+        idx = int(item["index"])
+        sub = int(item.get("subindex", 0))
+        try:
+            done = bool(self._eip.read_variable(SDO_MAILBOX_TAGS["done"]))
+            err = bool(self._eip.read_variable(SDO_MAILBOX_TAGS["err"]))
+        except Exception as exc:
+            self._sdo_active = None
+            self.sdo_read_completed.emit(
+                {"key": item["key"], "index": idx, "subindex": sub, "ok": False, "value": None, "error": str(exc)}
+            )
+            return
+
+        if done:
+            try:
+                data = self._eip.read_variable(SDO_MAILBOX_TAGS["data"])
+            except Exception as exc:
+                data = None
+                self.sdo_read_completed.emit(
+                    {"key": item["key"], "index": idx, "subindex": sub, "ok": False, "value": None, "error": str(exc)}
+                )
+            else:
+                self.sdo_read_completed.emit(
+                    {"key": item["key"], "index": idx, "subindex": sub, "ok": True, "value": data, "error": ""}
+                )
+            try:
+                self._eip.write_variable(SDO_MAILBOX_TAGS["read_req"], False)
+            except Exception:
+                pass
+            self._sdo_active = None
+        elif err or now > active["deadline"]:
+            try:
+                self._eip.write_variable(SDO_MAILBOX_TAGS["read_req"], False)
+            except Exception:
+                pass
+            self._sdo_active = None
+            self.sdo_read_completed.emit(
+                {
+                    "key": item["key"],
+                    "index": idx,
+                    "subindex": sub,
+                    "ok": False,
+                    "value": None,
+                    "error": "EC_CoESDORead error" if err else "EC_CoESDORead timeout",
+                }
+            )
 
     def _write_single(self, tag_name: str, value: Any) -> None:
         if self.sim_mode:

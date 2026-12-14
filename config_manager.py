@@ -78,6 +78,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "pulses_per_rev": DEFAULT_PULSES_PER_REV,
     "operator_lock": {"enabled": False, "pin": "1234"},
     "ui_customization": DEFAULT_UI_CUSTOMIZATION,
+    "smc2_project": {},
 }
 
 
@@ -142,6 +143,9 @@ def _merge_config_dict(raw: dict[str, Any]) -> dict[str, Any]:
             "enabled": bool(op_raw.get("enabled", False)),
             "pin": pin_str,
         }
+
+    if isinstance(raw.get("smc2_project"), dict):
+        merged["smc2_project"] = copy.deepcopy(raw["smc2_project"])
 
     if isinstance(raw.get("ui_customization"), dict):
         ui_raw = raw["ui_customization"]

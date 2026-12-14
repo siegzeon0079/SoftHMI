@@ -201,8 +201,27 @@ class HardwareTopologyWidget(QWidget):
         self._busy = False
         self._homed = False
         self._torque = 0.0
+        self._plc_label = "OMRON NJ301-1100 PLC"
+        self._drive_label = "ACCURAX G5 (R88D-KN02H)"
+        self._motor_label = "SERVO MOTOR (R88M-K20030H)"
         self.setMinimumHeight(112)
         self.setMaximumHeight(128)
+
+    def set_hardware_labels(
+        self,
+        *,
+        plc_label: str | None = None,
+        drive_label: str | None = None,
+        motor_label: str | None = None,
+    ) -> None:
+        """Update the PLC, drive, and motor card titles (e.g. from ``.smc2``)."""
+        if plc_label:
+            self._plc_label = plc_label
+        if drive_label:
+            self._drive_label = drive_label
+        if motor_label:
+            self._motor_label = motor_label
+        self.update()
 
     def update_state(
         self,
@@ -293,7 +312,7 @@ class HardwareTopologyWidget(QWidget):
 
         # 1. NJ301-1100 PLC Card
         plc_border = QColor("#ef4444") if (online and not self._plc_run) else (QColor("#38bdf8") if self._conn_state == "sim" else (QColor("#10b981") if online else QColor("#334155")))
-        self._draw_card(p, plc_rect, "OMRON NJ301-1100 PLC", plc_border)
+        self._draw_card(p, plc_rect, self._plc_label, plc_border)
 
         plc_mode = "OFFLINE" if not online else ("SIM RUN" if self._conn_state == "sim" else ("RUN" if self._plc_run else "PROGRAM"))
         plc_sub = f"IP: {self._ip_address}" if self._conn_state != "sim" else "Simulator (100 ms)"
@@ -313,7 +332,7 @@ class HardwareTopologyWidget(QWidget):
 
         # 2. Accurax G5 Servo Drive Card
         drv_border = QColor("#ef4444") if (online and (self._drive_fault or not self._ecat_ok)) else (QColor("#10b981") if (online and self._servo_on) else (QColor("#f59e0b") if (online and not self._drv_ready) else QColor("#334155")))
-        self._draw_card(p, drv_rect, "ACCURAX G5 (R88D-KN02H)", drv_border)
+        self._draw_card(p, drv_rect, self._drive_label, drv_border)
 
         if not online:
             seg_text = "--"
@@ -365,7 +384,7 @@ class HardwareTopologyWidget(QWidget):
         )
 
         # 3. Servo Motor Card
-        self._draw_card(p, mtr_rect, "SERVO MOTOR (R88M-K20030H)", mtr_bus_color)
+        self._draw_card(p, mtr_rect, self._motor_label, mtr_bus_color)
         if not online:
             mtr_state = "OFFLINE"
         elif has_fault:

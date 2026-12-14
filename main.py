@@ -52,6 +52,15 @@ from error_codes import decode_error_id
 from hmi_designer import CUSTOMIZABLE_LABELS, HmiDesignerDialog, generate_theme_qss
 from hmi_widgets import AxisTravelBarWidget, HardwareTopologyWidget, ServoMotorGaugeWidget
 from plc_worker import DEFAULT_TAG_PROFILE, MotionSimulator, PlcWorker, TelemetrySnapshot
+from smc2_dialog import DriveParamsDialog, Smc2ImportDialog
+from smc2_reader import (
+    ServoDriveInfo,
+    ServoParam,
+    Smc2Summary,
+    lookup_g5_param,
+    pn_to_coe,
+    read_smc2,
+)
 from ui_admin import AdminMixin
 from ui_constants import MAX_ALARM_ROWS, TREND_HISTORY_POINTS
 from ui_sequence import SequenceTabMixin
@@ -91,6 +100,12 @@ class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObje
         self._default_labels: dict[str, str] = {}
         self._custom_widget_refs: list[dict[str, Any]] = []
         self._designer_dialog: HmiDesignerDialog | None = None
+        self._smc2_summary: Smc2Summary | None = None
+        self._drive_params_dialog: DriveParamsDialog | None = None
+        smc2_cfg = self._config.get("smc2_project", {})
+        self._travel_limit_pls: float = max(
+            1.0, float(smc2_cfg.get("travel_limit_pls", MotionSimulator.SOFT_LIMIT_UNITS) or MotionSimulator.SOFT_LIMIT_UNITS)
+        )
         self._ui_watcher = QFileSystemWatcher(self)
         self._ui_watcher.fileChanged.connect(self._on_external_ui_changed)
 
@@ -315,6 +330,8 @@ class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObje
         self.tbl_alarm_log = self._get(QTableWidget, "tbl_alarm_log")
         self.btn_verify_tags = self._get(QPushButton, "btn_verify_tags")
         self.btn_clear_log = self._get(QPushButton, "btn_clear_log")
+        self.btn_load_smc2 = self._get(QPushButton, "btn_load_smc2")
+        self.btn_drive_params = self._get(QPushButton, "btn_drive_params")
 
         # Tab 4: Sequence & Teach
         self.cbo_seq_type = self._get(QComboBox, "cbo_seq_type")
@@ -492,6 +509,13 @@ class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObje
 
         self._apply_unit_formatting()
 
+        smc2_cfg = self._config.get("smc2_project", {})
+        if isinstance(smc2_cfg, dict) and (smc2_cfg.get("plc_label") or smc2_cfg.get("drive_label")):
+            self.hw_topology.set_hardware_labels(
+                plc_label=smc2_cfg.get("plc_label"),
+                drive_label=smc2_cfg.get("drive_label"),
+            )
+
         self._set_motion_spinboxes_from_plc(
             distance_pls=float(self._config.get("distance", 500_000.0)),
             velocity_pls=float(self._config.get("velocity", 500_000.0)),
@@ -553,6 +577,8 @@ class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObje
         self.btn_reset_peaks.clicked.connect(self._on_reset_peaks_clicked)
         self.btn_verify_tags.clicked.connect(self._on_verify_tags_clicked)
         self.btn_clear_log.clicked.connect(self._on_clear_log_clicked)
+        self.btn_load_smc2.clicked.connect(self._on_load_smc2_clicked)
+        self.btn_drive_params.clicked.connect(self._on_drive_params_clicked)
 
         self.cbo_seq_type.currentTextChanged.connect(self._on_seq_type_changed)
         self.btn_seq_add.clicked.connect(self._on_seq_add_clicked)
@@ -615,7 +641,10 @@ class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObje
         self.worker.telemetry_updated.connect(self._on_telemetry_updated)
         self.worker.connection_changed.connect(self._on_connection_changed)
         self.worker.log_message.connect(self._on_worker_log)
+        self.worker.sdo_read_completed.connect(self._on_sdo_read_completed)
         self.worker.finished.connect(self._on_worker_finished)
+        if sim_mode:
+            self._seed_worker_sdo_from_config()
 
         self.btn_connect.setChecked(True)
         self.btn_connect.setText("Disconnect")
@@ -768,7 +797,7 @@ class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObje
         )
         self.travel_bar.update_state(
             pos_pls=snap.actual_pos,
-            limit_pls=MotionSimulator.SOFT_LIMIT_UNITS,
+            limit_pls=self._travel_limit_pls,
             display_scale=self._scaler.effective_scale,
             unit=self._scaler.unit,
             drv_pot=snap.drv_pot,
@@ -1082,6 +1111,13 @@ class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObje
         self.spin_pulses_per_unit.blockSignals(False)
 
         self._apply_unit_formatting()
+
+        smc2_cfg = self._config.get("smc2_project", {})
+        if isinstance(smc2_cfg, dict) and (smc2_cfg.get("plc_label") or smc2_cfg.get("drive_label")):
+            self.hw_topology.set_hardware_labels(
+                plc_label=smc2_cfg.get("plc_label"),
+                drive_label=smc2_cfg.get("drive_label"),
+            )
         self._set_motion_spinboxes_from_plc(dist_pls, vel_pls, accel_pls, decel_pls, jerk)
 
         if self._vel_buf:
@@ -1105,7 +1141,7 @@ class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObje
         if hasattr(self, "travel_bar"):
             self.travel_bar.update_state(
                 pos_pls=self._last_snapshot.actual_pos if self._last_snapshot is not None else 0.0,
-                limit_pls=MotionSimulator.SOFT_LIMIT_UNITS,
+                limit_pls=self._travel_limit_pls,
                 display_scale=self._scaler.effective_scale,
                 unit=self._scaler.unit,
                 drv_pot=self._last_snapshot.drv_pot if self._last_snapshot is not None else False,
@@ -1167,7 +1203,7 @@ class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObje
         if hasattr(self, "travel_bar"):
             self.travel_bar.update_state(
                 pos_pls=self._last_snapshot.actual_pos if self._last_snapshot is not None else 0.0,
-                limit_pls=MotionSimulator.SOFT_LIMIT_UNITS,
+                limit_pls=self._travel_limit_pls,
                 display_scale=self._scaler.effective_scale,
                 unit=self._scaler.unit,
                 drv_pot=self._last_snapshot.drv_pot if self._last_snapshot is not None else False,
@@ -1569,7 +1605,7 @@ class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObje
         if hasattr(self, "travel_bar"):
             self.travel_bar.update_state(
                 pos_pls=0.0,
-                limit_pls=MotionSimulator.SOFT_LIMIT_UNITS,
+                limit_pls=self._travel_limit_pls,
                 display_scale=self._scaler.effective_scale,
                 unit=self._scaler.unit,
             )
@@ -1591,6 +1627,204 @@ class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObje
             homed=False,
             torque=0.0,
         )
+
+    # --- Sysmac Project (.smc2) Auto-Import & G5 Drive Parameters ---
+
+    def _seed_worker_sdo_from_config(self) -> None:
+        if self.worker is None or not self.worker.sim_mode:
+            return
+        smc2_cfg = self._config.get("smc2_project", {})
+        pn_map = smc2_cfg.get("pn_params", {}) if isinstance(smc2_cfg, dict) else {}
+        sdo_values: dict[tuple[int, int], Any] = {}
+        for idx_name, val in pn_map.items():
+            coe = pn_to_coe(str(idx_name))
+            if coe is not None:
+                try:
+                    num = float(val)
+                    sdo_values[coe] = int(num) if num.is_integer() else num
+                except (TypeError, ValueError):
+                    sdo_values[coe] = val
+        if sdo_values:
+            self.worker.seed_sim_sdo(sdo_values)
+
+    def load_smc2_project(
+        self,
+        path: Path,
+        apply_options: dict[str, bool] | None = None,
+    ) -> Smc2Summary:
+        """Read a Sysmac Studio ``.smc2`` archive and apply selected settings to SoftHMI."""
+        summary = read_smc2(Path(path))
+        self._apply_smc2_summary(summary, apply_options)
+        return summary
+
+    def _apply_smc2_summary(
+        self,
+        summary: Smc2Summary,
+        apply_options: dict[str, bool] | None = None,
+    ) -> None:
+        opts = {
+            "apply_ip": True,
+            "apply_profile": True,
+            "apply_scaling": True,
+            "apply_hw_labels": True,
+            "apply_drive_params": True,
+            "apply_soft_limits": bool(summary.axes and summary.axes[0].soft_limit_enabled),
+        }
+        if apply_options:
+            opts.update(apply_options)
+
+        self._smc2_summary = summary
+        smc2_cfg = self._config.setdefault("smc2_project", {})
+        if not isinstance(smc2_cfg, dict):
+            smc2_cfg = {}
+            self._config["smc2_project"] = smc2_cfg
+        smc2_cfg["path"] = str(summary.path)
+        smc2_cfg["project_name"] = summary.controller.project_name or summary.path.stem
+
+        is_idle = self.worker is None
+        if opts["apply_ip"] and is_idle and summary.controller.ip_address:
+            self.line_plc_ip.setText(summary.controller.ip_address)
+
+        if opts["apply_profile"] and is_idle:
+            p_idx = self.cbo_tag_profile.findText(summary.recommended_profile)
+            if p_idx >= 0:
+                self.cbo_tag_profile.setCurrentIndex(p_idx)
+
+        if opts["apply_scaling"] and summary.axes:
+            ax = summary.axes[0]
+            self.spin_pulses_per_rev.blockSignals(True)
+            self.spin_pulses_per_rev.setValue(ax.pulses_per_rev)
+            self.spin_pulses_per_rev.blockSignals(False)
+            self._on_ppr_changed(ax.pulses_per_rev)
+
+            scales = self._config.setdefault("scales_by_unit", dict(DEFAULT_SCALES_BY_UNIT))
+            if ax.unit_label != "pls":
+                scales[ax.unit_label] = max(1e-6, float(ax.pulses_per_unit))
+            self.cbo_display_unit.blockSignals(True)
+            u_idx = self.cbo_display_unit.findText(ax.unit_label)
+            if u_idx >= 0:
+                self.cbo_display_unit.setCurrentIndex(u_idx)
+            self.cbo_display_unit.blockSignals(False)
+            self._switch_scaler(ax.unit_label, float(scales.get(ax.unit_label, 1.0)))
+
+        if opts["apply_soft_limits"] and summary.axes and summary.axes[0].soft_limit_enabled:
+            ax = summary.axes[0]
+            lim_disp = max(abs(ax.soft_limit_pos), abs(ax.soft_limit_neg))
+            lim_pls = max(1.0, lim_disp * ax.pulses_per_unit)
+            self._travel_limit_pls = lim_pls
+            smc2_cfg["travel_limit_pls"] = lim_pls
+
+        if opts["apply_hw_labels"]:
+            plc_lbl = f"OMRON {summary.controller.model} PLC"
+            if summary.drives:
+                d = summary.drives[0]
+                drv_lbl = f"ACCURAX G5 ({d.model})"
+                smc2_cfg["ecat_node"] = d.node_address
+                smc2_cfg["drive_model"] = d.model
+                smc2_cfg["drive_firmware"] = d.firmware
+            else:
+                drv_lbl = None
+            smc2_cfg["plc_label"] = plc_lbl
+            if drv_lbl:
+                smc2_cfg["drive_label"] = drv_lbl
+            self.hw_topology.set_hardware_labels(plc_label=plc_lbl, drive_label=drv_lbl)
+
+        if opts["apply_drive_params"] and summary.drives:
+            d = summary.drives[0]
+            smc2_cfg["ecat_node"] = d.node_address
+            smc2_cfg["drive_model"] = d.model
+            smc2_cfg["drive_firmware"] = d.firmware
+            smc2_cfg["pn_params"] = {p.index: p.value for p in d.parameters}
+            self._seed_worker_sdo_from_config()
+
+        if self._last_snapshot is not None:
+            self._on_telemetry_updated(self._last_snapshot)
+        else:
+            self._refresh_hw_topology_offline()
+
+        if self._drive_params_dialog is not None and shiboken6.isValid(self._drive_params_dialog):
+            drv = summary.drives[0] if summary.drives else None
+            self._drive_params_dialog.set_project_params(drv, smc2_cfg.get("project_name", ""))
+
+        self._save_ui_to_config()
+        self._append_alarm(
+            "INFO",
+            "SMC2",
+            f"Loaded {summary.path.name}: {summary.controller.model} ({summary.controller.ip_address}), "
+            f"{len(summary.published_global_names)} published globals.",
+        )
+
+    @Slot()
+    def _on_load_smc2_clicked(self) -> None:
+        dlg = Smc2ImportDialog(
+            summary=self._smc2_summary,
+            on_apply=self._apply_smc2_summary,
+            on_open_drive_params=self._on_drive_params_clicked,
+            parent=self.window,
+        )
+        dlg.exec()
+
+    def _current_drive_info(self) -> tuple[ServoDriveInfo | None, str]:
+        if self._smc2_summary is not None and self._smc2_summary.drives:
+            return self._smc2_summary.drives[0], self._smc2_summary.controller.project_name or self._smc2_summary.path.stem
+        smc2_cfg = self._config.get("smc2_project", {})
+        pn_map = smc2_cfg.get("pn_params", {}) if isinstance(smc2_cfg, dict) else {}
+        if pn_map:
+            params: list[ServoParam] = []
+            for idx_name, val in pn_map.items():
+                coe = pn_to_coe(str(idx_name))
+                desc, unit, cat = lookup_g5_param(str(idx_name))
+                params.append(
+                    ServoParam(
+                        index=str(idx_name),
+                        value=str(val),
+                        coe_index=coe[0] if coe else None,
+                        coe_subindex=coe[1] if coe else 0,
+                        description=desc,
+                        unit=unit,
+                        category=cat,
+                    )
+                )
+            drv = ServoDriveInfo(
+                model=str(smc2_cfg.get("drive_model", "R88D-KN02H-ECT")),
+                firmware=str(smc2_cfg.get("drive_firmware", "")),
+                node_address=int(smc2_cfg.get("ecat_node", 1) or 1),
+                parameters=params,
+            )
+            return drv, str(smc2_cfg.get("project_name", ""))
+        return None, ""
+
+    @Slot()
+    def _on_drive_params_clicked(self) -> None:
+        drv, proj_name = self._current_drive_info()
+        if self._drive_params_dialog is None or not shiboken6.isValid(self._drive_params_dialog):
+            self._drive_params_dialog = DriveParamsDialog(
+                drive_info=drv,
+                project_name=proj_name,
+                on_read_live=self._request_live_sdo_reads,
+                on_load_smc2=self._on_load_smc2_clicked,
+                parent=self.window,
+            )
+        else:
+            self._drive_params_dialog.set_project_params(drv, proj_name)
+        self._drive_params_dialog.show()
+        self._drive_params_dialog.raise_()
+        self._drive_params_dialog.activateWindow()
+
+    def _request_live_sdo_reads(self, node_adr: int, items: list[dict[str, Any]]) -> None:
+        if self.worker is None:
+            QMessageBox.information(
+                self.window,
+                "Not Connected",
+                "Connect in Simulation Mode or to a live NJ301 PLC before reading drive CoE parameters.",
+            )
+            return
+        self.worker.enqueue_sdo_reads(node_adr, items)
+
+    @Slot(dict)
+    def _on_sdo_read_completed(self, result: dict[str, Any]) -> None:
+        if self._drive_params_dialog is not None and shiboken6.isValid(self._drive_params_dialog):
+            self._drive_params_dialog.on_sdo_result(result)
 
     @Slot()
     def _on_escape_stop(self) -> None:

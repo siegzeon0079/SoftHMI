@@ -1,0 +1,8 @@
+Name	Data Type	Initial Value	AT	Retain	Constant	Network Publish	Comment
+HMI_SDO_NodeAdr	UINT	1		FALSE	FALSE	Publish Only	SoftHMI: EtherCAT slave node address for CoE SDO read
+HMI_SDO_Index	UINT	0		FALSE	FALSE	Publish Only	SoftHMI: CoE Object Dictionary Index (e.g. 16#3100 for Pn100)
+HMI_SDO_SubIndex	USINT	0		FALSE	FALSE	Publish Only	SoftHMI: CoE Object Dictionary SubIndex
+HMI_SDO_ReadReq	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: EC_CoESDORead Execute trigger
+HMI_SDO_Done	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: EC_CoESDORead Done handshake
+HMI_SDO_Err	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: EC_CoESDORead Error flag
+HMI_SDO_Data	DINT	0		FALSE	FALSE	Publish Only	SoftHMI: CoE SDO readback value (DINT)

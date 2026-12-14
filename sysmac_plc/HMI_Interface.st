@@ -19,6 +19,10 @@
     wd_armed  : BOOL;     // latched at first heartbeat change
     wd_trip   : BOOL;
     cmdOk     : BOOL;     // motion permissive (no watchdog trip, no stop)
+    // Optional Section 9 (CoE SDO Parameter Reader):
+    fbCoERead : EC_CoESDORead;
+    sdoObj    : _sSDO_ACCESS;
+    sdoBuf    : DINT;
   Local CONSTANTs (adjust to the axis software limits / gear ratio):
     TRAVEL_LIMIT : LREAL := 5000000.0;  // +/- pls, mirrors the HMI overtravel check
     MAX_VEL      : LREAL := 500000.0;   // pls/s (= 3,000 RPM @ 10,000 pls/rev)
@@ -190,3 +194,22 @@ HMI_Sts_ECATOk     := NOT _EC_ErrFlag;
 HMI_Sts_DrvMainPwr := MC_Axis000.DrvStatus.MainPower;
 HMI_Sts_DrvPOT     := MC_Axis000.DrvStatus.P_OT;
 HMI_Sts_DrvNOT     := MC_Axis000.DrvStatus.N_OT;
+
+// ---------------------------------------------------------------------------
+// 9. Optional Accurax G5 CoE SDO Parameter Reader (EC_CoESDORead)
+//    UNVERIFIED ON HARDWARE — requires SDO_Mailbox_GlobalVariables.tsv
+// ---------------------------------------------------------------------------
+sdoObj.Index            := HMI_SDO_Index;
+sdoObj.Subindex         := HMI_SDO_SubIndex;
+sdoObj.IsCompleteAccess := FALSE;
+fbCoERead(
+    Execute => ,
+    NodeAdr := HMI_SDO_NodeAdr,
+    SdoObj  := sdoObj,
+    ReadDat := sdoBuf,
+    Done    => HMI_SDO_Done,
+    Error   => HMI_SDO_Err
+);
+IF HMI_SDO_Done THEN
+    HMI_SDO_Data := sdoBuf;
+END_IF;

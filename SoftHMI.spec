@@ -35,6 +35,16 @@ hidden_imports = collect_submodules("aphyt") + [
     "unit_scaler",
     "designer_launcher",
     "hmi_designer",
+    "smc2_reader",
+    "smc2_dialog",
+    "app_logging",
+    "app_paths",
+    "ui_admin",
+    "ui_constants",
+    "ui_sequence",
+    "ui_telemetry",
+    "sequence_runner",
+    "tag_audit_dialog",
 ]
 
 excluded_modules = [

@@ -1726,6 +1726,37 @@
             </layout>
            </item>
            <item>
+            <layout class="QHBoxLayout" name="layout_plc_tools_bar">
+             <item>
+              <widget class="QPushButton" name="btn_load_smc2">
+               <property name="text">
+                <string>Load .smc2</string>
+               </property>
+              </widget>
+             </item>
+             <item>
+              <widget class="QPushButton" name="btn_drive_params">
+               <property name="text">
+                <string>Drive Params</string>
+               </property>
+              </widget>
+             </item>
+             <item>
+              <spacer name="spacer_plc_tools_right">
+               <property name="orientation">
+                <enum>Qt::Horizontal</enum>
+               </property>
+               <property name="sizeHint" stdset="0">
+                <size>
+                 <width>40</width>
+                 <height>20</height>
+                </size>
+               </property>
+              </spacer>
+             </item>
+            </layout>
+           </item>
+           <item>
             <widget class="QTableWidget" name="tbl_alarm_log">
              <property name="alternatingRowColors">
               <bool>true</bool>
