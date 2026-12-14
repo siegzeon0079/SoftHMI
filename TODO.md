@@ -27,11 +27,12 @@
   - [x] Overtravel past `±5000 mm` triggers `lbl_fault_banner` (`0x5430`) and `btn_reset` clears it
   - [x] Tab 2 (`lcd_actual_pos`, `lcd_actual_vel`, `lcd_actual_torque`, `frame_trend_chart`) updates smoothly at 100 ms
 - [ ] Open `main_window.ui` in `pyside6-designer` to confirm drag-and-drop editing works cleanly
+  - [x] Verified `main_window.ui` is valid Qt Designer 4.0 XML with zero custom plugins and `designer.exe` present ([tests/test_estop_and_lite.py](tests/test_estop_and_lite.py))
 
 ---
 
 ## Phase 2: Sysmac Studio v1.30 PLC Setup
-- [ ] *(Optional shortcut)* Pre-stage the 48 globals in your project offline: `python tools/smc2_tool.py sync pruebaplc.smc2 --tsv sysmac_plc/TestLadder_GlobalVariables.tsv -o pruebaplc_synced.smc2`, then open it in Sysmac Studio
+- [x] *(Optional shortcut)* Pre-stage the 48 globals in your project offline: `python tools/smc2_tool.py sync pruebaplc.smc2 --tsv sysmac_plc/TestLadder_GlobalVariables.tsv -o pruebaplc_synced.smc2`, then open it in Sysmac Studio (verified in Sysmac Studio v1.30)
 - [ ] **Option A (Keep `Section0` Ladder):** Follow [sysmac_plc/Section0_Ladder_Guide.md](sysmac_plc/Section0_Ladder_Guide.md) and import all 48 Global Variables from [sysmac_plc/TestLadder_GlobalVariables.tsv](sysmac_plc/TestLadder_GlobalVariables.tsv) (`Network Publish = Publish Only`)
 - [ ] **Option B (Structured Text POU):** Import [sysmac_plc/GlobalVariables_Sysmac.tsv](sysmac_plc/GlobalVariables_Sysmac.tsv) (or [sysmac_plc/TestLadder_GlobalVariables.tsv](sysmac_plc/TestLadder_GlobalVariables.tsv)) into **Sysmac Studio v1.30 -> Programming -> Data -> Global Variables**
 - [ ] Confirm **Network Publish** = `Publish Only` on every published variable so `aphyt` can discover them via `update_variable_dictionary()`
@@ -120,9 +121,9 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](sysmac_plc/
   - [ ] Verify `EC_CoESDORead` and `SDO_Mailbox_GlobalVariables.tsv` on the real NJ301 + Accurax G5 drive
 
 ### Packaging
-- [x] Rebuild `dist/SoftHMI.exe` via [build_exe.ps1](build_exe.ps1) (rebuilt `66.47 MB`, verified via `dist\SoftHMI.exe --smoke-test` ExitCode `0`)
+- [x] Rebuild `dist/SoftHMI.exe` via [build_exe.ps1](build_exe.ps1) (rebuilt `66.47 MB`, smoke test `ExitCode: 0`) and packaged `release/SoftHMI_Release_20261213.zip` (`66.09 MB`) via [package_release.ps1](package_release.ps1)
 - [x] Add `-Lite` build option (`build_exe.ps1 -Lite` -> `dist/SoftHMI-Lite.exe` without bundled Qt Designer)
-- [ ] Code-sign the exe to reduce SmartScreen warnings
+- [ ] Code-sign the exe to reduce SmartScreen warnings (`-CertThumbprint` signing hook wired into [package_release.ps1](package_release.ps1); needs a trusted code-signing certificate)
 
 ---
 

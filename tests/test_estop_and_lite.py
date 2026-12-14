@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import sys
 import time
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -15,6 +16,7 @@ if str(ROOT_DIR) not in sys.path:
 
 from PySide6.QtWidgets import QApplication
 
+from designer_launcher import find_designer_executable
 from main import SoftHMIController
 from plc_worker import TelemetrySnapshot
 from sequence_runner import SequenceRunner, SequenceStep
@@ -98,3 +100,14 @@ def test_estop_aborts_sequence() -> None:
     runner.tick(snap, now=0.1)
     assert runner.state == "FAULTED"
     assert "E-Stop" in runner.status_message
+
+
+def test_main_window_ui_qt_designer_compatible() -> None:
+    ui_path = ROOT_DIR / "main_window.ui"
+    tree = ET.parse(ui_path)
+    root = tree.getroot()
+    assert root.tag == "ui"
+    assert root.attrib.get("version") == "4.0"
+    assert root.findall(".//customwidgets") == [], "main_window.ui should use standard Qt widgets only"
+    designer_exe = find_designer_executable()
+    assert designer_exe is not None and designer_exe.exists(), "pyside6-designer executable missing"
