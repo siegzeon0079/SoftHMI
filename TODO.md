@@ -96,7 +96,7 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](sysmac_plc/
 ### Engineering
 - [x] Put project under git (repo exists with `origin`; `.gitignore` covers `build/`, `dist/`, `.venv/`, `__pycache__/`, `*.smc2`, `*.pdf`, `logs/`, `softhmi_config.json`, `.pytest_cache/`, `.ruff_cache/`; changes committed)
 - [x] Split `main.py` into mixins: [ui_telemetry.py](ui_telemetry.py), [ui_sequence.py](ui_sequence.py), [ui_admin.py](ui_admin.py), plus [app_paths.py](app_paths.py) / [ui_constants.py](ui_constants.py)
-  - [ ] Optional: also extract motion-control and diagnostics handlers (still in `main.py`, ~1,600 lines)
+  - [ ] Optional: also extract motion-control and diagnostics handlers (still in `main.py`, ~2,100 lines)
 - [x] Add CI ([.github/workflows/ci.yml](.github/workflows/ci.yml): Windows, offscreen Qt, `ruff check .` + `pytest`); run locally with `pip install -r requirements-dev.txt` then `python -m pytest -q`
 - [x] Pin exact dependency versions in `requirements.txt`; dev tools in `requirements-dev.txt`
 - [x] Add rotating log files ([app_logging.py](app_logging.py) -> `logs/softhmi.log`) and automatic PLC reconnect with backoff (1 s to 10 s) in [plc_worker.py](plc_worker.py); stale queued writes/pulses are discarded on reconnect
@@ -104,9 +104,9 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](sysmac_plc/
   - [x] Opened `pruebaplc_synced.smc2` in Sysmac Studio v1.30 (0 Errors / 0 Warnings on controller & program build); confirmed `NetworkPublication="PublicationOnly"` from `pruebaplc_synced_1.smc2` and regenerated `pruebaplc_synced.smc2` with all 48 globals set to `PublicationOnly`
     - [x] Reopened regenerated `pruebaplc_synced.smc2` in Sysmac Studio — confirmed all 48 globals show `Publish Only`
   - [ ] Ladder rewiring (`mvr.Execute`, `HMI_Param_*` inputs, watchdog) is still manual in Sysmac Studio
-
 - [x] Fix malformed rows (extra column) for `HMI_Param_Accel/Decel/Jerk` in [TestLadder_GlobalVariables.tsv](sysmac_plc/TestLadder_GlobalVariables.tsv); profile and TSV now both list 48 variables
 - [x] Audit & fix [HMI_Interface.st](sysmac_plc/HMI_Interface.st) and [Section0_Ladder_Guide.md](sysmac_plc/Section0_Ladder_Guide.md) against Omron W508: removed invalid `Jerk`/`InVelocity` pins on `MC_MoveJog`, removed blank `=> ,` ST outputs, qualified `_eMC_BUFFER_MODE#_mcAborting` and `_eMC_DIRECTION#_mcNoDirection`, fixed `fbCoERead.Execute`, and noted W508 §3-141 `Status.ErrorStop` caveat on `MC_Stop`
+- [ ] Push local commits on `main` to `origin/main` to trigger GitHub Actions CI ([.github/workflows/ci.yml](.github/workflows/ci.yml))
 
 ### Features
 - [x] Persist alarm history to disk, add export, and an acknowledge-required workflow ([alarm_manager.py](alarm_manager.py): `logs/alarm_history.json`, CSV/JSON export, `Require Ack` reset interlock, `Ack Selected` / `Ack All`)
@@ -118,7 +118,7 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](sysmac_plc/
   - [ ] Verify `EC_CoESDORead` and `SDO_Mailbox_GlobalVariables.tsv` on the real NJ301 + Accurax G5 drive
 
 ### Packaging
-- [ ] Rebuild `dist/SoftHMI.exe` via [build_exe.ps1](build_exe.ps1) (current binary predates watchdog, `.smc2` auto-import, and Drive Params dialogs)
+- [ ] Rebuild `dist/SoftHMI.exe` via [build_exe.ps1](build_exe.ps1) (current binary predates watchdog, `.smc2` auto-import, Drive Params dialogs, UTF-8 encoding fix, alarm history, and user roles)
 - [ ] Slim the release: make bundled Qt Designer an optional download; code-sign the exe to reduce SmartScreen warnings
 
 ---
@@ -162,3 +162,5 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](sysmac_plc/
 | `frame_trend_chart` | `QFrame` | PLC → HMI | `HMI_Act_Vel`, `HMI_Act_Torque` | `LREAL`, `LREAL` | `Publish Only` | PyQtGraph dual-Y live trend (30 s rolling window) |
 | `btn_load_smc2` | `QPushButton` | HMI Local | *(N/A — Offline `.smc2` Reader)* | — | — | Parses Sysmac `.smc2` archive via [smc2_reader.py](smc2_reader.py) |
 | `btn_drive_params` | `QPushButton` | HMI ↔ PLC | `HMI_SDO_NodeAdr`, `HMI_SDO_Index`, `HMI_SDO_SubIndex`, `HMI_SDO_ReadReq`, `HMI_SDO_Done`, `HMI_SDO_Err`, `HMI_SDO_Data` | `UINT`, `UINT`, `USINT`, `BOOL`, `BOOL`, `BOOL`, `DINT` | `Publish Only` | Optional `EC_CoESDORead` mailbox ([SDO_Mailbox_GlobalVariables.tsv](sysmac_plc/SDO_Mailbox_GlobalVariables.tsv)) |
+| `btn_operator_lock` | `QPushButton` | HMI Local | *(N/A — Role Switch)* | — | — | Switches `Operator` / `Instructor` / `Engineer` roles via [user_roles.py](user_roles.py) |
+| `chk_require_ack`, `btn_ack_selected`, `btn_ack_all`, `btn_export_alarms` | `QCheckBox` / `QPushButton` | HMI Local | *(N/A — Alarm Workflow)* | — | — | Persistent alarm history & ack-before-reset interlock via [alarm_manager.py](alarm_manager.py) |
