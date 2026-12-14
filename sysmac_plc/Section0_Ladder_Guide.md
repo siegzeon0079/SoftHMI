@@ -12,6 +12,8 @@ Use this guide to update your existing `Section0` Ladder POU **offline** in Sysm
 
 ## Step 1 — Promote Variables to Global Variables (`Publish Only`)
 
+> **Using `pruebaplc_synced.smc2`?** All **61** `Publish Only` globals (48 Section0 + `HMI_Sts_EStop` + 12 CoE SDO Mailbox tags) are already pre-staged and verified (`0 Errors` in Sysmac Studio v1.30). **Skip Step 1** and go straight to **Step 2 (Rungs 1–5)** and **Step 3 (Rungs 6–9)**.
+
 In your current `Section0` POU, `mc_en`, `startpg`, `Lock1`, `pwr_Status`, `Hm_D`, `mv_D`, etc. are declared in **Internals**. `aphyt` (EtherNet/IP CIP) can **only** read/write **Global Variables** whose **Network Publish** is set to **`Publish Only`**.
 
 1. Open **Programming → Data → Global Variables** in Sysmac Studio.
