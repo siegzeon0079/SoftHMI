@@ -1,13 +1,47 @@
 param(
     [switch]$SkipTests,
     [switch]$Lite,
-    [string]$CertThumbprint = ""
+    [string]$CertThumbprint = "",
+    [int]$TestTimeoutSec = 180,
+    [int]$SmokeTimeoutSec = 45
 )
 
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 $RepoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $RepoRoot
+
+function Invoke-ProcessWithTimeout {
+    param(
+        [Parameter(Mandatory = $true)][string]$FilePath,
+        [Parameter(Mandatory = $true)][string[]]$ArgumentList,
+        [Parameter(Mandatory = $true)][int]$TimeoutSec,
+        [Parameter(Mandatory = $true)][string]$Label,
+        [switch]$NoNewWindow
+    )
+
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $startParams = @{
+        FilePath     = $FilePath
+        ArgumentList = $ArgumentList
+        PassThru     = $true
+    }
+    if ($NoNewWindow) { $startParams["NoNewWindow"] = $true }
+    $proc = Start-Process @startParams
+    $null = $proc.Handle
+    $timeoutMs = [Math]::Max(1, $TimeoutSec) * 1000
+    if (-not $proc.WaitForExit($timeoutMs)) {
+        try { & taskkill /T /F /PID $proc.Id 2>$null | Out-Null } catch {}
+        try { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue } catch {}
+        throw "$Label timed out after ${TimeoutSec}s"
+    }
+    $proc.WaitForExit()
+    $sw.Stop()
+    return @{
+        ExitCode   = $proc.ExitCode
+        ElapsedSec = [Math]::Round($sw.Elapsed.TotalSeconds, 1)
+    }
+}
 
 $Python = Join-Path $RepoRoot ".venv\Scripts\python.exe"
 if (-not (Test-Path $Python)) {
@@ -22,10 +56,15 @@ if (-not $SkipTests) {
         if ($LASTEXITCODE -ne 0) { throw "Ruff lint check failed." }
     }
 
-    Write-Host "Running full pytest suite..." -ForegroundColor Cyan
+    Write-Host "Running full pytest suite (timeout ${TestTimeoutSec}s)..." -ForegroundColor Cyan
     $env:QT_QPA_PLATFORM = "offscreen"
-    & $Python -m pytest -q
-    if ($LASTEXITCODE -ne 0) { throw "Pytest suite failed." }
+    $testRes = Invoke-ProcessWithTimeout -FilePath $Python `
+        -ArgumentList @("-m", "pytest", "-q") `
+        -TimeoutSec $TestTimeoutSec `
+        -Label "Pytest suite" `
+        -NoNewWindow
+    if ($testRes.ExitCode -ne 0) { throw "Pytest suite failed with exit code $($testRes.ExitCode)." }
+    Write-Host "Pytest suite PASSED in $($testRes.ElapsedSec)s." -ForegroundColor Cyan
 }
 
 if ($Lite) {
@@ -55,12 +94,16 @@ if ($CertThumbprint) {
     }
 }
 
-Write-Host "Running smoke test on dist\$ExeName..." -ForegroundColor Cyan
+Write-Host "Running smoke test on dist\$ExeName (timeout ${SmokeTimeoutSec}s)..." -ForegroundColor Cyan
 $env:QT_QPA_PLATFORM = "offscreen"
-$p = Start-Process -FilePath $ExePath -ArgumentList $SmokeArgs -Wait -PassThru
-if ($p.ExitCode -ne 0) {
-    throw "$ExeName --smoke-test failed with exit code $($p.ExitCode)."
+$smokeRes = Invoke-ProcessWithTimeout -FilePath $ExePath `
+    -ArgumentList $SmokeArgs `
+    -TimeoutSec $SmokeTimeoutSec `
+    -Label "$ExeName --smoke-test"
+if ($smokeRes.ExitCode -ne 0) {
+    throw "$ExeName --smoke-test failed with exit code $($smokeRes.ExitCode)."
 }
+Write-Host "Smoke test PASSED in $($smokeRes.ElapsedSec)s." -ForegroundColor Cyan
 
 $ReleaseRoot = Join-Path $RepoRoot "release"
 $StagingDir = Join-Path $ReleaseRoot "SoftHMI_Release"
