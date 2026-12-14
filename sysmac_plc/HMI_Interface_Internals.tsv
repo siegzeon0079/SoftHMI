@@ -1,0 +1,22 @@
+Name	Data Type	Initial Value	Retain	Constant	Comment
+pwr1	MC_Power		FALSE	FALSE	Servo power FB
+fbReset	MC_Reset		FALSE	FALSE	Fault reset FB
+fbStop	MC_Stop		FALSE	FALSE	Controlled stop FB
+HM	MC_Home		FALSE	FALSE	Homing FB
+fbJog	MC_MoveJog		FALSE	FALSE	Manual jog FB
+mvr	MC_MoveRelative		FALSE	FALSE	Relative move FB
+fbMoveAbs	MC_MoveAbsolute		FALSE	FALSE	Absolute move FB
+wdTon	TON		FALSE	FALSE	HMI watchdog timeout timer
+wd_last	UDINT	0	FALSE	FALSE	Previous HMI_Heartbeat value
+wd_changed	BOOL	FALSE	FALSE	FALSE	TRUE when HMI_Heartbeat changed this scan
+wd_armed	BOOL	FALSE	FALSE	FALSE	Latched on first HMI_Heartbeat change
+wd_trip	BOOL	FALSE	FALSE	FALSE	TRUE when watchdog timed out
+cmdOk	BOOL	FALSE	FALSE	FALSE	Motion permissive (not wd_trip, stop, or E-Stop)
+fbCoERead	EC_CoESDORead		FALSE	FALSE	EtherCAT CoE SDO reader FB
+fbCoEWrite	EC_CoESDOWrite		FALSE	FALSE	EtherCAT CoE SDO writer FB
+sdoObj	_sSDO_ACCESS		FALSE	FALSE	CoE SDO target object descriptor
+sdoBuf	DINT	0	FALSE	FALSE	CoE SDO read buffer
+sdoWrBuf	DINT	0	FALSE	FALSE	CoE SDO write buffer
+TRAVEL_LIMIT	LREAL	5000000.0	FALSE	TRUE	Software travel limit (+/- pls)
+MAX_VEL	LREAL	500000.0	FALSE	TRUE	Max velocity (pls/s = 3,000 RPM @ 10k pls/rev)
+WD_TIMEOUT	TIME	T#1s	FALSE	TRUE	HMI heartbeat watchdog timeout
