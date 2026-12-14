@@ -47,3 +47,4 @@ HMI_Sts_ErrorID	WORD	16#0000		FALSE	FALSE	Publish Only	SoftHMI: MC_Axis000.MFaul
 HMI_Heartbeat	UDINT	0		FALSE	FALSE	Publish Only	SoftHMI: heartbeat counter written every 100 ms (PLC watchdog input)
 HMI_Sts_WdTrip	BOOL	FALSE		FALSE	FALSE	Publish Only	PLC watchdog tripped (stale HMI heartbeat): axis stopped, commands cleared
 HMI_Sts_TravelBlocked	BOOL	FALSE		FALSE	FALSE	Publish Only	PLC travel clamp refused a move beyond +/-TRAVEL_LIMIT
+HMI_Sts_EStop	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: optional hardwired E-Stop status (TRUE = active)
