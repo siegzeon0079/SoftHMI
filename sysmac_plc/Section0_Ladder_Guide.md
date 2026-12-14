@@ -67,7 +67,7 @@ In your current `Section0` POU, `mc_en`, `startpg`, `Lock1`, `pwr_Status`, `Hm_D
    - `Acceleration` → `MAX(1.0, ABS(HMI_Param_Accel))` *(replaces `LREAL#500.0`)*
    - `Deceleration` → `MAX(1.0, ABS(HMI_Param_Decel))` *(replaces `LREAL#500.0`)*
    - `Jerk` → `MAX(0.0, HMI_Param_Jerk)` *(replaces `0`)*
-   - `BufferMode` → `_mcAborting`
+   - `BufferMode` → `_eMC_BUFFER_MODE#_mcAborting`
    > **Speed Cap Warning (`R88M-K20030H-BS2` = 3,000 RPM max):** Your original literal `LREAL#1000000.0` pls/s equals **6,000 RPM** at `10,000 pls/rev`! Clamping at `500,000.0 pls/s` enforces the **3,000 RPM** motor limit. Adjust `500000.0` to `3000.0 * pls_per_rev / 60.0` if your electronic gear ratio differs.
 3. **Fix swapped `Busy` / `Active` output pins** (from your original `Section0` screenshot):
    - Wire `Busy => mv_Bsy` (was `mv_Actv`)
@@ -82,7 +82,7 @@ In your current `Section0` POU, `mc_en`, `startpg`, `Lock1`, `pwr_Status`, `Hm_D
 - Input `Execute := HMI_Cmd_Reset`, `Axis := MC_Axis000`.
 
 ### Rung 7 — `fbStop` (`MC_Stop`)
-- Input `Execute := HMI_Cmd_Stop OR wd_trip`, `Axis := MC_Axis000`, `Deceleration := MAX(1000.0, ABS(HMI_Param_Decel) * 2.0)`, `Jerk := 0.0`.
+- Input `Execute := HMI_Cmd_Stop OR wd_trip`, `Axis := MC_Axis000`, `Deceleration := MAX(1000.0, ABS(HMI_Param_Decel) * 2.0)`, `Jerk := 0.0`, `BufferMode := _eMC_BUFFER_MODE#_mcAborting` *(per W508 §3-141, `MC_Stop` does not execute while `Status.ErrorStop` is `TRUE`)*.
 
 ### Rung 8 — `fbJog` (`MC_MoveJog`)
 - `Axis := MC_Axis000`
@@ -91,7 +91,6 @@ In your current `Section0` POU, `mc_en`, `startpg`, `Lock1`, `pwr_Status`, `Hm_D
 - `Velocity := MIN(500000.0, ABS(HMI_Param_TargetVel))`
 - `Acceleration := MAX(1.0, ABS(HMI_Param_Accel))`
 - `Deceleration := MAX(1.0, ABS(HMI_Param_Decel))`
-- `Jerk := MAX(0.0, HMI_Param_Jerk)`
 
 ### Rung 9 — Telemetry & Hardware Status Feedback (Inline ST Box)
 Insert an **Inline ST** box on Rung 9 (or equivalent `MOV` rungs) and paste:

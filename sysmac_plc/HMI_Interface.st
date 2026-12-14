@@ -78,26 +78,20 @@ pwr1(
 
 fbReset(
     Axis    := MC_Axis000,
-    Execute := HMI_Cmd_Reset,
-    Done    => ,
-    Busy    => ,
-    Error   => ,
-    ErrorID =>
+    Execute := HMI_Cmd_Reset
 );
 
 // ---------------------------------------------------------------------------
 // 3. Controlled Stop (overrides active motion)
+//    W508 §3-141: MC_Stop does not execute while MC_Axis000.Status.ErrorStop
+//    is TRUE (use MC_ImmediateStop if overriding an error stop).
 // ---------------------------------------------------------------------------
 fbStop(
-    Axis           := MC_Axis000,
-    Execute        := HMI_Cmd_Stop OR wd_trip,
-    Deceleration   := MAX(1000.0, ABS(HMI_Param_Decel) * 2.0),
-    Jerk           := 0.0,
-    Done           => ,
-    Busy           => ,
-    CommandAborted => ,
-    Error          => ,
-    ErrorID        =>
+    Axis         := MC_Axis000,
+    Execute      := HMI_Cmd_Stop OR wd_trip,
+    Deceleration := MAX(1000.0, ABS(HMI_Param_Decel) * 2.0),
+    Jerk         := 0.0,
+    BufferMode   := _eMC_BUFFER_MODE#_mcAborting
 );
 
 // ---------------------------------------------------------------------------
@@ -123,13 +117,7 @@ fbJog(
     // Cap commanded velocity at 500,000 pls/s (= 3,000 RPM @ 10,000 pls/rev for R88M-K20030H-BS2; adjust if gear ratio differs)
     Velocity       := MIN(MAX_VEL, ABS(HMI_Param_TargetVel)),
     Acceleration   := MAX(1.0, ABS(HMI_Param_Accel)),
-    Deceleration   := MAX(1.0, ABS(HMI_Param_Decel)),
-    Jerk           := MAX(0.0, HMI_Param_Jerk),
-    InVelocity     => ,
-    Busy           => ,
-    CommandAborted => ,
-    Error          => ,
-    ErrorID        =>
+    Deceleration   := MAX(1.0, ABS(HMI_Param_Decel))
 );
 
 // ---------------------------------------------------------------------------
@@ -147,7 +135,7 @@ mvr(
     Acceleration   := MAX(1.0, ABS(HMI_Param_Accel)),
     Deceleration   := MAX(1.0, ABS(HMI_Param_Decel)),
     Jerk           := MAX(0.0, HMI_Param_Jerk),
-    BufferMode     := _mcAborting,
+    BufferMode     := _eMC_BUFFER_MODE#_mcAborting,
     Done           => mv_D,
     Busy           => mv_Bsy,
     Active         => mv_Actv,
@@ -166,14 +154,8 @@ fbMoveAbs(
     Acceleration   := MAX(1.0, ABS(HMI_Param_Accel)),
     Deceleration   := MAX(1.0, ABS(HMI_Param_Decel)),
     Jerk           := MAX(0.0, HMI_Param_Jerk),
-    Direction      := _mcShortestWay,
-    BufferMode     := _mcAborting,
-    Done           => ,
-    Busy           => ,
-    Active         => ,
-    CommandAborted => ,
-    Error          => ,
-    ErrorID        =>
+    Direction      := _eMC_DIRECTION#_mcNoDirection, // Linear mode (use _eMC_DIRECTION#_mcShortestWay for Rotary)
+    BufferMode     := _eMC_BUFFER_MODE#_mcAborting
 );
 
 // ---------------------------------------------------------------------------
@@ -203,7 +185,7 @@ sdoObj.Index            := HMI_SDO_Index;
 sdoObj.Subindex         := HMI_SDO_SubIndex;
 sdoObj.IsCompleteAccess := FALSE;
 fbCoERead(
-    Execute => ,
+    Execute := HMI_SDO_ReadReq,
     NodeAdr := HMI_SDO_NodeAdr,
     SdoObj  := sdoObj,
     ReadDat := sdoBuf,
