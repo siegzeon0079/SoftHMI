@@ -1754,6 +1754,41 @@
                </property>
               </spacer>
              </item>
+             <item>
+              <widget class="QLabel" name="lbl_unacked_count">
+               <property name="text">
+                <string>All Acked</string>
+               </property>
+              </widget>
+             </item>
+             <item>
+              <widget class="QCheckBox" name="chk_require_ack">
+               <property name="text">
+                <string>Require Ack</string>
+               </property>
+              </widget>
+             </item>
+             <item>
+              <widget class="QPushButton" name="btn_ack_selected">
+               <property name="text">
+                <string>Ack Selected</string>
+               </property>
+              </widget>
+             </item>
+             <item>
+              <widget class="QPushButton" name="btn_ack_all">
+               <property name="text">
+                <string>Ack All</string>
+               </property>
+              </widget>
+             </item>
+             <item>
+              <widget class="QPushButton" name="btn_export_alarms">
+               <property name="text">
+                <string>Export Log</string>
+               </property>
+              </widget>
+             </item>
             </layout>
            </item>
            <item>
@@ -1785,6 +1820,11 @@
              <column>
               <property name="text">
                <string>Message</string>
+              </property>
+             </column>
+             <column>
+              <property name="text">
+               <string>Ack</string>
               </property>
              </column>
             </widget>

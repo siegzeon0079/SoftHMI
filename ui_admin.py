@@ -73,6 +73,8 @@ class AdminMixin:
         self.spin_pulses_per_unit.setEnabled((not self._operator_locked) and (self._scaler.unit != "pls"))
         if hasattr(self, "btn_load_smc2"):
             self.btn_load_smc2.setEnabled(not self._operator_locked)
+        if hasattr(self, "chk_require_ack"):
+            self.chk_require_ack.setEnabled(not self._operator_locked)
         self.cbo_tag_profile.setEnabled((not self._operator_locked) and is_idle)
         self.chk_sim_mode.setEnabled((not self._operator_locked) and is_idle)
         self.line_plc_ip.setEnabled((not self._operator_locked) and is_idle and (not self.chk_sim_mode.isChecked()))

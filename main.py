@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDoubleSpinBox,
+    QFileDialog,
     QFrame,
     QGridLayout,
     QGroupBox,
@@ -44,6 +45,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from alarm_manager import AlarmHistoryManager, AlarmRecord
 from app_logging import setup_logging
 from app_paths import bundled_resource_path, resource_path, writable_app_dir  # noqa: F401
 from config_manager import DEFAULT_CARD_ORDER, DEFAULT_UI_CUSTOMIZATION, ConfigManager
@@ -80,7 +82,12 @@ TWidget = TypeVar("TWidget", bound=QWidget)
 class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObject):
     """Binds Qt Designer widgets to PlcWorker, ServoMotorGaugeWidget, and PyQtGraph."""
 
-    def __init__(self, save_on_exit: bool = True, config_path: Path | None = None) -> None:
+    def __init__(
+        self,
+        save_on_exit: bool = True,
+        config_path: Path | None = None,
+        alarm_history_path: Path | None = None,
+    ) -> None:
         super().__init__()
         self.worker: PlcWorker | None = None
         self._save_on_exit = save_on_exit
@@ -125,6 +132,14 @@ class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObje
         self._seq_steps: list[SequenceStep] = [SequenceStep.from_dict(s.to_dict()) for s in DEFAULT_SEQUENCE]
         op_lock = self._config.get("operator_lock", {})
         self._operator_locked: bool = bool(op_lock.get("enabled", False))
+
+        self._alarm_mgr = AlarmHistoryManager(
+            file_path=alarm_history_path or (writable_app_dir() / "logs" / "alarm_history.json"),
+            max_rows=MAX_ALARM_ROWS,
+            persist=(save_on_exit or alarm_history_path is not None),
+        )
+        if save_on_exit or alarm_history_path is not None:
+            self._alarm_mgr.load()
 
         ui_fallback_warning: str | None = None
         self.window = self._load_ui()
@@ -332,6 +347,11 @@ class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObje
         self.btn_clear_log = self._get(QPushButton, "btn_clear_log")
         self.btn_load_smc2 = self._get(QPushButton, "btn_load_smc2")
         self.btn_drive_params = self._get(QPushButton, "btn_drive_params")
+        self.lbl_unacked_count = self._get(QLabel, "lbl_unacked_count")
+        self.chk_require_ack = self._get(QCheckBox, "chk_require_ack")
+        self.btn_ack_selected = self._get(QPushButton, "btn_ack_selected")
+        self.btn_ack_all = self._get(QPushButton, "btn_ack_all")
+        self.btn_export_alarms = self._get(QPushButton, "btn_export_alarms")
 
         # Tab 4: Sequence & Teach
         self.cbo_seq_type = self._get(QComboBox, "cbo_seq_type")
@@ -460,6 +480,8 @@ class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObje
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+        self._rebuild_alarm_table()
 
     def _setup_sequence_table(self) -> None:
         header = self.tbl_sequence.horizontalHeader()
@@ -509,6 +531,10 @@ class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObje
 
         self._apply_unit_formatting()
 
+        self.chk_require_ack.blockSignals(True)
+        self.chk_require_ack.setChecked(bool(self._config.get("require_alarm_ack", False)))
+        self.chk_require_ack.blockSignals(False)
+
         smc2_cfg = self._config.get("smc2_project", {})
         if isinstance(smc2_cfg, dict) and (smc2_cfg.get("plc_label") or smc2_cfg.get("drive_label")):
             self.hw_topology.set_hardware_labels(
@@ -540,6 +566,7 @@ class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObje
         self._config["accel"] = self._scaler.to_plc(self.spin_accel.value())
         self._config["decel"] = self._scaler.to_plc(self.spin_decel.value())
         self._config["jerk"] = float(self.spin_jerk.value())
+        self._config["require_alarm_ack"] = bool(self.chk_require_ack.isChecked())
         self._config_mgr.save(self._config)
 
     def _connect_signals(self) -> None:
@@ -579,6 +606,10 @@ class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObje
         self.btn_clear_log.clicked.connect(self._on_clear_log_clicked)
         self.btn_load_smc2.clicked.connect(self._on_load_smc2_clicked)
         self.btn_drive_params.clicked.connect(self._on_drive_params_clicked)
+        self.chk_require_ack.toggled.connect(self._on_require_ack_toggled)
+        self.btn_ack_selected.clicked.connect(self._on_ack_selected_clicked)
+        self.btn_ack_all.clicked.connect(self._on_ack_all_clicked)
+        self.btn_export_alarms.clicked.connect(self._on_export_alarms_clicked)
 
         self.cbo_seq_type.currentTextChanged.connect(self._on_seq_type_changed)
         self.btn_seq_add.clicked.connect(self._on_seq_add_clicked)
@@ -904,9 +935,17 @@ class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObje
 
     @Slot()
     def _on_reset_clicked(self) -> None:
-        if self.worker is not None:
-            self.worker.enqueue_pulse("cmd_reset")
-            self._append_alarm("INFO", "CMD", "MC_Reset pulsed.")
+        if self.worker is None:
+            return
+        if self.chk_require_ack.isChecked():
+            unacked = self._alarm_mgr.unacked_count()
+            if unacked > 0:
+                self.statusbar.showMessage(
+                    f"Reset blocked: acknowledge {unacked} active alarm(s) before MC_Reset."
+                )
+                return
+        self.worker.enqueue_pulse("cmd_reset")
+        self._append_alarm("INFO", "CMD", "MC_Reset pulsed.")
 
     @Slot()
     def _on_home_clicked(self) -> None:
@@ -1031,27 +1070,122 @@ class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObje
 
     @Slot()
     def _on_clear_log_clicked(self) -> None:
-        self.tbl_alarm_log.setRowCount(0)
+        keep_unacked = self.chk_require_ack.isChecked()
+        self._alarm_mgr.clear(keep_unacked=keep_unacked)
+        self._rebuild_alarm_table()
+        if keep_unacked and self._alarm_mgr.unacked_count() > 0:
+            self.statusbar.showMessage(
+                f"Cleared acknowledged entries; {self._alarm_mgr.unacked_count()} unacknowledged alarm(s) retained."
+            )
 
-    def _append_alarm(self, level: str, source: str, message: str) -> None:
-        if self.tbl_alarm_log.rowCount() >= MAX_ALARM_ROWS:
-            self.tbl_alarm_log.removeRow(self.tbl_alarm_log.rowCount() - 1)
+    @Slot(bool)
+    def _on_require_ack_toggled(self, checked: bool) -> None:
+        self._config["require_alarm_ack"] = bool(checked)
+        self._update_unacked_badge()
 
-        self.tbl_alarm_log.insertRow(0)
-        ts = datetime.now().strftime("%H:%M:%S")
-        values = (ts, level, source, message)
+    @Slot()
+    def _on_ack_selected_clicked(self) -> None:
+        rows = sorted({idx.row() for idx in self.tbl_alarm_log.selectedIndexes()})
+        changed = False
+        for row in rows:
+            item0 = self.tbl_alarm_log.item(row, 0)
+            if item0 is None:
+                continue
+            rec_id = item0.data(Qt.ItemDataRole.UserRole)
+            if rec_id is not None and self._alarm_mgr.acknowledge(int(rec_id)):
+                changed = True
+        if changed:
+            self._rebuild_alarm_table()
+
+    @Slot()
+    def _on_ack_all_clicked(self) -> None:
+        self.acknowledge_all_alarms()
+
+    def acknowledge_all_alarms(self) -> int:
+        """Acknowledge all unacknowledged FAULT/ALARM entries and refresh the table."""
+        count = self._alarm_mgr.acknowledge_all()
+        if count > 0:
+            self._rebuild_alarm_table()
+        return count
+
+    @Slot()
+    def _on_export_alarms_clicked(self) -> None:
+        logs_dir = writable_app_dir() / "logs"
+        logs_dir.mkdir(parents=True, exist_ok=True)
+        path_str, selected_filter = QFileDialog.getSaveFileName(
+            self.window,
+            "Export Alarm History",
+            str(logs_dir / "alarm_history.csv"),
+            "CSV Files (*.csv);;JSON Files (*.json)",
+        )
+        if not path_str:
+            return
+        target = Path(path_str)
+        if "JSON" in selected_filter and target.suffix.lower() != ".json":
+            target = target.with_suffix(".json")
+        self.export_alarm_history(target)
+        self.statusbar.showMessage(f"Exported alarm history to {target.name}")
+
+    def export_alarm_history(self, target_path: Path) -> Path:
+        """Export persisted alarm history to CSV or JSON based on file extension."""
+        target_path = Path(target_path)
+        if target_path.suffix.lower() == ".json":
+            return self._alarm_mgr.export_json(target_path)
+        return self._alarm_mgr.export_csv(target_path)
+
+    def _populate_alarm_row(self, row: int, rec: AlarmRecord) -> None:
         color_map = {
             "FAULT": QColor("#fca5a5"),
             "ALARM": QColor("#fca5a5"),
             "WARN": QColor("#fde68a"),
             "INFO": QColor("#cbd5e1"),
         }
-        fg = color_map.get(level, QColor("#cbd5e1"))
+        fg = color_map.get(rec.level, QColor("#cbd5e1"))
+        if not rec.requires_ack:
+            ack_txt = "—"
+            ack_fg = QColor("#64748b")
+        elif rec.acknowledged:
+            ack_txt = f"ACK {rec.acked_at}" if rec.acked_at else "ACK"
+            ack_fg = QColor("#34d399")
+        else:
+            ack_txt = "UNACKED"
+            ack_fg = QColor("#fbbf24")
 
+        values = (rec.timestamp, rec.level, rec.source, rec.message, ack_txt)
         for col, text in enumerate(values):
             item = QTableWidgetItem(text)
-            item.setForeground(fg)
-            self.tbl_alarm_log.setItem(0, col, item)
+            item.setForeground(ack_fg if col == 4 else fg)
+            if col == 0:
+                item.setData(Qt.ItemDataRole.UserRole, rec.id)
+            if col == 4:
+                item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.tbl_alarm_log.setItem(row, col, item)
+
+    def _rebuild_alarm_table(self) -> None:
+        self.tbl_alarm_log.setRowCount(0)
+        for idx, rec in enumerate(self._alarm_mgr.records):
+            self.tbl_alarm_log.insertRow(idx)
+            self._populate_alarm_row(idx, rec)
+        self._update_unacked_badge()
+
+    def _update_unacked_badge(self) -> None:
+        unacked = self._alarm_mgr.unacked_count()
+        if unacked > 0:
+            self.lbl_unacked_count.setText(f"Unacked: {unacked}")
+            self.lbl_unacked_count.setStyleSheet("color: #f87171; font-weight: 700;")
+        else:
+            self.lbl_unacked_count.setText("All Acked")
+            self.lbl_unacked_count.setStyleSheet("color: #34d399; font-weight: 600;")
+        self.btn_ack_all.setEnabled(unacked > 0)
+        self.btn_ack_selected.setEnabled(unacked > 0)
+
+    def _append_alarm(self, level: str, source: str, message: str) -> None:
+        rec = self._alarm_mgr.add(level, source, message)
+        if self.tbl_alarm_log.rowCount() >= MAX_ALARM_ROWS:
+            self.tbl_alarm_log.removeRow(self.tbl_alarm_log.rowCount() - 1)
+        self.tbl_alarm_log.insertRow(0)
+        self._populate_alarm_row(0, rec)
+        self._update_unacked_badge()
 
     @Slot(str)
     def _on_preset_changed(self, preset_name: str) -> None:
@@ -1111,6 +1245,10 @@ class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObje
         self.spin_pulses_per_unit.blockSignals(False)
 
         self._apply_unit_formatting()
+
+        self.chk_require_ack.blockSignals(True)
+        self.chk_require_ack.setChecked(bool(self._config.get("require_alarm_ack", False)))
+        self.chk_require_ack.blockSignals(False)
 
         smc2_cfg = self._config.get("smc2_project", {})
         if isinstance(smc2_cfg, dict) and (smc2_cfg.get("plc_label") or smc2_cfg.get("drive_label")):

@@ -109,7 +109,7 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](sysmac_plc/
 - [x] Audit & fix [HMI_Interface.st](sysmac_plc/HMI_Interface.st) and [Section0_Ladder_Guide.md](sysmac_plc/Section0_Ladder_Guide.md) against Omron W508: removed invalid `Jerk`/`InVelocity` pins on `MC_MoveJog`, removed blank `=> ,` ST outputs, qualified `_eMC_BUFFER_MODE#_mcAborting` and `_eMC_DIRECTION#_mcNoDirection`, fixed `fbCoERead.Execute`, and noted W508 §3-141 `Status.ErrorStop` caveat on `MC_Stop`
 
 ### Features
-- [ ] Persist alarm history to disk, add export, and an acknowledge-required workflow
+- [x] Persist alarm history to disk, add export, and an acknowledge-required workflow ([alarm_manager.py](alarm_manager.py): `logs/alarm_history.json`, CSV/JSON export, `Require Ack` reset interlock, `Ack Selected` / `Ack All`)
 - [ ] Add user roles (operator / instructor / engineer) extending the operator lock
 - [ ] Extend sequence editor: conditional steps, dwell steps, digital I/O waits
 - [ ] Verify parameter writes by reading back and flagging mismatches

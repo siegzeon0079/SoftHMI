@@ -77,6 +77,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "scales_by_unit": DEFAULT_SCALES_BY_UNIT,
     "pulses_per_rev": DEFAULT_PULSES_PER_REV,
     "operator_lock": {"enabled": False, "pin": "1234"},
+    "require_alarm_ack": False,
     "ui_customization": DEFAULT_UI_CUSTOMIZATION,
     "smc2_project": {},
 }
@@ -146,6 +147,9 @@ def _merge_config_dict(raw: dict[str, Any]) -> dict[str, Any]:
 
     if isinstance(raw.get("smc2_project"), dict):
         merged["smc2_project"] = copy.deepcopy(raw["smc2_project"])
+
+    if "require_alarm_ack" in raw:
+        merged["require_alarm_ack"] = bool(raw["require_alarm_ack"])
 
     if isinstance(raw.get("ui_customization"), dict):
         ui_raw = raw["ui_customization"]
