@@ -350,6 +350,69 @@ def op_sync(proj: Project, rows: list[dict[str, str]], publish_value: str) -> li
     return log
 
 
+def op_fix_section0(proj: Project) -> list[str]:
+    """Surgically fix known Section0 ladder wiring bugs without altering GUIDs/formatting."""
+    log: list[str] = []
+    coil_re = re.compile(
+        r'(<DiagramElement i:type="Coil">(?:(?!</DiagramElement>).)*?<Variable>)HMI_Cmd_MoveRel(</Variable>)',
+        re.DOTALL,
+    )
+    var_elem_re = re.compile(
+        r'<DiagramElement i:type="VariableElement">(?:(?!</DiagramElement>).)*?</DiagramElement>',
+        re.DOTALL,
+    )
+
+    for info in proj.infos:
+        if not info.filename.lower().endswith(".xml"):
+            continue
+        raw_bytes = proj.data[info.filename]
+        raw_txt = raw_bytes.decode("utf-8-sig", errors="ignore")
+        if "<LadderDiagram" not in raw_txt:
+            continue
+
+        updated = raw_txt
+        changed = False
+
+        # 1) Rung 4 HM.Done coil: HMI_Cmd_MoveRel -> Hm_D (never touches Contact elements)
+        updated, coil_n = coil_re.subn(r"\g<1>Hm_D\g<2>", updated)
+        if coil_n:
+            changed = True
+            log.append(f"fixed Rung 4 HM.Done coil: HMI_Cmd_MoveRel -> Hm_D ({coil_n}x)")
+
+        # 2) Rung 5 MC_MoveRelative swapped Busy/Active pins: mv_Actv <-> mv_Bsy
+        swapped_busy = False
+        swapped_active = False
+
+        def _swap_pin(m: re.Match[str]) -> str:
+            nonlocal swapped_busy, swapped_active
+            block = m.group(0)
+            if "<Name>Busy</Name>" in block and "<Variable>mv_Actv</Variable>" in block:
+                swapped_busy = True
+                return block.replace("<Variable>mv_Actv</Variable>", "<Variable>mv_Bsy</Variable>", 1)
+            if "<Name>Active</Name>" in block and "<Variable>mv_Bsy</Variable>" in block:
+                swapped_active = True
+                return block.replace("<Variable>mv_Bsy</Variable>", "<Variable>mv_Actv</Variable>", 1)
+            return block
+
+        updated = var_elem_re.sub(_swap_pin, updated)
+        if swapped_busy or swapped_active:
+            changed = True
+            log.append("swapped Rung 5 MC_MoveRelative pins: Busy -> mv_Bsy, Active -> mv_Actv")
+
+        if changed:
+            enc = "utf-8-sig" if raw_bytes.startswith(b"\xef\xbb\xbf") else "utf-8"
+            out_bytes = updated.encode(enc)
+            try:
+                ET.fromstring(out_bytes)
+            except ET.ParseError as exc:
+                raise Smc2Error(f"Edited ladder XML in {info.filename} failed XML parse: {exc}") from exc
+            proj.edited[info.filename] = out_bytes
+
+    if not log:
+        log.append("no Section0 Rung 4/5 issues found to fix")
+    return log
+
+
 # ---------------------------------------------------------------------------
 # verification
 # ---------------------------------------------------------------------------
@@ -517,7 +580,7 @@ def audit_project(path: Path, motor_model: str = "R88M-K20030H-BS2") -> list[dic
                                             f"Rung {r_idx}: MC_MoveRelative Busy/Active pins swapped "
                                             "(mv_Actv <-> mv_Bsy)"
                                         )
-        elif "Hm_D" in raw_txt and "MC_MoveRelative" in raw_txt:
+        elif "<VariableGroup" not in raw_txt and "Hm_D" in raw_txt and "MC_MoveRelative" in raw_txt:
             unsafe_hits.append("Hm_D present alongside MC_MoveRelative (verify Section0_Ladder_Guide.md Rung 5)")
     unique_hits = list(dict.fromkeys(unsafe_hits))
     results.append(
@@ -608,6 +671,11 @@ def _cmd_sync(args: argparse.Namespace) -> int:
     return _finish(proj, args, op_sync(proj, rows, args.publish_value))
 
 
+def _cmd_fix_section0(args: argparse.Namespace) -> int:
+    proj = Project(Path(args.project))
+    return _finish(proj, args, op_fix_section0(proj))
+
+
 def _cmd_verify(args: argparse.Namespace) -> int:
     problems = verify_archive(Path(args.project))
     if args.other:
@@ -673,12 +741,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("project")
     p.add_argument("--motor", default="R88M-K20030H-BS2")
     p.set_defaults(fn=_cmd_audit)
+
+    p = sub.add_parser("fix-section0")
+    p.add_argument("project")
+    add_edit_args(p)
+    p.set_defaults(fn=_cmd_fix_section0)
     return ap
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    if getattr(args, "output", None) is None and args.cmd in ("publish", "sync") and not args.dry_run:
+    if getattr(args, "output", None) is None and args.cmd in ("publish", "sync", "fix-section0") and not args.dry_run:
         print("error: -o/--output is required (the source file is never modified)", file=sys.stderr)
         return 2
     try:

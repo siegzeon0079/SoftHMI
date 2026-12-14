@@ -22,7 +22,7 @@ from main import SoftHMIController
 from plc_worker import TelemetrySnapshot
 from smc2_dialog import Smc2ImportDialog
 from smc2_reader import read_smc2
-from tools.smc2_tool import audit_project
+from tools.smc2_tool import Project, audit_project, op_fix_section0, verify_archive
 
 
 def _snap(**kw: object) -> TelemetrySnapshot:
@@ -174,3 +174,62 @@ def test_smc2_audit_slwd_and_rung_level_ladder_checks(tmp_path: Path) -> None:
     assert "Rung 0: PLC coil overwrites HMI command tag 'HMI_Cmd_MoveRel'" in safety["detail"]
     assert "Rung 1: Hm_D directly triggers MC_MoveRelative" in safety["detail"]
     assert "Rung 1: MC_MoveRelative Busy/Active pins swapped" in safety["detail"]
+
+
+def test_smc2_fix_section0_and_no_variable_table_false_positive(tmp_path: Path) -> None:
+    """fix-section0 repairs Rung 4 HM.Done coil and Rung 5 Busy/Active pins without false positives."""
+    src_smc2 = tmp_path / "before_fix.smc2"
+    out_smc2 = tmp_path / "after_fix.smc2"
+    g_xml = (
+        '<Root><VariableGroup Name="VAR_GLOBAL">'
+        '<Variable DataTypeName="BOOL" Name="Hm_D" NetworkPublication="PublicationOnly" Group="VAR_GLOBAL" />'
+        '<Variable DataTypeName="MC_MoveRelative" Name="mvr" NetworkPublication="NoPublication" Group="VAR_GLOBAL" />'
+        "</VariableGroup></Root>"
+    )
+    ladder_xml = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<LadderDiagram xmlns:i="http://www.w3.org/2001/XMLSchema-instance">'
+        "<Elements>"
+        '<DiagramElement i:type="Rung"><Elements>'
+        '<DiagramElement i:type="Coil"><Reset>false</Reset><Set>false</Set><Variable>HMI_Cmd_MoveRel</Variable></DiagramElement>'
+        "</Elements></DiagramElement>"
+        '<DiagramElement i:type="Rung"><Elements>'
+        '<DiagramElement i:type="Contact"><Variable>HMI_Cmd_MoveRel</Variable></DiagramElement>'
+        '<DiagramElement i:type="FunctionBlockElement"><Definition>MC_MoveRelative</Definition></DiagramElement>'
+        '<DiagramElement i:type="VariableElement">'
+        "<ConnectionPoints><ConnectionPoint><Edges><ConnectionPointEdge>"
+        "<Source><Name>Busy</Name></Source>"
+        "</ConnectionPointEdge></Edges></ConnectionPoint></ConnectionPoints>"
+        "<Variable>mv_Actv</Variable>"
+        "</DiagramElement>"
+        '<DiagramElement i:type="VariableElement">'
+        "<ConnectionPoints><ConnectionPoint><Edges><ConnectionPointEdge>"
+        "<Source><Name>Active</Name></Source>"
+        "</ConnectionPointEdge></Edges></ConnectionPoint></ConnectionPoints>"
+        "<Variable>mv_Bsy</Variable>"
+        "</DiagramElement>"
+        "</Elements></DiagramElement>"
+        "</Elements>"
+        "</LadderDiagram>"
+    )
+    with zipfile.ZipFile(src_smc2, "w") as zf:
+        zf.writestr("globals.xml", g_xml)
+        zf.writestr("Section0.xml", ladder_xml)
+
+    proj = Project(src_smc2)
+    log = op_fix_section0(proj)
+    assert any("Hm_D" in line for line in log)
+    assert any("Busy -> mv_Bsy" in line for line in log)
+    proj.save(out_smc2, force=True)
+
+    assert verify_archive(out_smc2) == []
+    with zipfile.ZipFile(out_smc2) as zf:
+        fixed_xml = zf.read("Section0.xml").decode("utf-8-sig")
+    assert '<DiagramElement i:type="Coil"><Reset>false</Reset><Set>false</Set><Variable>Hm_D</Variable>' in fixed_xml
+    assert '<DiagramElement i:type="Contact"><Variable>HMI_Cmd_MoveRel</Variable>' in fixed_xml
+    assert "<Name>Busy</Name></Source></ConnectionPointEdge></Edges></ConnectionPoint></ConnectionPoints><Variable>mv_Bsy</Variable>" in fixed_xml
+    assert "<Name>Active</Name></Source></ConnectionPointEdge></Edges></ConnectionPoint></ConnectionPoints><Variable>mv_Actv</Variable>" in fixed_xml
+
+    rows = {r["check"]: r for r in audit_project(out_smc2)}
+    assert rows["Archive & XML Integrity"]["status"] == "PASS"
+    assert rows["Section0 Ladder Safety Scan"]["status"] == "PASS"
