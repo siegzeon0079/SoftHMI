@@ -11,6 +11,7 @@ from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
+    QComboBox,
     QDialog,
     QFileDialog,
     QHBoxLayout,
@@ -27,6 +28,13 @@ from PySide6.QtWidgets import (
 )
 
 from app_paths import writable_app_dir
+from drive_snapshots import (
+    DriveSnapshot,
+    diff_drive_snapshots,
+    export_diff_markdown,
+    load_drive_snapshot,
+    save_drive_snapshot,
+)
 from smc2_reader import (
     CIA402_LIVE_OBJECTS,
     ServoDriveInfo,
@@ -256,6 +264,8 @@ class DriveParamsDialog(QDialog):
         self.setWindowTitle("Accurax G5 Servo Drive Parameters")
         self.resize(860, 560)
         self._drive_info: ServoDriveInfo | None = None
+        self._project_name: str = project_name
+        self._compare_snapshot: DriveSnapshot | None = None
         self._on_read_live = on_read_live
         self._on_load_smc2 = on_load_smc2
         self._row_items: list[dict[str, Any]] = []
@@ -275,7 +285,25 @@ class DriveParamsDialog(QDialog):
         self.line_filter = QLineEdit()
         self.line_filter.setPlaceholderText("Filter Param / Description / Status...")
         self.line_filter.textChanged.connect(self._apply_filter)
-        self.chk_mismatches_only = QCheckBox("Mismatches only")
+        self.cbo_category = QComboBox()
+        self.cbo_category.addItems(
+            [
+                "All Categories",
+                "Basic",
+                "Tuning",
+                "Gain",
+                "Position",
+                "Speed",
+                "Limits",
+                "I/O",
+                "Power",
+                "Torque",
+                "CiA-402",
+                "Other",
+            ]
+        )
+        self.cbo_category.currentTextChanged.connect(self._apply_filter)
+        self.chk_mismatches_only = QCheckBox("Changes / Mismatches only")
         self.chk_mismatches_only.toggled.connect(self._apply_filter)
         self.btn_load_smc2 = QPushButton("Load .smc2")
         self.btn_load_smc2.clicked.connect(self._on_load_clicked)
@@ -284,11 +312,27 @@ class DriveParamsDialog(QDialog):
         self.btn_export_csv = QPushButton("Export CSV")
         self.btn_export_csv.clicked.connect(lambda: self.export_csv(None))
         toolbar.addWidget(self.line_filter, 1)
+        toolbar.addWidget(self.cbo_category)
         toolbar.addWidget(self.chk_mismatches_only)
         toolbar.addWidget(self.btn_load_smc2)
         toolbar.addWidget(self.btn_read_live)
         toolbar.addWidget(self.btn_export_csv)
         root.addLayout(toolbar)
+
+        snap_bar = QHBoxLayout()
+        self.btn_save_snapshot = QPushButton("Save Snapshot...")
+        self.btn_save_snapshot.clicked.connect(lambda: self.save_snapshot(None))
+        self.btn_compare_snapshot = QPushButton("Compare Snapshot / .smc2...")
+        self.btn_compare_snapshot.clicked.connect(self._on_compare_clicked)
+        self.btn_export_diff_md = QPushButton("Export Diff (.md)")
+        self.btn_export_diff_md.clicked.connect(
+            lambda: self.export_diff_report(None, changes_only=self.chk_mismatches_only.isChecked())
+        )
+        snap_bar.addWidget(self.btn_save_snapshot)
+        snap_bar.addWidget(self.btn_compare_snapshot)
+        snap_bar.addWidget(self.btn_export_diff_md)
+        snap_bar.addStretch(1)
+        root.addLayout(snap_bar)
 
         self.tbl_params = QTableWidget(0, 7)
         self.tbl_params.setHorizontalHeaderLabels(
@@ -315,6 +359,9 @@ class DriveParamsDialog(QDialog):
 
     def set_project_params(self, drive_info: ServoDriveInfo | None, project_name: str = "") -> None:
         self._drive_info = drive_info
+        self._project_name = project_name
+        self._compare_snapshot = None
+        self.tbl_params.horizontalHeaderItem(self.COL_LIVE).setText("Live Drive")
         self._row_items.clear()
         self._row_by_coe.clear()
         self._row_by_key.clear()
@@ -333,6 +380,7 @@ class DriveParamsDialog(QDialog):
                         "subindex": p.coe_subindex,
                         "description": p.description,
                         "unit": p.unit,
+                        "category": p.category,
                         "project_val": p.value,
                     }
                 )
@@ -340,7 +388,7 @@ class DriveParamsDialog(QDialog):
             self.lbl_drive_summary.setText("No .smc2 drive snapshot loaded — showing default G5 & CiA-402 CoE objects.")
             for idx_name in ("Pn000", "Pn004", "Pn100", "Pn101", "Pn102", "Pn730", "Pn731", "Pn739"):
                 coe = pn_to_coe(idx_name)
-                desc, unit, _ = lookup_g5_param(idx_name)
+                desc, unit, cat = lookup_g5_param(idx_name)
                 self._row_items.append(
                     {
                         "key": idx_name,
@@ -348,6 +396,7 @@ class DriveParamsDialog(QDialog):
                         "subindex": coe[1] if coe else 0,
                         "description": desc,
                         "unit": unit,
+                        "category": cat,
                         "project_val": "",
                     }
                 )
@@ -360,6 +409,7 @@ class DriveParamsDialog(QDialog):
                     "subindex": obj["subindex"],
                     "description": obj["description"],
                     "unit": obj["unit"],
+                    "category": obj["category"],
                     "project_val": "",
                 }
             )
@@ -452,16 +502,189 @@ class DriveParamsDialog(QDialog):
     def _apply_filter(self) -> None:
         query = self.line_filter.text().strip().lower()
         only_mm = self.chk_mismatches_only.isChecked()
+        selected_cat = self.cbo_category.currentText() if hasattr(self, "cbo_category") else "All Categories"
         for r in range(self.tbl_params.rowCount()):
             sts = self.tbl_params.item(r, self.COL_STATUS).text()
-            if only_mm and sts != "MISMATCH":
+            if only_mm and sts not in ("MISMATCH", "CHANGED", "ADDED", "REMOVED"):
                 self.tbl_params.setRowHidden(r, True)
                 continue
+            if selected_cat != "All Categories":
+                row_cat = self._row_items[r].get("category", "") if r < len(self._row_items) else ""
+                if row_cat != selected_cat:
+                    self.tbl_params.setRowHidden(r, True)
+                    continue
             if query:
-                row_txt = " ".join(self.tbl_params.item(r, c).text().lower() for c in range(7))
+                row_cat = self._row_items[r].get("category", "") if r < len(self._row_items) else ""
+                row_txt = " ".join(self.tbl_params.item(r, c).text().lower() for c in range(7)) + " " + row_cat.lower()
                 self.tbl_params.setRowHidden(r, query not in row_txt)
             else:
                 self.tbl_params.setRowHidden(r, False)
+
+    def current_snapshot(self, *, prefer_live: bool = True) -> DriveSnapshot:
+        """Build a ``DriveSnapshot`` from current project and/or live table values."""
+        params: dict[str, str] = {}
+        has_live = False
+        has_proj = False
+        for r in range(self.tbl_params.rowCount()):
+            key = self.tbl_params.item(r, self.COL_PARAM).text().strip()
+            proj = self.tbl_params.item(r, self.COL_PROJECT).text().strip()
+            live = self.tbl_params.item(r, self.COL_LIVE).text().strip()
+            sts = self.tbl_params.item(r, self.COL_STATUS).text().strip()
+            live_valid = live not in ("", "—", "...") and sts not in ("ERROR", "PENDING")
+            if prefer_live and live_valid:
+                params[key] = live
+                has_live = True
+            elif proj:
+                params[key] = proj
+                has_proj = True
+        source = "live" if has_live and not has_proj else ("combined" if has_live else "smc2")
+        return DriveSnapshot(
+            source=source,
+            project_name=self._project_name,
+            drive_model=self._drive_info.model if self._drive_info else "R88D-KN02H-ECT",
+            firmware=self._drive_info.firmware if self._drive_info else "",
+            node_address=self._drive_info.node_address if self._drive_info else 1,
+            parameters=params,
+        )
+
+    def save_snapshot(self, target_path: Path | None = None) -> Path | None:
+        if target_path is None:
+            logs_dir = writable_app_dir() / "logs"
+            logs_dir.mkdir(parents=True, exist_ok=True)
+            path_str, _ = QFileDialog.getSaveFileName(
+                self,
+                "Save Drive Parameter Snapshot",
+                str(logs_dir / "drive_snapshot.json"),
+                "Snapshot JSON (*.json)",
+            )
+            if not path_str:
+                return None
+            target_path = Path(path_str)
+        snap = self.current_snapshot(prefer_live=True)
+        return save_drive_snapshot(snap, target_path)
+
+    @Slot()
+    def _on_compare_clicked(self) -> None:
+        logs_dir = writable_app_dir() / "logs"
+        path_str, _ = QFileDialog.getOpenFileName(
+            self,
+            "Compare Against Snapshot or .smc2",
+            str(logs_dir if logs_dir.exists() else writable_app_dir()),
+            "Drive Snapshots / Projects (*.json *.smc2)",
+        )
+        if path_str:
+            try:
+                self.compare_with_file(Path(path_str))
+            except Exception as exc:
+                QMessageBox.warning(self, "Compare Failed", str(exc))
+
+    def compare_with_file(self, path: Path) -> dict[str, int]:
+        """Compare the loaded project parameters against a saved snapshot or ``.smc2``."""
+        node_adr = self._drive_info.node_address if self._drive_info else None
+        target = load_drive_snapshot(Path(path), node_address=node_adr)
+        self._compare_snapshot = target
+        self.tbl_params.horizontalHeaderItem(self.COL_LIVE).setText(
+            f"Compare ({target.project_name or Path(path).stem})"
+        )
+
+        # Append any keys only present in target
+        for key, val in target.parameters.items():
+            if key not in self._row_by_key:
+                coe = pn_to_coe(key)
+                desc, unit, cat = lookup_g5_param(key)
+                r = self.tbl_params.rowCount()
+                self.tbl_params.insertRow(r)
+                self._row_items.append(
+                    {
+                        "key": key,
+                        "index": coe[0] if coe else None,
+                        "subindex": coe[1] if coe else 0,
+                        "description": desc,
+                        "unit": unit,
+                        "category": cat,
+                        "project_val": "",
+                    }
+                )
+                coe_txt = f"0x{coe[0]:04X}:{coe[1]:02X}" if coe is not None else "—"
+                for c, txt in enumerate([key, coe_txt, desc, unit, "", val, "ADDED"]):
+                    cell = QTableWidgetItem(txt)
+                    if c in (self.COL_PARAM, self.COL_COE, self.COL_UNIT, self.COL_PROJECT, self.COL_LIVE, self.COL_STATUS):
+                        cell.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                    self.tbl_params.setItem(r, c, cell)
+                self._row_by_key[key] = r
+
+        counts = {"match": 0, "mismatch": 0, "added": 0, "removed": 0}
+        for r in range(self.tbl_params.rowCount()):
+            key = self.tbl_params.item(r, self.COL_PARAM).text().strip()
+            proj_val = self.tbl_params.item(r, self.COL_PROJECT).text().strip()
+            live_item = self.tbl_params.item(r, self.COL_LIVE)
+            sts_item = self.tbl_params.item(r, self.COL_STATUS)
+            if key in target.parameters:
+                t_val = target.parameters[key]
+                live_item.setText(t_val)
+                if not proj_val:
+                    sts_item.setText("ADDED")
+                    sts_item.setForeground(QColor("#38bdf8"))
+                    counts["added"] += 1
+                elif _values_match(proj_val, t_val):
+                    sts_item.setText("MATCH")
+                    sts_item.setForeground(QColor("#34d399"))
+                    counts["match"] += 1
+                else:
+                    sts_item.setText("MISMATCH")
+                    sts_item.setForeground(QColor("#fbbf24"))
+                    counts["mismatch"] += 1
+            else:
+                live_item.setText("—")
+                if proj_val:
+                    sts_item.setText("REMOVED")
+                    sts_item.setForeground(QColor("#ef4444"))
+                    counts["removed"] += 1
+                else:
+                    sts_item.setText("LIVE ONLY")
+                    sts_item.setForeground(QColor("#94a3b8"))
+
+        self.lbl_live_progress.setText(
+            f"Diff vs {Path(path).name}: {counts['mismatch']} changed, "
+            f"{counts['added']} added, {counts['removed']} removed, {counts['match']} match"
+        )
+        self._apply_filter()
+        return counts
+
+    def export_diff_report(
+        self,
+        target_path: Path | None = None,
+        *,
+        changes_only: bool = False,
+    ) -> Path | None:
+        if target_path is None:
+            logs_dir = writable_app_dir() / "logs"
+            logs_dir.mkdir(parents=True, exist_ok=True)
+            path_str, _ = QFileDialog.getSaveFileName(
+                self,
+                "Export Drive Parameter Diff Report",
+                str(logs_dir / "drive_param_diff.md"),
+                "Markdown Files (*.md)",
+            )
+            if not path_str:
+                return None
+            target_path = Path(path_str)
+
+        baseline = DriveSnapshot(
+            source="smc2" if self._drive_info else "default",
+            project_name=self._project_name,
+            drive_model=self._drive_info.model if self._drive_info else "R88D-KN02H-ECT",
+            firmware=self._drive_info.firmware if self._drive_info else "",
+            node_address=self._drive_info.node_address if self._drive_info else 1,
+            parameters={
+                self.tbl_params.item(r, self.COL_PARAM).text().strip(): self.tbl_params.item(r, self.COL_PROJECT).text().strip()
+                for r in range(self.tbl_params.rowCount())
+                if self.tbl_params.item(r, self.COL_PROJECT).text().strip()
+            },
+        )
+        target = self._compare_snapshot or self.current_snapshot(prefer_live=True)
+        diff_rows = diff_drive_snapshots(baseline, target)
+        return export_diff_markdown(baseline, target, diff_rows, target_path, changes_only=changes_only)
 
     def export_csv(self, target_path: Path | None = None) -> Path | None:
         if target_path is None:
