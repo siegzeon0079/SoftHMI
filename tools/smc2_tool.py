@@ -24,9 +24,9 @@ Commands::
 re-published, POU-local variables of elementary type are *promoted* (moved to the globals; the POU
 keeps a ``VAR_EXTERNAL`` reference so the ladder still resolves the name), and missing ones are created.
 
-IMPORTANT: this has only been exercised against offline files. Always open the output in
-Sysmac Studio, run Build (F7), and keep the original. The XML value for "Publish Only" is
-configurable (``--publish-value``) because it could not be confirmed from a sample.
+IMPORTANT: always open the output in Sysmac Studio, run Build (F7), and keep the original.
+``PublicationOnly`` is confirmed against Sysmac Studio v1.30 (and can still be overridden
+with ``--publish-value``).
 """
 
 from __future__ import annotations
@@ -45,7 +45,7 @@ ELEMENTARY_TYPES = {
     "BOOL", "BYTE", "WORD", "DWORD", "LWORD", "SINT", "INT", "DINT", "LINT",
     "USINT", "UINT", "UDINT", "ULINT", "REAL", "LREAL", "TIME",
 }
-DEFAULT_PUBLISH_VALUE = "PublishOnly"
+DEFAULT_PUBLISH_VALUE = "PublicationOnly"
 PUBLISH_TEXT_TO_XML = {"publish only": DEFAULT_PUBLISH_VALUE, "do not publish": "NoPublication"}
 
 VAR_RE = re.compile(r"<Variable\b[^>]*?/>")

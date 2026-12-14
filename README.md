@@ -71,7 +71,7 @@ Edit the layout visually in Qt Designer:
 .venv\Scripts\python.exe tools\smc2_tool.py verify pruebaplc.smc2 pruebaplc_synced.smc2
 ```
 
-`sync` publishes every TSV variable as a global (`Publish Only`): existing globals are re-published, POU locals are promoted (the POU keeps a `VAR_EXTERNAL` reference) and missing ones are created. Add `--dry-run` to preview. Ladder/ST bodies are **not** edited (do rung changes in Sysmac Studio per the Section0 guide). Always open the result in Sysmac Studio, press `F7`, and keep the original; the XML value used for `Publish Only` is `PublishOnly` and can be changed with `--publish-value` if Studio rejects it.
+`sync` publishes every TSV variable as a global (`Publish Only`): existing globals are re-published, POU locals are promoted (the POU keeps a `VAR_EXTERNAL` reference) and missing ones are created. Add `--dry-run` to preview. Ladder/ST bodies are **not** edited (do rung changes in Sysmac Studio per the Section0 guide). Always open the result in Sysmac Studio, press `F7`, and keep the original; the XML value used for `Publish Only` is `PublicationOnly` (verified in Sysmac Studio v1.30; overridable with `--publish-value`).
 
 ## 4. Testing & Rebuilding `SoftHMI.exe`
 ```powershell

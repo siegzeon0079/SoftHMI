@@ -101,7 +101,8 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](sysmac_plc/
 - [x] Pin exact dependency versions in `requirements.txt`; dev tools in `requirements-dev.txt`
 - [x] Add rotating log files ([app_logging.py](app_logging.py) -> `logs/softhmi.log`) and automatic PLC reconnect with backoff (1 s to 10 s) in [plc_worker.py](plc_worker.py); stale queued writes/pulses are discarded on reconnect
 - [x] Add offline Sysmac project tool [tools/smc2_tool.py](tools/smc2_tool.py) (`info` / `list` / `publish` / `sync` / `verify`; writes a new `.smc2`, edits variable tables only) with [tests/test_smc2_tool.py](tests/test_smc2_tool.py)
-  - [ ] Open `pruebaplc_synced.smc2` in Sysmac Studio, confirm it loads, `Publish Only` shows on the globals, and `F7` builds; if not, adjust `--publish-value`
+  - [x] Opened `pruebaplc_synced.smc2` in Sysmac Studio v1.30 (0 Errors / 0 Warnings on controller & program build); confirmed `NetworkPublication="PublicationOnly"` from `pruebaplc_synced_1.smc2` and regenerated `pruebaplc_synced.smc2` with all 48 globals set to `PublicationOnly`
+    - [x] Reopened regenerated `pruebaplc_synced.smc2` in Sysmac Studio — confirmed all 48 globals show `Publish Only`
   - [ ] Ladder rewiring (`mvr.Execute`, `HMI_Param_*` inputs, watchdog) is still manual in Sysmac Studio
 
 - [x] Fix malformed rows (extra column) for `HMI_Param_Accel/Decel/Jerk` in [TestLadder_GlobalVariables.tsv](sysmac_plc/TestLadder_GlobalVariables.tsv); profile and TSV now both list 48 variables
@@ -111,6 +112,8 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](sysmac_plc/
 - [ ] Add user roles (operator / instructor / engineer) extending the operator lock
 - [ ] Extend sequence editor: conditional steps, dwell steps, digital I/O waits
 - [ ] Verify parameter writes by reading back and flagging mismatches
+- [ ] **Sysmac Project (`.smc2`) Auto-Import (offline):** extract shared `smc2_reader.py` (with `tools/smc2_tool.py`) to parse controller model/IP, EtherCAT drive metadata (`R88D-KN02H-ECT`, node address), `MC_Axis000` unit conversion (`pls/rev`, `pls/unit`, limits, homing), tag-profile readiness, and saved `Pn*` servo parameters; add a **"Load Sysmac Project (.smc2)"** preview/apply dialog and an offline **Servo Drive Parameters** table with Omron G5 `Pn` code descriptions and CSV export
+- [ ] **Live Accurax G5 Drive Parameter Readback (via NJ301 `EC_CoESDORead`):** add a read-only CoE SDO mailbox (`HMI_SDO_*` tags) in `sysmac_plc/HMI_Interface.st` and TSV files (mapping `PnXXX` to `16#3000 + XXX` + CiA-402 objects), add a simulated SDO responder in `MotionSimulator`, and add **"Read Live from Drive"** with **Project (`.smc2`) vs. Live Drive** mismatch highlighting (unverified on hardware until commissioned)
 
 ### Packaging
 - [ ] Slim the release: make bundled Qt Designer an optional download; code-sign the exe to reduce SmartScreen warnings
