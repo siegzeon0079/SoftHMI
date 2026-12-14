@@ -190,6 +190,8 @@ class AdminMixin:
             self._sync_drive_params_permissions()
         if hasattr(self, "_sync_drive_diag_permissions"):
             self._sync_drive_diag_permissions()
+        if hasattr(self, "_sync_tuning_permissions"):
+            self._sync_tuning_permissions()
         self.btn_open_designer.setEnabled(perms.can_use_designer)
         self.btn_reload_ui.setEnabled(perms.can_use_designer)
 

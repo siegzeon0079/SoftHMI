@@ -61,6 +61,7 @@ from hmi_widgets import AxisTravelBarWidget, HardwareTopologyWidget, ServoMotorG
 from plc_worker import DEFAULT_TAG_PROFILE, MotionSimulator, PlcWorker, TelemetrySnapshot
 from smc2_dialog import DriveParamsDialog, Smc2ImportDialog
 from tag_watch_dialog import TagWatchDialog
+from tuning_dialog import TuningAssistantDialog
 from smc2_reader import (
     ServoDriveInfo,
     ServoParam,
@@ -134,6 +135,7 @@ class SoftHMIController(
         self._tag_watch_dialog: TagWatchDialog | None = None
         self._drive_scanner_dialog: DriveScannerDialog | None = None
         self._drive_diag_dialog: DriveDiagDialog | None = None
+        self._tuning_dialog: TuningAssistantDialog | None = None
         self._watch_tags: list[str] = list(self._config.get("watch_tags", []))
         smc2_cfg = self._config.get("smc2_project", {})
         self._travel_limit_pls: float = max(
@@ -151,9 +153,11 @@ class SoftHMIController(
         self._time_buf: deque[float] = deque(maxlen=TREND_HISTORY_POINTS)
         self._vel_buf: deque[float] = deque(maxlen=TREND_HISTORY_POINTS)
         self._torque_buf: deque[float] = deque(maxlen=TREND_HISTORY_POINTS)
+        self._follow_err_buf: deque[float] = deque(maxlen=TREND_HISTORY_POINTS)
         self._trend_paused: bool = False
         self._peak_vel_pls: float = 0.0
         self._peak_torque: float = 0.0
+        self._peak_follow_err_pls: float = 0.0
 
         self._seq_runner = SequenceRunner()
         self._seq_steps: list[SequenceStep] = [SequenceStep.from_dict(s.to_dict()) for s in DEFAULT_SEQUENCE]
@@ -349,6 +353,7 @@ class SoftHMIController(
         self.btn_record_csv = self._get(QPushButton, "btn_record_csv")
         self.lbl_record_status = self._get(QLabel, "lbl_record_status")
         self.btn_pause_trend = self._get(QPushButton, "btn_pause_trend")
+        self.chk_show_follow_err = self._get(QCheckBox, "chk_show_follow_err")
         self.btn_export_chart = self._get(QPushButton, "btn_export_chart")
         self.btn_load_csv = self._get(QPushButton, "btn_load_csv")
         self.btn_export_report = self._get(QPushButton, "btn_export_report")
@@ -489,6 +494,11 @@ class SoftHMIController(
             pen=pg.mkPen("#38bdf8", width=2.2),
             name="Actual Velocity (pls/s)",
         )
+        self.curve_follow_err = plot_item.plot(
+            pen=pg.mkPen("#f472b6", width=1.8, style=Qt.PenStyle.DashLine),
+            name="Following Error (pls)",
+        )
+        self.curve_follow_err.setVisible(False)
 
         # Secondary ViewBox for Torque (%) on the right Y-axis
         self._torque_vb = pg.ViewBox()
@@ -650,6 +660,7 @@ class SoftHMIController(
         self.btn_move_rel.clicked.connect(self._on_move_rel_clicked)
         self.btn_record_csv.clicked.connect(self._on_record_csv_clicked)
         self.btn_pause_trend.clicked.connect(self._on_pause_trend_clicked)
+        self.chk_show_follow_err.toggled.connect(self._on_show_follow_err_toggled)
         self.btn_export_chart.clicked.connect(self._on_export_chart_clicked)
         self.btn_load_csv.clicked.connect(self._on_load_csv_clicked)
         self.btn_export_report.clicked.connect(self._on_export_report_clicked)
@@ -716,6 +727,8 @@ class SoftHMIController(
         self._time_buf.clear()
         self._vel_buf.clear()
         self._torque_buf.clear()
+        self._follow_err_buf.clear()
+        self._peak_follow_err_pls = 0.0
         self._start_monotonic = time.monotonic()
         self._last_fault_active = False
         self._last_estop_active = False
@@ -776,6 +789,7 @@ class SoftHMIController(
         self._sync_drive_scanner_permissions()
         self._sync_drive_params_permissions()
         self._sync_drive_diag_permissions()
+        self._sync_tuning_permissions()
 
     @Slot()
     def _on_worker_finished(self) -> None:
@@ -799,6 +813,7 @@ class SoftHMIController(
         self._sync_drive_scanner_permissions()
         self._sync_drive_params_permissions()
         self._sync_drive_diag_permissions()
+        self._sync_tuning_permissions()
         if is_online and self._tag_watch_dialog is not None and shiboken6.isValid(self._tag_watch_dialog):
             if self.worker is not None:
                 self.worker.request_symbol_list()
@@ -971,17 +986,26 @@ class SoftHMIController(
             self._peak_vel_pls = abs(snap.actual_vel)
         if abs(snap.actual_torque) > self._peak_torque:
             self._peak_torque = abs(snap.actual_torque)
+        follow_err = float(getattr(snap, "follow_err", 0.0) or 0.0)
+        if abs(follow_err) > self._peak_follow_err_pls:
+            self._peak_follow_err_pls = abs(follow_err)
         self._refresh_peak_stats_label()
 
         t_rel = snap.timestamp - self._start_monotonic
         self._time_buf.append(t_rel)
         self._vel_buf.append(disp_vel)
         self._torque_buf.append(snap.actual_torque)
+        self._follow_err_buf.append(self._scaler.to_display(follow_err))
 
         if not self._trend_paused:
             t_list = list(self._time_buf)
             self.curve_vel.setData(t_list, list(self._vel_buf))
             self.curve_torque.setData(t_list, list(self._torque_buf))
+            if hasattr(self, "curve_follow_err") and self.chk_show_follow_err.isChecked():
+                self.curve_follow_err.setData(t_list, list(self._follow_err_buf))
+
+        if self._tuning_dialog is not None and shiboken6.isValid(self._tuning_dialog):
+            self._tuning_dialog.update_following_error(follow_err, self._peak_follow_err_pls)
 
         # Sequence Runner state machine tick
         if self._seq_runner.is_running:
@@ -1920,6 +1944,7 @@ class SoftHMIController(
                 on_read_live=self._request_live_sdo_reads,
                 on_load_smc2=self._on_load_smc2_clicked,
                 on_write_live=self._request_live_sdo_writes,
+                on_open_tuning=self._on_open_tuning_assistant,
                 travel_limit_pls=self._travel_limit_pls,
                 parent=self.window,
             )
@@ -1930,6 +1955,34 @@ class SoftHMIController(
         self._drive_params_dialog.show()
         self._drive_params_dialog.raise_()
         self._drive_params_dialog.activateWindow()
+
+    def _sync_tuning_permissions(self) -> None:
+        if self._tuning_dialog is not None and shiboken6.isValid(self._tuning_dialog):
+            is_online = self.worker is not None and self._conn_state in ("connected", "sim")
+            can_write = get_permissions(self._active_role).can_write_drive_sdo
+            self._tuning_dialog.set_permissions(can_write, is_online)
+
+    @Slot()
+    def _on_open_tuning_assistant(self) -> None:
+        drv, proj_name = self._current_drive_info()
+        ax = self._get_active_axis_dict()
+        node = drv.node_address if drv is not None else int(ax.get("ecat_node", 1) or 1)
+        model = drv.model if drv is not None else str(ax.get("drive_model", "R88D-KN02H-ECT"))
+        if self._tuning_dialog is None or not shiboken6.isValid(self._tuning_dialog):
+            self._tuning_dialog = TuningAssistantDialog(
+                node_adr=node,
+                drive_model=model,
+                project_name=proj_name,
+                on_write_live=self._request_live_sdo_writes,
+                on_reset_peak_fe=self._on_reset_peaks_clicked,
+                parent=self.window,
+            )
+        else:
+            self._tuning_dialog.set_target(node, model, proj_name)
+        self._sync_tuning_permissions()
+        self._tuning_dialog.show()
+        self._tuning_dialog.raise_()
+        self._tuning_dialog.activateWindow()
 
     def _request_live_sdo_reads(self, node_adr: int, items: list[dict[str, Any]]) -> None:
         if self.worker is None:

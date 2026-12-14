@@ -1417,6 +1417,13 @@
            </widget>
           </item>
           <item>
+           <widget class="QCheckBox" name="chk_show_follow_err">
+            <property name="text">
+             <string>Follow Err (60F4)</string>
+            </property>
+           </widget>
+          </item>
+          <item>
            <widget class="QPushButton" name="btn_export_chart">
             <property name="text">
              <string>Export PNG</string>

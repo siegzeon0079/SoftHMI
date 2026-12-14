@@ -275,6 +275,7 @@ class DriveParamsDialog(QDialog):
         on_read_live: Callable[[int, list[dict[str, Any]]], None] | None = None,
         on_load_smc2: Callable[[], None] | None = None,
         on_write_live: Callable[[int, list[dict[str, Any]]], None] | None = None,
+        on_open_tuning: Callable[[], None] | None = None,
         travel_limit_pls: float = 5_000_000.0,
         parent: QWidget | None = None,
     ) -> None:
@@ -287,6 +288,7 @@ class DriveParamsDialog(QDialog):
         self._on_read_live = on_read_live
         self._on_load_smc2 = on_load_smc2
         self._on_write_live = on_write_live
+        self._on_open_tuning = on_open_tuning
         self._travel_limit_pls = float(travel_limit_pls)
         self._can_write = False
         self._is_online = False
@@ -354,9 +356,13 @@ class DriveParamsDialog(QDialog):
         self.btn_export_diff_md.clicked.connect(
             lambda: self.export_diff_report(None, changes_only=self.chk_mismatches_only.isChecked())
         )
+        self.btn_tuning_assistant = QPushButton("Tuning Assistant...")
+        self.btn_tuning_assistant.setObjectName("btn_tuning_assistant")
+        self.btn_tuning_assistant.clicked.connect(self._on_tuning_assistant_clicked)
         snap_bar.addWidget(self.btn_save_snapshot)
         snap_bar.addWidget(self.btn_compare_snapshot)
         snap_bar.addWidget(self.btn_export_diff_md)
+        snap_bar.addWidget(self.btn_tuning_assistant)
         snap_bar.addStretch(1)
         params_layout.addLayout(snap_bar)
 
@@ -556,6 +562,11 @@ class DriveParamsDialog(QDialog):
         self.spin_trq_lim_rev.setValue(pct)
 
     @Slot()
+    def _on_tuning_assistant_clicked(self) -> None:
+        if self._on_open_tuning is not None:
+            self._on_open_tuning()
+
+    @Slot()
     def _on_apply_mode_homing_clicked(self) -> None:
         if self._on_write_live is None or not self._can_write:
             return
@@ -610,6 +621,8 @@ class DriveParamsDialog(QDialog):
     def set_write_permission(self, can_write: bool, is_online: bool) -> None:
         self._can_write = bool(can_write)
         self._is_online = bool(is_online)
+        if hasattr(self, "btn_tuning_assistant"):
+            self.btn_tuning_assistant.setEnabled(self._can_write)
         allow = self._can_write and self._is_online and self._on_write_live is not None
         for btn in (
             self.btn_write_selected,

@@ -216,6 +216,7 @@ SDO_WRITE_MAILBOX_TAGS: dict[str, str] = {
 }
 
 ESTOP_STATUS_TAG = "HMI_Sts_EStop"
+FOLLOW_ERR_TAG = "HMI_Act_FollowErr"
 
 VERIFIED_PARAM_KEYS: tuple[str, ...] = (
     "param_target_pos",
@@ -295,6 +296,7 @@ class TelemetrySnapshot:
     active_warning: int = 0
     cia402_mode: int = 8
     torque_limit_active: bool = False
+    follow_err: float = 0.0
     custom_values: dict[str, Any] = field(default_factory=dict)
     axis_id: str = "MC_Axis000"
     all_axes_status: dict[str, dict[str, Any]] = field(default_factory=dict)
@@ -384,6 +386,20 @@ class MotionSimulator:
             (0x3101, 0): 22,      # Pn101: Speed loop gain 1
             (0x3102, 0): 25,      # Pn102: Speed loop int time 1
             (0x3104, 0): 1.03,    # Pn104: Torque filter 1
+            (0x3200, 0): 0,       # Adaptive filter
+            (0x3201, 0): 5000,    # Notch 1 freq
+            (0x3202, 0): 2,       # Notch 1 width
+            (0x3203, 0): 0,       # Notch 1 depth
+            (0x3204, 0): 5000,    # Notch 2 freq
+            (0x3205, 0): 2,       # Notch 2 width
+            (0x3206, 0): 0,       # Notch 2 depth
+            (0x3214, 0): 0,       # Damping freq 1
+            (0x3215, 0): 0,       # Damping filter 1
+            (0x3607, 0): 0,       # Torque offset
+            (0x3608, 0): 0,       # Fwd friction offset
+            (0x3609, 0): 0,       # Rev friction offset
+            (0x3623, 0): 0,       # Disturbance gain
+            (0x3624, 0): 53,      # Disturbance filter
             (0x371E, 0): 300,     # Pn730: Pos torque limit
             (0x371F, 0): 300,     # Pn731: Neg torque limit
             (0x3727, 0): 2097152, # Pn739: Encoder res
@@ -425,6 +441,7 @@ class MotionSimulator:
         self._diag_history: list[int] = []
         self._unit_capabilities: G5Capabilities = decode_unit_version(0x00020001, 0x20260001).capabilities
         self._torque_limited: bool = False
+        self._follow_err: float = 0.0
 
     def set_unit_version(self, revision_u32: int, serial_u32: int = 0) -> None:
         """Set simulated drive Unit Version capabilities (e.g. Ver. 2.0 vs 2.1)."""
@@ -542,6 +559,8 @@ class MotionSimulator:
             return (True, int(round(float(self.tags.get(self.t["act_vel"], 0.0)))), "")
         if idx == 0x6077 and sub == 0:
             return (True, int(round(float(self.tags.get(self.t["act_torque"], 0.0)) * 10.0)), "")
+        if idx == 0x60F4 and sub == 0:
+            return (True, int(round(self._follow_err)), "")
         if (idx, sub) in self._sdo_store:
             return (True, self._sdo_store[(idx, sub)], "")
         return (False, None, f"CoE 0x{idx:04X}:{sub:02X} not simulated")
@@ -885,6 +904,13 @@ class MotionSimulator:
         busy = servo_on and (
             self._move_active or self._homing_active or jog_fwd or jog_rev or abs(vel) > 0.5
         )
+        if servo_on:
+            kp_hz = max(1.0, float(self._sdo_store.get((0x3100, 0), 39) or 39) * 0.1)
+            if int(self._sdo_store.get((0x3002, 0), 0) or 0) > 0:
+                kp_hz *= 1.0 + 0.04 * float(self._sdo_store.get((0x3003, 0), 12) or 0)
+            self._follow_err = round((vel / (kp_hz * 2.0 * math.pi)) + (accel / (kp_hz * 100.0)), 2)
+        else:
+            self._follow_err = 0.0
 
         self.tags[self.t["act_pos"]] = round(pos, 2)
         self.tags[self.t["act_vel"]] = round(vel, 2)
@@ -2567,6 +2593,12 @@ class PlcWorker(QThread):
                 self._missing_optional_tags.add(ESTOP_STATUS_TAG)
                 self.log_message.emit(f"Optional PLC tag not published: {ESTOP_STATUS_TAG}")
 
+        if FOLLOW_ERR_TAG not in data and FOLLOW_ERR_TAG not in self._missing_optional_tags:
+            try:
+                data[FOLLOW_ERR_TAG] = self._eip.read_variable(FOLLOW_ERR_TAG)
+            except Exception:
+                self._missing_optional_tags.add(FOLLOW_ERR_TAG)
+
         return data
 
     def _safe_shutdown_outputs(self) -> None:
@@ -2678,6 +2710,11 @@ class PlcWorker(QThread):
                 self._simulator.active_sim._torque_limited
                 if (self.sim_mode and self._simulator is not None)
                 else False
+            ),
+            follow_err=(
+                self._simulator.active_sim._follow_err
+                if (self.sim_mode and self._simulator is not None)
+                else float(raw.get(FOLLOW_ERR_TAG, 0.0) or 0.0)
             ),
             custom_values={tag: raw.get(tag) for tag in self._extra_read_tags},
             axis_id=self._active_axis_id,

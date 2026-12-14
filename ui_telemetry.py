@@ -1,4 +1,4 @@
-﻿"""Tab 2 lab telemetry tools (pause, peaks, PNG export, CSV replay, tag audit)."""
+"""Tab 2 lab telemetry tools (pause, peaks, PNG export, CSV replay, tag audit)."""
 
 import csv
 from collections import deque
@@ -24,6 +24,14 @@ class TelemetryToolsMixin:
 
     # --- Tab 2: Lab Telemetry Tools ---
 
+    @Slot(bool)
+    def _on_show_follow_err_toggled(self, checked: bool) -> None:
+        if hasattr(self, "curve_follow_err"):
+            self.curve_follow_err.setVisible(bool(checked))
+            if checked and self._time_buf:
+                self.curve_follow_err.setData(list(self._time_buf), list(self._follow_err_buf))
+        self._refresh_peak_stats_label()
+
     @Slot()
     def _on_pause_trend_clicked(self) -> None:
         self._trend_paused = self.btn_pause_trend.isChecked()
@@ -32,11 +40,14 @@ class TelemetryToolsMixin:
             t_list = list(self._time_buf)
             self.curve_vel.setData(t_list, list(self._vel_buf))
             self.curve_torque.setData(t_list, list(self._torque_buf))
+            if hasattr(self, "curve_follow_err"):
+                self.curve_follow_err.setData(t_list, list(self._follow_err_buf))
 
     @Slot()
     def _on_reset_peaks_clicked(self) -> None:
         self._peak_vel_pls = 0.0
         self._peak_torque = 0.0
+        self._peak_follow_err_pls = 0.0
         self._refresh_peak_stats_label()
 
     def _refresh_peak_stats_label(self) -> None:
@@ -45,9 +56,14 @@ class TelemetryToolsMixin:
         vel_disp = self._scaler.to_display(self._peak_vel_pls)
         vel_dec = self._scaler.vel_decimals()
         peak_rpm = self._scaler.to_rpm(self._peak_vel_pls)
+        fe_part = ""
+        show_fe = hasattr(self, "chk_show_follow_err") and self.chk_show_follow_err.isChecked()
+        if show_fe or self._peak_follow_err_pls > 0.0:
+            fe_disp = self._scaler.to_display(self._peak_follow_err_pls)
+            fe_part = f" | Peak FE: {fe_disp:,.2f} {self._scaler.unit}"
         self.lbl_peak_stats.setText(
             f"Peaks: {vel_disp:,.{vel_dec}f} {self._scaler.unit}/s ({peak_rpm:,.1f} RPM) | "
-            f"{self._peak_torque:.1f}% trq"
+            f"{self._peak_torque:.1f}% trq{fe_part}"
         )
 
     @Slot()
