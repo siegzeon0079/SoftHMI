@@ -43,6 +43,7 @@ from g5_catalog import (
     lookup_coe_object,
     validate_motor_drive_pairing,
 )
+from i18n import t
 from drive_snapshots import (
     DriveSnapshot,
     diff_drive_snapshots,
@@ -84,7 +85,7 @@ class Smc2ImportDialog(QDialog):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Load Sysmac Studio Project (.smc2)")
+        self.setWindowTitle(t("dlg.smc2.title"))
         self.resize(680, 520)
         self._summary = summary
         self._on_apply = on_apply
@@ -337,7 +338,7 @@ class DriveParamsDialog(QDialog):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Accurax G5 Servo Drive Parameters")
+        self.setWindowTitle(t("dlg.drive_params.title"))
         self.resize(960, 600)
         self._drive_info: ServoDriveInfo | None = None
         self._project_name: str = project_name

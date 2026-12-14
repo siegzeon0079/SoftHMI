@@ -28,6 +28,7 @@ from g5_decoders import (
     decode_g5_digital_inputs,
     decode_g5_statusword1,
 )
+from i18n import t
 
 
 class DriveDiagDialog(QDialog):
@@ -48,7 +49,7 @@ class DriveDiagDialog(QDialog):
         parent=None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Accurax G5 Drive Diagnostics & 10F3 History")
+        self.setWindowTitle(t("dlg.drive_diag.title"))
         self.resize(900, 620)
         self._node_adr = int(node_adr)
         self._on_refresh = on_refresh

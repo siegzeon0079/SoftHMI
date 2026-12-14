@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from i18n import t
+
 ROLE_OPERATOR = "operator"
 ROLE_INSTRUCTOR = "instructor"
 ROLE_ENGINEER = "engineer"
@@ -84,6 +86,22 @@ _PERMISSIONS: dict[str, RolePermissions] = {
 def get_permissions(role: str) -> RolePermissions:
     """Return the ``RolePermissions`` for ``role`` (defaults to Operator if unknown)."""
     return _PERMISSIONS.get(str(role).lower(), _PERMISSIONS[ROLE_OPERATOR])
+
+
+def get_role_label(role: str, lang: str | None = None) -> str:
+    """Return localized display label for ``role``."""
+    clean = str(role).lower()
+    if clean in VALID_ROLES:
+        return t(f"role.{clean}", lang=lang)
+    return ROLE_LABELS.get(clean, role)
+
+
+def get_role_short_label(role: str, lang: str | None = None) -> str:
+    """Return localized compact button label for ``role``."""
+    clean = str(role).lower()
+    if clean in VALID_ROLES:
+        return t(f"role.short.{clean}", lang=lang)
+    return ROLE_SHORT_LABELS.get(clean, role)
 
 
 def verify_role_switch(

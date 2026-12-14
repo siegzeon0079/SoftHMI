@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from axis_manager import AxisConfig, default_axis_config, normalize_tag_prefix
+from i18n import t
 from unit_scaler import SUPPORTED_UNITS
 
 
@@ -45,7 +46,7 @@ class AxesConfigDialog(QDialog):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Configure Motion Axes (Multi-Axis)")
+        self.setWindowTitle(t("dlg.axis.title"))
         self.resize(820, 420)
         self._base_axes: list[dict[str, Any]] = copy.deepcopy(axes) if axes else [default_axis_config(0).to_dict()]
         self._active_axis_id = active_axis_id

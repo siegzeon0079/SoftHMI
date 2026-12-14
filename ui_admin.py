@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 
 from app_paths import writable_app_dir
 from config_manager import DEFAULT_UI_CUSTOMIZATION
+from i18n import t
 from user_roles import (
     DEFAULT_ENGINEER_PIN,
     DEFAULT_INSTRUCTOR_PIN,
@@ -26,9 +27,10 @@ from user_roles import (
     ROLE_LABELS,
     ROLE_OPERATOR,
     ROLE_RANK,
-    ROLE_SHORT_LABELS,
     VALID_ROLES,
     get_permissions,
+    get_role_label,
+    get_role_short_label,
     verify_role_switch,
 )
 
@@ -38,18 +40,18 @@ class RoleSwitchDialog(QDialog):
 
     def __init__(self, current_role: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Switch User Role")
+        self.setWindowTitle(t("dlg.role.title"))
         self.setMinimumWidth(340)
         self._current_role = current_role if current_role in VALID_ROLES else ROLE_OPERATOR
 
         lay = QFormLayout(self)
-        self.lbl_current = QLabel(ROLE_LABELS.get(self._current_role, "Operator"))
+        self.lbl_current = QLabel(get_role_label(self._current_role))
         self.lbl_current.setStyleSheet("font-weight: 700;")
         lay.addRow("Current Role:", self.lbl_current)
 
         self.cbo_role = QComboBox()
         for r in VALID_ROLES:
-            self.cbo_role.addItem(ROLE_LABELS[r], r)
+            self.cbo_role.addItem(get_role_label(r), r)
         idx = self.cbo_role.findData(self._current_role)
         if idx >= 0:
             self.cbo_role.setCurrentIndex(idx)
@@ -147,8 +149,8 @@ class AdminMixin:
 
         if hasattr(self, "btn_operator_lock"):
             self.btn_operator_lock.setChecked(self._operator_locked)
-            self.btn_operator_lock.setText(ROLE_SHORT_LABELS[clean_role])
-            self.btn_operator_lock.setToolTip(f"Active Role: {ROLE_LABELS[clean_role]} (click to switch role)")
+            self.btn_operator_lock.setText(get_role_short_label(clean_role))
+            self.btn_operator_lock.setToolTip(f"Active Role: {get_role_label(clean_role)} (click to switch role)")
 
         is_idle = self.worker is None
         for w in (
@@ -255,6 +257,8 @@ class AdminMixin:
             self._config.get("ui_customization", DEFAULT_UI_CUSTOMIZATION),
             persist=True,
         )
+        if hasattr(self, "apply_language"):
+            self.apply_language(str(self._config.get("language", "en")), persist=False)
         ur_cfg = self._config.get("user_roles", {})
         role = str(ur_cfg.get("active_role", "")).lower()
         if role not in VALID_ROLES:

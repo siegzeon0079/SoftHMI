@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 )
 
 from app_paths import writable_app_dir
+from i18n import t
 
 
 def parse_tag_write_value(text: str, current_value: Any = None) -> Any:
@@ -130,7 +131,7 @@ class TagWatchDialog(QDialog):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Live PLC Tag Watch & Symbol Browser")
+        self.setWindowTitle(t("dlg.tag_watch.title"))
         self.resize(960, 560)
         self._on_refresh_symbols = on_refresh_symbols
         self._on_watch_tags_changed = on_watch_tags_changed

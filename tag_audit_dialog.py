@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from axis_manager import resolve_axis_tags
+from i18n import t
 from plc_worker import DEFAULT_TAG_PROFILE, TAG_PROFILES, MotionSimulator
 
 
@@ -148,7 +149,7 @@ class TagAuditDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         title_suffix = f" ({axis_label})" if axis_label else ""
-        self.setWindowTitle(f"Verify PLC Tags — CIP Pre-Flight Audit{title_suffix}")
+        self.setWindowTitle(f"{t('dlg.tag_audit.title')}{title_suffix}")
         self.setMinimumSize(760, 520)
         self._ip = ip_address.strip()
         self._profile = profile

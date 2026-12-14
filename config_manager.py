@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from axis_manager import default_axis_config, normalize_axes_list
+from i18n import SUPPORTED_LANGUAGES, normalize_language
 from maintenance_tracker import DriveMaintenanceRecord
 from unit_scaler import DEFAULT_PULSES_PER_REV, DEFAULT_SCALES_BY_UNIT, SUPPORTED_UNITS
 from user_roles import DEFAULT_ENGINEER_PIN, DEFAULT_INSTRUCTOR_PIN, ROLE_ENGINEER, ROLE_OPERATOR, VALID_ROLES
@@ -92,6 +93,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "axes": [default_axis_config(0).to_dict()],
     "watch_tags": [],
     "maintenance_records": {},
+    "language": "en",
 }
 
 
@@ -247,6 +249,10 @@ def _merge_config_dict(raw: dict[str, Any]) -> dict[str, Any]:
             if key_str and isinstance(v, dict):
                 maint_out[key_str] = DriveMaintenanceRecord.from_dict(v, default_key=key_str).to_dict()
         merged["maintenance_records"] = maint_out
+
+    if "language" in raw:
+        lang = normalize_language(raw.get("language"))
+        merged["language"] = lang if lang in SUPPORTED_LANGUAGES else "en"
 
     return merged
 

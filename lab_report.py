@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from i18n import get_language, normalize_language, t
+
 
 @dataclass
 class LabReportData:
@@ -32,6 +34,7 @@ class LabReportData:
     sequence_steps: list[dict[str, Any]] = field(default_factory=list)
     alarm_records: list[dict[str, Any]] = field(default_factory=list)
     maintenance_summary: list[dict[str, Any]] = field(default_factory=list)
+    language: str = ""
 
 
 def _format_step_target(step: dict[str, Any]) -> str:
@@ -52,11 +55,12 @@ def _format_step_target(step: dict[str, Any]) -> str:
 
 def render_lab_report_markdown(data: LabReportData) -> str:
     """Render a complete lab session report in GitHub-flavored Markdown."""
+    lang = normalize_language(data.language) if data.language else get_language()
     ax = data.active_axis
     smc2_proj = str(data.smc2_info.get("project_name", "") or "N/A")
     smc2_drv = str(data.smc2_info.get("drive_model", "") or ax.get("drive_model", "R88D-KN02H-ECT"))
     lines = [
-        f"# SoftHMI Lab Report — {data.station_title}",
+        f"# {t('report.title', lang=lang, station=data.station_title)}",
         "",
         f"- **Generated:** {data.generated_at}",
         f"- **Mode / Target:** {data.mode} (`{data.plc_ip}`)",
@@ -65,7 +69,7 @@ def render_lab_report_markdown(data: LabReportData) -> str:
         f"- **Active Axis:** `{ax.get('axis_id', 'MC_Axis000')}` "
         f"(ECAT Node {ax.get('ecat_node', 1)}, Prefix `{ax.get('tag_prefix', '') or '(none)'}`)",
         "",
-        "## Telemetry Peaks & Scaling",
+        f"## {t('report.telemetry_peaks', lang=lang)}",
         "",
         f"- **Display Unit:** `{data.display_unit}` (`{data.scale_pls_per_unit:g} pls/{data.display_unit}`, "
         f"`{data.pulses_per_rev:,.0f} pls/rev`)",
@@ -78,7 +82,7 @@ def render_lab_report_markdown(data: LabReportData) -> str:
     if data.chart_png_path is not None and data.chart_png_path.is_file():
         lines.extend(
             [
-                "## Velocity & Torque Trend",
+                f"## {t('report.trend_heading', lang=lang)}",
                 "",
                 f"![Trend Chart]({data.chart_png_path.name})",
                 "",
@@ -87,7 +91,7 @@ def render_lab_report_markdown(data: LabReportData) -> str:
 
     lines.extend(
         [
-            "## Configured Axes",
+            f"## {t('report.configured_axes', lang=lang)}",
             "",
             "| Axis ID | Label | Prefix | ECAT Node | Drive | Unit | pls/rev |",
             "|---|---|---|---|---|---|---|",
@@ -104,7 +108,7 @@ def render_lab_report_markdown(data: LabReportData) -> str:
     lines.extend(
         [
             "",
-            "## Sequence Recipe",
+            f"## {t('report.sequence_recipe', lang=lang)}",
             "",
             "| # | Step Type | Parameters | Comment |",
             "|---|---|---|---|",
@@ -121,7 +125,7 @@ def render_lab_report_markdown(data: LabReportData) -> str:
     lines.extend(
         [
             "",
-            "## Alarm & Event History",
+            f"## {t('report.alarm_history', lang=lang)}",
             "",
             "| Time | Level | Source | Message | Ack |",
             "|---|---|---|---|---|",
@@ -141,7 +145,7 @@ def render_lab_report_markdown(data: LabReportData) -> str:
         lines.extend(
             [
                 "",
-                "## Preventive Maintenance Summary",
+                f"## {t('report.maint_summary', lang=lang)}",
                 "",
                 "| Drive | Motor | Component | Usage | Rated Limit | Status |",
                 "|---|---|---|---|---|---|",
@@ -159,6 +163,7 @@ def render_lab_report_markdown(data: LabReportData) -> str:
 def render_lab_report_html(data: LabReportData) -> str:
     """Render a self-contained HTML5 lab report with embedded base64 chart PNG."""
     esc = html.escape
+    lang = normalize_language(data.language) if data.language else get_language()
     ax = data.active_axis
     smc2_proj = str(data.smc2_info.get("project_name", "") or "N/A")
     smc2_drv = str(data.smc2_info.get("drive_model", "") or ax.get("drive_model", "R88D-KN02H-ECT"))
@@ -219,7 +224,7 @@ def render_lab_report_html(data: LabReportData) -> str:
             for m in data.maintenance_summary
         )
         maint_section = (
-            "\n  <h2>Preventive Maintenance Summary</h2>\n"
+            f"\n  <h2>{esc(t('report.maint_summary', lang=lang))}</h2>\n"
             "  <table>\n"
             "    <thead><tr><th>Drive</th><th>Motor</th><th>Component</th><th>Usage</th><th>Rated Limit</th><th>Status</th></tr></thead>\n"
             f"    <tbody>{maint_rows}</tbody>\n"
@@ -230,7 +235,7 @@ def render_lab_report_html(data: LabReportData) -> str:
 <html lang="en">
 <head>
 <meta charset="utf-8"/>
-<title>SoftHMI Lab Report — {esc(data.station_title)}</title>
+<title>{esc(t('report.title', lang=lang, station=data.station_title))}</title>
 <style>
   body {{ font-family: Segoe UI, Arial, sans-serif; margin: 28px; color: #0f172a; background: #f8fafc; }}
   h1 {{ margin-bottom: 4px; color: #0f172a; }}
@@ -247,7 +252,7 @@ def render_lab_report_html(data: LabReportData) -> str:
 </style>
 </head>
 <body>
-  <h1>SoftHMI Lab Report — {esc(data.station_title)}</h1>
+  <h1>{esc(t('report.title', lang=lang, station=data.station_title))}</h1>
   <p class="muted">
     Generated: {esc(data.generated_at)} | Mode: {esc(data.mode)} ({esc(data.plc_ip)}) |
     Profile: {esc(data.tag_profile)} | Sysmac Project: {esc(smc2_proj)} | Drive: {esc(smc2_drv)}
@@ -261,22 +266,22 @@ def render_lab_report_html(data: LabReportData) -> str:
     <div class="card"><div class="k">Samples</div><div class="v">{data.sample_count}</div></div>
   </div>
 
-  <h2>Velocity &amp; Torque Trend</h2>
+  <h2>{esc(t('report.trend_heading', lang=lang))}</h2>
   {chart_html}
 
-  <h2>Configured Axes</h2>
+  <h2>{esc(t('report.configured_axes', lang=lang))}</h2>
   <table>
     <thead><tr><th>Axis ID</th><th>Label</th><th>Prefix</th><th>ECAT Node</th><th>Drive</th><th>Unit</th><th>pls/rev</th></tr></thead>
     <tbody>{axes_rows}</tbody>
   </table>
 
-  <h2>Sequence Recipe</h2>
+  <h2>{esc(t('report.sequence_recipe', lang=lang))}</h2>
   <table>
     <thead><tr><th>#</th><th>Step Type</th><th>Parameters</th><th>Comment</th></tr></thead>
     <tbody>{seq_rows}</tbody>
   </table>
 
-  <h2>Alarm &amp; Event History</h2>
+  <h2>{esc(t('report.alarm_history', lang=lang))}</h2>
   <table>
     <thead><tr><th>Time</th><th>Level</th><th>Source</th><th>Message</th><th>Ack</th></tr></thead>
     <tbody>{alarm_rows}</tbody>

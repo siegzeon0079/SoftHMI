@@ -40,6 +40,7 @@ from PySide6.QtWidgets import (
     QSpinBox,
     QStatusBar,
     QTableWidget,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -58,6 +59,7 @@ from g5_catalog import CIA402_MODES, G5_MAGIC_CLEAR_HISTORY, G5_MAGIC_ERROR_RESE
 from g5_decoders import DiagHistoryEntry, decode_cia402_statusword, decode_g5_digital_inputs
 from hmi_designer import CUSTOMIZABLE_LABELS, HmiDesignerDialog, generate_theme_qss
 from hmi_widgets import AxisTravelBarWidget, HardwareTopologyWidget, ServoMotorGaugeWidget
+from i18n import get_language, normalize_language, set_language, t
 from maintenance_dialog import MaintenanceDialog
 from maintenance_tracker import DriveMaintenanceRecord, is_absolute_motor
 from plc_worker import DEFAULT_TAG_PROFILE, MotionSimulator, PlcWorker, TelemetrySnapshot
@@ -86,7 +88,7 @@ from sequence_runner import (
     SequenceStep,
 )
 from unit_scaler import DEFAULT_PULSES_PER_REV, DEFAULT_SCALES_BY_UNIT, UnitScaler
-from user_roles import DEFAULT_ENGINEER_PIN, DEFAULT_INSTRUCTOR_PIN, ROLE_ENGINEER, ROLE_OPERATOR, VALID_ROLES, get_permissions
+from user_roles import DEFAULT_ENGINEER_PIN, DEFAULT_INSTRUCTOR_PIN, ROLE_ENGINEER, ROLE_OPERATOR, VALID_ROLES, get_permissions, get_role_label, get_role_short_label
 
 TWidget = TypeVar("TWidget", bound=QWidget)
 
@@ -214,6 +216,7 @@ class SoftHMIController(
             self._config.get("ui_customization", DEFAULT_UI_CUSTOMIZATION),
             persist=False,
         )
+        self.apply_language(str(self._config.get("language", "en")), persist=False)
         self._connect_signals()
         self.set_user_role(self._active_role, persist=False)
 
@@ -1337,6 +1340,7 @@ class SoftHMIController(
             self._default_labels,
             lock_pin=pin,
             engineer_pin=eng_pin,
+            language=str(self._config.get("language", "en")),
             parent=self.window,
         )
         dlg.customization_applied.connect(
@@ -1414,10 +1418,110 @@ class SoftHMIController(
                 tags.append(w_clean)
         return list(dict.fromkeys(tags))
 
+    def apply_language(self, lang: str, persist: bool = True) -> None:
+        """Apply UI language (``'en'`` or ``'es'``) live across tabs, controls, and custom widgets."""
+        clean_lang = set_language(lang)
+        self._config["language"] = clean_lang
+
+        tab_widget = self.window.findChild(QTabWidget, "tab_main")
+        if tab_widget is not None:
+            for idx, key in enumerate(("tab.motion", "tab.telemetry", "tab.diagnostics", "tab.sequence")):
+                if idx < tab_widget.count():
+                    tab_widget.setTabText(idx, t(key, lang=clean_lang))
+
+        ui_cfg = self._config.get("ui_customization", DEFAULT_UI_CUSTOMIZATION)
+        overrides = ui_cfg.get("label_overrides", {}) if isinstance(ui_cfg, dict) else {}
+
+        widget_keys: list[tuple[QWidget, str, str]] = [
+            (self.grp_axis_power, "grp.axis_power", "grp_axis_power"),
+            (self.grp_jog_control, "grp.jog_control", "grp_jog_control"),
+            (self.grp_move_relative, "grp.move_relative", "grp_move_relative"),
+            (self.grp_motion_status, "grp.motion_status", "grp_motion_status"),
+            (self.btn_reset, "btn.reset", "btn_reset"),
+            (self.btn_home, "btn.home", "btn_home"),
+            (self.btn_stop, "btn.stop", "btn_stop"),
+            (self.btn_jog_rev, "btn.jog_rev", "btn_jog_rev"),
+            (self.btn_jog_fwd, "btn.jog_fwd", "btn_jog_fwd"),
+            (self.btn_move_rel, "btn.move_rel", "btn_move_rel"),
+            (self.chk_sim_mode, "chk.sim_mode", ""),
+            (self.btn_open_designer, "btn.open_designer", ""),
+            (self.btn_reload_ui, "btn.reload_ui", ""),
+            (self.btn_manage_axes, "btn.manage_axes", ""),
+            (self.btn_save_preset, "btn.save_preset", ""),
+            (self.btn_record_csv, "btn.record_csv", ""),
+            (self.chk_show_follow_err, "chk.follow_err", ""),
+            (self.btn_export_chart, "btn.export_chart", ""),
+            (self.btn_load_csv, "btn.load_csv", ""),
+            (self.btn_export_report, "btn.export_report", ""),
+            (self.btn_reset_peaks, "btn.reset_peaks", ""),
+            (self.btn_verify_tags, "btn.verify_tags", ""),
+            (self.btn_clear_log, "btn.clear_log", ""),
+            (self.btn_load_smc2, "btn.load_smc2", ""),
+            (self.btn_drive_params, "btn.drive_params", ""),
+            (self.btn_tag_watch, "btn.tag_watch", ""),
+            (self.btn_scan_drives, "btn.scan_drives", ""),
+            (self.btn_refresh_drive_io, "btn.refresh_drive_io", ""),
+            (self.btn_drive_history, "btn.drive_history", ""),
+            (self.chk_require_ack, "chk.require_ack", ""),
+            (self.btn_ack_selected, "btn.ack_selected", ""),
+            (self.btn_ack_all, "btn.ack_all", ""),
+            (self.btn_export_alarms, "btn.export_alarms", ""),
+            (self.btn_seq_add, "btn.seq_add", ""),
+            (self.btn_seq_teach, "btn.seq_teach", ""),
+            (self.btn_seq_remove, "btn.seq_remove", ""),
+            (self.btn_seq_run, "btn.seq_run", ""),
+            (self.btn_seq_stop, "btn.seq_stop", ""),
+            (self.btn_seq_save, "btn.seq_save", ""),
+            (self.btn_seq_load, "btn.seq_load", ""),
+            (self.chk_seq_loop, "chk.seq_loop", ""),
+        ]
+        for w, key, ov_key in widget_keys:
+            if ov_key:
+                self._default_labels[ov_key] = t(key, lang=clean_lang)
+            if ov_key and str(overrides.get(ov_key, "")).strip():
+                continue
+            txt = t(key, lang=clean_lang)
+            if isinstance(w, QGroupBox):
+                w.setTitle(txt)
+            elif isinstance(w, (QPushButton, QCheckBox)):
+                w.setText(txt)
+
+        self.btn_connect.setText(
+            t("btn.disconnect", lang=clean_lang) if self.worker is not None else t("btn.connect", lang=clean_lang)
+        )
+        self.btn_pause_trend.setText(
+            t("btn.resume_trend", lang=clean_lang) if self._trend_paused else t("btn.pause_trend", lang=clean_lang)
+        )
+        self.btn_servo_on.setText(
+            t("btn.servo_on", lang=clean_lang) if self.btn_servo_on.isChecked() else t("btn.servo_off", lang=clean_lang)
+        )
+        if self._conn_state in ("connected", "sim", "disconnected", "error"):
+            self._set_status_pill(self._conn_state, t(f"conn.{self._conn_state}", lang=clean_lang))
+        if self.lbl_fault_banner.property("fault") != "true":
+            self.lbl_fault_banner.setText(t("fault.normal", lang=clean_lang))
+        if hasattr(self, "btn_operator_lock"):
+            self.btn_operator_lock.setText(get_role_short_label(self._active_role, lang=clean_lang))
+            self.btn_operator_lock.setToolTip(
+                f"Active Role: {get_role_label(self._active_role, lang=clean_lang)}"
+            )
+        if hasattr(self, "lbl_g5_warn_banner") and self._last_snapshot is None:
+            self.lbl_g5_warn_banner.setText(t("g5.warn_none", lang=clean_lang))
+        if hasattr(self, "lbl_g5_sto_pill") and self._last_snapshot is None:
+            self.lbl_g5_sto_pill.setText(t("g5.sto_safe", lang=clean_lang))
+
+        self.hw_topology.update()
+        self.motor_gauge.update()
+        self.travel_bar.update()
+
+        if persist and self._save_on_exit:
+            self._save_ui_to_config()
+
     def apply_ui_customization(self, custom_cfg: dict[str, Any], persist: bool = True) -> None:
         """Apply theme, visibility, 2x2 card order, labels, and custom PLC widgets live."""
         cfg = copy.deepcopy(DEFAULT_UI_CUSTOMIZATION)
         cfg.update(custom_cfg)
+        if "language" in cfg:
+            self._config["language"] = normalize_language(cfg.pop("language"))
         self._config["ui_customization"] = cfg
 
         # 1. Branding & Theme
@@ -1480,6 +1584,8 @@ class SoftHMIController(
         self._rebuild_custom_widgets(cfg.get("custom_widgets", []))
         if self.worker is not None:
             self.worker.set_extra_read_tags(self._collect_extra_read_tags())
+
+        self.apply_language(str(self._config.get("language", get_language())), persist=False)
 
         if persist and self._save_on_exit:
             self._save_ui_to_config()
@@ -1648,6 +1754,7 @@ class SoftHMIController(
                 self._config.get("ui_customization", DEFAULT_UI_CUSTOMIZATION),
                 persist=False,
             )
+            self.apply_language(str(self._config.get("language", "en")), persist=False)
             self._connect_signals()
             self.set_user_role(self._active_role, persist=False)
             self._esc_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Escape), self.window)

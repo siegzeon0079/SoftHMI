@@ -62,6 +62,7 @@ hidden_imports = collect_submodules("aphyt") + [
     "tuning_dialog",
     "maintenance_tracker",
     "maintenance_dialog",
+    "i18n",
 ]
 
 excluded_modules = [

@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 
 from drive_scanner import DriveScanResult, export_scan_results_csv, parse_node_range
 from g5_catalog import validate_motor_drive_pairing
+from i18n import t
 
 
 class DriveScannerDialog(QDialog):
@@ -51,7 +52,7 @@ class DriveScannerDialog(QDialog):
         parent=None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("EtherCAT Servo Drive Scanner")
+        self.setWindowTitle(t("dlg.drive_scanner.title"))
         self.resize(920, 480)
         self._on_start_scan = on_start_scan
         self._on_cancel_scan = on_cancel_scan

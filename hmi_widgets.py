@@ -8,6 +8,8 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPaintEvent, QPen
 from PySide6.QtWidgets import QWidget
 
+from i18n import t
+
 
 class ServoMotorGaugeWidget(QWidget):
     """Animated Accurax G5 servo rotor, speed arc, and torque load bar."""
@@ -68,16 +70,16 @@ class ServoMotorGaugeWidget(QWidget):
         # Status color
         if self._fault:
             ring_color = QColor("#ef4444")
-            state_text = "FAULT"
+            state_text = t("widget.fault")
         elif self._busy and self._servo_on:
             ring_color = QColor("#38bdf8")
-            state_text = "MOVING"
+            state_text = t("widget.moving")
         elif self._servo_on:
             ring_color = QColor("#10b981")
-            state_text = "SERVO ON"
+            state_text = t("widget.servo_on")
         else:
             ring_color = QColor("#475569")
-            state_text = "IDLE / OFF"
+            state_text = t("widget.idle_off")
 
         # Outer housing circle
         housing_rect = QRectF(cx - radius, cy - radius, diameter, diameter)
@@ -151,12 +153,12 @@ class ServoMotorGaugeWidget(QWidget):
         painter.drawText(
             QRectF(bar_x, bar_y - 16.0, bar_w, 14.0),
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-            f"TORQUE: {self._torque:+.1f}%",
+            f"{t('widget.torque')}: {self._torque:+.1f}%",
         )
         painter.drawText(
             QRectF(bar_x, bar_y - 16.0, bar_w, 14.0),
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
-            f"SPD: {speed_ratio * 100.0:.0f}%",
+            f"{t('widget.spd')}: {speed_ratio * 100.0:.0f}%",
         )
 
         painter.setPen(QPen(QColor("#2a3548"), 1.0))
@@ -320,7 +322,7 @@ class HardwareTopologyWidget(QWidget):
         plc_border = QColor("#ef4444") if (online and not self._plc_run) else (QColor("#38bdf8") if self._conn_state == "sim" else (QColor("#10b981") if online else QColor("#334155")))
         self._draw_card(p, plc_rect, self._plc_label, plc_border)
 
-        plc_mode = "OFFLINE" if not online else ("SIM RUN" if self._conn_state == "sim" else ("RUN" if self._plc_run else "PROGRAM"))
+        plc_mode = t("widget.offline") if not online else (t("widget.sim_run") if self._conn_state == "sim" else ("RUN" if self._plc_run else "PROGRAM"))
         plc_sub = f"IP: {self._ip_address}" if self._conn_state != "sim" else "Simulator (100 ms)"
         if online:
             plc_sub += f"  |  {self._poll_ms:.1f} ms"
@@ -370,7 +372,7 @@ class HardwareTopologyWidget(QWidget):
         p.setPen(seg_color)
         p.drawText(seg_rect, Qt.AlignmentFlag.AlignCenter, seg_text)
 
-        drv_status_txt = "OFFLINE" if not online else ("E-STOP" if self._estop_active else ("ALARM" if (self._drive_fault or self._error_id) else ("SERVO ON" if self._servo_on else ("READY (bb)" if self._drv_ready else "NOT READY"))))
+        drv_status_txt = t("widget.offline") if not online else ("E-STOP" if self._estop_active else (t("widget.alarm") if (self._drive_fault or self._error_id) else (t("widget.servo_on") if self._servo_on else (t("widget.ready_bb") if self._drv_ready else t("widget.not_ready")))))
         p.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
         p.setPen(seg_color)
         p.drawText(
@@ -396,17 +398,17 @@ class HardwareTopologyWidget(QWidget):
         # 3. Servo Motor Card
         self._draw_card(p, mtr_rect, self._motor_label, mtr_bus_color)
         if not online:
-            mtr_state = "OFFLINE"
+            mtr_state = t("widget.offline")
         elif has_fault:
-            mtr_state = "FAULT STOP"
+            mtr_state = t("widget.fault_stop")
         elif self._busy:
-            mtr_state = "MOVING"
+            mtr_state = t("widget.moving")
         elif self._servo_on:
-            mtr_state = "HOLDING"
+            mtr_state = t("widget.holding")
         else:
-            mtr_state = "FREEWHEEL"
+            mtr_state = t("widget.freewheel")
 
-        mtr_sub = f"Torque: {self._torque:+.1f}%  |  {'HOMED' if self._homed else 'UNHOMED'}" if online else "Awaiting connection"
+        mtr_sub = f"Torque: {self._torque:+.1f}%  |  {t('widget.homed') if self._homed else t('widget.unhomed')}" if online else t("widget.awaiting_conn")
         self._draw_subtext(p, mtr_rect, mtr_state, mtr_sub, mtr_bus_color)
         self._draw_led_row(
             p,

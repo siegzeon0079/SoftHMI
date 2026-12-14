@@ -1,0 +1,358 @@
+"""Pure-Python English / Spanish (EN / ES) localization catalog for SoftHMI.
+
+Zero Qt dependencies. Provides ``t(key, **kwargs)`` with automatic English
+fallback, plus localized Omron NJ301 / Accurax G5 error tables and categories.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+SUPPORTED_LANGUAGES: tuple[str, ...] = ("en", "es")
+LANGUAGE_NAMES: dict[str, str] = {
+    "en": "English",
+    "es": "Español",
+}
+
+_ACTIVE_LANG: str = "en"
+
+
+def normalize_language(lang: str | None) -> str:
+    """Normalize a language code to ``'en'`` or ``'es'`` (default ``'en'``)."""
+    raw = str(lang or "en").strip().lower()
+    if raw.startswith("es"):
+        return "es"
+    return "en"
+
+
+def get_language() -> str:
+    """Return the active UI/report language (``'en'`` or ``'es'``)."""
+    return _ACTIVE_LANG
+
+
+def set_language(lang: str | None) -> str:
+    """Set the active UI/report language and return the normalized code."""
+    global _ACTIVE_LANG
+    _ACTIVE_LANG = normalize_language(lang)
+    return _ACTIVE_LANG
+
+
+CATALOGS: dict[str, dict[str, str]] = {
+    "en": {
+        # Tabs
+        "tab.motion": "Motion Control && Interlocks",
+        "tab.telemetry": "Telemetry && Live Trend",
+        "tab.diagnostics": "FB Diagnostics && Alarms",
+        "tab.sequence": "Sequence && Teach",
+        # Header & Connection
+        "btn.connect": "Connect",
+        "btn.disconnect": "Disconnect",
+        "chk.sim_mode": "Simulation Mode",
+        "conn.disconnected": "● DISCONNECTED",
+        "conn.connected": "● CONNECTED",
+        "conn.sim": "● SIMULATION MODE",
+        "conn.error": "● ERROR",
+        "btn.open_designer": "HMI Designer",
+        "btn.reload_ui": "Reload UI",
+        "btn.manage_axes": "Axes...",
+        # Motion Tab
+        "grp.axis_power": "Axis Power & Safety Interlocks",
+        "grp.jog_control": "Manual Jog (MC_MoveJog)",
+        "grp.move_relative": "Relative Move (MC_MoveRelative)",
+        "grp.motion_status": "Live Axis Status & Pilot Lamps",
+        "btn.servo_on": "SERVO ON (MC_Power)",
+        "btn.servo_off": "SERVO OFF (MC_Power)",
+        "btn.reset": "RESET FAULT (MC_Reset)",
+        "btn.home": "HOME AXIS (MC_Home)",
+        "btn.stop": "STOP (MC_Stop)",
+        "btn.jog_fwd": "JOG + (FWD)",
+        "btn.jog_rev": "JOG - (REV)",
+        "btn.move_rel": "EXECUTE MOVE REL",
+        "btn.save_preset": "Save Preset",
+        "sts.enabled": "ENABLED",
+        "sts.disabled": "DISABLED",
+        "sts.homed": "HOMED",
+        "sts.not_homed": "NOT HOMED",
+        "sts.busy": "BUSY",
+        "sts.idle": "IDLE",
+        # Telemetry Tab
+        "btn.record_csv": "Record CSV",
+        "btn.pause_trend": "Pause Trend",
+        "btn.resume_trend": "Resume Trend",
+        "chk.follow_err": "Follow Err (60F4)",
+        "btn.export_chart": "Export PNG",
+        "btn.load_csv": "Load CSV",
+        "btn.export_report": "Lab Report",
+        "btn.reset_peaks": "Reset Peaks",
+        "lbl.cursor_hint": "Cursor: hover over chart to inspect",
+        # Diagnostics Tab
+        "btn.verify_tags": "Verify PLC Tags",
+        "btn.clear_log": "Clear Log",
+        "btn.load_smc2": "Load .smc2...",
+        "btn.drive_params": "Drive Params...",
+        "btn.tag_watch": "Tag Watch...",
+        "btn.scan_drives": "Scan Drives...",
+        "btn.refresh_drive_io": "Refresh Drive I/O",
+        "btn.drive_history": "Drive History (10F3)...",
+        "chk.require_ack": "Require Ack before Reset",
+        "btn.ack_selected": "Ack Selected",
+        "btn.ack_all": "Ack All",
+        "btn.export_alarms": "Export Alarms",
+        "g5.warn_none": "G5 Warnings: None",
+        "g5.sto_safe": "STO: SAFE",
+        "g5.sto_active": "STO: ACTIVE",
+        # Sequence Tab
+        "btn.seq_add": "Add Step",
+        "btn.seq_teach": "Teach Pos",
+        "btn.seq_remove": "Remove Step",
+        "btn.seq_run": "Run Sequence",
+        "btn.seq_stop": "Stop Sequence",
+        "btn.seq_save": "Save Recipe...",
+        "btn.seq_load": "Load Recipe...",
+        "chk.seq_loop": "Loop Continuously",
+        # Roles
+        "role.operator": "Operator",
+        "role.instructor": "Instructor",
+        "role.engineer": "Engineer",
+        "role.short.operator": "Oper",
+        "role.short.instructor": "Inst",
+        "role.short.engineer": "Eng",
+        # Custom Painted Widgets
+        "widget.fault": "FAULT",
+        "widget.moving": "MOVING",
+        "widget.servo_on": "SERVO ON",
+        "widget.idle_off": "IDLE / OFF",
+        "widget.torque": "TORQUE",
+        "widget.spd": "SPD",
+        "widget.offline": "OFFLINE",
+        "widget.sim_run": "SIM RUN",
+        "widget.alarm": "ALARM",
+        "widget.ready_bb": "READY (bb)",
+        "widget.not_ready": "NOT READY",
+        "widget.fault_stop": "FAULT STOP",
+        "widget.holding": "HOLDING",
+        "widget.freewheel": "FREEWHEEL",
+        "widget.awaiting_conn": "Awaiting connection",
+        "widget.homed": "HOMED",
+        "widget.unhomed": "UNHOMED",
+        # Fault Banners
+        "fault.normal": "SYSTEM NORMAL — NO ACTIVE FAULTS",
+        "fault.estop": "E-STOP ACTIVE — HARDWIRED SAFETY CIRCUIT OPEN (release E-Stop, then MC_Reset)",
+        "fault.axis_error": "AXIS ERROR",
+        "fault.drive_fault": "G5 DRIVE FAULT",
+        "fault.press_reset": "(Press RESET FAULT)",
+        # Dialog Titles
+        "dlg.designer.title": "SoftHMI Designer Studio",
+        "dlg.role.title": "Switch User Role",
+        "dlg.smc2.title": "Load Sysmac Studio Project (.smc2)",
+        "dlg.drive_params.title": "Accurax G5 Servo Drive Parameters",
+        "dlg.drive_scanner.title": "EtherCAT Servo Drive Scanner",
+        "dlg.drive_diag.title": "Accurax G5 Diagnostics, Statuswords & 10F3 History",
+        "dlg.tuning.title": "Accurax G5 Servo Tuning & Vibration Suppression Assistant",
+        "dlg.maint.title": "Accurax G5 Preventive Maintenance & Absolute Encoder Setup",
+        "dlg.axis.title": "Multi-Axis Manager (MC_Axis000..N)",
+        "dlg.tag_watch.title": "Live PLC Tag Watch & Symbol Browser",
+        "dlg.tag_audit.title": "CIP Tag Pre-Flight Audit",
+        # Reports & Diffs
+        "report.title": "SoftHMI Lab Report — {station}",
+        "report.telemetry_peaks": "Telemetry Peaks & Scaling",
+        "report.trend_heading": "Velocity & Torque Trend",
+        "report.configured_axes": "Configured Axes",
+        "report.sequence_recipe": "Sequence Recipe",
+        "report.alarm_history": "Alarm & Event History",
+        "report.maint_summary": "Preventive Maintenance Summary",
+        "diff.title": "Accurax G5 Drive Parameter Diff Report",
+        "diff.summary": "Summary",
+        "diff.param_comparison": "Parameter Comparison",
+    },
+    "es": {
+        # Tabs
+        "tab.motion": "Control de Movimiento",
+        "tab.telemetry": "Telemetría && Tendencia",
+        "tab.diagnostics": "Diagnóstico && Alarmas",
+        "tab.sequence": "Secuencia && Teach",
+        # Header & Connection
+        "btn.connect": "Conectar",
+        "btn.disconnect": "Desconectar",
+        "chk.sim_mode": "Modo Simulación",
+        "conn.disconnected": "● DESCONECTADO",
+        "conn.connected": "● CONECTADO",
+        "conn.sim": "● MODO SIMULACIÓN",
+        "conn.error": "● ERROR",
+        "btn.open_designer": "Diseñador HMI",
+        "btn.reload_ui": "Recargar UI",
+        "btn.manage_axes": "Ejes...",
+        # Motion Tab
+        "grp.axis_power": "Potencia del Eje e Interlocks",
+        "grp.jog_control": "Jog Manual (MC_MoveJog)",
+        "grp.move_relative": "Mov. Relativo (MC_MoveRelative)",
+        "grp.motion_status": "Estado del Eje y Lámparas",
+        "btn.servo_on": "SERVO ON (MC_Power)",
+        "btn.servo_off": "SERVO OFF (MC_Power)",
+        "btn.reset": "RESET FALLA (MC_Reset)",
+        "btn.home": "ORIGEN (MC_Home)",
+        "btn.stop": "PARO (MC_Stop)",
+        "btn.jog_fwd": "JOG + (AVANCE)",
+        "btn.jog_rev": "JOG - (REVERSA)",
+        "btn.move_rel": "EJECUTAR MOV. REL",
+        "btn.save_preset": "Guardar Preset",
+        "sts.enabled": "HABILITADO",
+        "sts.disabled": "DESHABILITADO",
+        "sts.homed": "EN ORIGEN",
+        "sts.not_homed": "SIN ORIGEN",
+        "sts.busy": "OCUPADO",
+        "sts.idle": "INACTIVO",
+        # Telemetry Tab
+        "btn.record_csv": "Grabar CSV",
+        "btn.pause_trend": "Pausar Gráfica",
+        "btn.resume_trend": "Reanudar Gráfica",
+        "chk.follow_err": "Error Seg. (60F4)",
+        "btn.export_chart": "Exportar PNG",
+        "btn.load_csv": "Cargar CSV",
+        "btn.export_report": "Reporte Lab",
+        "btn.reset_peaks": "Reiniciar Picos",
+        "lbl.cursor_hint": "Cursor: pase sobre la gráfica para inspeccionar",
+        # Diagnostics Tab
+        "btn.verify_tags": "Verificar Tags",
+        "btn.clear_log": "Limpiar Log",
+        "btn.load_smc2": "Cargar .smc2...",
+        "btn.drive_params": "Parám. Drive...",
+        "btn.tag_watch": "Monitor Tags...",
+        "btn.scan_drives": "Escanear Drives...",
+        "btn.refresh_drive_io": "Refrescar E/S Drive",
+        "btn.drive_history": "Historial Drive (10F3)...",
+        "chk.require_ack": "Req. Ack antes de Reset",
+        "btn.ack_selected": "Ack Selección",
+        "btn.ack_all": "Ack Todo",
+        "btn.export_alarms": "Exportar Alarmas",
+        "g5.warn_none": "Avisos G5: Ninguno",
+        "g5.sto_safe": "STO: SEGURO",
+        "g5.sto_active": "STO: ACTIVO",
+        # Sequence Tab
+        "btn.seq_add": "Agregar Paso",
+        "btn.seq_teach": "Enseñar Pos",
+        "btn.seq_remove": "Quitar Paso",
+        "btn.seq_run": "Ejecutar Secuencia",
+        "btn.seq_stop": "Detener Secuencia",
+        "btn.seq_save": "Guardar Receta...",
+        "btn.seq_load": "Cargar Receta...",
+        "chk.seq_loop": "Ciclo Continuo",
+        # Roles
+        "role.operator": "Operador",
+        "role.instructor": "Instructor",
+        "role.engineer": "Ingeniero",
+        "role.short.operator": "Oper",
+        "role.short.instructor": "Inst",
+        "role.short.engineer": "Ing",
+        # Custom Painted Widgets
+        "widget.fault": "FALLA",
+        "widget.moving": "EN MOV.",
+        "widget.servo_on": "SERVO ON",
+        "widget.idle_off": "REPOSO / OFF",
+        "widget.torque": "TORQUE",
+        "widget.spd": "VEL",
+        "widget.offline": "SIN CONEXIÓN",
+        "widget.sim_run": "SIM ACTIVO",
+        "widget.alarm": "ALARMA",
+        "widget.ready_bb": "LISTO (bb)",
+        "widget.not_ready": "NO LISTO",
+        "widget.fault_stop": "PARO FALLA",
+        "widget.holding": "RETENIDO",
+        "widget.freewheel": "LIBRE",
+        "widget.awaiting_conn": "Esperando conexión",
+        "widget.homed": "ORIGEN OK",
+        "widget.unhomed": "SIN ORIGEN",
+        # Fault Banners
+        "fault.normal": "SISTEMA NORMAL — SIN FALLAS ACTIVAS",
+        "fault.estop": "PARO DE EMERGENCIA ACTIVO — CIRCUITO DE SEGURIDAD ABIERTO (libere E-Stop y pulse MC_Reset)",
+        "fault.axis_error": "ERROR DE EJE",
+        "fault.drive_fault": "FALLA DRIVE G5",
+        "fault.press_reset": "(Pulse RESET FALLA)",
+        # Dialog Titles
+        "dlg.designer.title": "Estudio Diseñador SoftHMI",
+        "dlg.role.title": "Cambiar Rol de Usuario",
+        "dlg.smc2.title": "Cargar Proyecto Sysmac Studio (.smc2)",
+        "dlg.drive_params.title": "Parámetros Servo Drive Accurax G5",
+        "dlg.drive_scanner.title": "Escáner de Red EtherCAT Accurax G5",
+        "dlg.drive_diag.title": "Diagnóstico Accurax G5, Statuswords e Historial 10F3",
+        "dlg.tuning.title": "Asistente de Ajuste y Supresión de Vibración Accurax G5",
+        "dlg.maint.title": "Mantenimiento Preventivo y Encoder Absoluto Accurax G5",
+        "dlg.axis.title": "Administrador Multi-Eje (MC_Axis000..N)",
+        "dlg.tag_watch.title": "Monitor de Tags PLC y Explorador de Símbolos",
+        "dlg.tag_audit.title": "Auditoría Pre-Vuelo de Tags CIP",
+        # Reports & Diffs
+        "report.title": "Informe de Laboratorio SoftHMI — {station}",
+        "report.telemetry_peaks": "Picos de Telemetría y Escalamiento",
+        "report.trend_heading": "Tendencia de Velocidad y Torque",
+        "report.configured_axes": "Ejes Configurados",
+        "report.sequence_recipe": "Receta de Secuencia",
+        "report.alarm_history": "Historial de Alarmas y Eventos",
+        "report.maint_summary": "Resumen de Mantenimiento Preventivo",
+        "diff.title": "Informe de Diferencias de Parámetros Accurax G5",
+        "diff.summary": "Resumen",
+        "diff.param_comparison": "Comparación de Parámetros",
+    },
+}
+
+
+def t(key: str, lang: str | None = None, **kwargs: Any) -> str:
+    """Translate ``key`` into ``lang`` (or active language), falling back to English."""
+    target = normalize_language(lang if lang is not None else _ACTIVE_LANG)
+    text = CATALOGS.get(target, {}).get(key)
+    if text is None:
+        text = CATALOGS["en"].get(key, key)
+    if kwargs:
+        try:
+            return text.format(**kwargs)
+        except Exception:
+            return text
+    return text
+
+
+OMRON_ERROR_ES: dict[int, tuple[str, str]] = {
+    0x5420: ("Servo OFF durante comando de movimiento", "Verifique Lock1 y MC_Power.Status en TRUE antes de mover."),
+    0x5430: ("Límite de software excedido", "Haga Jog o Home dentro de límites y pulse RESET FALLA."),
+    0x5431: ("Entrada de sobrerrecorrido de hardware activa (POT/NOT)", "Libere el límite físico y haga Jog hacia adentro."),
+    0x5440: ("Desbordamiento de error de seguimiento", "Revise atasco mecánico, aceleración o ganancia servo."),
+    0x5450: ("Velocidad comandada excede límite máximo", "Reduzca la velocidad objetivo debajo del límite del eje."),
+    0x6420: ("Error de comunicación EtherCAT / esclavo", "Verifique cable CAT5e, alimentación y estado EtherCAT OP."),
+    0x7420: ("Posición de origen no definida", "Ejecute MC_Home antes de posicionar en modo absoluto."),
+    0x1100: ("Alarma G5 11.0 — Subtensión en fuente de control", "Verifique entrada 24 VDC / control en R88D-KN02H-ECT."),
+    0x1300: ("Alarma G5 13.0 — Subtensión en potencia principal", "Verifique alimentación AC principal y circuito STO."),
+    0x1400: ("Alarma G5 14.0 — Sobrecorriente detectada", "Inspeccione cableado U/V/W del motor y reinicie el drive."),
+    0x1600: ("Alarma G5 16.0 — Sobrecarga de motor / drive", "Deje enfriar, reduzca carga/aceleración y reinicie."),
+    0x2400: ("Alarma G5 24.0 — Desbordamiento de desviación", "Revise atasco mecánico, cable de encoder o límite de torque."),
+    0x3800: ("Alarma G5 38.0 — Entrada de prohibición (POT/NOT)", "Verifique sensores de límite y polaridad en CN1."),
+}
+
+G5_SUB_ERROR_ES: dict[tuple[int, int], tuple[str, str]] = {
+    (11, 0): ("Error G5 11.0 — Subtensión de alimentación de control", "Verifique entrada de control 24 VDC / 200 VAC."),
+    (12, 0): ("Error G5 12.0 — Sobretensión", "Verifique voltaje AC principal y resistencia regenerativa."),
+    (13, 0): ("Error G5 13.0 — Subtensión de potencia principal (P-N)", "Verifique alimentación AC y contactor."),
+    (14, 0): ("Error G5 14.0 — Sobrecorriente", "Revise cortocircuitos en U/V/W y reinicie alimentación."),
+    (16, 0): ("Error G5 16.0 — Sobrecarga (enfriamiento 10 s)", "Reduzca carga/aceleración, espere 10 s y reinicie."),
+    (21, 0): ("Error G5 21.0 — Desconexión de comunicación de encoder", "Verifique conector CN2 R88A-CRKA*."),
+    (24, 0): ("Error G5 24.0 — Desbordamiento de desviación de posición", "Revise atasco mecánico, ganancias o límite de torque."),
+    (27, 7): ("Error G5 27.7 — Datos de posición inicializados", "Cicle alimentación de control o ejecute reset de falla."),
+    (30, 0): ("Error G5 30.0 — Entrada de seguridad (STO)", "Verifique puente CN8 o relé de seguridad SF1/SF2."),
+    (38, 0): ("Error G5 38.0 — Prohibición de giro POT/NOT", "Verifique cableado POT/NOT en CN1 o 3504 hex = 1."),
+    (40, 0): ("Error G5 40.0 — Sistema de encoder absoluto caído", "Reemplace batería R88A-BAT01G y configure encoder."),
+    (83, 3): ("Error G5 83.3 — Error de sincronización EtherCAT", "Revise cables EtherCAT y sincronización DC."),
+    (88, 0): ("Error G5 88.0 — Error de dirección de nodo", "Ajuste selectores rotativos entre 00 y 99."),
+    (88, 2): ("Error G5 88.2 — Interrupción de enlace EtherCAT", "Inspeccione cableado EtherCAT y conectores RJ45."),
+    (91, 1): ("Error G5 91.1 — Error de comando", "Verifique método de homing (6098h) o modo (6060h)."),
+}
+
+G5_CATEGORY_ES: dict[str, str] = {
+    "Basic": "Básico",
+    "Tuning": "Ajuste",
+    "Gain": "Ganancia",
+    "Position": "Posición",
+    "Speed": "Velocidad",
+    "Limits": "Límites",
+    "I/O": "E/S",
+    "Power": "Potencia",
+    "Torque": "Torque",
+    "CiA-402": "CiA-402",
+    "Other": "Otro",
+}

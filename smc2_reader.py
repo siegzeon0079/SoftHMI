@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from i18n import G5_CATEGORY_ES, get_language, normalize_language
 from plc_worker import DEFAULT_TAG_PROFILE, TAG_PROFILES
 
 
@@ -93,19 +94,22 @@ def pn_to_coe(pn_index: str) -> tuple[int, int] | None:
     return (0x3000 + group * 0x100 + num_dec, sub)
 
 
-def lookup_g5_param(index: str) -> tuple[str, str, str]:
+def lookup_g5_param(index: str, lang: str | None = None) -> tuple[str, str, str]:
     """Return ``(description, unit, category)`` for a G5 ``Pn*`` parameter."""
     key = index.strip()
+    target = normalize_language(lang if lang is not None else get_language())
     if key in G5_PARAM_CATALOG:
-        return G5_PARAM_CATALOG[key]
+        desc, unit, cat = G5_PARAM_CATALOG[key]
+        return (desc, unit, G5_CATEGORY_ES.get(cat, cat) if target == "es" else cat)
     base = key.split(".", 1)[0]
     if base in G5_PARAM_CATALOG:
         desc, unit, cat = G5_PARAM_CATALOG[base]
+        loc_cat = G5_CATEGORY_ES.get(cat, cat) if target == "es" else cat
         if "." in key:
             sub = key.split(".", 1)[1]
-            return (f"{desc} (sub {sub})", unit, cat)
-        return (desc, unit, cat)
-    return ("Drive Parameter", "", "Other")
+            return (f"{desc} (sub {sub})", unit, loc_cat)
+        return (desc, unit, loc_cat)
+    return ("Parámetro Drive" if target == "es" else "Drive Parameter", "", "Otro" if target == "es" else "Other")
 
 
 @dataclass

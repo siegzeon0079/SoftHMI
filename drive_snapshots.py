@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from i18n import t
 from smc2_reader import lookup_g5_param, pn_to_coe, read_smc2
 
 
@@ -161,7 +162,7 @@ def export_diff_markdown(
     display_rows = [r for r in rows if not changes_only or r["status"] != "MATCH"]
 
     lines = [
-        "# Accurax G5 Drive Parameter Diff Report",
+        f"# {t('diff.title')}",
         "",
         f"- **Generated:** {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
         f"- **Baseline:** {baseline.drive_model} (Node {baseline.node_address}, "
@@ -169,14 +170,14 @@ def export_diff_markdown(
         f"- **Compare Target:** {target.drive_model} (Node {target.node_address}, "
         f"source=`{target.source}`, project=`{target.project_name or 'N/A'}`)",
         "",
-        "## Summary",
+        f"## {t('diff.summary')}",
         f"- **Total Parameters:** {len(rows)}",
         f"- **Changed:** {changed}",
         f"- **Added:** {added}",
         f"- **Removed:** {removed}",
         f"- **Matching:** {matching}",
         "",
-        "## Parameter Comparison" + (" (Changes Only)" if changes_only else ""),
+        f"## {t('diff.param_comparison')}" + (" (Changes Only)" if changes_only else ""),
         "",
         "| Param | CoE | Category | Description | Unit | Baseline | Target | Status |",
         "|---|---|---|---|---|---|---|---|",

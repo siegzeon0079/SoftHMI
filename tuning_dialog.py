@@ -31,6 +31,7 @@ from g5_tuning import (
     capture_pre_tuning_snapshot,
     validate_tuning_config,
 )
+from i18n import t
 
 
 class TuningAssistantDialog(QDialog):
@@ -48,7 +49,7 @@ class TuningAssistantDialog(QDialog):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Accurax G5 Servo Tuning & Vibration Suppression Assistant")
+        self.setWindowTitle(t("dlg.tuning.title"))
         self.resize(780, 610)
         self._node_adr = max(1, int(node_adr or 1))
         self._drive_model = str(drive_model or "R88D-KN02H-ECT")

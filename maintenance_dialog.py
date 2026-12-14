@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
 )
 
 from g5_catalog import G5_MAGIC_ABS_ENC_SETUP, G5_MAGIC_ERROR_RESET, validate_motor_drive_pairing
+from i18n import t
 from maintenance_tracker import (
     DriveMaintenanceRecord,
     evaluate_maintenance_health,
@@ -49,7 +50,7 @@ class MaintenanceDialog(QDialog):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Accurax G5 Preventive Maintenance & Absolute Encoder Setup")
+        self.setWindowTitle(t("dlg.maint.title"))
         self.resize(820, 580)
         self._node_adr = max(1, int(node_adr or 1))
         self._record = record or DriveMaintenanceRecord(drive_key=f"Node {self._node_adr}")

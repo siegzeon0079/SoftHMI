@@ -36,6 +36,7 @@ from PySide6.QtWidgets import (
 )
 
 from config_manager import DEFAULT_CARD_ORDER, DEFAULT_UI_CUSTOMIZATION
+from i18n import LANGUAGE_NAMES, normalize_language, t
 
 HMI_THEMES: dict[str, dict[str, str]] = {
     "Dark Slate (Default)": {},
@@ -237,15 +238,17 @@ class HmiDesignerDialog(QDialog):
         default_labels: dict[str, str],
         lock_pin: str = "1234",
         engineer_pin: str = "0000",
+        language: str = "en",
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("SoftHMI Designer Studio")
+        self.setWindowTitle(t("dlg.designer.title"))
         self.setMinimumSize(760, 560)
         self._cfg = copy.deepcopy(current_cfg)
         self._default_labels = dict(default_labels)
         self._lock_pin = str(lock_pin or "1234")
         self._engineer_pin = str(engineer_pin or "0000")
+        self._language = normalize_language(language)
 
         self._build_ui()
         self._load_values(self._cfg)
@@ -266,6 +269,12 @@ class HmiDesignerDialog(QDialog):
         self.line_station_title = QLineEdit()
         self.cbo_theme = QComboBox()
         self.cbo_theme.addItems(list(HMI_THEMES.keys()))
+        self.cbo_language = QComboBox()
+        for code, name in LANGUAGE_NAMES.items():
+            self.cbo_language.addItem(name, code)
+        lang_idx = self.cbo_language.findData(self._language)
+        if lang_idx >= 0:
+            self.cbo_language.setCurrentIndex(lang_idx)
         self.spin_font_size = QSpinBox()
         self.spin_font_size.setRange(11, 18)
         self.spin_font_size.setSuffix(" px")
@@ -279,6 +288,7 @@ class HmiDesignerDialog(QDialog):
 
         form_theme.addRow("Station Title:", self.line_station_title)
         form_theme.addRow("Color Theme:", self.cbo_theme)
+        form_theme.addRow("Language / Idioma:", self.cbo_language)
         form_theme.addRow("Base Font Size:", self.spin_font_size)
         form_theme.addRow("Instructor Lock PIN:", self.txt_lock_pin)
         form_theme.addRow("Engineer PIN:", self.txt_engineer_pin)
@@ -503,6 +513,10 @@ class HmiDesignerDialog(QDialog):
         """Return configured engineer role PIN."""
         return self.txt_engineer_pin.text().strip() or "0000"
 
+    def get_language(self) -> str:
+        """Return selected UI language code (``'en'`` or ``'es'``)."""
+        return normalize_language(self.cbo_language.currentData())
+
     def collect_config(self) -> dict[str, Any]:
         """Collect current dialog selections as a ``ui_customization`` dictionary."""
         card_order = [
@@ -521,6 +535,7 @@ class HmiDesignerDialog(QDialog):
         return {
             "station_title": self.line_station_title.text().strip() or "SoftHMI | NJ301-1100",
             "theme": self.cbo_theme.currentText(),
+            "language": self.get_language(),
             "font_size": int(self.spin_font_size.value()),
             "touch_mode": self.chk_touch_mode.isChecked(),
             "show_hw_mimic": self.chk_show_hw_mimic.isChecked(),

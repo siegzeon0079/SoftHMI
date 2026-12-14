@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from i18n import G5_SUB_ERROR_ES, OMRON_ERROR_ES, get_language, normalize_language, t
+
 
 @dataclass(frozen=True, slots=True)
 class ErrorInfo:
@@ -98,31 +100,39 @@ OMRON_ERROR_CODES: dict[int, ErrorInfo] = {
 }
 
 
-def decode_error_id(error_id: int) -> ErrorInfo | None:
+def decode_error_id(error_id: int, lang: str | None = None) -> ErrorInfo | None:
     """Return decoded ``ErrorInfo`` for ``error_id``, or ``None`` if unknown."""
     if error_id <= 0:
         return None
-    return OMRON_ERROR_CODES.get(error_id)
+    info = OMRON_ERROR_CODES.get(error_id)
+    if info is None:
+        return None
+    target = normalize_language(lang if lang is not None else get_language())
+    if target == "es" and error_id in OMRON_ERROR_ES:
+        es_name, es_action = OMRON_ERROR_ES[error_id]
+        return ErrorInfo(code=info.code, name=es_name, source=info.source, action=es_action)
+    return info
 
 
-def format_fault_banner(axis_error: bool, drive_fault: bool, error_id: int) -> str:
+def format_fault_banner(axis_error: bool, drive_fault: bool, error_id: int, lang: str | None = None) -> str:
     """Format a concise, actionable fault banner string for the HMI header."""
+    target = normalize_language(lang if lang is not None else get_language())
     if not (axis_error or drive_fault or error_id):
-        return "SYSTEM NORMAL — NO ACTIVE FAULTS"
+        return t("fault.normal", lang=target)
 
     parts: list[str] = []
     if axis_error:
-        parts.append("AXIS ERROR")
+        parts.append(t("fault.axis_error", lang=target))
     if drive_fault:
-        parts.append("G5 DRIVE FAULT")
+        parts.append(t("fault.drive_fault", lang=target))
     if error_id:
-        info = decode_error_id(error_id)
+        info = decode_error_id(error_id, lang=target)
         if info is not None:
             parts.append(f"0x{error_id:04X}: {info.name}")
         else:
             parts.append(f"ErrorID 0x{error_id:04X}")
 
-    return " — ".join(parts) + " (Press RESET FAULT)"
+    return " — ".join(parts) + f" {t('fault.press_reset', lang=target)}"
 
 
 G5_SUB_ERRORS: dict[tuple[int, int], ErrorInfo] = {
@@ -158,7 +168,7 @@ G5_SUB_ERRORS: dict[tuple[int, int], ErrorInfo] = {
 }
 
 
-def decode_g5_sub_error(code_4001: int) -> ErrorInfo | None:
+def decode_g5_sub_error(code_4001: int, lang: str | None = None) -> ErrorInfo | None:
     """Decode CoE ``4001 hex`` Sub Error Code (upper byte 0xF0..0xF9=Sub, lower byte BCD Main)."""
     val = int(code_4001) & 0xFFFF
     if val == 0:
@@ -169,8 +179,13 @@ def decode_g5_sub_error(code_4001: int) -> ErrorInfo | None:
     hi_nib = (low >> 4) & 0x0F
     lo_nib = low & 0x0F
     main = (hi_nib * 10 + lo_nib) if (hi_nib <= 9 and lo_nib <= 9) else low
+    target = normalize_language(lang if lang is not None else get_language())
     if (main, sub) in G5_SUB_ERRORS:
-        return G5_SUB_ERRORS[(main, sub)]
+        info = G5_SUB_ERRORS[(main, sub)]
+        if target == "es" and (main, sub) in G5_SUB_ERROR_ES:
+            es_name, es_action = G5_SUB_ERROR_ES[(main, sub)]
+            return ErrorInfo(code=info.code, name=es_name, source=info.source, action=es_action)
+        return info
     if main == 0 and sub == 0:
         return None
     return ErrorInfo(
