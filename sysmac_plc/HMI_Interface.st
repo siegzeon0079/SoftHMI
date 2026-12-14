@@ -198,3 +198,7 @@ fbCoERead(
 IF HMI_SDO_Done THEN
     HMI_SDO_Data := sdoBuf;
 END_IF;
+// Optional String SDO Extension (Drive Scanner 1008h Device Name / 100Ah SW Version):
+//   If you also publish HMI_SDO_StrData : STRING[32], copy string-typed SDO responses
+//   into HMI_SDO_StrData when HMI_SDO_Done is TRUE. SoftHMI's Drive Scanner works out
+//   of the box without it by resolving the G5 model from 1018:02 Product Code (DINT).

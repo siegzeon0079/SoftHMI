@@ -1842,6 +1842,13 @@
               </widget>
              </item>
              <item>
+              <widget class="QPushButton" name="btn_scan_drives">
+               <property name="text">
+                <string>Scan Drives</string>
+               </property>
+              </widget>
+             </item>
+             <item>
               <spacer name="spacer_plc_tools_right">
                <property name="orientation">
                 <enum>Qt::Horizontal</enum>

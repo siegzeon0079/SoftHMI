@@ -50,6 +50,8 @@ from app_logging import setup_logging
 from app_paths import bundled_resource_path, resource_path, writable_app_dir  # noqa: F401
 from config_manager import DEFAULT_CARD_ORDER, DEFAULT_UI_CUSTOMIZATION, ConfigManager
 from designer_launcher import ensure_editable_ui_files, find_designer_executable, launch_designer
+from drive_scanner import DriveScanResult
+from drive_scanner_dialog import DriveScannerDialog
 from error_codes import decode_error_id
 from hmi_designer import CUSTOMIZABLE_LABELS, HmiDesignerDialog, generate_theme_qss
 from hmi_widgets import AxisTravelBarWidget, HardwareTopologyWidget, ServoMotorGaugeWidget
@@ -127,6 +129,7 @@ class SoftHMIController(
         self._smc2_summary: Smc2Summary | None = None
         self._drive_params_dialog: DriveParamsDialog | None = None
         self._tag_watch_dialog: TagWatchDialog | None = None
+        self._drive_scanner_dialog: DriveScannerDialog | None = None
         self._watch_tags: list[str] = list(self._config.get("watch_tags", []))
         smc2_cfg = self._config.get("smc2_project", {})
         self._travel_limit_pls: float = max(
@@ -379,6 +382,7 @@ class SoftHMIController(
         self.btn_load_smc2 = self._get(QPushButton, "btn_load_smc2")
         self.btn_drive_params = self._get(QPushButton, "btn_drive_params")
         self.btn_tag_watch = self._get(QPushButton, "btn_tag_watch")
+        self.btn_scan_drives = self._get(QPushButton, "btn_scan_drives")
         self.lbl_unacked_count = self._get(QLabel, "lbl_unacked_count")
         self.chk_require_ack = self._get(QCheckBox, "chk_require_ack")
         self.btn_ack_selected = self._get(QPushButton, "btn_ack_selected")
@@ -645,6 +649,7 @@ class SoftHMIController(
         self.btn_load_smc2.clicked.connect(self._on_load_smc2_clicked)
         self.btn_drive_params.clicked.connect(self._on_drive_params_clicked)
         self.btn_tag_watch.clicked.connect(self._on_tag_watch_clicked)
+        self.btn_scan_drives.clicked.connect(self._on_scan_drives_clicked)
         self.chk_require_ack.toggled.connect(self._on_require_ack_toggled)
         self.btn_ack_selected.clicked.connect(self._on_ack_selected_clicked)
         self.btn_ack_all.clicked.connect(self._on_ack_all_clicked)
@@ -718,6 +723,8 @@ class SoftHMIController(
         self.worker.sdo_read_completed.connect(self._on_sdo_read_completed)
         self.worker.param_write_mismatch.connect(self._on_param_write_mismatch)
         self.worker.symbols_discovered.connect(self._on_symbols_discovered)
+        self.worker.drive_scan_progress.connect(self._on_drive_scan_progress)
+        self.worker.drive_scan_finished.connect(self._on_drive_scan_finished)
         self.worker.finished.connect(self._on_worker_finished)
         if sim_mode:
             self._seed_worker_sdo_from_config()
@@ -750,6 +757,7 @@ class SoftHMIController(
         self._reset_lamps()
         self._refresh_hw_topology_offline()
         self._sync_tag_watch_permissions()
+        self._sync_drive_scanner_permissions()
 
     @Slot()
     def _on_worker_finished(self) -> None:
@@ -770,6 +778,7 @@ class SoftHMIController(
         is_online = status_key in ("connected", "sim")
         self._set_motion_controls_enabled(is_online)
         self._sync_tag_watch_permissions()
+        self._sync_drive_scanner_permissions()
         if is_online and self._tag_watch_dialog is not None and shiboken6.isValid(self._tag_watch_dialog):
             if self.worker is not None:
                 self.worker.request_symbol_list()
@@ -1917,6 +1926,74 @@ class SoftHMIController(
     def _on_symbols_discovered(self, symbols: list[dict[str, Any]]) -> None:
         if self._tag_watch_dialog is not None and shiboken6.isValid(self._tag_watch_dialog):
             self._tag_watch_dialog.set_symbols(symbols)
+
+    # --- EtherCAT Servo Drive Network Scanner ---
+
+    def _sync_drive_scanner_permissions(self) -> None:
+        if self._drive_scanner_dialog is not None and shiboken6.isValid(self._drive_scanner_dialog):
+            is_online = self.worker is not None and self._conn_state in ("connected", "sim")
+            self._drive_scanner_dialog.set_permissions(
+                self._active_role == ROLE_ENGINEER,
+                is_online,
+            )
+
+    @Slot()
+    def _on_scan_drives_clicked(self) -> None:
+        nodes = [int(ax.get("ecat_node", 1) or 1) for ax in self._get_axes_list()]
+        if self._drive_scanner_dialog is None or not shiboken6.isValid(self._drive_scanner_dialog):
+            self._drive_scanner_dialog = DriveScannerDialog(
+                initial_range="1-8",
+                configured_nodes=nodes,
+                on_start_scan=self._request_drive_scan,
+                on_cancel_scan=self._cancel_drive_scan,
+                on_bind_axis=self._on_bind_scanned_drive,
+                parent=self.window,
+            )
+        else:
+            self._drive_scanner_dialog.set_configured_nodes(nodes)
+        self._sync_drive_scanner_permissions()
+        self._drive_scanner_dialog.show()
+        self._drive_scanner_dialog.raise_()
+        self._drive_scanner_dialog.activateWindow()
+
+    def _request_drive_scan(self, nodes: list[int]) -> None:
+        if self.worker is None:
+            QMessageBox.information(
+                self.window,
+                "Not Connected",
+                "Connect in Simulation Mode or to a live NJ301 PLC before scanning EtherCAT drives.",
+            )
+            return
+        self.worker.enqueue_drive_scan(nodes)
+
+    def _cancel_drive_scan(self) -> None:
+        if self.worker is not None:
+            self.worker.cancel_drive_scan()
+
+    @Slot(int, int, int)
+    def _on_drive_scan_progress(self, done: int, total: int, current_node: int) -> None:
+        if self._drive_scanner_dialog is not None and shiboken6.isValid(self._drive_scanner_dialog):
+            self._drive_scanner_dialog.on_scan_progress(done, total, current_node)
+
+    @Slot(list)
+    def _on_drive_scan_finished(self, results: list[Any]) -> None:
+        if self._drive_scanner_dialog is not None and shiboken6.isValid(self._drive_scanner_dialog):
+            self._drive_scanner_dialog.on_scan_finished(results)
+
+    def _on_bind_scanned_drive(self, result: DriveScanResult) -> None:
+        ax = self._get_active_axis_dict()
+        ax["ecat_node"] = int(result.node_adr)
+        ax["drive_model"] = str(result.device_name or "R88D-KN02H-ECT")
+        self._load_active_axis_into_ui()
+        if self.worker is not None:
+            self.worker.update_axes(self._get_axes_list(), self._active_axis_id)
+        self._save_config()
+        self._append_alarm(
+            "INFO",
+            "ECAT",
+            f"Bound {ax['axis_id']} to Node {result.node_adr} ({ax['drive_model']}).",
+        )
+        self.statusbar.showMessage(f"Bound {ax['axis_id']} to Node {result.node_adr} ({ax['drive_model']}).")
 
     def _on_watch_tags_changed(self, tags: list[str]) -> None:
         self._watch_tags = list(dict.fromkeys(str(t).strip() for t in tags if str(t).strip()))

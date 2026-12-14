@@ -184,6 +184,8 @@ class AdminMixin:
             self.btn_manage_axes.setEnabled(perms.can_edit_tag_profile)
         if hasattr(self, "_sync_tag_watch_permissions"):
             self._sync_tag_watch_permissions()
+        if hasattr(self, "_sync_drive_scanner_permissions"):
+            self._sync_drive_scanner_permissions()
         self.btn_open_designer.setEnabled(perms.can_use_designer)
         self.btn_reload_ui.setEnabled(perms.can_use_designer)
 

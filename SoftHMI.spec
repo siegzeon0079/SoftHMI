@@ -53,6 +53,9 @@ hidden_imports = collect_submodules("aphyt") + [
     "ui_telemetry",
     "sequence_runner",
     "tag_audit_dialog",
+    "g5_catalog",
+    "drive_scanner",
+    "drive_scanner_dialog",
 ]
 
 excluded_modules = [

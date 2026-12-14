@@ -21,7 +21,9 @@ from typing import Any
 from PySide6.QtCore import QThread, Signal
 
 from axis_manager import SHARED_STATION_TAG_KEYS, default_axis_config, resolve_axis_tags
+from drive_scanner import DriveScanResult, build_scan_result
 from error_codes import format_fault_banner
+from g5_catalog import G5_VENDOR_ID, lookup_drive_by_model
 
 log = logging.getLogger("softhmi.plc")
 
@@ -186,6 +188,7 @@ SDO_MAILBOX_TAGS: dict[str, str] = {
     "err": "HMI_SDO_Err",
     "data": "HMI_SDO_Data",
 }
+SDO_STR_DATA_TAG = "HMI_SDO_StrData"
 
 ESTOP_STATUS_TAG = "HMI_Sts_EStop"
 
@@ -356,6 +359,12 @@ class MotionSimulator:
             (0x371F, 0): 300,     # Pn731: Neg torque limit
             (0x3727, 0): 2097152, # Pn739: Encoder res
             (0x6072, 0): 3000,    # CiA-402 Max Torque (0.1%)
+            (0x1018, 1): G5_VENDOR_ID,
+            (0x1018, 2): 0x00000006,
+            (0x1018, 3): 0x00020001,
+            (0x1018, 4): 0x20260001,
+            (0x1008, 0): "R88D-KN02H-ECT",
+            (0x100A, 0): "V2.10",
         }
 
     def seed_sdo_values(self, values: dict[tuple[int, int], Any]) -> None:
@@ -684,6 +693,7 @@ class MultiAxisSimulator:
         self,
         axis_tag_maps: dict[str, dict[str, str]],
         active_axis_id: str | None = None,
+        axis_meta: dict[str, dict[str, Any]] | None = None,
     ) -> None:
         if not axis_tag_maps:
             axis_tag_maps = {"MC_Axis000": dict(TAG_PROFILES[DEFAULT_TAG_PROFILE])}
@@ -693,6 +703,50 @@ class MultiAxisSimulator:
         self.active_axis_id: str = (
             active_axis_id if active_axis_id in self._sims else next(iter(self._sims))
         )
+        self._sim_nodes: dict[int, dict[str, Any]] = {}
+        self._sync_sim_nodes_from_meta(axis_meta)
+
+    @staticmethod
+    def _build_default_node_sdo(node_adr: int, drive_model: str = "R88D-KN02H-ECT") -> dict[tuple[int, int], Any]:
+        spec = lookup_drive_by_model(drive_model)
+        pid = spec.product_code if spec is not None else 0x00000006
+        model_name = spec.model if spec is not None else (drive_model or "R88D-KN02H-ECT")
+        return {
+            (0x1018, 1): G5_VENDOR_ID,
+            (0x1018, 2): pid,
+            (0x1018, 3): 0x00020001,
+            (0x1018, 4): 0x20260000 + int(node_adr),
+            (0x1008, 0): model_name,
+            (0x100A, 0): "V2.10",
+        }
+
+    def _sync_sim_nodes_from_meta(self, axis_meta: dict[str, dict[str, Any]] | None) -> None:
+        nodes: dict[int, dict[str, Any]] = {}
+        if axis_meta:
+            for meta in axis_meta.values():
+                node = int(meta.get("ecat_node", 1) or 1)
+                model = str(meta.get("drive_model", "R88D-KN02H-ECT"))
+                nodes[node] = {"sdo": self._build_default_node_sdo(node, model), "esm": "OP"}
+        if not nodes:
+            nodes[1] = {"sdo": self._build_default_node_sdo(1, "R88D-KN02H-ECT"), "esm": "OP"}
+        self._sim_nodes = nodes
+
+    def set_sim_drive_nodes(self, nodes: dict[int, dict[str, Any]]) -> None:
+        """Override simulated EtherCAT slave nodes (used for multi-drive scanner tests)."""
+        self._sim_nodes = {
+            int(k): {
+                "sdo": dict(v.get("sdo", {})),
+                "esm": str(v.get("esm", "OP")),
+            }
+            for k, v in nodes.items()
+        }
+
+    def get_sim_node_esm(self, node_adr: int) -> str:
+        """Return simulated EtherCAT State Machine string for ``node_adr``."""
+        if not bool(self.active_sim.tags.get(self.active_sim.t["sts_ecat_ok"], True)):
+            return "INIT"
+        node = self._sim_nodes.get(int(node_adr))
+        return str(node.get("esm", "UNKNOWN")) if node is not None else "UNKNOWN"
 
     @property
     def active_sim(self) -> MotionSimulator:
@@ -818,8 +872,21 @@ class MultiAxisSimulator:
         if target is not None:
             target.seed_sdo_values(values)
 
-    def read_sdo(self, index: int, subindex: int = 0) -> tuple[bool, Any, str]:
-        return self.active_sim.read_sdo(index, subindex)
+    def read_sdo(
+        self,
+        index: int,
+        subindex: int = 0,
+        node_adr: int | None = None,
+    ) -> tuple[bool, Any, str]:
+        if node_adr is None:
+            return self.active_sim.read_sdo(index, subindex)
+        node = self._sim_nodes.get(int(node_adr))
+        if node is None:
+            return (False, None, f"No EtherCAT slave at node {int(node_adr)}")
+        key = (int(index), int(subindex))
+        if key in node["sdo"]:
+            return (True, node["sdo"][key], "")
+        return (False, None, f"CoE 0x{key[0]:04X}:{key[1]:02X} not simulated on node {int(node_adr)}")
 
 
 class PlcWorker(QThread):
@@ -831,6 +898,8 @@ class PlcWorker(QThread):
     sdo_read_completed = Signal(dict)
     param_write_mismatch = Signal(str, object, object)
     symbols_discovered = Signal(list)
+    drive_scan_progress = Signal(int, int, int)
+    drive_scan_finished = Signal(list)
 
     POLL_INTERVAL_S = 0.10
     RECONNECT_INITIAL_S = 1.0
@@ -852,6 +921,7 @@ class PlcWorker(QThread):
         self.tag_profile = tag_profile if tag_profile in TAG_PROFILES else DEFAULT_TAG_PROFILE
         self._base_tags = TAG_PROFILES[self.tag_profile]
         self._axis_tags: dict[str, dict[str, str]] = self._build_axis_tag_maps(axes)
+        self._axis_meta: dict[str, dict[str, Any]] = self._build_axis_meta(axes)
         self._active_axis_id: str = (
             active_axis_id if active_axis_id in self._axis_tags else next(iter(self._axis_tags))
         )
@@ -860,7 +930,9 @@ class PlcWorker(QThread):
         self._write_queue: queue.Queue[tuple[str, Any]] = queue.Queue()
         self._scheduled_resets: list[tuple[float, str, Any]] = []
         self._simulator = (
-            MultiAxisSimulator(self._axis_tags, self._active_axis_id) if sim_mode else None
+            MultiAxisSimulator(self._axis_tags, self._active_axis_id, axis_meta=self._axis_meta)
+            if sim_mode
+            else None
         )
         self._eip: Any = None
         self._missing_optional_tags: set[str] = set()
@@ -869,9 +941,28 @@ class PlcWorker(QThread):
         self._heartbeat_enabled = True
         self._sdo_queue: list[tuple[int, dict[str, Any]]] = []
         self._sdo_active: dict[str, Any] | None = None
+        self._drive_scan: dict[str, Any] | None = None
         self._verified_param_tags: set[str] = {
             self.tags[k] for k in VERIFIED_PARAM_KEYS if k in self.tags
         }
+
+    def _build_axis_meta(self, axes: list[dict[str, Any]] | None) -> dict[str, dict[str, Any]]:
+        if not axes:
+            ax0 = default_axis_config(0)
+            return {ax0.axis_id: {"ecat_node": ax0.ecat_node, "drive_model": ax0.drive_model}}
+        meta: dict[str, dict[str, Any]] = {}
+        for idx, ax in enumerate(axes):
+            if not isinstance(ax, dict):
+                continue
+            aid = str(ax.get("axis_id", "")).strip() or f"MC_Axis{idx:03d}"
+            meta[aid] = {
+                "ecat_node": int(ax.get("ecat_node", idx + 1) or (idx + 1)),
+                "drive_model": str(ax.get("drive_model", "R88D-KN02H-ECT") or "R88D-KN02H-ECT"),
+            }
+        if not meta:
+            ax0 = default_axis_config(0)
+            meta[ax0.axis_id] = {"ecat_node": ax0.ecat_node, "drive_model": ax0.drive_model}
+        return meta
 
     def _build_axis_tag_maps(self, axes: list[dict[str, Any]] | None) -> dict[str, dict[str, str]]:
         if not axes:
@@ -970,6 +1061,20 @@ class PlcWorker(QThread):
         """Queue CoE SDO parameter reads (``[{key, index, subindex}, ...]``)."""
         self._write_queue.put(("__ENQUEUE_SDO__", (int(node_adr), list(items))))
 
+    def enqueue_drive_scan(
+        self,
+        node_addresses: list[int],
+        expected_serials: dict[int, int] | None = None,
+    ) -> None:
+        """Queue a non-blocking EtherCAT drive identity scan across ``node_addresses``."""
+        clean_nodes = sorted({max(1, min(99, int(n))) for n in node_addresses})
+        exp = {int(k): int(v) for k, v in (expected_serials or {}).items()}
+        self._write_queue.put(("__SCAN_DRIVES__", (clean_nodes, exp)))
+
+    def cancel_drive_scan(self) -> None:
+        """Cancel any active EtherCAT drive scan."""
+        self._write_queue.put(("__CANCEL_SCAN_DRIVES__", None))
+
     def seed_sim_sdo(self, values: dict[tuple[int, int], Any]) -> None:
         """Thread-safe update of simulated CoE SDO values (e.g., from ``.smc2``)."""
         if self.sim_mode:
@@ -1024,6 +1129,7 @@ class PlcWorker(QThread):
                 snapshot = self._build_snapshot(raw, poll_ms)
                 self.telemetry_updated.emit(snapshot)
                 self._step_sdo_queue(time.monotonic())
+                self._step_drive_scan(time.monotonic())
 
                 elapsed = time.monotonic() - cycle_start
                 remaining = max(0.0, self.POLL_INTERVAL_S - elapsed)
@@ -1115,6 +1221,7 @@ class PlcWorker(QThread):
             elif tag_name == "__UPDATE_AXES__":
                 axes_list, target_axis = payload
                 self._axis_tags = self._build_axis_tag_maps(axes_list)
+                self._axis_meta = self._build_axis_meta(axes_list)
                 next_axis = target_axis if target_axis in self._axis_tags else next(iter(self._axis_tags))
                 if next_axis != self._active_axis_id:
                     for j_key in ("cmd_jog_fwd", "cmd_jog_rev"):
@@ -1128,6 +1235,7 @@ class PlcWorker(QThread):
                 self._missing_optional_tags.clear()
                 if self._simulator is not None:
                     self._simulator.sync_axes(self._axis_tags, next_axis)
+                    self._simulator._sync_sim_nodes_from_meta(self._axis_meta)
             elif tag_name == "__SCHEDULE_RESET__":
                 self._scheduled_resets.append(payload)
             elif tag_name == "__SIM_INJECT_FAULT__":
@@ -1156,6 +1264,31 @@ class PlcWorker(QThread):
                 node_adr, items = payload
                 for item in items:
                     self._sdo_queue.append((node_adr, item))
+            elif tag_name == "__SCAN_DRIVES__":
+                nodes, exp_serials = payload
+                if not nodes:
+                    self.drive_scan_finished.emit([])
+                else:
+                    self._drive_scan = {
+                        "nodes": list(nodes),
+                        "total": len(nodes),
+                        "idx": 0,
+                        "results": [],
+                        "expected_serials": dict(exp_serials),
+                        "step_idx": 0,
+                        "node_data": {},
+                        "active": None,
+                    }
+            elif tag_name == "__CANCEL_SCAN_DRIVES__":
+                if self._drive_scan is not None:
+                    results = list(self._drive_scan.get("results", []))
+                    self._drive_scan = None
+                    if not self.sim_mode and self._eip is not None:
+                        try:
+                            self._eip.write_variable(SDO_MAILBOX_TAGS["read_req"], False)
+                        except Exception:
+                            pass
+                    self.drive_scan_finished.emit(results)
             else:
                 self._write_single(tag_name, payload)
 
@@ -1340,6 +1473,181 @@ class PlcWorker(QThread):
                     "error": "EC_CoESDORead error" if err else "EC_CoESDORead timeout",
                 }
             )
+
+    def _step_drive_scan(self, now: float) -> None:
+        """Advance non-blocking EtherCAT drive identity scan (sim or live CoE SDO)."""
+        scan = self._drive_scan
+        if scan is None:
+            return
+
+        nodes: list[int] = scan["nodes"]
+        total: int = scan["total"]
+        exp_serials: dict[int, int] = scan["expected_serials"]
+
+        if self.sim_mode:
+            if self._simulator is None:
+                self._drive_scan = None
+                self.drive_scan_finished.emit([])
+                return
+            for _ in range(4):
+                if scan["idx"] >= total:
+                    break
+                node_adr = nodes[scan["idx"]]
+                scan["idx"] += 1
+                ok_vid, vid, _ = self._simulator.read_sdo(0x1018, 1, node_adr=node_adr)
+                if ok_vid and vid is not None:
+                    _, pid, _ = self._simulator.read_sdo(0x1018, 2, node_adr=node_adr)
+                    _, rev, _ = self._simulator.read_sdo(0x1018, 3, node_adr=node_adr)
+                    _, ser, _ = self._simulator.read_sdo(0x1018, 4, node_adr=node_adr)
+                    ok_name, name, _ = self._simulator.read_sdo(0x1008, 0, node_adr=node_adr)
+                    ok_sw, sw, _ = self._simulator.read_sdo(0x100A, 0, node_adr=node_adr)
+                    scan["results"].append(
+                        build_scan_result(
+                            node_adr=node_adr,
+                            vendor_id=int(vid or 0),
+                            product_code=int(pid or 0),
+                            revision=int(rev or 0),
+                            serial_number=int(ser or 0),
+                            device_name=str(name or "") if ok_name else "",
+                            sw_version=str(sw or "") if ok_sw else "",
+                            esm_state=self._simulator.get_sim_node_esm(node_adr),
+                            expected_serial=exp_serials.get(node_adr),
+                        )
+                    )
+                self.drive_scan_progress.emit(scan["idx"], total, node_adr)
+            if scan["idx"] >= total:
+                results: list[DriveScanResult] = list(scan["results"])
+                self._drive_scan = None
+                self.drive_scan_finished.emit(results)
+            return
+
+        if self._eip is None or self._sdo_active is not None:
+            return
+
+        if scan["idx"] >= total:
+            results = list(scan["results"])
+            self._drive_scan = None
+            self.drive_scan_finished.emit(results)
+            return
+
+        node_adr = nodes[scan["idx"]]
+        probes: list[tuple[int, int, str, bool]] = [
+            (0x1018, 1, "vendor", False),
+            (0x1018, 2, "product", False),
+            (0x1018, 3, "revision", False),
+            (0x1018, 4, "serial", False),
+        ]
+        if SDO_STR_DATA_TAG not in self._missing_optional_tags:
+            probes.extend(
+                [
+                    (0x1008, 0, "name", True),
+                    (0x100A, 0, "sw", True),
+                ]
+            )
+
+        active = scan["active"]
+        if active is None:
+            if scan["step_idx"] >= len(probes):
+                nd = scan["node_data"]
+                ecat_ok = bool(self._eip.read_variable(self.tags["sts_ecat_ok"])) if "sts_ecat_ok" in self.tags else True
+                scan["results"].append(
+                    build_scan_result(
+                        node_adr=node_adr,
+                        vendor_id=int(nd.get("vendor", 0) or 0),
+                        product_code=int(nd.get("product", 0) or 0),
+                        revision=int(nd.get("revision", 0) or 0),
+                        serial_number=int(nd.get("serial", 0) or 0),
+                        device_name=str(nd.get("name", "") or ""),
+                        sw_version=str(nd.get("sw", "") or ""),
+                        esm_state="OP" if ecat_ok else "UNKNOWN",
+                        expected_serial=exp_serials.get(node_adr),
+                    )
+                )
+                scan["idx"] += 1
+                scan["step_idx"] = 0
+                scan["node_data"] = {}
+                self.drive_scan_progress.emit(scan["idx"], total, node_adr)
+                if scan["idx"] >= total:
+                    results = list(scan["results"])
+                    self._drive_scan = None
+                    self.drive_scan_finished.emit(results)
+                return
+
+            idx, sub, field_name, is_str = probes[scan["step_idx"]]
+            try:
+                self._eip.write_variable(SDO_MAILBOX_TAGS["node_adr"], int(node_adr))
+                self._eip.write_variable(SDO_MAILBOX_TAGS["index"], idx)
+                self._eip.write_variable(SDO_MAILBOX_TAGS["subindex"], sub)
+                self._eip.write_variable(SDO_MAILBOX_TAGS["read_req"], True)
+            except Exception as exc:
+                self.log_message.emit(
+                    "Drive scan aborted: HMI_SDO_* tags not published on PLC "
+                    f"(import SDO_Mailbox_GlobalVariables.tsv & HMI_Interface.st Section 9): {exc}"
+                )
+                results = list(scan["results"])
+                self._drive_scan = None
+                self.drive_scan_finished.emit(results)
+                return
+
+            scan["active"] = {
+                "field": field_name,
+                "is_str": is_str,
+                "deadline": now + 0.6,
+            }
+            return
+
+        try:
+            done = bool(self._eip.read_variable(SDO_MAILBOX_TAGS["done"]))
+            err = bool(self._eip.read_variable(SDO_MAILBOX_TAGS["err"]))
+        except Exception as exc:
+            self.log_message.emit(f"Drive scan read error on node {node_adr}: {exc}")
+            scan["active"] = None
+            scan["idx"] += 1
+            scan["step_idx"] = 0
+            scan["node_data"] = {}
+            self.drive_scan_progress.emit(scan["idx"], total, node_adr)
+            return
+
+        if done:
+            field_name = active["field"]
+            if active["is_str"]:
+                try:
+                    val = self._eip.read_variable(SDO_STR_DATA_TAG)
+                except Exception:
+                    self._missing_optional_tags.add(SDO_STR_DATA_TAG)
+                    val = ""
+                scan["node_data"][field_name] = str(val or "").strip()
+            else:
+                try:
+                    val = self._eip.read_variable(SDO_MAILBOX_TAGS["data"])
+                except Exception:
+                    val = 0
+                scan["node_data"][field_name] = int(val or 0)
+            try:
+                self._eip.write_variable(SDO_MAILBOX_TAGS["read_req"], False)
+            except Exception:
+                pass
+            scan["active"] = None
+            scan["step_idx"] += 1
+        elif err or now > active["deadline"]:
+            try:
+                self._eip.write_variable(SDO_MAILBOX_TAGS["read_req"], False)
+            except Exception:
+                pass
+            field_name = active["field"]
+            scan["active"] = None
+            if field_name == "vendor":
+                # No slave responded at this node; skip immediately to next node.
+                scan["idx"] += 1
+                scan["step_idx"] = 0
+                scan["node_data"] = {}
+                self.drive_scan_progress.emit(scan["idx"], total, node_adr)
+                if scan["idx"] >= total:
+                    results = list(scan["results"])
+                    self._drive_scan = None
+                    self.drive_scan_finished.emit(results)
+            else:
+                scan["step_idx"] += 1
 
     def _write_single(self, tag_name: str, value: Any) -> None:
         if self.sim_mode:
