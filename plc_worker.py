@@ -228,6 +228,23 @@ VERIFIED_PARAM_KEYS: tuple[str, ...] = (
 )
 
 
+def _cip_to_int(val: Any) -> int:
+    """Convert a CIP value (including little-endian ``bytes`` for IEC ``WORD``) to ``int``."""
+    if val is None or isinstance(val, bool):
+        return int(val) if isinstance(val, bool) else 0
+    if isinstance(val, (bytes, bytearray)):
+        return int.from_bytes(val, byteorder="little", signed=False)
+    if isinstance(val, str):
+        try:
+            return int(val.strip(), 0)
+        except ValueError:
+            return 0
+    try:
+        return int(val)
+    except (TypeError, ValueError):
+        return 0
+
+
 def _infer_iec_type(value: Any) -> str:
     """Infer an IEC 61131-3 type label from a Python value (bool before int!)."""
     if isinstance(value, bool):
@@ -1227,6 +1244,7 @@ class PlcWorker(QThread):
             else None
         )
         self._eip: Any = None
+        self._canonical_tags: dict[str, str] = {}
         self._missing_optional_tags: set[str] = set()
         self._extra_read_tags: list[str] = list(dict.fromkeys(t for t in (extra_read_tags or []) if t))
         self._heartbeat = 0
@@ -1459,6 +1477,10 @@ class PlcWorker(QThread):
                 elapsed = time.monotonic() - cycle_start
                 remaining = max(0.0, self.POLL_INTERVAL_S - elapsed)
                 self._interruptible_sleep(remaining)
+        except Exception as exc:
+            log.exception("Unhandled error in PlcWorker poll loop")
+            self.connection_changed.emit("error", f"● WORKER ERROR: {exc}")
+            self.log_message.emit(f"PlcWorker error: {exc}")
         finally:
             self._safe_shutdown_outputs()
             self._disconnect_live()
@@ -2298,15 +2320,7 @@ class PlcWorker(QThread):
 
     @staticmethod
     def _parse_int_sdo(val: Any) -> int:
-        if isinstance(val, str):
-            try:
-                return int(val.strip(), 0)
-            except ValueError:
-                return 0
-        try:
-            return int(val or 0)
-        except (TypeError, ValueError):
-            return 0
+        return _cip_to_int(val)
 
     def _step_diag_requests(self, now: float) -> None:
         """Process on-demand Drive I/O (6041/4000/60FD) and 10F3 Diagnosis History reads."""
@@ -2515,10 +2529,11 @@ class PlcWorker(QThread):
 
         if self._eip is None:
             return
+        resolved = self._resolve_live_tag(tag_name)
         try:
-            self._eip.write_variable(tag_name, value)
+            self._eip.write_variable(resolved, value)
             if tag_name in self._verified_param_tags:
-                actual = self._eip.read_variable(tag_name)
+                actual = self._eip.read_variable(resolved)
                 if not _param_values_match(value, actual):
                     log.warning("Parameter readback mismatch (%s): wrote %s, read %s", tag_name, value, actual)
                     self.param_write_mismatch.emit(tag_name, value, actual)
@@ -2526,6 +2541,29 @@ class PlcWorker(QThread):
         except Exception as exc:
             log.error("Write failed (%s): %s", tag_name, exc)
             self.log_message.emit(f"Write failed ({tag_name}): {exc}")
+
+    def _resolve_live_tag(self, tag_name: str) -> str:
+        """Resolve a tag name case-insensitively against the connected PLC dictionary."""
+        return self._canonical_tags.get(tag_name.lower(), tag_name)
+
+    def _populate_canonical_tags(self, eip: Any) -> None:
+        names: list[str] = []
+        if hasattr(eip, "user_variable_list"):
+            try:
+                names = list(eip.user_variable_list())
+            except Exception:
+                names = []
+        if not names and hasattr(eip, "variable_list"):
+            try:
+                names = list(eip.variable_list())
+            except Exception:
+                names = []
+        if not names:
+            dispatcher = getattr(eip, "connected_cip_dispatcher", None)
+            var_dict = getattr(dispatcher, "variables", None)
+            if isinstance(var_dict, dict):
+                names = list(var_dict.keys())
+        self._canonical_tags = {str(n).lower(): str(n) for n in names if not str(n).startswith("_")}
 
     def _connect_live(self) -> bool:
         try:
@@ -2545,6 +2583,7 @@ class PlcWorker(QThread):
             if hasattr(eip, "register_session"):
                 eip.register_session()
             eip.update_variable_dictionary()
+            self._populate_canonical_tags(eip)
             self._eip = eip
             self._heartbeat_enabled = True
             self._clear_motion_commands()
@@ -2568,7 +2607,7 @@ class PlcWorker(QThread):
         try:
             for key in CORE_READ_KEYS:
                 tag = self.tags[key]
-                data[tag] = self._eip.read_variable(tag)
+                data[tag] = self._eip.read_variable(self._resolve_live_tag(tag))
         except Exception as exc:
             self.log_message.emit(f"Tag read error: {exc}")
             return None
@@ -2578,7 +2617,7 @@ class PlcWorker(QThread):
             if tag in self._missing_optional_tags:
                 continue
             try:
-                data[tag] = self._eip.read_variable(tag)
+                data[tag] = self._eip.read_variable(self._resolve_live_tag(tag))
             except Exception:
                 self._missing_optional_tags.add(tag)
                 self.log_message.emit(f"Optional PLC tag not published: {tag}")
@@ -2587,21 +2626,21 @@ class PlcWorker(QThread):
             if tag in data or tag in self._missing_optional_tags:
                 continue
             try:
-                data[tag] = self._eip.read_variable(tag)
+                data[tag] = self._eip.read_variable(self._resolve_live_tag(tag))
             except Exception:
                 self._missing_optional_tags.add(tag)
                 self.log_message.emit(f"Custom PLC tag not published: {tag}")
 
         if ESTOP_STATUS_TAG not in data and ESTOP_STATUS_TAG not in self._missing_optional_tags:
             try:
-                data[ESTOP_STATUS_TAG] = self._eip.read_variable(ESTOP_STATUS_TAG)
+                data[ESTOP_STATUS_TAG] = self._eip.read_variable(self._resolve_live_tag(ESTOP_STATUS_TAG))
             except Exception:
                 self._missing_optional_tags.add(ESTOP_STATUS_TAG)
                 self.log_message.emit(f"Optional PLC tag not published: {ESTOP_STATUS_TAG}")
 
         if FOLLOW_ERR_TAG not in data and FOLLOW_ERR_TAG not in self._missing_optional_tags:
             try:
-                data[FOLLOW_ERR_TAG] = self._eip.read_variable(FOLLOW_ERR_TAG)
+                data[FOLLOW_ERR_TAG] = self._eip.read_variable(self._resolve_live_tag(FOLLOW_ERR_TAG))
             except Exception:
                 self._missing_optional_tags.add(FOLLOW_ERR_TAG)
 
@@ -2637,7 +2676,7 @@ class PlcWorker(QThread):
         t = self.tags
         axis_error = bool(raw.get(t["sts_axis_error"], False))
         drive_fault = bool(raw.get(t["sts_drive_fault"], False))
-        error_id = int(raw.get(t["sts_error_id"], 0) or 0)
+        error_id = _cip_to_int(raw.get(t["sts_error_id"], 0))
         estop_active = bool(raw.get(ESTOP_STATUS_TAG, False))
 
         if estop_active:
@@ -2687,18 +2726,18 @@ class PlcWorker(QThread):
             lock1=bool(raw.get(t["sts_lock1"], False)),
             pwr_busy=bool(raw.get(t["fb_pwr_busy"], False)),
             pwr_err=bool(raw.get(t["fb_pwr_err"], False)),
-            pwr_err_id=int(raw.get(t["fb_pwr_errid"], 0) or 0),
+            pwr_err_id=_cip_to_int(raw.get(t["fb_pwr_errid"], 0)),
             home_done=bool(raw.get(t["fb_hm_done"], False)),
             home_busy=bool(raw.get(t["fb_hm_busy"], False)),
             home_aborted=bool(raw.get(t["fb_hm_ca"], False)),
             home_err=bool(raw.get(t["fb_hm_err"], False)),
-            home_err_id=int(raw.get(t["fb_hm_errid"], 0) or 0),
+            home_err_id=_cip_to_int(raw.get(t["fb_hm_errid"], 0)),
             move_done=bool(raw.get(t["fb_mv_done"], False)),
             move_busy=bool(raw.get(t["fb_mv_busy"], False)),
             move_active=bool(raw.get(t["fb_mv_actv"], False)),
             move_aborted=bool(raw.get(t["fb_mv_ca"], False)),
             move_err=bool(raw.get(t["fb_mv_err"], False)),
-            move_err_id=int(raw.get(t["fb_mv_errid"], 0) or 0),
+            move_err_id=_cip_to_int(raw.get(t["fb_mv_errid"], 0)),
             wd_trip=bool(raw.get(t["sts_wd_trip"], False)),
             estop_active=estop_active,
             sto_active=estop_active,

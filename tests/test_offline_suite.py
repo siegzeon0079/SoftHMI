@@ -583,6 +583,95 @@ def test_tag_audit_and_travel_bar() -> None:
     print("[PASS] 9. In-app TagAuditDialog & AxisTravelBarWidget")
 
 
+def test_cip_word_bytes_and_case_insensitive_tag_resolution() -> None:
+    """Verify aphyt WORD bytes decoding and case-insensitive NJ301 tag resolution."""
+    from plc_worker import _cip_to_int
+    from tools.plc_tag_checker import audit_tag_dictionary
+
+    assert _cip_to_int(b"\x00\x00") == 0
+    assert _cip_to_int(b"\x30\x54") == 0x5430
+
+    expected = TAG_PROFILES["Test Ladder (Section0)"]
+    plc_vars = {tag for tag in expected.values()}
+    plc_vars.discard("mc_en")
+    plc_vars.discard("Pwr_Bsy")
+    plc_vars.discard("Pwr_Err")
+    plc_vars.discard("Pwr_ErrID")
+    plc_vars.update({"MC_en", "pwr_Bsy", "pwr_Err", "pwr_ErrID"})
+    present, missing = audit_tag_dictionary(plc_vars, expected)
+    assert len(missing) == 0
+    assert len(present) == len(expected)
+
+    plc_mem: dict[str, object] = {
+        "HMI_Act_Pos": 123.0,
+        "HMI_Act_Vel": 0.0,
+        "HMI_Act_Torque": 0.0,
+        "pwr_Status": False,
+        "pwr_homed": False,
+        "HMI_Sts_Busy": False,
+        "HMI_Sts_AxisError": True,
+        "HMI_Sts_DriveFault": False,
+        "HMI_Sts_ErrorID": b"\x30\x54",
+        "MC_en": False,
+        "pwr_Bsy": True,
+        "pwr_Err": False,
+        "pwr_ErrID": b"\x00\x00",
+    }
+
+    class FakeCaseNSeries:
+        def connect_explicit(self, host: str, connection_timeout: float | None = None) -> None:
+            pass
+
+        def register_session(self) -> None:
+            pass
+
+        def update_variable_dictionary(self) -> None:
+            pass
+
+        def user_variable_list(self) -> list[str]:
+            return list(plc_mem.keys())
+
+        def read_variable(self, name: str):
+            return plc_mem[name]
+
+        def write_variable(self, name: str, value) -> None:
+            plc_mem[name] = value
+
+        def close_explicit(self) -> None:
+            pass
+
+    fake_aphyt = types.ModuleType("aphyt")
+    fake_omron = types.ModuleType("aphyt.omron")
+    fake_omron.NSeries = FakeCaseNSeries
+    fake_aphyt.omron = fake_omron
+    orig = (sys.modules.get("aphyt"), sys.modules.get("aphyt.omron"))
+    sys.modules["aphyt"], sys.modules["aphyt.omron"] = fake_aphyt, fake_omron
+
+    app = QApplication.instance() or QApplication(sys.argv)
+    snaps: list[TelemetrySnapshot] = []
+    worker = PlcWorker(ip_address="192.168.250.1", sim_mode=False, tag_profile="Test Ladder (Section0)")
+    worker.telemetry_updated.connect(snaps.append)
+    try:
+        worker.start()
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline and not snaps:
+            app.processEvents()
+            time.sleep(0.02)
+        assert snaps, "PlcWorker should emit TelemetrySnapshot even with bytes WORD & differing tag case"
+        assert snaps[0].error_id == 0x5430
+        assert snaps[0].mc_en is False
+        assert snaps[0].pwr_busy is True
+    finally:
+        worker.stop_worker()
+        worker.wait(2000)
+        for name, mod in zip(("aphyt", "aphyt.omron"), orig):
+            if mod is not None:
+                sys.modules[name] = mod
+            else:
+                sys.modules.pop(name, None)
+    print("[PASS] 10. CIP WORD bytes & case-insensitive tag resolution")
+
+
 def main() -> int:
     test_error_codes()
     test_config_manager()

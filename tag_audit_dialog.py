@@ -97,15 +97,17 @@ def run_tag_audit(
         else:
             published = set()
 
+        lower_map = {v.lower(): v for v in published}
         present = []
         missing = []
         for key, tag in expected.items():
-            if tag in published:
+            canonical = lower_map.get(tag.lower())
+            if canonical is not None:
                 try:
-                    val = eip.read_variable(tag)
+                    val = eip.read_variable(canonical)
                 except Exception as exc:
                     val = f"<read error: {exc}>"
-                present.append((key, tag, val))
+                present.append((key, canonical, val))
             else:
                 missing.append((key, tag))
 

@@ -830,6 +830,10 @@ class SoftHMIController(
             self.chk_sim_mode.setEnabled(perms.can_edit_connection)
             self.cbo_tag_profile.setEnabled(perms.can_edit_tag_profile)
             self._sync_sim_mode_ui(self.chk_sim_mode.isChecked())
+            if self._conn_state in ("connected", "connecting", "sim"):
+                self._conn_state = "disconnected"
+                self._set_status_pill("disconnected", t("conn.disconnected"))
+                self._refresh_hw_topology_offline()
 
     @Slot(str, str)
     def _on_connection_changed(self, status_key: str, status_text: str) -> None:

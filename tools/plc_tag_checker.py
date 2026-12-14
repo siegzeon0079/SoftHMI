@@ -21,15 +21,17 @@ def audit_tag_dictionary(
     published_vars: set[str],
     expected_tags: dict[str, str],
 ) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
-    """Compare published PLC variables against expected SoftHMI tags.
+    """Compare published PLC variables against expected SoftHMI tags (case-insensitive).
 
     Returns ``(present, missing)`` where each item is ``(logical_key, plc_tag)``.
     """
+    lower_map = {v.lower(): v for v in published_vars}
     present: list[tuple[str, str]] = []
     missing: list[tuple[str, str]] = []
     for key, tag in expected_tags.items():
-        if tag in published_vars:
-            present.append((key, tag))
+        canonical = lower_map.get(tag.lower())
+        if canonical is not None:
+            present.append((key, canonical))
         else:
             missing.append((key, tag))
     return present, missing
