@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from unit_scaler import DEFAULT_PULSES_PER_REV, DEFAULT_SCALES_BY_UNIT, SUPPORTED_UNITS
+from user_roles import DEFAULT_ENGINEER_PIN, DEFAULT_INSTRUCTOR_PIN, ROLE_ENGINEER, ROLE_OPERATOR, VALID_ROLES
 
 DEFAULT_PRESETS: dict[str, dict[str, float]] = {
     "Section0 Test (500k pls)": {
@@ -76,7 +77,12 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "display_unit": "pls",
     "scales_by_unit": DEFAULT_SCALES_BY_UNIT,
     "pulses_per_rev": DEFAULT_PULSES_PER_REV,
-    "operator_lock": {"enabled": False, "pin": "1234"},
+    "operator_lock": {"enabled": False, "pin": DEFAULT_INSTRUCTOR_PIN},
+    "user_roles": {
+        "active_role": ROLE_ENGINEER,
+        "instructor_pin": DEFAULT_INSTRUCTOR_PIN,
+        "engineer_pin": DEFAULT_ENGINEER_PIN,
+    },
     "require_alarm_ack": False,
     "ui_customization": DEFAULT_UI_CUSTOMIZATION,
     "smc2_project": {},
@@ -139,10 +145,29 @@ def _merge_config_dict(raw: dict[str, Any]) -> dict[str, Any]:
 
     if isinstance(raw.get("operator_lock"), dict):
         op_raw = raw["operator_lock"]
-        pin_str = str(op_raw.get("pin", "1234")).strip() or "1234"
+        pin_str = str(op_raw.get("pin", DEFAULT_INSTRUCTOR_PIN)).strip() or DEFAULT_INSTRUCTOR_PIN
         merged["operator_lock"] = {
             "enabled": bool(op_raw.get("enabled", False)),
             "pin": pin_str,
+        }
+
+    if isinstance(raw.get("user_roles"), dict):
+        ur_raw = raw["user_roles"]
+        role = str(ur_raw.get("active_role", ROLE_ENGINEER)).lower()
+        if role not in VALID_ROLES:
+            role = ROLE_ENGINEER
+        inst_pin = str(ur_raw.get("instructor_pin", merged["operator_lock"]["pin"])).strip() or DEFAULT_INSTRUCTOR_PIN
+        eng_pin = str(ur_raw.get("engineer_pin", DEFAULT_ENGINEER_PIN)).strip() or DEFAULT_ENGINEER_PIN
+        merged["user_roles"] = {
+            "active_role": role,
+            "instructor_pin": inst_pin,
+            "engineer_pin": eng_pin,
+        }
+    else:
+        merged["user_roles"] = {
+            "active_role": ROLE_OPERATOR if merged["operator_lock"]["enabled"] else ROLE_ENGINEER,
+            "instructor_pin": merged["operator_lock"]["pin"],
+            "engineer_pin": DEFAULT_ENGINEER_PIN,
         }
 
     if isinstance(raw.get("smc2_project"), dict):

@@ -38,6 +38,7 @@ hidden_imports = collect_submodules("aphyt") + [
     "smc2_reader",
     "smc2_dialog",
     "alarm_manager",
+    "user_roles",
     "app_logging",
     "app_paths",
     "ui_admin",

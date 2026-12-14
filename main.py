@@ -73,6 +73,7 @@ from sequence_runner import (
     SequenceStep,
 )
 from unit_scaler import DEFAULT_PULSES_PER_REV, DEFAULT_SCALES_BY_UNIT, UnitScaler
+from user_roles import DEFAULT_ENGINEER_PIN, DEFAULT_INSTRUCTOR_PIN, ROLE_ENGINEER, ROLE_OPERATOR, VALID_ROLES, get_permissions
 
 TWidget = TypeVar("TWidget", bound=QWidget)
 
@@ -131,7 +132,12 @@ class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObje
         self._seq_runner = SequenceRunner()
         self._seq_steps: list[SequenceStep] = [SequenceStep.from_dict(s.to_dict()) for s in DEFAULT_SEQUENCE]
         op_lock = self._config.get("operator_lock", {})
-        self._operator_locked: bool = bool(op_lock.get("enabled", False))
+        ur_cfg = self._config.get("user_roles", {})
+        role_raw = str(ur_cfg.get("active_role", "")).lower()
+        if role_raw not in VALID_ROLES:
+            role_raw = ROLE_OPERATOR if bool(op_lock.get("enabled", False)) else ROLE_ENGINEER
+        self._active_role: str = role_raw
+        self._operator_locked: bool = self._active_role == ROLE_OPERATOR
 
         self._alarm_mgr = AlarmHistoryManager(
             file_path=alarm_history_path or (writable_app_dir() / "logs" / "alarm_history.json"),
@@ -174,7 +180,7 @@ class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObje
             persist=False,
         )
         self._connect_signals()
-        self.set_operator_locked(self._operator_locked, persist=False)
+        self.set_user_role(self._active_role, persist=False)
 
         self._esc_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Escape), self.window)
         self._esc_shortcut.activated.connect(self._on_escape_stop)
@@ -696,8 +702,9 @@ class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObje
         self._set_motion_controls_enabled(False)
         self.btn_connect.setChecked(False)
         self.btn_connect.setText("Connect")
-        self.chk_sim_mode.setEnabled(not self._operator_locked)
-        self.cbo_tag_profile.setEnabled(not self._operator_locked)
+        perms = get_permissions(self._active_role)
+        self.chk_sim_mode.setEnabled(perms.can_edit_connection)
+        self.cbo_tag_profile.setEnabled(perms.can_edit_tag_profile)
         self._sync_sim_mode_ui(self.chk_sim_mode.isChecked())
         self._set_status_pill("disconnected", "● DISCONNECTED")
         self._conn_state = "disconnected"
@@ -711,8 +718,9 @@ class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObje
             self._set_motion_controls_enabled(False)
             self.btn_connect.setChecked(False)
             self.btn_connect.setText("Connect")
-            self.chk_sim_mode.setEnabled(not self._operator_locked)
-            self.cbo_tag_profile.setEnabled(not self._operator_locked)
+            perms = get_permissions(self._active_role)
+            self.chk_sim_mode.setEnabled(perms.can_edit_connection)
+            self.cbo_tag_profile.setEnabled(perms.can_edit_tag_profile)
             self._sync_sim_mode_ui(self.chk_sim_mode.isChecked())
 
     @Slot(str, str)
@@ -1420,10 +1428,18 @@ class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObje
             return
 
         current_ui_cfg = self._config.get("ui_customization", DEFAULT_UI_CUSTOMIZATION)
-        pin = str(self._config.get("operator_lock", {}).get("pin", "1234"))
-        dlg = HmiDesignerDialog(current_ui_cfg, self._default_labels, lock_pin=pin, parent=self.window)
+        ur_cfg = self._config.get("user_roles", {})
+        pin = str(ur_cfg.get("instructor_pin", self._config.get("operator_lock", {}).get("pin", DEFAULT_INSTRUCTOR_PIN)))
+        eng_pin = str(ur_cfg.get("engineer_pin", DEFAULT_ENGINEER_PIN))
+        dlg = HmiDesignerDialog(
+            current_ui_cfg,
+            self._default_labels,
+            lock_pin=pin,
+            engineer_pin=eng_pin,
+            parent=self.window,
+        )
         dlg.customization_applied.connect(
-            lambda cfg, d=dlg: self._apply_designer_changes(cfg, d.get_lock_pin())
+            lambda cfg, d=dlg: self._apply_designer_changes(cfg, d.get_lock_pin(), d.get_engineer_pin())
         )
         dlg.reset_requested.connect(self.reset_ui_customization)
         dlg.open_qt_designer_requested.connect(self._launch_external_qt_designer)
@@ -1432,9 +1448,17 @@ class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObje
         self._designer_dialog = dlg
         dlg.show()
 
-    def _apply_designer_changes(self, cfg: dict[str, Any], lock_pin: str) -> None:
-        op_lock = self._config.setdefault("operator_lock", {"enabled": False, "pin": "1234"})
-        op_lock["pin"] = str(lock_pin or "1234")
+    def _apply_designer_changes(self, cfg: dict[str, Any], lock_pin: str, engineer_pin: str = DEFAULT_ENGINEER_PIN) -> None:
+        clean_inst = str(lock_pin or DEFAULT_INSTRUCTOR_PIN)
+        clean_eng = str(engineer_pin or DEFAULT_ENGINEER_PIN)
+        op_lock = self._config.setdefault("operator_lock", {"enabled": False, "pin": DEFAULT_INSTRUCTOR_PIN})
+        op_lock["pin"] = clean_inst
+        ur_cfg = self._config.setdefault(
+            "user_roles",
+            {"active_role": self._active_role, "instructor_pin": clean_inst, "engineer_pin": clean_eng},
+        )
+        ur_cfg["instructor_pin"] = clean_inst
+        ur_cfg["engineer_pin"] = clean_eng
         self.apply_ui_customization(cfg, persist=True)
 
     @Slot()
@@ -1716,7 +1740,7 @@ class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObje
                 persist=False,
             )
             self._connect_signals()
-            self.set_operator_locked(self._operator_locked, persist=False)
+            self.set_user_role(self._active_role, persist=False)
             self._esc_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Escape), self.window)
             self._esc_shortcut.activated.connect(self._on_escape_stop)
             self.window.installEventFilter(self)

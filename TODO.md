@@ -110,7 +110,7 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](sysmac_plc/
 
 ### Features
 - [x] Persist alarm history to disk, add export, and an acknowledge-required workflow ([alarm_manager.py](alarm_manager.py): `logs/alarm_history.json`, CSV/JSON export, `Require Ack` reset interlock, `Ack Selected` / `Ack All`)
-- [ ] Add user roles (operator / instructor / engineer) extending the operator lock
+- [x] Add user roles (operator / instructor / engineer) extending the operator lock ([user_roles.py](user_roles.py), `RoleSwitchDialog` in [ui_admin.py](ui_admin.py), Instructor/Engineer PINs in [hmi_designer.py](hmi_designer.py))
 - [ ] Extend sequence editor: conditional steps, dwell steps, digital I/O waits
 - [ ] Verify parameter writes by reading back and flagging mismatches
 - [x] **Sysmac Project (`.smc2`) Auto-Import (offline):** shared [smc2_reader.py](smc2_reader.py) parses controller model/IP, EtherCAT drive metadata (`R88D-KN02H-ECT`, node address), `MC_Axis000` unit conversion (`pls/rev`, `pls/unit`, limits, homing), tag-profile readiness, and saved `Pn*` servo parameters; added **"Load .smc2"** (`Smc2ImportDialog`) and **"Drive Params"** (`DriveParamsDialog`) in [smc2_dialog.py](smc2_dialog.py) with Omron G5 `Pn` code descriptions and CSV export

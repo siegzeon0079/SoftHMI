@@ -236,6 +236,7 @@ class HmiDesignerDialog(QDialog):
         current_cfg: dict[str, Any],
         default_labels: dict[str, str],
         lock_pin: str = "1234",
+        engineer_pin: str = "0000",
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -244,6 +245,7 @@ class HmiDesignerDialog(QDialog):
         self._cfg = copy.deepcopy(current_cfg)
         self._default_labels = dict(default_labels)
         self._lock_pin = str(lock_pin or "1234")
+        self._engineer_pin = str(engineer_pin or "0000")
 
         self._build_ui()
         self._load_values(self._cfg)
@@ -271,11 +273,15 @@ class HmiDesignerDialog(QDialog):
         self.txt_lock_pin = QLineEdit(self._lock_pin)
         self.txt_lock_pin.setEchoMode(QLineEdit.EchoMode.Password)
         self.txt_lock_pin.setPlaceholderText("Default: 1234")
+        self.txt_engineer_pin = QLineEdit(self._engineer_pin)
+        self.txt_engineer_pin.setEchoMode(QLineEdit.EchoMode.Password)
+        self.txt_engineer_pin.setPlaceholderText("Default: 0000")
 
         form_theme.addRow("Station Title:", self.line_station_title)
         form_theme.addRow("Color Theme:", self.cbo_theme)
         form_theme.addRow("Base Font Size:", self.spin_font_size)
         form_theme.addRow("Instructor Lock PIN:", self.txt_lock_pin)
+        form_theme.addRow("Engineer PIN:", self.txt_engineer_pin)
         form_theme.addRow("", self.chk_touch_mode)
         app_lay.addWidget(grp_theme)
 
@@ -492,6 +498,10 @@ class HmiDesignerDialog(QDialog):
     def get_lock_pin(self) -> str:
         """Return configured instructor lock PIN."""
         return self.txt_lock_pin.text().strip() or "1234"
+
+    def get_engineer_pin(self) -> str:
+        """Return configured engineer role PIN."""
+        return self.txt_engineer_pin.text().strip() or "0000"
 
     def collect_config(self) -> dict[str, Any]:
         """Collect current dialog selections as a ``ui_customization`` dictionary."""
