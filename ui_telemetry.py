@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
 )
 
+from lab_report import LabReportData, export_lab_report
 from plc_worker import DEFAULT_TAG_PROFILE
 from tag_audit_dialog import TagAuditDialog
 from app_paths import writable_app_dir
@@ -139,6 +140,79 @@ class TelemetryToolsMixin:
         self.curve_torque.setData(list(self._time_buf), list(self._torque_buf))
         self.lbl_record_status.setText(f"Replaying: {csv_path.name} ({len(times)} rows)")
         return len(times)
+
+    @Slot()
+    def _on_export_report_clicked(self) -> None:
+        logs_dir = writable_app_dir() / "logs"
+        logs_dir.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        path_str, selected_filter = QFileDialog.getSaveFileName(
+            self.window,
+            "Export Lab Report",
+            str(logs_dir / f"lab_report_{stamp}.html"),
+            "HTML Lab Report (*.html);;Markdown Lab Report (*.md)",
+        )
+        if not path_str:
+            return
+        target = Path(path_str)
+        if "Markdown" in selected_filter and target.suffix.lower() not in (".md", ".markdown"):
+            target = target.with_suffix(".md")
+        elif "HTML" in selected_filter and target.suffix.lower() not in (".html", ".htm"):
+            target = target.with_suffix(".html")
+        out_path = self.export_lab_report(target)
+        QMessageBox.information(self.window, "Lab Report Exported", f"Saved lab report to:\n{out_path}")
+
+    def export_lab_report(self, target_path: Path | None = None) -> Path:
+        """Generate a one-click HTML or Markdown lab report with chart, peaks, sequence, and alarms."""
+        logs_dir = writable_app_dir() / "logs"
+        logs_dir.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        out_path = Path(target_path) if target_path is not None else (logs_dir / f"lab_report_{stamp}.html")
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+
+        is_md = out_path.suffix.lower() in (".md", ".markdown")
+        chart_path = (
+            out_path.with_name(f"{out_path.stem}_trend.png")
+            if is_md
+            else out_path.with_name(f"._{out_path.stem}_tmp_trend.png")
+        )
+        self.frame_trend_chart.grab().save(str(chart_path), "PNG")
+
+        ui_cfg = self._config.get("ui_customization", {})
+        station_title = str(ui_cfg.get("station_title", "SoftHMI | NJ301-1100"))
+        mode_str = (
+            "Simulation Mode"
+            if self.chk_sim_mode.isChecked()
+            else f"Live PLC ({self._conn_state})"
+        )
+        data = LabReportData(
+            generated_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            station_title=station_title,
+            plc_ip=self.line_plc_ip.text().strip() or "192.168.250.1",
+            mode=mode_str,
+            tag_profile=self.cbo_tag_profile.currentText() or DEFAULT_TAG_PROFILE,
+            active_axis=dict(self._get_active_axis_dict()),
+            axes=list(self._get_axes_list()),
+            smc2_info=dict(self._config.get("smc2_project", {})),
+            display_unit=self._scaler.unit,
+            scale_pls_per_unit=self._scaler.effective_scale,
+            pulses_per_rev=self._scaler.pulses_per_rev,
+            peak_vel_display=self._scaler.to_display(self._peak_vel_pls),
+            peak_vel_rpm=self._scaler.to_rpm(self._peak_vel_pls),
+            peak_torque_pct=float(self._peak_torque),
+            sample_count=len(self._time_buf),
+            chart_png_path=chart_path if chart_path.is_file() else None,
+            sequence_steps=[s.to_dict() for s in getattr(self, "_seq_steps", ())],
+            alarm_records=[r.to_dict() for r in self._alarm_mgr.records],
+        )
+        try:
+            export_lab_report(data, out_path)
+        finally:
+            if not is_md and chart_path.exists():
+                chart_path.unlink(missing_ok=True)
+        self._append_alarm("INFO", "REPORT", f"Exported lab report to {out_path.name}.")
+        self.statusbar.showMessage(f"Exported lab report: {out_path}")
+        return out_path
 
     @Slot()
     def _on_verify_tags_clicked(self) -> None:

@@ -1417,6 +1417,13 @@
            </widget>
           </item>
           <item>
+           <widget class="QPushButton" name="btn_export_report">
+            <property name="text">
+             <string>Lab Report</string>
+            </property>
+           </widget>
+          </item>
+          <item>
            <spacer name="spacer_telemetry_toolbar">
             <property name="orientation">
              <enum>Qt::Horizontal</enum>
