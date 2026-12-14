@@ -362,8 +362,12 @@ def verify_archive(path: Path) -> list[str]:
                 problems.append(f"corrupt entry: {bad}")
             for info in zf.infolist():
                 if info.filename.lower().endswith(".xml"):
+                    raw = zf.read(info.filename)
+                    # Sysmac Studio v1.60 stores ProjectShortcut entities as plain-text [SLWD ...]
+                    if not raw.strip() or raw.lstrip().startswith(b"[SLWD "):
+                        continue
                     try:
-                        ET.fromstring(zf.read(info.filename))
+                        ET.fromstring(raw)
                     except ET.ParseError as exc:
                         problems.append(f"malformed XML in {info.filename}: {exc}")
     except zipfile.BadZipFile as exc:
@@ -453,15 +457,67 @@ def audit_project(path: Path, motor_model: str = "R88M-K20030H-BS2") -> list[dic
             }
         )
 
-    # 4. Unsafe Section0 ladder literal & Hm_D -> mvr scan
+    # 4. Unsafe Section0 ladder literal & Rung-level safety scan
     unsafe_hits: list[str] = []
+    xsi_type = "{http://www.w3.org/2001/XMLSchema-instance}type"
     for info in proj.infos:
         if not info.filename.lower().endswith(".xml"):
             continue
-        raw_txt = proj.data[info.filename].decode("utf-8-sig", errors="ignore")
+        raw_bytes = proj.data[info.filename]
+        raw_txt = raw_bytes.decode("utf-8-sig", errors="ignore")
         if "100000000.0" in raw_txt or "10000000.0" in raw_txt:
             unsafe_hits.append("hard-coded 10M/100M motion literal found")
-        if "Hm_D" in raw_txt and "MC_MoveRelative" in raw_txt:
+        if "<LadderDiagram" in raw_txt:
+            try:
+                root = ET.fromstring(raw_bytes)
+            except ET.ParseError:
+                continue
+            elements = root.find("Elements")
+            if elements is None:
+                continue
+            rungs = [el for el in elements if el.attrib.get(xsi_type) == "Rung"]
+            for r_idx, rung in enumerate(rungs):
+                rung_els = rung.find("Elements")
+                if rung_els is None:
+                    continue
+                children = list(rung_els)
+                for child in children:
+                    if child.attrib.get(xsi_type) == "Coil":
+                        var = (child.findtext("Variable") or "").strip()
+                        if var.lower().startswith("hmi_cmd_"):
+                            unsafe_hits.append(
+                                f"Rung {r_idx}: PLC coil overwrites HMI command tag '{var}' "
+                                "(should not drive HMI_Cmd_* from a coil)"
+                            )
+                has_move_rel = any(
+                    c.attrib.get(xsi_type) == "FunctionBlockElement"
+                    and (c.findtext("Definition") or "").strip() == "MC_MoveRelative"
+                    for c in children
+                )
+                if has_move_rel:
+                    for c in children:
+                        ctype = c.attrib.get(xsi_type)
+                        if ctype == "Contact" and (c.findtext("Variable") or "").strip().lower() == "hm_d":
+                            unsafe_hits.append(
+                                f"Rung {r_idx}: Hm_D directly triggers MC_MoveRelative "
+                                "(use HMI_Cmd_MoveRel instead)"
+                            )
+                        elif ctype == "VariableElement":
+                            var_l = (c.findtext("Variable") or "").strip().lower()
+                            for edge in c.findall(".//ConnectionPointEdge"):
+                                for end in ("Source", "Target"):
+                                    node = edge.find(end)
+                                    if node is None:
+                                        continue
+                                    pname = (node.findtext("Name") or "").strip()
+                                    if (var_l == "mv_actv" and pname == "Busy") or (
+                                        var_l == "mv_bsy" and pname == "Active"
+                                    ):
+                                        unsafe_hits.append(
+                                            f"Rung {r_idx}: MC_MoveRelative Busy/Active pins swapped "
+                                            "(mv_Actv <-> mv_Bsy)"
+                                        )
+        elif "Hm_D" in raw_txt and "MC_MoveRelative" in raw_txt:
             unsafe_hits.append("Hm_D present alongside MC_MoveRelative (verify Section0_Ladder_Guide.md Rung 5)")
     unique_hits = list(dict.fromkeys(unsafe_hits))
     results.append(

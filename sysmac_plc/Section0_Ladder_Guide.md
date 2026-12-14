@@ -56,6 +56,7 @@ In your current `Section0` POU, `mc_en`, `startpg`, `Lock1`, `pwr_Status`, `Hm_D
   |---[ pwr_Status ]---[/ pwr_homed ]---[ HMI_Cmd_Home ]---[/ HMI_Cmd_Stop ]---[ HM (MC_Home) ]---|
   ```
 - Keep outputs `Done => Hm_D`, `Busy => Hm_bsy`, `CommandAborted => Hm_Ca`, `Error => Hm_Err`, `ErrorID => Hm_ErrID`.
+  > **Important:** Keep the `Done` output coil as **`Hm_D`**. Never wire `HM.Done` to `HMI_Cmd_MoveRel` — doing so overwrites SoftHMI's move button every scan and auto-triggers Rung 5 as soon as homing finishes.
 
 ### Rung 5 (`mvr` — `MC_MoveRelative`)
 1. **Trigger (`Execute`):** use `HMI_Cmd_MoveRel` **only**, in series with `pwr_Status`, `/HMI_Cmd_Stop` and `/wd_trip`:
@@ -63,14 +64,23 @@ In your current `Section0` POU, `mc_en`, `startpg`, `Lock1`, `pwr_Status`, `Hm_D
    |---[ HMI_Cmd_MoveRel ]---[ pwr_Status ]---[/ HMI_Cmd_Stop ]---[/ wd_trip ]---[ mvr (MC_MoveRelative) ]---|
    ```
    > **Do not use `Hm_D` as the trigger.** `Hm_D` (MC_Home `Done`) stays TRUE after homing, so `mvr.Execute := Hm_D` starts a relative move by itself as soon as homing finishes. Your `pruebaplc.smc2` ladder currently does this (`Hm_D` -> `mvr.Execute`), with hard-coded `Distance = 100000000.0` and `Velocity = 10000000.0`. Replace it as described here before powering the servo.
-2. **Replace hardcoded literals with `HMI_Param_*` tags:**
+2. **Replace hardcoded literals with plain `HMI_Param_*` variable names:**
    - `Distance` → `HMI_Param_TargetPos` *(replaces `LREAL#500000.0`)*
-   - `Velocity` → `MIN(500000.0, ABS(HMI_Param_TargetVel))` *(replaces `LREAL#1000000.0`)*
-   - `Acceleration` → `MAX(1.0, ABS(HMI_Param_Accel))` *(replaces `LREAL#500.0`)*
-   - `Deceleration` → `MAX(1.0, ABS(HMI_Param_Decel))` *(replaces `LREAL#500.0`)*
-   - `Jerk` → `MAX(0.0, HMI_Param_Jerk)` *(replaces `0`)*
+   - `Velocity` → `HMI_Param_TargetVel` *(replaces `LREAL#1000000.0`)*
+   - `Acceleration` → `HMI_Param_Accel` *(replaces `LREAL#500.0`)*
+   - `Deceleration` → `HMI_Param_Decel` *(replaces `LREAL#500.0`)*
+   - `Jerk` → `HMI_Param_Jerk` *(replaces `0`)*
    - `BufferMode` → `_eMC_BUFFER_MODE#_mcAborting`
-   > **Speed Cap Warning (`R88M-K20030H-BS2` = 3,000 RPM max):** Your original literal `LREAL#1000000.0` pls/s equals **6,000 RPM** at `10,000 pls/rev`! Clamping at `500,000.0 pls/s` enforces the **3,000 RPM** motor limit. Adjust `500000.0` to `3000.0 * pls_per_rev / 60.0` if your electronic gear ratio differs.
+   > **Sysmac Ladder Pin Rule:** Ladder FB input pins only accept a **single variable name or literal** — do **not** type inline expressions like `MIN(500000.0, ABS(...))` directly onto an FB pin (Sysmac Studio flags them as *"variable not registered"* build errors).
+   >
+   > **Optional PLC-side 3,000 RPM Clamp:** If you want PLC-side clamping in addition to SoftHMI's limit, add an **Inline ST** box *before* Rung 5 writing to local `LREAL` variables (`cmd_vel`, `cmd_acc`, `cmd_dec`, `cmd_jerk`) and wire those to `mvr`:
+   > ```iecst
+   > cmd_vel  := MIN(500000.0, ABS(HMI_Param_TargetVel));
+   > cmd_acc  := MAX(1.0, ABS(HMI_Param_Accel));
+   > cmd_dec  := MAX(1.0, ABS(HMI_Param_Decel));
+   > cmd_jerk := MAX(0.0, HMI_Param_Jerk);
+   > ```
+   > **Speed Cap Warning (`R88M-K20030H-BS2` = 3,000 RPM max):** Your original literal `LREAL#1000000.0` pls/s equals **6,000 RPM** at `10,000 pls/rev`! Keep commanded velocity ≤ `500,000.0 pls/s` (adjust to `3000.0 * pls_per_rev / 60.0` if your electronic gear ratio differs).
 3. **Fix swapped `Busy` / `Active` output pins** (from your original `Section0` screenshot):
    - Wire `Busy => mv_Bsy` (was `mv_Actv`)
    - Wire `Active => mv_Actv` (was `mv_Bsy`)
@@ -84,15 +94,16 @@ In your current `Section0` POU, `mc_en`, `startpg`, `Lock1`, `pwr_Status`, `Hm_D
 - Input `Execute := HMI_Cmd_Reset`, `Axis := MC_Axis000`.
 
 ### Rung 7 — `fbStop` (`MC_Stop`)
-- Input `Execute := HMI_Cmd_Stop OR wd_trip`, `Axis := MC_Axis000`, `Deceleration := MAX(1000.0, ABS(HMI_Param_Decel) * 2.0)`, `Jerk := 0.0`, `BufferMode := _eMC_BUFFER_MODE#_mcAborting` *(per W508 §3-141, `MC_Stop` does not execute while `Status.ErrorStop` is `TRUE`)*.
+- `Execute`: parallel **OR** branch of `HMI_Cmd_Stop` (NO) and `wd_trip` (NO).
+- `Axis := MC_Axis000`, `Deceleration := HMI_Param_Decel` *(or `cmd_dec` if using the Inline ST clamp)*, `Jerk := 0.0`, `BufferMode := _eMC_BUFFER_MODE#_mcAborting` *(per W508 §3-141, `MC_Stop` does not execute while `Status.ErrorStop` is `TRUE`)*.
 
 ### Rung 8 — `fbJog` (`MC_MoveJog`)
 - `Axis := MC_Axis000`
-- `PositiveEnable := HMI_Cmd_JogFwd AND NOT HMI_Cmd_JogRev AND pwr_Status AND NOT HMI_Cmd_Stop AND NOT wd_trip AND (MC_Axis000.Act.Pos < 5000000.0)`
-- `NegativeEnable := HMI_Cmd_JogRev AND NOT HMI_Cmd_JogFwd AND pwr_Status AND NOT HMI_Cmd_Stop AND NOT wd_trip AND (MC_Axis000.Act.Pos > -5000000.0)`
-- `Velocity := MIN(500000.0, ABS(HMI_Param_TargetVel))`
-- `Acceleration := MAX(1.0, ABS(HMI_Param_Accel))`
-- `Deceleration := MAX(1.0, ABS(HMI_Param_Decel))`
+- `PositiveEnable`: ladder contacts `HMI_Cmd_JogFwd` (NO) — `/HMI_Cmd_JogRev` (NC) — `pwr_Status` (NO) — `/HMI_Cmd_Stop` (NC) — `/wd_trip` (NC) *(optionally gated by Inline ST `jog_pos_ok` checking `MC_Axis000.Act.Pos < 5000000.0`)*
+- `NegativeEnable`: ladder contacts `HMI_Cmd_JogRev` (NO) — `/HMI_Cmd_JogFwd` (NC) — `pwr_Status` (NO) — `/HMI_Cmd_Stop` (NC) — `/wd_trip` (NC) *(optionally gated by Inline ST `jog_neg_ok` checking `MC_Axis000.Act.Pos > -5000000.0`)*
+- `Velocity := HMI_Param_TargetVel` *(or `cmd_vel`)*
+- `Acceleration := HMI_Param_Accel` *(or `cmd_acc`)*
+- `Deceleration := HMI_Param_Decel` *(or `cmd_dec`)*
 
 ### Rung 9 — Telemetry & Hardware Status Feedback (Inline ST Box)
 Insert an **Inline ST** box on Rung 9 (or equivalent `MOV` rungs) and paste:

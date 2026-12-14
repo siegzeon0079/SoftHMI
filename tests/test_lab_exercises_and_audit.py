@@ -133,3 +133,44 @@ def test_smc2_pretransfer_audit_on_synthetic_and_real_archives(tmp_path: Path) -
         dlg.btn_pretransfer_audit.click()
         assert "Pre-Transfer Safety Audit" in dlg.txt_summary.toPlainText()
         dlg.close()
+
+
+def test_smc2_audit_slwd_and_rung_level_ladder_checks(tmp_path: Path) -> None:
+    """Sysmac v1.60 [SLWD entries pass XML integrity and Rung-level ladder checks catch Coil/Hm_D/pin issues."""
+    smc2_path = tmp_path / "slwd_ladder.smc2"
+    g_xml = (
+        '<Root><VariableGroup Name="VAR_GLOBAL">'
+        '<Variable DataTypeName="BOOL" Name="mc_en" NetworkPublication="NoPublication" Group="VAR_GLOBAL" />'
+        "</VariableGroup></Root>"
+    )
+    ladder_xml = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<LadderDiagram xmlns:i="http://www.w3.org/2001/XMLSchema-instance">'
+        "<Elements>"
+        '<DiagramElement i:type="Rung"><Elements>'
+        '<DiagramElement i:type="Coil"><Variable>HMI_Cmd_MoveRel</Variable></DiagramElement>'
+        "</Elements></DiagramElement>"
+        '<DiagramElement i:type="Rung"><Elements>'
+        '<DiagramElement i:type="Contact"><Variable>Hm_D</Variable></DiagramElement>'
+        '<DiagramElement i:type="FunctionBlockElement"><Definition>MC_MoveRelative</Definition></DiagramElement>'
+        '<DiagramElement i:type="VariableElement"><Variable>mv_Actv</Variable>'
+        '<ConnectionPoints><ConnectionPoint><Edges><ConnectionPointEdge>'
+        "<Source><Name>Busy</Name></Source>"
+        "</ConnectionPointEdge></Edges></ConnectionPoint></ConnectionPoints>"
+        "</DiagramElement>"
+        "</Elements></DiagramElement>"
+        "</Elements>"
+        "</LadderDiagram>"
+    )
+    with zipfile.ZipFile(smc2_path, "w") as zf:
+        zf.writestr("globals.xml", g_xml)
+        zf.writestr("shortcut.xml", "[SLWD version=1.0]\r\n_EN=It\r\n+\r\n")
+        zf.writestr("Section0.xml", ladder_xml)
+
+    rows = {r["check"]: r for r in audit_project(smc2_path)}
+    assert rows["Archive & XML Integrity"]["status"] == "PASS"
+    safety = rows["Section0 Ladder Safety Scan"]
+    assert safety["status"] == "WARN"
+    assert "Rung 0: PLC coil overwrites HMI command tag 'HMI_Cmd_MoveRel'" in safety["detail"]
+    assert "Rung 1: Hm_D directly triggers MC_MoveRelative" in safety["detail"]
+    assert "Rung 1: MC_MoveRelative Busy/Active pins swapped" in safety["detail"]
