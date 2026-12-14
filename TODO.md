@@ -134,7 +134,7 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](sysmac_plc/
 - [x] **Live PLC Tag Watch & Symbol Browser:** Discover published CIP tags (`update_variable_dictionary()`), live watch table with filtering, and Engineer-gated test writes/toggles ([tag_watch_dialog.py](tag_watch_dialog.py), `PlcWorker.request_symbol_list()`, `btn_tag_watch`, [tests/test_tag_watch.py](tests/test_tag_watch.py))
 - [x] **Drive Parameter Snapshots & Diff:** Save/compare G5 `Pn*` snapshots across `.smc2` files and live reads, filter by group/changes, and export a commissioning diff report ([drive_snapshots.py](drive_snapshots.py), `DriveParamsDialog` in [smc2_dialog.py](smc2_dialog.py), [tests/test_drive_snapshots.py](tests/test_drive_snapshots.py))
 - [x] **One-Click Lab Report Generator:** Export an HTML/Markdown lab report combining `.smc2` hardware info, trend chart snapshot, peak metrics, sequence steps, and alarm history ([lab_report.py](lab_report.py), `btn_export_report` in [ui_telemetry.py](ui_telemetry.py), [tests/test_lab_report.py](tests/test_lab_report.py))
-- [ ] **v1.1.0 Release Packaging:** Commit/push `v1.1.0` changes, verify Windows CI green, rebuild `SoftHMI.exe` / `SoftHMI-Lite.exe` / release zip, tag `v1.1.0`, and publish GitHub Release
+- [x] **v1.1.0 Release Packaging:** Commit/push `v1.1.0` changes, verify Windows CI green, rebuild `SoftHMI.exe` / `SoftHMI-Lite.exe` / release zip, tag `v1.1.0`, and publish GitHub Release
 
 ---
 
