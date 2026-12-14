@@ -106,7 +106,7 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](sysmac_plc/
   - [ ] Ladder rewiring (`mvr.Execute`, `HMI_Param_*` inputs, watchdog) is still manual in Sysmac Studio
 - [x] Fix malformed rows (extra column) for `HMI_Param_Accel/Decel/Jerk` in [TestLadder_GlobalVariables.tsv](sysmac_plc/TestLadder_GlobalVariables.tsv); profile and TSV now both list 48 variables
 - [x] Audit & fix [HMI_Interface.st](sysmac_plc/HMI_Interface.st) and [Section0_Ladder_Guide.md](sysmac_plc/Section0_Ladder_Guide.md) against Omron W508: removed invalid `Jerk`/`InVelocity` pins on `MC_MoveJog`, removed blank `=> ,` ST outputs, qualified `_eMC_BUFFER_MODE#_mcAborting` and `_eMC_DIRECTION#_mcNoDirection`, fixed `fbCoERead.Execute`, and noted W508 §3-141 `Status.ErrorStop` caveat on `MC_Stop`
-- [ ] Push local commits on `main` to `origin/main` to trigger GitHub Actions CI ([.github/workflows/ci.yml](.github/workflows/ci.yml))
+- [x] Push local commits on `main` to `origin/main` to trigger GitHub Actions CI ([.github/workflows/ci.yml](.github/workflows/ci.yml))
 
 ### Features
 - [x] Persist alarm history to disk, add export, and an acknowledge-required workflow ([alarm_manager.py](alarm_manager.py): `logs/alarm_history.json`, CSV/JSON export, `Require Ack` reset interlock, `Ack Selected` / `Ack All`)
@@ -118,7 +118,7 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](sysmac_plc/
   - [ ] Verify `EC_CoESDORead` and `SDO_Mailbox_GlobalVariables.tsv` on the real NJ301 + Accurax G5 drive
 
 ### Packaging
-- [ ] Rebuild `dist/SoftHMI.exe` via [build_exe.ps1](build_exe.ps1) (current binary predates watchdog, `.smc2` auto-import, Drive Params dialogs, UTF-8 encoding fix, alarm history, and user roles)
+- [x] Rebuild `dist/SoftHMI.exe` via [build_exe.ps1](build_exe.ps1) (rebuilt `66.47 MB`, verified via `dist\SoftHMI.exe --smoke-test` ExitCode `0`)
 - [ ] Slim the release: make bundled Qt Designer an optional download; code-sign the exe to reduce SmartScreen warnings
 
 ---
