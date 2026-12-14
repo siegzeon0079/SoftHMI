@@ -31,6 +31,7 @@ class LabReportData:
     chart_png_path: Path | None = None
     sequence_steps: list[dict[str, Any]] = field(default_factory=list)
     alarm_records: list[dict[str, Any]] = field(default_factory=list)
+    maintenance_summary: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _format_step_target(step: dict[str, Any]) -> str:
@@ -136,6 +137,22 @@ def render_lab_report_markdown(data: LabReportData) -> str:
     else:
         lines.append("| — | — | — | No alarm entries recorded | — |")
 
+    if data.maintenance_summary:
+        lines.extend(
+            [
+                "",
+                "## Preventive Maintenance Summary",
+                "",
+                "| Drive | Motor | Component | Usage | Rated Limit | Status |",
+                "|---|---|---|---|---|---|",
+            ]
+        )
+        for m in data.maintenance_summary:
+            lines.append(
+                f"| {m.get('drive_key', '')} ({m.get('drive_model', '')}) | {m.get('motor_model', '')} | "
+                f"{m.get('component', '')} | {m.get('usage', '')} | {m.get('limit', '')} | **{m.get('status', '')}** |"
+            )
+
     return "\n".join(lines) + "\n"
 
 
@@ -187,6 +204,27 @@ def render_lab_report_html(data: LabReportData) -> str:
         "</tr>"
         for r in data.alarm_records
     ) or "<tr><td colspan='5'>No alarm entries recorded</td></tr>"
+
+    maint_section = ""
+    if data.maintenance_summary:
+        maint_rows = "".join(
+            "<tr>"
+            f"<td>{esc(str(m.get('drive_key', '')))} ({esc(str(m.get('drive_model', '')))})</td>"
+            f"<td>{esc(str(m.get('motor_model', '')))}</td>"
+            f"<td>{esc(str(m.get('component', '')))}</td>"
+            f"<td>{esc(str(m.get('usage', '')))}</td>"
+            f"<td>{esc(str(m.get('limit', '')))}</td>"
+            f"<td><b>{esc(str(m.get('status', '')))}</b></td>"
+            "</tr>"
+            for m in data.maintenance_summary
+        )
+        maint_section = (
+            "\n  <h2>Preventive Maintenance Summary</h2>\n"
+            "  <table>\n"
+            "    <thead><tr><th>Drive</th><th>Motor</th><th>Component</th><th>Usage</th><th>Rated Limit</th><th>Status</th></tr></thead>\n"
+            f"    <tbody>{maint_rows}</tbody>\n"
+            "  </table>"
+        )
 
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -242,7 +280,7 @@ def render_lab_report_html(data: LabReportData) -> str:
   <table>
     <thead><tr><th>Time</th><th>Level</th><th>Source</th><th>Message</th><th>Ack</th></tr></thead>
     <tbody>{alarm_rows}</tbody>
-  </table>
+  </table>{maint_section}
 </body>
 </html>
 """

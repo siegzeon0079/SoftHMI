@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from axis_manager import default_axis_config, normalize_axes_list
+from maintenance_tracker import DriveMaintenanceRecord
 from unit_scaler import DEFAULT_PULSES_PER_REV, DEFAULT_SCALES_BY_UNIT, SUPPORTED_UNITS
 from user_roles import DEFAULT_ENGINEER_PIN, DEFAULT_INSTRUCTOR_PIN, ROLE_ENGINEER, ROLE_OPERATOR, VALID_ROLES
 
@@ -90,6 +91,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "active_axis_id": "MC_Axis000",
     "axes": [default_axis_config(0).to_dict()],
     "watch_tags": [],
+    "maintenance_records": {},
 }
 
 
@@ -237,6 +239,14 @@ def _merge_config_dict(raw: dict[str, Any]) -> dict[str, Any]:
                     })
             ui_cfg["custom_widgets"] = valid_cw
         merged["ui_customization"] = ui_cfg
+
+    if isinstance(raw.get("maintenance_records"), dict):
+        maint_out: dict[str, dict[str, Any]] = {}
+        for k, v in raw["maintenance_records"].items():
+            key_str = str(k).strip()
+            if key_str and isinstance(v, dict):
+                maint_out[key_str] = DriveMaintenanceRecord.from_dict(v, default_key=key_str).to_dict()
+        merged["maintenance_records"] = maint_out
 
     return merged
 

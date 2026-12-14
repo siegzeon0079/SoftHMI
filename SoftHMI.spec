@@ -60,6 +60,8 @@ hidden_imports = collect_submodules("aphyt") + [
     "drive_diag_dialog",
     "g5_tuning",
     "tuning_dialog",
+    "maintenance_tracker",
+    "maintenance_dialog",
 ]
 
 excluded_modules = [

@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from lab_report import LabReportData, export_lab_report
+from maintenance_tracker import DriveMaintenanceRecord, summarize_maintenance_records
 from plc_worker import DEFAULT_TAG_PROFILE
 from tag_audit_dialog import TagAuditDialog
 from app_paths import writable_app_dir
@@ -201,13 +202,26 @@ class TelemetryToolsMixin:
             if self.chk_sim_mode.isChecked()
             else f"Live PLC ({self._conn_state})"
         )
+        ax_active = dict(self._get_active_axis_dict())
+        maint_records = dict(self._config.get("maintenance_records", {}))
+        if not maint_records:
+            node = int(ax_active.get("ecat_node", 1) or 1)
+            drv_key = f"Node {node}"
+            maint_records = {
+                drv_key: DriveMaintenanceRecord(
+                    drive_key=drv_key,
+                    drive_model=str(ax_active.get("drive_model", "R88D-KN02H-ECT")),
+                    motor_model="R88M-K20030H-BS2",
+                ).to_dict()
+            }
+
         data = LabReportData(
             generated_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             station_title=station_title,
             plc_ip=self.line_plc_ip.text().strip() or "192.168.250.1",
             mode=mode_str,
             tag_profile=self.cbo_tag_profile.currentText() or DEFAULT_TAG_PROFILE,
-            active_axis=dict(self._get_active_axis_dict()),
+            active_axis=ax_active,
             axes=list(self._get_axes_list()),
             smc2_info=dict(self._config.get("smc2_project", {})),
             display_unit=self._scaler.unit,
@@ -220,6 +234,7 @@ class TelemetryToolsMixin:
             chart_png_path=chart_path if chart_path.is_file() else None,
             sequence_steps=[s.to_dict() for s in getattr(self, "_seq_steps", ())],
             alarm_records=[r.to_dict() for r in self._alarm_mgr.records],
+            maintenance_summary=summarize_maintenance_records(maint_records),
         )
         try:
             export_lab_report(data, out_path)

@@ -58,6 +58,8 @@ from g5_catalog import CIA402_MODES, G5_MAGIC_CLEAR_HISTORY, G5_MAGIC_ERROR_RESE
 from g5_decoders import DiagHistoryEntry, decode_cia402_statusword, decode_g5_digital_inputs
 from hmi_designer import CUSTOMIZABLE_LABELS, HmiDesignerDialog, generate_theme_qss
 from hmi_widgets import AxisTravelBarWidget, HardwareTopologyWidget, ServoMotorGaugeWidget
+from maintenance_dialog import MaintenanceDialog
+from maintenance_tracker import DriveMaintenanceRecord, is_absolute_motor
 from plc_worker import DEFAULT_TAG_PROFILE, MotionSimulator, PlcWorker, TelemetrySnapshot
 from smc2_dialog import DriveParamsDialog, Smc2ImportDialog
 from tag_watch_dialog import TagWatchDialog
@@ -136,6 +138,9 @@ class SoftHMIController(
         self._drive_scanner_dialog: DriveScannerDialog | None = None
         self._drive_diag_dialog: DriveDiagDialog | None = None
         self._tuning_dialog: TuningAssistantDialog | None = None
+        self._maintenance_dialog: MaintenanceDialog | None = None
+        self._last_maint_ts: float | None = None
+        self._last_maint_servo_on: bool = False
         self._watch_tags: list[str] = list(self._config.get("watch_tags", []))
         smc2_cfg = self._config.get("smc2_project", {})
         self._travel_limit_pls: float = max(
@@ -790,6 +795,9 @@ class SoftHMIController(
         self._sync_drive_params_permissions()
         self._sync_drive_diag_permissions()
         self._sync_tuning_permissions()
+        self._sync_maintenance_permissions()
+        self._last_maint_ts = None
+        self._last_maint_servo_on = False
 
     @Slot()
     def _on_worker_finished(self) -> None:
@@ -814,6 +822,7 @@ class SoftHMIController(
         self._sync_drive_params_permissions()
         self._sync_drive_diag_permissions()
         self._sync_tuning_permissions()
+        self._sync_maintenance_permissions()
         if is_online and self._tag_watch_dialog is not None and shiboken6.isValid(self._tag_watch_dialog):
             if self.worker is not None:
                 self.worker.request_symbol_list()
@@ -1006,6 +1015,8 @@ class SoftHMIController(
 
         if self._tuning_dialog is not None and shiboken6.isValid(self._tuning_dialog):
             self._tuning_dialog.update_following_error(follow_err, self._peak_follow_err_pls)
+
+        self._update_maintenance_counters(snap)
 
         # Sequence Runner state machine tick
         if self._seq_runner.is_running:
@@ -1945,6 +1956,7 @@ class SoftHMIController(
                 on_load_smc2=self._on_load_smc2_clicked,
                 on_write_live=self._request_live_sdo_writes,
                 on_open_tuning=self._on_open_tuning_assistant,
+                on_open_maintenance=self._on_open_maintenance_dialog,
                 travel_limit_pls=self._travel_limit_pls,
                 parent=self.window,
             )
@@ -1984,6 +1996,75 @@ class SoftHMIController(
         self._tuning_dialog.raise_()
         self._tuning_dialog.activateWindow()
 
+    def _get_active_maintenance_record(self) -> DriveMaintenanceRecord:
+        ax = self._get_active_axis_dict()
+        node = int(ax.get("ecat_node", 1) or 1)
+        drive_key = f"Node {node}"
+        drive_model = str(ax.get("drive_model", "R88D-KN02H-ECT") or "R88D-KN02H-ECT")
+        records = self._config.setdefault("maintenance_records", {})
+        raw = records.get(drive_key)
+        if isinstance(raw, dict):
+            rec = DriveMaintenanceRecord.from_dict(raw, default_key=drive_key)
+        else:
+            motor = "R88M-K20030H-BS2"
+            rec = DriveMaintenanceRecord(
+                drive_key=drive_key,
+                drive_model=drive_model,
+                motor_model=motor,
+                is_absolute_encoder=is_absolute_motor(motor),
+            )
+            records[drive_key] = rec.to_dict()
+        return rec
+
+    def _update_maintenance_counters(self, snap: TelemetrySnapshot) -> None:
+        records = self._config.setdefault("maintenance_records", {})
+        rec = self._get_active_maintenance_record()
+        now_ts = float(snap.timestamp)
+        if self._last_maint_ts is not None and 0.0 < (now_ts - self._last_maint_ts) < 5.0:
+            rec.operating_hours += (now_ts - self._last_maint_ts) / 3600.0
+        self._last_maint_ts = now_ts
+        if snap.servo_on and not self._last_maint_servo_on:
+            rec.servo_on_cycles += 1
+        self._last_maint_servo_on = bool(snap.servo_on)
+        records[rec.drive_key] = rec.to_dict()
+        if self._maintenance_dialog is not None and shiboken6.isValid(self._maintenance_dialog):
+            self._sync_maintenance_permissions()
+
+    def _sync_maintenance_permissions(self) -> None:
+        if self._maintenance_dialog is not None and shiboken6.isValid(self._maintenance_dialog):
+            is_online = self.worker is not None and self._conn_state in ("connected", "sim")
+            can_write = get_permissions(self._active_role).can_write_drive_sdo
+            servo_on = bool(getattr(self._last_snapshot, "servo_on", False))
+            self._maintenance_dialog.set_permissions(can_write, is_online, servo_on)
+
+    def _on_save_maintenance_record(self, rec: DriveMaintenanceRecord) -> None:
+        records = self._config.setdefault("maintenance_records", {})
+        records[rec.drive_key] = rec.to_dict()
+        if self._drive_params_dialog is not None and shiboken6.isValid(self._drive_params_dialog):
+            self._drive_params_dialog.set_motor_model(rec.motor_model)
+        if self._save_on_exit:
+            self._save_ui_to_config()
+
+    @Slot()
+    def _on_open_maintenance_dialog(self) -> None:
+        ax = self._get_active_axis_dict()
+        node = int(ax.get("ecat_node", 1) or 1)
+        rec = self._get_active_maintenance_record()
+        if self._maintenance_dialog is None or not shiboken6.isValid(self._maintenance_dialog):
+            self._maintenance_dialog = MaintenanceDialog(
+                record=rec,
+                node_adr=node,
+                on_save_record=self._on_save_maintenance_record,
+                on_write_live=self._request_live_sdo_writes,
+                parent=self.window,
+            )
+        else:
+            self._maintenance_dialog.set_record(rec, node)
+        self._sync_maintenance_permissions()
+        self._maintenance_dialog.show()
+        self._maintenance_dialog.raise_()
+        self._maintenance_dialog.activateWindow()
+
     def _request_live_sdo_reads(self, node_adr: int, items: list[dict[str, Any]]) -> None:
         if self.worker is None:
             QMessageBox.information(
@@ -2020,6 +2101,8 @@ class SoftHMIController(
     def _on_sdo_write_result(self, result: dict[str, Any]) -> None:
         if self._drive_params_dialog is not None and shiboken6.isValid(self._drive_params_dialog):
             self._drive_params_dialog.on_sdo_write_result(result)
+        if self._maintenance_dialog is not None and shiboken6.isValid(self._maintenance_dialog):
+            self._maintenance_dialog.on_sdo_write_result(result)
         key = str(result.get("key", ""))
         if result.get("ok") and result.get("readback_match", True):
             self._append_alarm("INFO", "SDO", f"SDO write OK: {key} = {result.get('value')}")

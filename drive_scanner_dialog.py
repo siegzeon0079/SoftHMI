@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 from drive_scanner import DriveScanResult, export_scan_results_csv, parse_node_range
+from g5_catalog import validate_motor_drive_pairing
 
 
 class DriveScannerDialog(QDialog):
@@ -124,6 +125,28 @@ class DriveScannerDialog(QDialog):
         self.tbl_drives.itemSelectionChanged.connect(self._sync_button_states)
         root.addWidget(self.tbl_drives, 1)
 
+        # Motor-drive pairing check row
+        pair_row = QHBoxLayout()
+        pair_row.addWidget(QLabel("Expected Motor:"))
+        self.cbo_expected_motor = QComboBox()
+        self.cbo_expected_motor.setEditable(True)
+        self.cbo_expected_motor.addItems(
+            [
+                "R88M-K20030H-BS2",
+                "R88M-K20030T-BS2",
+                "R88M-K10030H",
+                "R88M-K40030H",
+                "R88M-K75030H",
+            ]
+        )
+        self.cbo_expected_motor.setCurrentText("R88M-K20030H-BS2")
+        self.cbo_expected_motor.currentTextChanged.connect(self._refresh_pairing_warning)
+        pair_row.addWidget(self.cbo_expected_motor)
+        self.lbl_pairing_warning = QLabel("Select a scanned drive to validate motor pairing.")
+        self.lbl_pairing_warning.setWordWrap(True)
+        pair_row.addWidget(self.lbl_pairing_warning, 1)
+        root.addLayout(pair_row)
+
         # Bottom action bar
         bottom = QHBoxLayout()
         self.btn_bind_axis = QPushButton("Bind to Active Axis")
@@ -160,6 +183,23 @@ class DriveScannerDialog(QDialog):
         has_sel = self.selected_result() is not None
         self.btn_bind_axis.setEnabled(self._can_bind and has_sel and not self._scanning)
         self.btn_export_csv.setEnabled(bool(self._results) and not self._scanning)
+        self._refresh_pairing_warning()
+
+    @Slot()
+    def _refresh_pairing_warning(self) -> None:
+        if not hasattr(self, "lbl_pairing_warning"):
+            return
+        sel = self.selected_result()
+        if sel is None:
+            self.lbl_pairing_warning.setText("Select a scanned drive to validate motor pairing.")
+            self.lbl_pairing_warning.setStyleSheet("color: #94a3b8;")
+            return
+        motor_model = self.cbo_expected_motor.currentText().strip()
+        ok, msg = validate_motor_drive_pairing(sel.device_name, motor_model)
+        self.lbl_pairing_warning.setText(f"Pairing OK: {msg}" if ok else f"Pairing Warning: {msg}")
+        self.lbl_pairing_warning.setStyleSheet(
+            "color: #34d399; font-weight: 600;" if ok else "color: #fbbf24; font-weight: 600;"
+        )
 
     @Slot(str)
     def _on_preset_changed(self, text: str) -> None:

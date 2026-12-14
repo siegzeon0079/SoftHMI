@@ -24,6 +24,7 @@ from axis_manager import SHARED_STATION_TAG_KEYS, default_axis_config, resolve_a
 from drive_scanner import DriveScanResult, build_scan_result
 from error_codes import format_fault_banner
 from g5_catalog import (
+    G5_MAGIC_ABS_ENC_SETUP,
     G5_MAGIC_CLEAR_HISTORY,
     G5_MAGIC_CONFIG_APPLY,
     G5_MAGIC_ERROR_RESET,
@@ -590,6 +591,11 @@ class MotionSimulator:
             self.tags[self.t["sts_servo_on"]] = False
             self.inject_fault(0x2707, drive_fault=True)
             return (True, val, "Config applied (Error 27.7 — reset/power-cycle required)")
+        if (idx, sub) == (0x4102, 0) and val == G5_MAGIC_ABS_ENC_SETUP:
+            self.tags[self.t["act_pos"]] = 0.0
+            self.tags[self.t["sts_homed"]] = False
+            self.inject_fault(0x2707, drive_fault=True)
+            return (True, val, "Absolute encoder setup complete (Error 27.7 — cycle control power OFF/ON)")
         if (idx, sub) == (0x2100, 0) and val == G5_MAGIC_CLEAR_HISTORY:
             self._diag_history.clear()
             return (True, val, "Diagnosis history cleared")

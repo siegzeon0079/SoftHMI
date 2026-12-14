@@ -41,6 +41,7 @@ from g5_catalog import (
     G5_MAGIC_RESTORE_DEFAULTS,
     G5_MAGIC_SAVE_EEPROM,
     lookup_coe_object,
+    validate_motor_drive_pairing,
 )
 from drive_snapshots import (
     DriveSnapshot,
@@ -109,6 +110,27 @@ class Smc2ImportDialog(QDialog):
         self.lbl_profile_status.setWordWrap(True)
         root.addWidget(self.lbl_profile_status)
 
+        motor_row = QHBoxLayout()
+        motor_row.addWidget(QLabel("Motor Model:"))
+        self.cbo_motor_model = QComboBox()
+        self.cbo_motor_model.setEditable(True)
+        self.cbo_motor_model.addItems(
+            [
+                "R88M-K20030H-BS2",
+                "R88M-K20030T-BS2",
+                "R88M-K10030H",
+                "R88M-K40030H",
+                "R88M-K75030H",
+            ]
+        )
+        self.cbo_motor_model.setCurrentText("R88M-K20030H-BS2")
+        self.cbo_motor_model.currentTextChanged.connect(self._refresh_pairing_status)
+        motor_row.addWidget(self.cbo_motor_model)
+        self.lbl_pairing_status = QLabel("")
+        self.lbl_pairing_status.setWordWrap(True)
+        motor_row.addWidget(self.lbl_pairing_status, 1)
+        root.addLayout(motor_row)
+
         self.chk_apply_ip = QCheckBox("Apply PLC IP address (when disconnected)")
         self.chk_apply_profile = QCheckBox("Apply recommended Tag Profile (when disconnected)")
         self.chk_apply_scaling = QCheckBox("Apply Axis unit scaling (pls/rev, pls/unit, display unit)")
@@ -143,6 +165,22 @@ class Smc2ImportDialog(QDialog):
         root.addLayout(btn_row)
 
         self.set_summary(summary)
+
+    @Slot()
+    def _refresh_pairing_status(self) -> None:
+        if not hasattr(self, "lbl_pairing_status"):
+            return
+        if self._summary is None or not self._summary.drives:
+            self.lbl_pairing_status.setText("Pairing check: load an .smc2 with a G5 drive.")
+            self.lbl_pairing_status.setStyleSheet("color: #94a3b8;")
+            return
+        drv_model = self._summary.drives[0].model
+        motor_model = self.cbo_motor_model.currentText().strip()
+        ok, msg = validate_motor_drive_pairing(drv_model, motor_model)
+        self.lbl_pairing_status.setText(f"Pairing OK: {msg}" if ok else f"Pairing Warning: {msg}")
+        self.lbl_pairing_status.setStyleSheet(
+            "color: #34d399; font-weight: 600;" if ok else "color: #fbbf24; font-weight: 600;"
+        )
 
     def set_summary(self, summary: Smc2Summary | None) -> None:
         self._summary = summary
@@ -195,6 +233,7 @@ class Smc2ImportDialog(QDialog):
             self.chk_apply_soft_limits.setChecked(False)
 
         self.txt_summary.setPlainText("\n".join(lines))
+        self._refresh_pairing_status()
 
         pm = summary.profile_matches.get(summary.recommended_profile)
         if pm is not None:
@@ -228,6 +267,22 @@ class Smc2ImportDialog(QDialog):
             QMessageBox.warning(self, "Read .smc2 Failed", str(exc))
             return
         self.set_summary(summary)
+
+    @Slot()
+    def _refresh_pairing_status(self) -> None:
+        if not hasattr(self, "lbl_pairing_status"):
+            return
+        if self._summary is None or not self._summary.drives:
+            self.lbl_pairing_status.setText("Pairing check: load an .smc2 with a G5 drive.")
+            self.lbl_pairing_status.setStyleSheet("color: #94a3b8;")
+            return
+        drv_model = self._summary.drives[0].model
+        motor_model = self.cbo_motor_model.currentText().strip()
+        ok, msg = validate_motor_drive_pairing(drv_model, motor_model)
+        self.lbl_pairing_status.setText(f"Pairing OK: {msg}" if ok else f"Pairing Warning: {msg}")
+        self.lbl_pairing_status.setStyleSheet(
+            "color: #34d399; font-weight: 600;" if ok else "color: #fbbf24; font-weight: 600;"
+        )
 
     def apply_options(self) -> dict[str, bool]:
         return {
@@ -276,6 +331,8 @@ class DriveParamsDialog(QDialog):
         on_load_smc2: Callable[[], None] | None = None,
         on_write_live: Callable[[int, list[dict[str, Any]]], None] | None = None,
         on_open_tuning: Callable[[], None] | None = None,
+        on_open_maintenance: Callable[[], None] | None = None,
+        motor_model: str = "R88M-K20030H-BS2",
         travel_limit_pls: float = 5_000_000.0,
         parent: QWidget | None = None,
     ) -> None:
@@ -289,6 +346,8 @@ class DriveParamsDialog(QDialog):
         self._on_load_smc2 = on_load_smc2
         self._on_write_live = on_write_live
         self._on_open_tuning = on_open_tuning
+        self._on_open_maintenance = on_open_maintenance
+        self._motor_model: str = str(motor_model or "R88M-K20030H-BS2")
         self._travel_limit_pls = float(travel_limit_pls)
         self._can_write = False
         self._is_online = False
@@ -304,6 +363,10 @@ class DriveParamsDialog(QDialog):
         self.lbl_drive_summary = QLabel("")
         self.lbl_drive_summary.setStyleSheet("font-weight: 600;")
         root.addWidget(self.lbl_drive_summary)
+
+        self.lbl_pairing_status = QLabel("")
+        self.lbl_pairing_status.setWordWrap(True)
+        root.addWidget(self.lbl_pairing_status)
 
         self.tab_drive = QTabWidget()
         tab_params = QWidget()
@@ -359,10 +422,14 @@ class DriveParamsDialog(QDialog):
         self.btn_tuning_assistant = QPushButton("Tuning Assistant...")
         self.btn_tuning_assistant.setObjectName("btn_tuning_assistant")
         self.btn_tuning_assistant.clicked.connect(self._on_tuning_assistant_clicked)
+        self.btn_maintenance = QPushButton("Maintenance / Abs Enc...")
+        self.btn_maintenance.setObjectName("btn_maintenance")
+        self.btn_maintenance.clicked.connect(self._on_maintenance_clicked)
         snap_bar.addWidget(self.btn_save_snapshot)
         snap_bar.addWidget(self.btn_compare_snapshot)
         snap_bar.addWidget(self.btn_export_diff_md)
         snap_bar.addWidget(self.btn_tuning_assistant)
+        snap_bar.addWidget(self.btn_maintenance)
         snap_bar.addStretch(1)
         params_layout.addLayout(snap_bar)
 
@@ -567,6 +634,25 @@ class DriveParamsDialog(QDialog):
             self._on_open_tuning()
 
     @Slot()
+    def _on_maintenance_clicked(self) -> None:
+        if self._on_open_maintenance is not None:
+            self._on_open_maintenance()
+
+    def set_motor_model(self, motor_model: str) -> None:
+        self._motor_model = str(motor_model or "R88M-K20030H-BS2")
+        self._refresh_pairing_status()
+
+    def _refresh_pairing_status(self) -> None:
+        if not hasattr(self, "lbl_pairing_status"):
+            return
+        drv_model = self._drive_info.model if self._drive_info is not None else "R88D-KN02H-ECT"
+        ok, msg = validate_motor_drive_pairing(drv_model, self._motor_model)
+        self.lbl_pairing_status.setText(f"Pairing OK: {msg}" if ok else f"Pairing Warning: {msg}")
+        self.lbl_pairing_status.setStyleSheet(
+            "color: #34d399; font-weight: 600;" if ok else "color: #fbbf24; font-weight: 600;"
+        )
+
+    @Slot()
     def _on_apply_mode_homing_clicked(self) -> None:
         if self._on_write_live is None or not self._can_write:
             return
@@ -739,6 +825,7 @@ class DriveParamsDialog(QDialog):
             if item["index"] is not None:
                 self._row_by_coe[(int(item["index"]), int(item["subindex"]))] = r
         self._apply_filter()
+        self._refresh_pairing_status()
 
     @Slot()
     def _on_load_clicked(self) -> None:
