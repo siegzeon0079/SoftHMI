@@ -5,6 +5,8 @@
 
 Use this guide to update your existing `Section0` Ladder POU **offline** in Sysmac Studio so it works seamlessly with SoftHMI over EtherNet/IP CIP (`aphyt`).
 
+> **HMI-First Note:** SoftHMI connects to the NJ301-1100 as-is for live tag monitoring, `Tag Audit`, and `MC ENABLE`. Only apply the ladder rungs below for the motion/feedback functions you want to drive from the HMI.
+
 > **Option A (Recommended if keeping Ladder):** Follow Steps 1–4 below to update `Section0`.  
 > **Option B (Structured Text alternative):** Create a new ST POU from [HMI_Interface.st](HMI_Interface.st) instead of editing `Section0`.
 

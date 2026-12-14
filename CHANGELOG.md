@@ -2,6 +2,23 @@
 
 All notable changes to **SoftHMI** are documented in this file.
 
+## Unreleased (v1.4.0-dev) — 2026-12-14
+
+### Features (Phase 9 — HMI Commissioning & Classroom Tools)
+- **First-Power-Up Bench Commissioning Wizard** ([commissioning_wizard.py](commissioning_wizard.py), [commissioning_dialog.py](commissioning_dialog.py)): 9-step bench checklist (CN8 STO, 24 VDC brake, one-click no-CN1 `3504=1` / `3400=0` disable, pairing check, 30% safe torque limits `60E0`/`60E1`, live telemetry checks, and Markdown sign-off export).
+- **Motion Profile Calculator & Preview** ([motion_profile.py](motion_profile.py), [profile_dialog.py](profile_dialog.py)): Pre-move Position / Velocity (RPM) / Inertial Torque calculator and 3-plot PyQtGraph preview (Trapezoidal, Triangular, S-Curve) with `> 3,000 RPM` and rated-torque warnings (`btn_profile_preview`).
+- **Classroom Lab Exercises & Auto-Grader** ([lab_exercises.py](lab_exercises.py), [lab_exercises_dialog.py](lab_exercises_dialog.py)): 5 structured labs with live telemetry/event objective grading (`PASS` / `PENDING`), EN/ES localization, and Markdown/HTML submission export (`btn_lab_exercises`).
+- **Offline `.smc2` Pre-Transfer Safety Audit** ([tools/smc2_tool.py](tools/smc2_tool.py), [smc2_dialog.py](smc2_dialog.py)): Added `audit` CLI subcommand and **Pre-Transfer Audit** button in `Smc2ImportDialog` checking archive XML integrity (including Sysmac v1.60 `[SLWD` entries), published globals, unsafe `100000000.0` literals, `Hm_D` / `HMI_Cmd_*` rung hazards, swapped `mv_Actv`/`mv_Bsy` pins, and motor-drive pairing.
+
+### Live Hardware & Engineering Fixes
+- **Live NJ301-1100 CIP Compatibility** ([plc_worker.py](plc_worker.py), [tools/plc_tag_checker.py](tools/plc_tag_checker.py), [tag_audit_dialog.py](tag_audit_dialog.py), [main.py](main.py)):
+  - Added `_cip_to_int()` to decode `aphyt` 2-byte little-endian `bytes` returned for IEC `WORD` tags (`HMI_Sts_ErrorID`, `pwr_ErrID`, `Hm_ErrID`, `mv_ErrID`).
+  - Added case-insensitive canonical CIP tag resolution (`MC_en`, `pwr_Bsy`, `pwr_Err`, `pwr_ErrID`), verified **48/48** live on `192.168.250.1`.
+  - Guarded `PlcWorker.run()` against unhandled exceptions and reset the UI status pill / hardware mimic cleanly in `_on_worker_finished()`.
+- **Test & Build Timers** ([tests/conftest.py](tests/conftest.py), [pyproject.toml](pyproject.toml), [build_exe.ps1](build_exe.ps1), [package_release.ps1](package_release.ps1)):
+  - Added 30 s per-test and 180 s full-suite watchdog timers (`--test-timeout`, `--suite-timeout`), clean Qt top-level widget teardown on exit, and `--durations=5`.
+  - Added `BuildTimeoutSec` (300 s), `SmokeTimeoutSec` (45 s), `TestTimeoutSec` (180 s), and an instant locked-exe pre-check (`FileShare.None`) before PyInstaller compiles.
+
 ## v1.3.0 — 2026-12-14
 
 ### Features

@@ -2,7 +2,8 @@
 
 **Target System:** Omron NJ301-1100 (Sysmac Studio v1.30) + Accurax G5 EtherCAT Servo Drive (`R88D-KN02H-ECT`) + `R88M-K20030H-BS2` Motor  
 **Protocol:** EtherNet/IP CIP Symbolic Tag Read/Write (`aphyt`)  
-**HMI Stack:** PySide6 + Qt Designer (`main_window.ui`) + PyQtGraph + QThread (100 ms poll)
+**HMI Stack:** PySide6 + Qt Designer (`main_window.ui`) + PyQtGraph + QThread (100 ms poll)  
+**HMI-First Focus:** SoftHMI is primarily a desktop HMI application that connects to any Omron NJ301-1100 exposing published global CIP variables (`Publish Only`). PLC-side ladder/ST additions are kept minimal and optional depending on which bench functions you drive from the HMI.
 
 ---
 
@@ -35,7 +36,7 @@
 - [x] *(Optional shortcut)* Pre-stage the 48 globals in your project offline: `python tools/smc2_tool.py sync pruebaplc.smc2 --tsv sysmac_plc/TestLadder_GlobalVariables.tsv -o pruebaplc_synced.smc2`, then open it in Sysmac Studio (verified in Sysmac Studio v1.30)
 - [ ] **Option A (Keep `Section0` Ladder):** Follow [sysmac_plc/Section0_Ladder_Guide.md](sysmac_plc/Section0_Ladder_Guide.md) and import all 48 Global Variables from [sysmac_plc/TestLadder_GlobalVariables.tsv](sysmac_plc/TestLadder_GlobalVariables.tsv) (`Network Publish = Publish Only`)
 - [ ] **Option B (Structured Text POU):** Import [sysmac_plc/GlobalVariables_Sysmac.tsv](sysmac_plc/GlobalVariables_Sysmac.tsv) (or [sysmac_plc/TestLadder_GlobalVariables.tsv](sysmac_plc/TestLadder_GlobalVariables.tsv)) into **Sysmac Studio v1.30 -> Programming -> Data -> Global Variables**
-- [ ] Confirm **Network Publish** = `Publish Only` on every published variable so `aphyt` can discover them via `update_variable_dictionary()`
+- [x] Confirm **Network Publish** = `Publish Only` on every published variable so `aphyt` can discover them via `update_variable_dictionary()` *(verified `61` published globals on live NJ301 `192.168.250.1` and in `pruebaplc_synced_5.smc2`)*
 - [ ] Create an `HMI_Interface` Structured Text POU in the Primary Periodic Task using [sysmac_plc/HMI_Interface.st](sysmac_plc/HMI_Interface.st) (or update `Section0` per [sysmac_plc/Section0_Ladder_Guide.md](sysmac_plc/Section0_Ladder_Guide.md)):
   - [ ] Wire `MC_Power` (`Enable := HMI_Cmd_ServoOn AND NOT MC_Axis000.MFaultLvl.Active AND NOT MC_Axis000.DrvStatus.DrvAlarm`)
   - [ ] Wire `MC_Reset` (`Execute := HMI_Cmd_Reset`)
@@ -51,9 +52,9 @@
 
 ## Phase 3: Hardware Commissioning
 Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](sysmac_plc/Commissioning_Checklist.md):
-- [ ] Confirm PC Ethernet NIC is on the same subnet as NJ301-1100 Built-in EtherNet/IP Port (default `192.168.250.1` / `255.255.255.0`)
+- [x] Confirm PC Ethernet NIC is on the same subnet as NJ301-1100 Built-in EtherNet/IP Port (default `192.168.250.1` / `255.255.255.0`) *(verified PC `192.168.250.52` ↔ PLC `192.168.250.1`, 1 ms RTT)*
 - [ ] Verify EtherCAT ring status for `R88D-KN02H-ECT` + `R88M-K20030H-BS2` is `OP` (Operational) in Sysmac Studio
-- [ ] Run read-only CIP pre-flight check: `.venv\Scripts\python.exe tools\plc_tag_checker.py --ip 192.168.250.1 --profile "Test Ladder (Section0)"` (expect `48/48`)
+- [x] Run read-only CIP pre-flight check: `.venv\Scripts\python.exe tools\plc_tag_checker.py --ip 192.168.250.1 --profile "Test Ladder (Section0)"` (verified **`48/48`** live!)
 - [ ] Uncheck `chk_sim_mode`, enter NJ301 IP in `line_plc_ip`, click `btn_connect`
 - [ ] Verify `lbl_conn_status` turns green (`● CONNECTED`) and live `Act.Pos` / `Act.Vel` / `Act.Torque` stream at 100 ms
 - [ ] Perform low-speed (`<= 60 RPM` / `10,000 pls/s`) jog & relative move test with physical E-Stop within reach
@@ -218,7 +219,9 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](sysmac_plc/
 - [x] **First-Power-Up Bench Commissioning Wizard (`commissioning_wizard.py`, `commissioning_dialog.py`, `g5_catalog.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:** Guided 9-step bench checklist (CN8 STO, 24 VDC brake, one-click no-CN1 `3504=1` / `3400=0` disable, pairing check, 30% safe torque limits `60E0`/`60E1`, live telemetry auto-verification, and Markdown sign-off export)
 - [x] **Motion Profile Calculator & Preview (`motion_profile.py`, `profile_dialog.py`) `[Model: Gemini Hydrogen]`:** Pre-move Position / Velocity (RPM) / Inertial Torque calculator & 3-plot PyQtGraph preview (Trapezoidal, Triangular, and jerk-limited S-Curve) with `> 3,000 RPM` / `> 100%` rated torque warnings and Tab 1 parameter sync (`btn_profile_preview`)
 - [x] **Classroom Lab Exercises & Auto-Grader (`lab_exercises.py`, `lab_exercises_dialog.py`) `[Model: Gemini Hydrogen]`:** 5 structured labs with live telemetry/event objective auto-grading (`PASS` / `PENDING`), EN/ES localization, and Markdown/HTML submission export (`btn_lab_exercises`)
-- [x] **Offline `.smc2` Pre-Transfer Safety Audit (`tools/smc2_tool.py`, `smc2_dialog.py`) `[Model: Gemini Hydrogen]`:** Added `audit` CLI subcommand and **Pre-Transfer Audit** button in `Smc2ImportDialog` checking archive XML integrity, published globals, unsafe `100000000.0`/`Hm_D` patterns, and motor-drive pairing (`tests/test_lab_exercises_and_audit.py`)
+- [x] **Offline `.smc2` Pre-Transfer Safety Audit (`tools/smc2_tool.py`, `smc2_dialog.py`) `[Model: Gemini Hydrogen]`:** Added `audit` CLI subcommand and **Pre-Transfer Audit** button in `Smc2ImportDialog` checking archive XML integrity (including Sysmac v1.60 `[SLWD` entries), published globals, unsafe `100000000.0`/`Hm_D`/`HMI_Cmd_*` rung patterns, swapped `mv_Actv`/`mv_Bsy` pins, and motor-drive pairing (`tests/test_lab_exercises_and_audit.py`)
+- [x] **Live NJ301 CIP Compatibility Fixes (`plc_worker.py`, `tools/plc_tag_checker.py`, `tag_audit_dialog.py`, `main.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:** Decode `aphyt` 2-byte little-endian `bytes` for IEC `WORD` tags, resolve published CIP tag casing case-insensitively (`48/48` verified live on `192.168.250.1`), and reset status pill/mimic cleanly on worker exit
+- [x] **Test & Build Watchdog Timers (`tests/conftest.py`, `pyproject.toml`, `build_exe.ps1`, `package_release.ps1`) `[Model: Gemini Hydrogen]`:** Added 30 s per-test / 180 s suite watchdogs with clean Qt teardown, `--durations=5`, 300 s PyInstaller build / 45 s smoke-test timers, and instant locked-`.exe` pre-check
 
 ---
 
