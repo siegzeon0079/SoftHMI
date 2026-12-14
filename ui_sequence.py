@@ -10,13 +10,13 @@ from PySide6.QtWidgets import (
     QTableWidgetItem,
 )
 
+from app_paths import writable_app_dir
 from plc_worker import TelemetrySnapshot
 from sequence_runner import (
     SequenceStep,
     load_sequence_json,
     save_sequence_json,
 )
-from app_paths import writable_app_dir
 
 
 class SequenceTabMixin:
@@ -28,14 +28,39 @@ class SequenceTabMixin:
     def _on_seq_type_changed(self, step_type: str) -> None:
         is_move = step_type == "MoveRelative"
         is_dwell = step_type == "Dwell"
+        is_wait = step_type == "WaitTag"
+        is_jump = step_type == "JumpIf"
+        is_cond = is_wait or is_jump
+
         self.spin_seq_dist.setEnabled(is_move)
         self.spin_seq_vel.setEnabled(is_move)
-        self.spin_seq_dwell.setEnabled(is_dwell)
+        self.spin_seq_dwell.setEnabled(is_dwell or is_wait)
+        if hasattr(self, "line_seq_tag"):
+            self.line_seq_tag.setEnabled(is_cond)
+            self.cbo_seq_op.setEnabled(is_cond)
+            self.line_seq_val.setEnabled(is_cond)
+            self.spin_seq_jump.setEnabled(is_jump)
 
     @Slot()
     def _on_seq_add_clicked(self) -> None:
         stype = self.cbo_seq_type.currentText()
         vel_pls = self._scaler.clamp_vel_pls_s(self._scaler.to_plc(self.spin_seq_vel.value()))
+        io_tag = self.line_seq_tag.text().strip() if hasattr(self, "line_seq_tag") else ""
+        cond_op = self.cbo_seq_op.currentText() if hasattr(self, "cbo_seq_op") else "=="
+        cond_val = self.line_seq_val.text().strip() if hasattr(self, "line_seq_val") else "TRUE"
+        jump_tgt = int(self.spin_seq_jump.value()) if hasattr(self, "spin_seq_jump") else 1
+
+        if stype in ("WaitTag", "JumpIf") and not io_tag:
+            QMessageBox.warning(self.window, "Missing Tag", f"Enter a PLC tag or alias for {stype} (e.g. Sensor1 or homed).")
+            return
+
+        if stype == "WaitTag":
+            note = f"Wait {io_tag} {cond_op} {cond_val}"
+        elif stype == "JumpIf":
+            note = f"If {io_tag} {cond_op} {cond_val} -> Step {jump_tgt}"
+        else:
+            note = "Manual step"
+
         step = SequenceStep(
             step_type=stype,
             distance_pls=self._scaler.to_plc(self.spin_seq_dist.value()) if stype == "MoveRelative" else 0.0,
@@ -43,9 +68,16 @@ class SequenceTabMixin:
             accel_pls=max(1.0, self._scaler.to_plc(self.spin_accel.value())),
             decel_pls=max(1.0, self._scaler.to_plc(self.spin_decel.value())),
             dwell_s=float(self.spin_seq_dwell.value()) if stype == "Dwell" else 0.0,
-            note="Manual step",
+            note=note,
+            io_tag=io_tag if stype in ("WaitTag", "JumpIf") else "",
+            condition_op=cond_op,
+            condition_value=cond_val or "TRUE",
+            jump_target=jump_tgt,
+            timeout_s=float(self.spin_seq_dwell.value()) if stype == "WaitTag" else 10.0,
         )
         self._seq_steps.append(step)
+        if self.worker is not None:
+            self.worker.set_extra_read_tags(self._collect_extra_read_tags())
         self._refresh_sequence_table()
 
     @Slot()
@@ -91,6 +123,7 @@ class SequenceTabMixin:
         if not self._seq_steps:
             self._append_alarm("WARN", "SEQ", "Sequence is empty.")
             return
+        self.worker.set_extra_read_tags(self._collect_extra_read_tags())
         self._seq_runner.start(self._seq_steps, loop=self.chk_seq_loop.isChecked())
         self.lbl_seq_status.setText(self._seq_runner.status_message)
         self._refresh_sequence_table()
@@ -144,6 +177,14 @@ class SequenceTabMixin:
             elif step.step_type == "Dwell":
                 dist_txt, vel_txt = "—", "—"
                 dwell_txt = f"{step.dwell_s:.2f}"
+            elif step.step_type == "WaitTag":
+                dist_txt = step.io_tag
+                vel_txt = f"{step.condition_op} {step.condition_value}"
+                dwell_txt = f"≤{step.timeout_s:.1f}s"
+            elif step.step_type == "JumpIf":
+                dist_txt = f"-> Step {step.jump_target}"
+                vel_txt = f"{step.io_tag} {step.condition_op} {step.condition_value}"
+                dwell_txt = "—"
             else:
                 dist_txt, vel_txt, dwell_txt = "0 (Home)", "PLC Home", "—"
 
@@ -191,6 +232,8 @@ class SequenceTabMixin:
         if path_str:
             try:
                 self._seq_steps = load_sequence_json(Path(path_str))
+                if self.worker is not None:
+                    self.worker.set_extra_read_tags(self._collect_extra_read_tags())
                 self._refresh_sequence_table()
                 self._append_alarm("INFO", "SEQ", f"Loaded {len(self._seq_steps)} steps from {Path(path_str).name}")
             except Exception as exc:

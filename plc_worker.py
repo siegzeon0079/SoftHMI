@@ -186,6 +186,24 @@ SDO_MAILBOX_TAGS: dict[str, str] = {
     "data": "HMI_SDO_Data",
 }
 
+VERIFIED_PARAM_KEYS: tuple[str, ...] = (
+    "param_target_pos",
+    "param_target_vel",
+    "param_accel",
+    "param_decel",
+    "param_jerk",
+)
+
+
+def _param_values_match(written: Any, actual: Any, tol: float = 1e-3) -> bool:
+    """Compare written parameter against PLC readback within numeric tolerance."""
+    if written is None or actual is None:
+        return False
+    try:
+        return abs(float(written) - float(actual)) <= tol
+    except (TypeError, ValueError):
+        return str(written).strip() == str(actual).strip()
+
 
 @dataclass(slots=True)
 class TelemetrySnapshot:
@@ -304,6 +322,7 @@ class MotionSimulator:
         self._wd_last_hb: Any = 0
         self._wd_age = 0.0
         self._wd_armed = False
+        self.write_readback_overrides: dict[str, Any] = {}
         self._sdo_store: dict[tuple[int, int], Any] = {
             (0x3000, 0): 1,       # Pn000: Rotation direction
             (0x3002, 0): 0,       # Pn002: Auto-tuning mode
@@ -350,7 +369,10 @@ class MotionSimulator:
 
     def write(self, tag_name: str, value: Any) -> None:
         """Apply an HMI write to the simulated PLC tag table."""
-        self.tags[tag_name] = value
+        if tag_name in self.write_readback_overrides:
+            self.tags[tag_name] = self.write_readback_overrides[tag_name]
+        else:
+            self.tags[tag_name] = value
 
     def inject_fault(self, error_id: int, drive_fault: bool = False) -> None:
         """Inject a simulated axis or G5 drive fault for offline training."""
@@ -630,6 +652,7 @@ class PlcWorker(QThread):
     connection_changed = Signal(str, str)
     log_message = Signal(str)
     sdo_read_completed = Signal(dict)
+    param_write_mismatch = Signal(str, object, object)
 
     POLL_INTERVAL_S = 0.10
     RECONNECT_INITIAL_S = 1.0
@@ -659,6 +682,9 @@ class PlcWorker(QThread):
         self._heartbeat_enabled = True
         self._sdo_queue: list[tuple[int, dict[str, Any]]] = []
         self._sdo_active: dict[str, Any] | None = None
+        self._verified_param_tags: set[str] = {
+            self.tags[k] for k in VERIFIED_PARAM_KEYS if k in self.tags
+        }
 
     def set_extra_read_tags(self, tags: list[str]) -> None:
         """Thread-safe update of custom PLC tags to poll every 100 ms."""
@@ -1004,12 +1030,24 @@ class PlcWorker(QThread):
         if self.sim_mode:
             assert self._simulator is not None
             self._simulator.write(tag_name, value)
+            if tag_name in self._verified_param_tags:
+                actual = self._simulator.tags.get(tag_name)
+                if not _param_values_match(value, actual):
+                    log.warning("Parameter readback mismatch (%s): wrote %s, read %s", tag_name, value, actual)
+                    self.param_write_mismatch.emit(tag_name, value, actual)
+                    self.log_message.emit(f"Param mismatch ({tag_name}): wrote {value}, read {actual}")
             return
 
         if self._eip is None:
             return
         try:
             self._eip.write_variable(tag_name, value)
+            if tag_name in self._verified_param_tags:
+                actual = self._eip.read_variable(tag_name)
+                if not _param_values_match(value, actual):
+                    log.warning("Parameter readback mismatch (%s): wrote %s, read %s", tag_name, value, actual)
+                    self.param_write_mismatch.emit(tag_name, value, actual)
+                    self.log_message.emit(f"Param mismatch ({tag_name}): wrote {value}, read {actual}")
         except Exception as exc:
             log.error("Write failed (%s): %s", tag_name, exc)
             self.log_message.emit(f"Write failed ({tag_name}): {exc}")

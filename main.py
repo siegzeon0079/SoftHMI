@@ -38,6 +38,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QPushButton,
+    QSpinBox,
     QStatusBar,
     QTableWidget,
     QTableWidgetItem,
@@ -68,6 +69,7 @@ from ui_constants import MAX_ALARM_ROWS, TREND_HISTORY_POINTS
 from ui_sequence import SequenceTabMixin
 from ui_telemetry import TelemetryToolsMixin
 from sequence_runner import (
+    BUILTIN_SNAPSHOT_ALIASES,
     DEFAULT_SEQUENCE,
     SequenceRunner,
     SequenceStep,
@@ -364,6 +366,10 @@ class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObje
         self.spin_seq_dist = self._get(QDoubleSpinBox, "spin_seq_dist")
         self.spin_seq_vel = self._get(QDoubleSpinBox, "spin_seq_vel")
         self.spin_seq_dwell = self._get(QDoubleSpinBox, "spin_seq_dwell")
+        self.line_seq_tag = self._get(QLineEdit, "line_seq_tag")
+        self.cbo_seq_op = self._get(QComboBox, "cbo_seq_op")
+        self.line_seq_val = self._get(QLineEdit, "line_seq_val")
+        self.spin_seq_jump = self._get(QSpinBox, "spin_seq_jump")
         self.btn_seq_add = self._get(QPushButton, "btn_seq_add")
         self.btn_seq_teach = self._get(QPushButton, "btn_seq_teach")
         self.btn_seq_remove = self._get(QPushButton, "btn_seq_remove")
@@ -679,6 +685,7 @@ class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObje
         self.worker.connection_changed.connect(self._on_connection_changed)
         self.worker.log_message.connect(self._on_worker_log)
         self.worker.sdo_read_completed.connect(self._on_sdo_read_completed)
+        self.worker.param_write_mismatch.connect(self._on_param_write_mismatch)
         self.worker.finished.connect(self._on_worker_finished)
         if sim_mode:
             self._seed_worker_sdo_from_config()
@@ -737,6 +744,12 @@ class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObje
     @Slot(str)
     def _on_worker_log(self, msg: str) -> None:
         logging.getLogger("softhmi.ui").info(msg)
+        self.statusbar.showMessage(msg)
+
+    @Slot(str, object, object)
+    def _on_param_write_mismatch(self, tag_name: str, expected: Any, actual: Any) -> None:
+        msg = f"Parameter readback mismatch on {tag_name}: wrote {expected}, PLC returned {actual}."
+        self._append_alarm("WARN", "PARAM", msg)
         self.statusbar.showMessage(msg)
 
     @Slot(object)
@@ -1503,6 +1516,10 @@ class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObje
             tag = str(cw.get("plc_tag", "")).strip()
             if tag:
                 tags.append(tag)
+        for step in getattr(self, "_seq_steps", ()):
+            io_tag = str(getattr(step, "io_tag", "")).strip()
+            if io_tag and io_tag.lower() not in BUILTIN_SNAPSHOT_ALIASES:
+                tags.append(io_tag)
         return list(dict.fromkeys(tags))
 
     def apply_ui_customization(self, custom_cfg: dict[str, Any], persist: bool = True) -> None:

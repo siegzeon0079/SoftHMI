@@ -1859,29 +1859,44 @@
           <property name="title">
            <string>Sequence Step Editor &amp;&amp; Teach</string>
           </property>
-          <layout class="QHBoxLayout" name="layout_seq_editor">
+          <layout class="QVBoxLayout" name="layout_seq_editor_outer">
            <property name="spacing">
-            <number>8</number>
+            <number>6</number>
            </property>
            <item>
-            <widget class="QComboBox" name="cbo_seq_type">
+            <layout class="QHBoxLayout" name="layout_seq_editor">
+             <property name="spacing">
+              <number>8</number>
+             </property>
              <item>
-              <property name="text">
-               <string>MoveRelative</string>
-              </property>
+              <widget class="QComboBox" name="cbo_seq_type">
+               <item>
+                <property name="text">
+                 <string>MoveRelative</string>
+                </property>
+               </item>
+               <item>
+                <property name="text">
+                 <string>Home</string>
+                </property>
+               </item>
+               <item>
+                <property name="text">
+                 <string>Dwell</string>
+                </property>
+               </item>
+               <item>
+                <property name="text">
+                 <string>WaitTag</string>
+                </property>
+               </item>
+               <item>
+                <property name="text">
+                 <string>JumpIf</string>
+                </property>
+               </item>
+              </widget>
              </item>
-             <item>
-              <property name="text">
-               <string>Home</string>
-              </property>
-             </item>
-             <item>
-              <property name="text">
-               <string>Dwell</string>
-              </property>
-             </item>
-            </widget>
-           </item>
            <item>
             <widget class="QDoubleSpinBox" name="spin_seq_dist">
              <property name="decimals">
@@ -1967,6 +1982,82 @@
               <string>Down</string>
              </property>
             </widget>
+           </item>
+          </layout>
+           </item>
+           <item>
+            <layout class="QHBoxLayout" name="layout_seq_io_row">
+             <property name="spacing">
+              <number>8</number>
+             </property>
+             <item>
+              <widget class="QLineEdit" name="line_seq_tag">
+               <property name="placeholderText">
+                <string>PLC Tag / Alias (e.g. Sensor1, homed, actual_pos)</string>
+               </property>
+              </widget>
+             </item>
+             <item>
+              <widget class="QComboBox" name="cbo_seq_op">
+               <item>
+                <property name="text">
+                 <string>==</string>
+                </property>
+               </item>
+               <item>
+                <property name="text">
+                 <string>!=</string>
+                </property>
+               </item>
+               <item>
+                <property name="text">
+                 <string>&gt;</string>
+                </property>
+               </item>
+               <item>
+                <property name="text">
+                 <string>&gt;=</string>
+                </property>
+               </item>
+               <item>
+                <property name="text">
+                 <string>&lt;</string>
+                </property>
+               </item>
+               <item>
+                <property name="text">
+                 <string>&lt;=</string>
+                </property>
+               </item>
+              </widget>
+             </item>
+             <item>
+              <widget class="QLineEdit" name="line_seq_val">
+               <property name="text">
+                <string>TRUE</string>
+               </property>
+               <property name="placeholderText">
+                <string>TRUE / FALSE / number</string>
+               </property>
+              </widget>
+             </item>
+             <item>
+              <widget class="QSpinBox" name="spin_seq_jump">
+               <property name="prefix">
+                <string>Step </string>
+               </property>
+               <property name="minimum">
+                <number>1</number>
+               </property>
+               <property name="maximum">
+                <number>999</number>
+               </property>
+               <property name="value">
+                <number>1</number>
+               </property>
+              </widget>
+             </item>
+            </layout>
            </item>
           </layout>
          </widget>

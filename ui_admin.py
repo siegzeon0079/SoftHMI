@@ -173,6 +173,9 @@ class AdminMixin:
             self.btn_seq_load,
         ):
             w.setEnabled(perms.can_edit_recipes)
+        for opt_name in ("line_seq_tag", "cbo_seq_op", "line_seq_val", "spin_seq_jump"):
+            if hasattr(self, opt_name):
+                getattr(self, opt_name).setEnabled(perms.can_edit_recipes)
 
         if hasattr(self, "chk_require_ack"):
             self.chk_require_ack.setEnabled(perms.can_edit_ack_policy)

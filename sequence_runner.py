@@ -11,8 +11,87 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from plc_worker import TelemetrySnapshot
 
-STEP_TYPES: tuple[str, ...] = ("MoveRelative", "Home", "Dwell")
+STEP_TYPES: tuple[str, ...] = ("MoveRelative", "Home", "Dwell", "WaitTag", "JumpIf")
+CONDITION_OPS: tuple[str, ...] = ("==", "!=", ">", ">=", "<", "<=")
 STEP_TIMEOUT_S: float = 120.0
+
+BUILTIN_SNAPSHOT_ALIASES: dict[str, str] = {
+    "homed": "homed",
+    "servo_on": "servo_on",
+    "drv_ready": "drv_ready",
+    "drv_pot": "drv_pot",
+    "drv_not": "drv_not",
+    "lock1": "lock1",
+    "actual_pos": "actual_pos",
+    "actual_vel": "actual_vel",
+    "actual_torque": "actual_torque",
+}
+
+
+def resolve_tag_value(snap: TelemetrySnapshot, tag: str) -> Any:
+    """Resolve a built-in snapshot alias or custom PLC tag value."""
+    key = tag.strip()
+    if not key:
+        return None
+    attr = BUILTIN_SNAPSHOT_ALIASES.get(key.lower())
+    if attr is not None:
+        return getattr(snap, attr, None)
+    return snap.custom_values.get(key)
+
+
+def _coerce_bool_or_float(val: Any) -> tuple[str, Any]:
+    if isinstance(val, bool):
+        return ("bool", val)
+    if isinstance(val, (int, float)):
+        return ("num", float(val))
+    s = str(val).strip()
+    low = s.lower()
+    if low in ("true", "1", "on", "yes"):
+        return ("bool", True)
+    if low in ("false", "0", "off", "no"):
+        return ("bool", False)
+    try:
+        return ("num", float(s))
+    except ValueError:
+        return ("str", s)
+
+
+def evaluate_condition(actual: Any, op: str, expected_str: str) -> bool:
+    """Evaluate ``actual <op> expected_str`` safely across bool, float, and string."""
+    if actual is None:
+        return False
+
+    a_kind, a_val = ("bool", actual) if isinstance(actual, bool) else (
+        ("num", float(actual)) if isinstance(actual, (int, float)) else _coerce_bool_or_float(actual)
+    )
+    e_kind, e_val = _coerce_bool_or_float(expected_str)
+
+    if a_kind == "bool" and e_kind == "num" and e_val in (0.0, 1.0):
+        e_kind, e_val = ("bool", bool(int(e_val)))
+    elif a_kind == "num" and e_kind == "bool":
+        a_kind, a_val = ("bool", bool(a_val))
+
+    if a_kind != e_kind:
+        if op == "==":
+            return str(actual).strip().lower() == str(expected_str).strip().lower()
+        if op == "!=":
+            return str(actual).strip().lower() != str(expected_str).strip().lower()
+        return False
+
+    if op == "==":
+        return a_val == e_val
+    if op == "!=":
+        return a_val != e_val
+    if a_kind == "num":
+        if op == ">":
+            return a_val > e_val
+        if op == ">=":
+            return a_val >= e_val
+        if op == "<":
+            return a_val < e_val
+        if op == "<=":
+            return a_val <= e_val
+    return False
 
 
 @dataclass
@@ -26,6 +105,11 @@ class SequenceStep:
     decel_pls: float = 500.0
     dwell_s: float = 1.0
     note: str = ""
+    io_tag: str = ""
+    condition_op: str = "=="
+    condition_value: str = "TRUE"
+    jump_target: int = 1
+    timeout_s: float = 10.0
 
     def __post_init__(self) -> None:
         if self.step_type not in STEP_TYPES:
@@ -36,6 +120,11 @@ class SequenceStep:
         self.decel_pls = max(1.0, abs(float(self.decel_pls)))
         self.dwell_s = max(0.0, float(self.dwell_s))
         self.note = str(self.note)
+        self.io_tag = str(self.io_tag).strip()
+        self.condition_op = self.condition_op if self.condition_op in CONDITION_OPS else "=="
+        self.condition_value = str(self.condition_value).strip() or "TRUE"
+        self.jump_target = max(1, int(self.jump_target))
+        self.timeout_s = max(0.0, float(self.timeout_s))
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize step to a JSON-compatible dictionary."""
@@ -47,10 +136,15 @@ class SequenceStep:
             "decel_pls": self.decel_pls,
             "dwell_s": self.dwell_s,
             "note": self.note,
+            "io_tag": self.io_tag,
+            "condition_op": self.condition_op,
+            "condition_value": self.condition_value,
+            "jump_target": self.jump_target,
+            "timeout_s": self.timeout_s,
         }
 
     @classmethod
-    def from_dict(cls, raw: dict[str, Any]) -> "SequenceStep":
+    def from_dict(cls, raw: dict[str, Any]) -> SequenceStep:
         """Deserialize step from a dictionary with safe defaults."""
         stype = str(raw.get("step_type", "MoveRelative"))
         if stype not in STEP_TYPES:
@@ -63,6 +157,11 @@ class SequenceStep:
             decel_pls=float(raw.get("decel_pls", 500.0)),
             dwell_s=float(raw.get("dwell_s", 1.0)),
             note=str(raw.get("note", "")),
+            io_tag=str(raw.get("io_tag", "")),
+            condition_op=str(raw.get("condition_op", "==")),
+            condition_value=str(raw.get("condition_value", "TRUE")),
+            jump_target=int(raw.get("jump_target", 1)),
+            timeout_s=float(raw.get("timeout_s", 10.0)),
         )
 
 
@@ -159,6 +258,26 @@ class SequenceRunner:
 
         if step.step_type == "Dwell":
             if elapsed >= step.dwell_s:
+                self._advance(t_now)
+            return None
+
+        if step.step_type == "WaitTag":
+            actual = resolve_tag_value(snap, step.io_tag)
+            if evaluate_condition(actual, step.condition_op, step.condition_value):
+                self._advance(t_now)
+            elif step.timeout_s > 0.0 and elapsed >= step.timeout_s:
+                self.state = "FAULTED"
+                self.status_message = (
+                    f"Sequence: FAULTED — Step {self.current_index + 1} WaitTag '{step.io_tag}' timed out"
+                )
+            return None
+
+        if step.step_type == "JumpIf":
+            actual = resolve_tag_value(snap, step.io_tag)
+            if evaluate_condition(actual, step.condition_op, step.condition_value):
+                self.current_index = max(0, min(len(self.steps) - 1, step.jump_target - 1))
+                self._begin_step(t_now)
+            else:
                 self._advance(t_now)
             return None
 
