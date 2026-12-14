@@ -123,7 +123,18 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](sysmac_plc/
 ### Packaging
 - [x] Rebuild `dist/SoftHMI.exe` via [build_exe.ps1](build_exe.ps1) (rebuilt `66.47 MB`, smoke test `ExitCode: 0`) and packaged `release/SoftHMI_Release_20261213.zip` (`66.09 MB`) via [package_release.ps1](package_release.ps1)
 - [x] Add `-Lite` build option (`build_exe.ps1 -Lite` -> `dist/SoftHMI-Lite.exe` without bundled Qt Designer)
+- [x] Tagged `v1.0.0` (`5562d8f`) and published GitHub Release (`SoftHMI_Release_20261213.zip` + `SoftHMI-Lite.exe`)
 - [ ] Code-sign the exe to reduce SmartScreen warnings (`-CertThumbprint` signing hook wired into [package_release.ps1](package_release.ps1); needs a trusted code-signing certificate)
+
+---
+
+## Phase 6: v1.1.0 Roadmap
+- [x] **Multi-Axis Support (`MC_Axis000..N`):** Added [axis_manager.py](axis_manager.py), [axis_dialog.py](axis_dialog.py), [ui_axis.py](ui_axis.py), `MultiAxisSimulator` + `PlcWorker.select_axis()` in [plc_worker.py](plc_worker.py), `frame_axis_bar` (`cbo_active_axis`, `lbl_axis_summary`, `btn_manage_axes`), `.smc2` multi-axis auto-import, and [tests/test_multi_axis.py](tests/test_multi_axis.py) (`ruff` clean, `40/40` pytest passed)
+  - [ ] Verify multi-axis prefixed tags (`HMI_Ax1_*` / `Ax1_*`) on live NJ301 PLC
+- [ ] **Live PLC Tag Watch & Symbol Browser:** Discover published CIP tags (`update_variable_dictionary()`), live watch table with filtering, and Engineer-gated test writes/toggles
+- [ ] **Drive Parameter Snapshots & Diff:** Save/compare G5 `Pn*` snapshots across `.smc2` files and live reads, filter by group/changes, and export a commissioning diff report
+- [ ] **One-Click Lab Report Generator:** Export an HTML/Markdown lab report combining `.smc2` hardware info, trend chart snapshot, peak metrics, sequence steps, and alarm history
+- [ ] **v1.1.0 Release Packaging:** Commit/push `v1.1.0` changes, verify Windows CI green, rebuild `SoftHMI.exe` / `SoftHMI-Lite.exe` / release zip, tag `v1.1.0`, and publish GitHub Release
 
 ---
 
@@ -170,3 +181,4 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](sysmac_plc/
 | `chk_require_ack`, `btn_ack_selected`, `btn_ack_all`, `btn_export_alarms` | `QCheckBox` / `QPushButton` | HMI Local | *(N/A — Alarm Workflow)* | — | — | Persistent alarm history & ack-before-reset interlock via [alarm_manager.py](alarm_manager.py) |
 | `line_seq_tag`, `cbo_seq_op`, `line_seq_val`, `spin_seq_jump` | `QLineEdit` / `QComboBox` / `QSpinBox` | PLC → HMI | *(Dynamic `io_tag` or alias)* | `BOOL` / numeric | `Publish Only` | `WaitTag` / `JumpIf` sequence steps polled via `_collect_extra_read_tags()` |
 | `btn_sim_toggle_estop` / `lbl_fault_banner` | `QPushButton` / `QLabel` | PLC → HMI | `HMI_Sts_EStop` *(optional)* | `BOOL` | `Publish Only` | Hardwired E-Stop status display (`TRUE` = E-Stop open/active) |
+| `cbo_active_axis` / `btn_manage_axes` | `QComboBox` / `QPushButton` | HMI Local | *(Axis Selector & Prefix Router)* | — | — | Switches active `MC_Axis000..N` and routes per-axis tag prefixes (`Ax1_*`) |

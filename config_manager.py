@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from axis_manager import default_axis_config, normalize_axes_list
 from unit_scaler import DEFAULT_PULSES_PER_REV, DEFAULT_SCALES_BY_UNIT, SUPPORTED_UNITS
 from user_roles import DEFAULT_ENGINEER_PIN, DEFAULT_INSTRUCTOR_PIN, ROLE_ENGINEER, ROLE_OPERATOR, VALID_ROLES
 
@@ -86,6 +87,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "require_alarm_ack": False,
     "ui_customization": DEFAULT_UI_CUSTOMIZATION,
     "smc2_project": {},
+    "active_axis_id": "MC_Axis000",
+    "axes": [default_axis_config(0).to_dict()],
 }
 
 
@@ -172,6 +175,11 @@ def _merge_config_dict(raw: dict[str, Any]) -> dict[str, Any]:
 
     if isinstance(raw.get("smc2_project"), dict):
         merged["smc2_project"] = copy.deepcopy(raw["smc2_project"])
+
+    merged["axes"] = normalize_axes_list(raw.get("axes"), fallback_cfg=merged)
+    valid_axis_ids = [ax["axis_id"] for ax in merged["axes"]]
+    active_id = str(raw.get("active_axis_id", "")).strip()
+    merged["active_axis_id"] = active_id if active_id in valid_axis_ids else valid_axis_ids[0]
 
     if "require_alarm_ack" in raw:
         merged["require_alarm_ack"] = bool(raw["require_alarm_ack"])

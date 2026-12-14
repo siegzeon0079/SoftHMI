@@ -45,6 +45,7 @@ from PySide6.QtWidgets import (
 )
 
 from alarm_manager import AlarmHistoryManager
+from axis_manager import axis_configs_from_smc2
 from app_logging import setup_logging
 from app_paths import bundled_resource_path, resource_path, writable_app_dir  # noqa: F401
 from config_manager import DEFAULT_CARD_ORDER, DEFAULT_UI_CUSTOMIZATION, ConfigManager
@@ -63,6 +64,7 @@ from smc2_reader import (
     read_smc2,
 )
 from ui_admin import AdminMixin
+from ui_axis import AxisControlMixin
 from ui_constants import MAX_ALARM_ROWS, TREND_HISTORY_POINTS
 from ui_diagnostics import DiagnosticsMixin
 from ui_motion import MotionControlMixin
@@ -83,6 +85,7 @@ TWidget = TypeVar("TWidget", bound=QWidget)
 
 
 class SoftHMIController(
+    AxisControlMixin,
     MotionControlMixin,
     DiagnosticsMixin,
     TelemetryToolsMixin,
@@ -108,10 +111,12 @@ class SoftHMIController(
         cfg_file = config_path or (writable_app_dir() / "softhmi_config.json")
         self._config_mgr = ConfigManager(cfg_file)
         self._config = self._config_mgr.load()
-        init_unit = str(self._config.get("display_unit", "pls"))
-        scales_map = self._config.get("scales_by_unit", DEFAULT_SCALES_BY_UNIT)
+        self._active_axis_id: str = str(self._config.get("active_axis_id", "MC_Axis000"))
+        active_ax = self._get_active_axis_dict()
+        init_unit = str(active_ax.get("display_unit", self._config.get("display_unit", "pls")))
+        scales_map = active_ax.get("scales_by_unit", self._config.get("scales_by_unit", DEFAULT_SCALES_BY_UNIT))
         init_scale = float(scales_map.get(init_unit, 1.0))
-        init_ppr = float(self._config.get("pulses_per_rev", DEFAULT_PULSES_PER_REV))
+        init_ppr = float(active_ax.get("pulses_per_rev", self._config.get("pulses_per_rev", DEFAULT_PULSES_PER_REV)))
         self._scaler = UnitScaler(init_unit, init_scale, init_ppr)
         self._last_snapshot: TelemetrySnapshot | None = None
         self._conn_state = "disconnected"
@@ -122,7 +127,8 @@ class SoftHMIController(
         self._drive_params_dialog: DriveParamsDialog | None = None
         smc2_cfg = self._config.get("smc2_project", {})
         self._travel_limit_pls: float = max(
-            1.0, float(smc2_cfg.get("travel_limit_pls", MotionSimulator.SOFT_LIMIT_UNITS) or MotionSimulator.SOFT_LIMIT_UNITS)
+            1.0,
+            float(active_ax.get("travel_limit_pls", smc2_cfg.get("travel_limit_pls", MotionSimulator.SOFT_LIMIT_UNITS)) or MotionSimulator.SOFT_LIMIT_UNITS),
         )
         self._ui_watcher = QFileSystemWatcher(self)
         self._ui_watcher.fileChanged.connect(self._on_external_ui_changed)
@@ -256,6 +262,10 @@ class SoftHMIController(
         self.btn_open_designer = self._get(QPushButton, "btn_open_designer")
         self.btn_reload_ui = self._get(QPushButton, "btn_reload_ui")
         self.btn_operator_lock = self._get(QPushButton, "btn_operator_lock")
+        self.frame_axis_bar = self._get(QFrame, "frame_axis_bar")
+        self.cbo_active_axis = self._get(QComboBox, "cbo_active_axis")
+        self.lbl_axis_summary = self._get(QLabel, "lbl_axis_summary")
+        self.btn_manage_axes = self._get(QPushButton, "btn_manage_axes")
         self.frame_hw_status = self._get(QFrame, "frame_hw_status")
 
         # Tab 1: Motion Control & Interlocks
@@ -563,15 +573,12 @@ class SoftHMIController(
                 drive_label=smc2_cfg.get("drive_label"),
             )
 
-        self._set_motion_spinboxes_from_plc(
-            distance_pls=float(self._config.get("distance", 500_000.0)),
-            velocity_pls=float(self._config.get("velocity", 500_000.0)),
-            accel_pls=float(self._config.get("accel", 500.0)),
-            decel_pls=float(self._config.get("decel", 500.0)),
-            jerk=float(self._config.get("jerk", 0.0)),
-        )
+        self._populate_axis_selector()
+        self._load_active_axis_into_ui()
 
     def _save_ui_to_config(self) -> None:
+        self._save_active_axis_from_ui()
+        self._config["active_axis_id"] = self._active_axis_id
         self._config["plc_ip"] = self.line_plc_ip.text().strip()
         self._config["sim_mode"] = self.chk_sim_mode.isChecked()
         self._config["tag_profile"] = self.cbo_tag_profile.currentText()
@@ -598,6 +605,8 @@ class SoftHMIController(
         self.btn_open_designer.clicked.connect(self._on_open_designer_clicked)
         self.btn_reload_ui.clicked.connect(self.reload_ui)
         self.btn_operator_lock.clicked.connect(self._on_operator_lock_clicked)
+        self.cbo_active_axis.currentIndexChanged.connect(self._on_active_axis_changed)
+        self.btn_manage_axes.clicked.connect(self._on_manage_axes_clicked)
         self.chk_sim_mode.toggled.connect(self._on_sim_mode_toggled)
         self.btn_connect.clicked.connect(self._on_connect_clicked)
 
@@ -690,6 +699,8 @@ class SoftHMIController(
             sim_mode=sim_mode,
             tag_profile=profile,
             extra_read_tags=self._collect_extra_read_tags(),
+            axes=self._get_axes_list(),
+            active_axis_id=self._active_axis_id,
             parent=self,
         )
         self.worker.telemetry_updated.connect(self._on_telemetry_updated)
@@ -765,7 +776,10 @@ class SoftHMIController(
 
     @Slot(object)
     def _on_telemetry_updated(self, snap: TelemetrySnapshot) -> None:
+        if getattr(snap, "axis_id", self._active_axis_id) != self._active_axis_id:
+            return
         self._last_snapshot = snap
+        self._refresh_axis_summary_label(getattr(snap, "all_axes_status", None))
         disp_pos = self._scaler.to_display(snap.actual_pos)
         disp_vel = self._scaler.to_display(snap.actual_vel)
         actual_rpm = self._scaler.to_rpm(snap.actual_vel)
@@ -1582,6 +1596,25 @@ class SoftHMIController(
         if self.worker is None or not self.worker.sim_mode:
             return
         smc2_cfg = self._config.get("smc2_project", {})
+        by_node = smc2_cfg.get("pn_params_by_node", {}) if isinstance(smc2_cfg, dict) else {}
+        axes = self._get_axes_list()
+        if by_node and self.worker._simulator is not None:
+            for ax in axes:
+                node_key = str(int(ax.get("ecat_node", 1) or 1))
+                entry = by_node.get(node_key)
+                pn_map = entry.get("pn_params", {}) if isinstance(entry, dict) else {}
+                sdo_vals: dict[tuple[int, int], Any] = {}
+                for idx_name, val in pn_map.items():
+                    coe = pn_to_coe(str(idx_name))
+                    if coe is not None:
+                        try:
+                            num = float(val)
+                            sdo_vals[coe] = int(num) if num.is_integer() else num
+                        except (TypeError, ValueError):
+                            sdo_vals[coe] = val
+                if sdo_vals:
+                    self.worker._simulator.seed_sdo_values(sdo_vals, axis_id=str(ax["axis_id"]))
+            return
         pn_map = smc2_cfg.get("pn_params", {}) if isinstance(smc2_cfg, dict) else {}
         sdo_values: dict[tuple[int, int], Any] = {}
         for idx_name, val in pn_map.items():
@@ -1616,7 +1649,8 @@ class SoftHMIController(
             "apply_scaling": True,
             "apply_hw_labels": True,
             "apply_drive_params": True,
-            "apply_soft_limits": bool(summary.axes and summary.axes[0].soft_limit_enabled),
+            "apply_soft_limits": any(ax.soft_limit_enabled for ax in summary.axes),
+            "apply_axes": True,
         }
         if apply_options:
             opts.update(apply_options)
@@ -1638,35 +1672,66 @@ class SoftHMIController(
             if p_idx >= 0:
                 self.cbo_tag_profile.setCurrentIndex(p_idx)
 
-        if opts["apply_scaling"] and summary.axes:
-            ax = summary.axes[0]
-            self.spin_pulses_per_rev.blockSignals(True)
-            self.spin_pulses_per_rev.setValue(ax.pulses_per_rev)
-            self.spin_pulses_per_rev.blockSignals(False)
-            self._on_ppr_changed(ax.pulses_per_rev)
+        if opts.get("apply_axes", True) and summary.axes:
+            existing_by_id = {ax["axis_id"]: ax for ax in self._get_axes_list()}
+            imported_axes = []
+            for ax_cfg in axis_configs_from_smc2(summary):
+                ax_dict = ax_cfg.to_dict()
+                prev = existing_by_id.get(ax_dict["axis_id"])
+                if prev:
+                    for m_key in ("distance", "velocity", "accel", "decel", "jerk"):
+                        ax_dict[m_key] = prev.get(m_key, ax_dict[m_key])
+                    if not opts["apply_scaling"]:
+                        ax_dict["display_unit"] = prev.get("display_unit", ax_dict["display_unit"])
+                        ax_dict["scales_by_unit"] = prev.get("scales_by_unit", ax_dict["scales_by_unit"])
+                        ax_dict["pulses_per_rev"] = prev.get("pulses_per_rev", ax_dict["pulses_per_rev"])
+                    if not opts["apply_soft_limits"]:
+                        ax_dict["travel_limit_pls"] = prev.get("travel_limit_pls", ax_dict["travel_limit_pls"])
+                elif not opts["apply_soft_limits"]:
+                    ax_dict["travel_limit_pls"] = MotionSimulator.SOFT_LIMIT_UNITS
+                imported_axes.append(ax_dict)
+            target_aid = (
+                self._active_axis_id
+                if self._active_axis_id in {a["axis_id"] for a in imported_axes}
+                else imported_axes[0]["axis_id"]
+            )
+            self.apply_axes_config(imported_axes, active_axis_id=target_aid, persist=False)
+        else:
+            if opts["apply_scaling"] and summary.axes:
+                ax = summary.axes[0]
+                self.spin_pulses_per_rev.blockSignals(True)
+                self.spin_pulses_per_rev.setValue(ax.pulses_per_rev)
+                self.spin_pulses_per_rev.blockSignals(False)
+                self._on_ppr_changed(ax.pulses_per_rev)
 
-            scales = self._config.setdefault("scales_by_unit", dict(DEFAULT_SCALES_BY_UNIT))
-            if ax.unit_label != "pls":
-                scales[ax.unit_label] = max(1e-6, float(ax.pulses_per_unit))
-            self.cbo_display_unit.blockSignals(True)
-            u_idx = self.cbo_display_unit.findText(ax.unit_label)
-            if u_idx >= 0:
-                self.cbo_display_unit.setCurrentIndex(u_idx)
-            self.cbo_display_unit.blockSignals(False)
-            self._switch_scaler(ax.unit_label, float(scales.get(ax.unit_label, 1.0)))
+                scales = self._config.setdefault("scales_by_unit", dict(DEFAULT_SCALES_BY_UNIT))
+                if ax.unit_label != "pls":
+                    scales[ax.unit_label] = max(1e-6, float(ax.pulses_per_unit))
+                self.cbo_display_unit.blockSignals(True)
+                u_idx = self.cbo_display_unit.findText(ax.unit_label)
+                if u_idx >= 0:
+                    self.cbo_display_unit.setCurrentIndex(u_idx)
+                self.cbo_display_unit.blockSignals(False)
+                self._switch_scaler(ax.unit_label, float(scales.get(ax.unit_label, 1.0)))
 
-        if opts["apply_soft_limits"] and summary.axes and summary.axes[0].soft_limit_enabled:
-            ax = summary.axes[0]
-            lim_disp = max(abs(ax.soft_limit_pos), abs(ax.soft_limit_neg))
-            lim_pls = max(1.0, lim_disp * ax.pulses_per_unit)
-            self._travel_limit_pls = lim_pls
-            smc2_cfg["travel_limit_pls"] = lim_pls
+            if opts["apply_soft_limits"] and summary.axes and summary.axes[0].soft_limit_enabled:
+                ax = summary.axes[0]
+                lim_disp = max(abs(ax.soft_limit_pos), abs(ax.soft_limit_neg))
+                lim_pls = max(1.0, lim_disp * ax.pulses_per_unit)
+                self._travel_limit_pls = lim_pls
+                smc2_cfg["travel_limit_pls"] = lim_pls
 
         if opts["apply_hw_labels"]:
             plc_lbl = f"OMRON {summary.controller.model} PLC"
             if summary.drives:
                 d = summary.drives[0]
-                drv_lbl = f"ACCURAX G5 ({d.model})"
+                active_ax_cfg = self._get_active_axis_dict()
+                drv_model = str(active_ax_cfg.get("drive_model", d.model))
+                drv_lbl = (
+                    f"ACCURAX G5 ({drv_model} | {active_ax_cfg['axis_id']})"
+                    if len(self._get_axes_list()) > 1
+                    else f"ACCURAX G5 ({drv_model})"
+                )
                 smc2_cfg["ecat_node"] = d.node_address
                 smc2_cfg["drive_model"] = d.model
                 smc2_cfg["drive_firmware"] = d.firmware
@@ -1683,6 +1748,14 @@ class SoftHMIController(
             smc2_cfg["drive_model"] = d.model
             smc2_cfg["drive_firmware"] = d.firmware
             smc2_cfg["pn_params"] = {p.index: p.value for p in d.parameters}
+            smc2_cfg["pn_params_by_node"] = {
+                str(drv.node_address): {
+                    "model": drv.model,
+                    "firmware": drv.firmware,
+                    "pn_params": {p.index: p.value for p in drv.parameters},
+                }
+                for drv in summary.drives
+            }
             self._seed_worker_sdo_from_config()
 
         if self._last_snapshot is not None:
@@ -1691,8 +1764,8 @@ class SoftHMIController(
             self._refresh_hw_topology_offline()
 
         if self._drive_params_dialog is not None and shiboken6.isValid(self._drive_params_dialog):
-            drv = summary.drives[0] if summary.drives else None
-            self._drive_params_dialog.set_project_params(drv, smc2_cfg.get("project_name", ""))
+            drv, proj_name = self._current_drive_info()
+            self._drive_params_dialog.set_project_params(drv, proj_name)
 
         self._save_ui_to_config()
         self._append_alarm(
@@ -1713,10 +1786,25 @@ class SoftHMIController(
         dlg.exec()
 
     def _current_drive_info(self) -> tuple[ServoDriveInfo | None, str]:
+        active_ax = self._get_active_axis_dict()
+        active_node = int(active_ax.get("ecat_node", 1) or 1)
         if self._smc2_summary is not None and self._smc2_summary.drives:
-            return self._smc2_summary.drives[0], self._smc2_summary.controller.project_name or self._smc2_summary.path.stem
+            proj_title = self._smc2_summary.controller.project_name or self._smc2_summary.path.stem
+            matched = next((d for d in self._smc2_summary.drives if d.node_address == active_node), None)
+            return matched or self._smc2_summary.drives[0], proj_title
         smc2_cfg = self._config.get("smc2_project", {})
-        pn_map = smc2_cfg.get("pn_params", {}) if isinstance(smc2_cfg, dict) else {}
+        by_node = smc2_cfg.get("pn_params_by_node", {}) if isinstance(smc2_cfg, dict) else {}
+        node_entry = by_node.get(str(active_node)) if isinstance(by_node, dict) else None
+        if isinstance(node_entry, dict) and node_entry.get("pn_params"):
+            pn_map = node_entry["pn_params"]
+            drv_model = str(node_entry.get("model", active_ax.get("drive_model", "R88D-KN02H-ECT")))
+            drv_fw = str(node_entry.get("firmware", ""))
+            drv_node = active_node
+        else:
+            pn_map = smc2_cfg.get("pn_params", {}) if isinstance(smc2_cfg, dict) else {}
+            drv_model = str(smc2_cfg.get("drive_model", "R88D-KN02H-ECT"))
+            drv_fw = str(smc2_cfg.get("drive_firmware", ""))
+            drv_node = int(smc2_cfg.get("ecat_node", active_node) or active_node)
         if pn_map:
             params: list[ServoParam] = []
             for idx_name, val in pn_map.items():
@@ -1734,9 +1822,9 @@ class SoftHMIController(
                     )
                 )
             drv = ServoDriveInfo(
-                model=str(smc2_cfg.get("drive_model", "R88D-KN02H-ECT")),
-                firmware=str(smc2_cfg.get("drive_firmware", "")),
-                node_address=int(smc2_cfg.get("ecat_node", 1) or 1),
+                model=drv_model,
+                firmware=drv_fw,
+                node_address=drv_node,
                 parameters=params,
             )
             return drv, str(smc2_cfg.get("project_name", ""))

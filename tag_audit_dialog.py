@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from axis_manager import resolve_axis_tags
 from plc_worker import DEFAULT_TAG_PROFILE, TAG_PROFILES, MotionSimulator
 
 
@@ -29,6 +30,7 @@ def run_tag_audit(
     *,
     sim_mode: bool = False,
     sim_tags: dict[str, Any] | None = None,
+    tag_prefix: str = "",
 ) -> dict[str, Any]:
     """Audit published PLC variables against SoftHMI's expected tag profile.
 
@@ -45,7 +47,7 @@ def run_tag_audit(
             "missing": [],
         }
 
-    expected = TAG_PROFILES[profile]
+    expected = resolve_axis_tags(TAG_PROFILES[profile], tag_prefix)
     if sim_mode:
         source_tags = dict(sim_tags) if sim_tags is not None else MotionSimulator(expected).read_all()
         present: list[tuple[str, str, Any]] = []
@@ -140,15 +142,20 @@ class TagAuditDialog(QDialog):
         *,
         sim_mode: bool = False,
         sim_tags: dict[str, Any] | None = None,
+        tag_prefix: str = "",
+        axis_label: str = "",
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Verify PLC Tags — CIP Pre-Flight Audit")
+        title_suffix = f" ({axis_label})" if axis_label else ""
+        self.setWindowTitle(f"Verify PLC Tags — CIP Pre-Flight Audit{title_suffix}")
         self.setMinimumSize(760, 520)
         self._ip = ip_address.strip()
         self._profile = profile
         self._sim_mode = sim_mode
         self._sim_tags = sim_tags
+        self._tag_prefix = tag_prefix
+        self._axis_label = axis_label
         self._last_result: dict[str, Any] = {}
 
         root = QVBoxLayout(self)
@@ -194,6 +201,7 @@ class TagAuditDialog(QDialog):
             self._profile,
             sim_mode=self._sim_mode,
             sim_tags=self._sim_tags,
+            tag_prefix=self._tag_prefix,
         )
         self._last_result = res
         present = res.get("present", [])

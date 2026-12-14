@@ -142,7 +142,7 @@ def generate_theme_qss(
                 background-color: {card_bg};
                 color: {title};
             }}
-            QFrame#frame_units, QTabWidget::pane, QStatusBar {{
+            QFrame#frame_units, QFrame#frame_axis_bar, QTabWidget::pane, QStatusBar {{
                 background-color: {frame_bg};
                 border-color: {border};
                 color: {text};
@@ -188,7 +188,7 @@ def generate_theme_qss(
             QPushButton#btn_move_rel, QPushButton#btn_stop, QPushButton#btn_reset {
                 color: #ffffff;
             }
-            QLabel#lbl_scale_hint {
+            QLabel#lbl_scale_hint, QLabel#lbl_axis_summary {
                 color: #475569;
             }
             QHeaderView::section {

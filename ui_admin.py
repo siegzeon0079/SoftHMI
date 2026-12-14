@@ -19,7 +19,6 @@ from PySide6.QtWidgets import (
 
 from app_paths import writable_app_dir
 from config_manager import DEFAULT_UI_CUSTOMIZATION
-from unit_scaler import DEFAULT_PULSES_PER_REV, DEFAULT_SCALES_BY_UNIT, UnitScaler
 from user_roles import (
     DEFAULT_ENGINEER_PIN,
     DEFAULT_INSTRUCTOR_PIN,
@@ -181,6 +180,8 @@ class AdminMixin:
             self.chk_require_ack.setEnabled(perms.can_edit_ack_policy)
         if hasattr(self, "btn_load_smc2"):
             self.btn_load_smc2.setEnabled(perms.can_load_smc2)
+        if hasattr(self, "btn_manage_axes"):
+            self.btn_manage_axes.setEnabled(perms.can_edit_tag_profile)
         self.btn_open_designer.setEnabled(perms.can_use_designer)
         self.btn_reload_ui.setEnabled(perms.can_use_designer)
 
@@ -233,13 +234,9 @@ class AdminMixin:
         """Import a classroom setup bundle and apply it live."""
         imported = self._config_mgr.import_bundle(source_path)
         self._config = imported
-        init_unit = str(self._config.get("display_unit", "pls"))
-        scales_map = self._config.get("scales_by_unit", DEFAULT_SCALES_BY_UNIT)
-        self._scaler = UnitScaler(
-            init_unit,
-            float(scales_map.get(init_unit, 1.0)),
-            float(self._config.get("pulses_per_rev", DEFAULT_PULSES_PER_REV)),
-        )
+        self._active_axis_id = str(self._config.get("active_axis_id", "MC_Axis000"))
+        self._populate_axis_selector()
+        self._load_active_axis_into_ui()
         self._load_config_into_ui()
         self.apply_ui_customization(
             self._config.get("ui_customization", DEFAULT_UI_CUSTOMIZATION),

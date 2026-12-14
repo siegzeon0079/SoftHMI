@@ -20,6 +20,7 @@ from typing import Any
 
 from PySide6.QtCore import QThread, Signal
 
+from axis_manager import SHARED_STATION_TAG_KEYS, default_axis_config, resolve_axis_tags
 from error_codes import format_fault_banner
 
 log = logging.getLogger("softhmi.plc")
@@ -250,6 +251,8 @@ class TelemetrySnapshot:
     wd_trip: bool = False
     estop_active: bool = False
     custom_values: dict[str, Any] = field(default_factory=dict)
+    axis_id: str = "MC_Axis000"
+    all_axes_status: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 class MotionSimulator:
@@ -661,6 +664,151 @@ class MotionSimulator:
         self.tags[self.t["fb_mv_errid"]] = error_id if axis_error else 0
 
 
+class MultiAxisSimulator:
+    """Manages independent ``MotionSimulator`` instances with shared station interlocks."""
+
+    def __init__(
+        self,
+        axis_tag_maps: dict[str, dict[str, str]],
+        active_axis_id: str | None = None,
+    ) -> None:
+        if not axis_tag_maps:
+            axis_tag_maps = {"MC_Axis000": dict(TAG_PROFILES[DEFAULT_TAG_PROFILE])}
+        self._sims: dict[str, MotionSimulator] = {
+            aid: MotionSimulator(tmap) for aid, tmap in axis_tag_maps.items()
+        }
+        self.active_axis_id: str = (
+            active_axis_id if active_axis_id in self._sims else next(iter(self._sims))
+        )
+
+    @property
+    def active_sim(self) -> MotionSimulator:
+        return self._sims[self.active_axis_id]
+
+    @property
+    def tags(self) -> dict[str, Any]:
+        return self.active_sim.tags
+
+    @property
+    def t(self) -> dict[str, str]:
+        return self.active_sim.t
+
+    @property
+    def write_readback_overrides(self) -> dict[str, Any]:
+        return self.active_sim.write_readback_overrides
+
+    def get_axis_sim(self, axis_id: str) -> MotionSimulator | None:
+        return self._sims.get(axis_id)
+
+    def sync_axes(
+        self,
+        axis_tag_maps: dict[str, dict[str, str]],
+        active_axis_id: str | None = None,
+    ) -> None:
+        if not axis_tag_maps:
+            return
+        cur = self.active_sim
+        shared_estop = bool(cur.tags.get(ESTOP_STATUS_TAG, False))
+        shared_ecat = bool(cur.tags.get(cur.t["sts_ecat_ok"], True))
+        shared_mc_en = bool(cur.tags.get(cur.t["cmd_mc_en"], True))
+        shared_start_pg = bool(cur.tags.get(cur.t["cmd_start_pg"], False))
+        shared_hb = cur.tags.get(cur.t["heartbeat"], 0)
+
+        new_sims: dict[str, MotionSimulator] = {}
+        for aid, tmap in axis_tag_maps.items():
+            existing = self._sims.get(aid)
+            if existing is not None and existing.t == tmap:
+                new_sims[aid] = existing
+            else:
+                sim = MotionSimulator(tmap)
+                sim.set_estop(shared_estop)
+                sim.set_ecat_ok(shared_ecat)
+                sim.write(sim.t["cmd_mc_en"], shared_mc_en)
+                sim.write(sim.t["cmd_start_pg"], shared_start_pg)
+                sim.write(sim.t["heartbeat"], shared_hb)
+                new_sims[aid] = sim
+        self._sims = new_sims
+        if active_axis_id and active_axis_id in self._sims:
+            self.active_axis_id = active_axis_id
+        elif self.active_axis_id not in self._sims:
+            self.active_axis_id = next(iter(self._sims))
+
+    def select_axis(self, axis_id: str) -> bool:
+        if axis_id not in self._sims:
+            return False
+        self.active_axis_id = axis_id
+        return True
+
+    def write(self, tag_name: str, value: Any) -> None:
+        if tag_name == ESTOP_STATUS_TAG:
+            self.set_estop(bool(value))
+            return
+
+        cur_t = self.active_sim.t
+        matched_shared_key = next(
+            (k for k in SHARED_STATION_TAG_KEYS if cur_t.get(k) == tag_name),
+            None,
+        )
+        if matched_shared_key is not None:
+            for sim in self._sims.values():
+                sim.write(sim.t[matched_shared_key], value)
+            return
+
+        self.active_sim.write(tag_name, value)
+
+    def step(self, dt: float) -> None:
+        for sim in self._sims.values():
+            sim.step(dt)
+
+    def read_all(self) -> dict[str, Any]:
+        return self.active_sim.read_all()
+
+    def read_all_axes_summary(self) -> dict[str, dict[str, Any]]:
+        summary: dict[str, dict[str, Any]] = {}
+        for aid, sim in self._sims.items():
+            t = sim.t
+            err_id = int(sim.tags.get(t["sts_error_id"], 0) or 0)
+            fault = (
+                bool(sim.tags.get(t["sts_axis_error"], False))
+                or bool(sim.tags.get(t["sts_drive_fault"], False))
+                or err_id != 0
+                or bool(sim.tags.get(ESTOP_STATUS_TAG, False))
+            )
+            summary[aid] = {
+                "pos": float(sim.tags.get(t["act_pos"], 0.0) or 0.0),
+                "vel": float(sim.tags.get(t["act_vel"], 0.0) or 0.0),
+                "torque": float(sim.tags.get(t["act_torque"], 0.0) or 0.0),
+                "servo_on": bool(sim.tags.get(t["sts_servo_on"], False)),
+                "homed": bool(sim.tags.get(t["sts_homed"], False)),
+                "busy": bool(sim.tags.get(t["sts_busy"], False)),
+                "fault": fault,
+                "error_id": err_id,
+            }
+        return summary
+
+    def inject_fault(self, error_id: int, drive_fault: bool = False) -> None:
+        self.active_sim.inject_fault(error_id, drive_fault=drive_fault)
+
+    def set_drv_ready(self, ready: bool) -> None:
+        self.active_sim.set_drv_ready(ready)
+
+    def set_ecat_ok(self, ok: bool) -> None:
+        for sim in self._sims.values():
+            sim.set_ecat_ok(ok)
+
+    def set_estop(self, active: bool) -> None:
+        for sim in self._sims.values():
+            sim.set_estop(active)
+
+    def seed_sdo_values(self, values: dict[tuple[int, int], Any], axis_id: str | None = None) -> None:
+        target = self._sims.get(axis_id) if axis_id else self.active_sim
+        if target is not None:
+            target.seed_sdo_values(values)
+
+    def read_sdo(self, index: int, subindex: int = 0) -> tuple[bool, Any, str]:
+        return self.active_sim.read_sdo(index, subindex)
+
+
 class PlcWorker(QThread):
     """Background QThread polling Omron NJ301 tags every 100 ms."""
 
@@ -680,17 +828,26 @@ class PlcWorker(QThread):
         sim_mode: bool = True,
         tag_profile: str = DEFAULT_TAG_PROFILE,
         extra_read_tags: list[str] | None = None,
+        axes: list[dict[str, Any]] | None = None,
+        active_axis_id: str = "MC_Axis000",
         parent: Any = None,
     ) -> None:
         super().__init__(parent)
         self.ip_address = ip_address.strip()
         self.sim_mode = sim_mode
         self.tag_profile = tag_profile if tag_profile in TAG_PROFILES else DEFAULT_TAG_PROFILE
-        self.tags = TAG_PROFILES[self.tag_profile]
+        self._base_tags = TAG_PROFILES[self.tag_profile]
+        self._axis_tags: dict[str, dict[str, str]] = self._build_axis_tag_maps(axes)
+        self._active_axis_id: str = (
+            active_axis_id if active_axis_id in self._axis_tags else next(iter(self._axis_tags))
+        )
+        self.tags = self._axis_tags[self._active_axis_id]
         self._running = True
         self._write_queue: queue.Queue[tuple[str, Any]] = queue.Queue()
         self._scheduled_resets: list[tuple[float, str, Any]] = []
-        self._simulator = MotionSimulator(self.tags) if sim_mode else None
+        self._simulator = (
+            MultiAxisSimulator(self._axis_tags, self._active_axis_id) if sim_mode else None
+        )
         self._eip: Any = None
         self._missing_optional_tags: set[str] = set()
         self._extra_read_tags: list[str] = list(dict.fromkeys(t for t in (extra_read_tags or []) if t))
@@ -702,6 +859,30 @@ class PlcWorker(QThread):
             self.tags[k] for k in VERIFIED_PARAM_KEYS if k in self.tags
         }
 
+    def _build_axis_tag_maps(self, axes: list[dict[str, Any]] | None) -> dict[str, dict[str, str]]:
+        if not axes:
+            ax0 = default_axis_config(0)
+            return {ax0.axis_id: resolve_axis_tags(self._base_tags, ax0.tag_prefix)}
+        maps: dict[str, dict[str, str]] = {}
+        for idx, ax in enumerate(axes):
+            if not isinstance(ax, dict):
+                continue
+            aid = str(ax.get("axis_id", "")).strip() or f"MC_Axis{idx:03d}"
+            pfx = str(ax.get("tag_prefix", ""))
+            maps[aid] = resolve_axis_tags(self._base_tags, pfx)
+        if not maps:
+            ax0 = default_axis_config(0)
+            maps[ax0.axis_id] = resolve_axis_tags(self._base_tags, ax0.tag_prefix)
+        return maps
+
+    def select_axis(self, axis_id: str) -> None:
+        """Thread-safe switch of the active PLC axis."""
+        self._write_queue.put(("__SELECT_AXIS__", str(axis_id)))
+
+    def update_axes(self, axes: list[dict[str, Any]], active_axis_id: str) -> None:
+        """Thread-safe update of configured axes and active axis selection."""
+        self._write_queue.put(("__UPDATE_AXES__", (list(axes), str(active_axis_id))))
+
     def set_extra_read_tags(self, tags: list[str]) -> None:
         """Thread-safe update of custom PLC tags to poll every 100 ms."""
         clean = list(dict.fromkeys(t.strip() for t in tags if t and t.strip()))
@@ -709,14 +890,11 @@ class PlcWorker(QThread):
 
     def enqueue_write(self, tag_key_or_name: str, value: Any) -> None:
         """Thread-safe enqueue of a tag write (accepts profile key or raw PLC tag)."""
-        tag_name = self.tags.get(tag_key_or_name, tag_key_or_name)
-        self._write_queue.put((tag_name, value))
+        self._write_queue.put(("__WRITE_KEY__", (tag_key_or_name, value)))
 
     def enqueue_pulse(self, tag_key_or_name: str, duration_s: float = 0.30) -> None:
         """Set a BOOL tag True immediately and schedule False after ``duration_s``."""
-        tag_name = self.tags.get(tag_key_or_name, tag_key_or_name)
-        self._write_queue.put((tag_name, True))
-        self._write_queue.put(("__SCHEDULE_RESET__", (time.monotonic() + duration_s, tag_name, False)))
+        self._write_queue.put(("__PULSE_KEY__", (tag_key_or_name, float(duration_s))))
 
     def enqueue_move_relative(
         self,
@@ -887,7 +1065,46 @@ class PlcWorker(QThread):
             except queue.Empty:
                 break
 
-            if tag_name == "__SCHEDULE_RESET__":
+            if tag_name == "__WRITE_KEY__":
+                key_or_raw, val = payload
+                resolved_tag = self.tags.get(key_or_raw, key_or_raw)
+                self._write_single(resolved_tag, val)
+            elif tag_name == "__PULSE_KEY__":
+                key_or_raw, duration_s = payload
+                resolved_tag = self.tags.get(key_or_raw, key_or_raw)
+                self._write_single(resolved_tag, True)
+                self._scheduled_resets.append((time.monotonic() + float(duration_s), resolved_tag, False))
+            elif tag_name == "__SELECT_AXIS__":
+                target_axis = str(payload)
+                if target_axis in self._axis_tags and target_axis != self._active_axis_id:
+                    for j_key in ("cmd_jog_fwd", "cmd_jog_rev"):
+                        self._write_single(self.tags[j_key], False)
+                    self._active_axis_id = target_axis
+                    self.tags = self._axis_tags[target_axis]
+                    self._verified_param_tags = {
+                        self.tags[k] for k in VERIFIED_PARAM_KEYS if k in self.tags
+                    }
+                    self._missing_optional_tags.clear()
+                    if self._simulator is not None:
+                        self._simulator.select_axis(target_axis)
+                    self.log_message.emit(f"Switched active axis to {target_axis}.")
+            elif tag_name == "__UPDATE_AXES__":
+                axes_list, target_axis = payload
+                self._axis_tags = self._build_axis_tag_maps(axes_list)
+                next_axis = target_axis if target_axis in self._axis_tags else next(iter(self._axis_tags))
+                if next_axis != self._active_axis_id:
+                    for j_key in ("cmd_jog_fwd", "cmd_jog_rev"):
+                        if j_key in self.tags:
+                            self._write_single(self.tags[j_key], False)
+                self._active_axis_id = next_axis
+                self.tags = self._axis_tags[next_axis]
+                self._verified_param_tags = {
+                    self.tags[k] for k in VERIFIED_PARAM_KEYS if k in self.tags
+                }
+                self._missing_optional_tags.clear()
+                if self._simulator is not None:
+                    self._simulator.sync_axes(self._axis_tags, next_axis)
+            elif tag_name == "__SCHEDULE_RESET__":
                 self._scheduled_resets.append(payload)
             elif tag_name == "__SIM_INJECT_FAULT__":
                 if self._simulator is not None:
@@ -1153,6 +1370,13 @@ class PlcWorker(QThread):
 
     def _safe_shutdown_outputs(self) -> None:
         """Ensure momentary jog commands are cleared on disconnect/exit."""
+        if self.sim_mode and self._simulator is not None:
+            for aid in list(self._axis_tags):
+                sim = self._simulator.get_axis_sim(aid)
+                if sim is not None:
+                    sim.write(sim.t["cmd_jog_fwd"], False)
+                    sim.write(sim.t["cmd_jog_rev"], False)
+            return
         for key in ("cmd_jog_fwd", "cmd_jog_rev"):
             self._write_single(self.tags[key], False)
 
@@ -1181,6 +1405,22 @@ class PlcWorker(QThread):
             fault_msg = "E-STOP ACTIVE — HARDWIRED SAFETY CIRCUIT OPEN (release E-Stop, then MC_Reset)"
         else:
             fault_msg = format_fault_banner(axis_error, drive_fault, error_id)
+
+        if self.sim_mode and self._simulator is not None:
+            all_axes_status = self._simulator.read_all_axes_summary()
+        else:
+            all_axes_status = {
+                self._active_axis_id: {
+                    "pos": float(raw.get(t["act_pos"], 0.0) or 0.0),
+                    "vel": float(raw.get(t["act_vel"], 0.0) or 0.0),
+                    "torque": float(raw.get(t["act_torque"], 0.0) or 0.0),
+                    "servo_on": bool(raw.get(t["sts_servo_on"], False)),
+                    "homed": bool(raw.get(t["sts_homed"], False)),
+                    "busy": bool(raw.get(t["sts_busy"], False)),
+                    "fault": axis_error or drive_fault or error_id != 0 or estop_active,
+                    "error_id": error_id,
+                }
+            }
 
         return TelemetrySnapshot(
             timestamp=time.monotonic(),
@@ -1221,4 +1461,6 @@ class PlcWorker(QThread):
             wd_trip=bool(raw.get(t["sts_wd_trip"], False)),
             estop_active=estop_active,
             custom_values={tag: raw.get(tag) for tag in self._extra_read_tags},
+            axis_id=self._active_axis_id,
+            all_axes_status=all_axes_status,
         )

@@ -2,6 +2,11 @@
 
 All notable changes to **SoftHMI** are documented in this file.
 
+## Unreleased (v1.1.0)
+
+### Features
+- **Multi-Axis Support (`MC_Axis000..N`):** Added `cbo_active_axis` selector bar, `AxesConfigDialog` ([axis_dialog.py](axis_dialog.py)), per-axis tag prefix resolution ([axis_manager.py](axis_manager.py)) keeping shared station interlocks unprefixed, per-axis unit scaling / travel limits / motion presets, independent multi-axis `MotionSimulator` (`MultiAxisSimulator` in [plc_worker.py](plc_worker.py)), `.smc2` multi-axis & per-node drive auto-import, and axis-aware `Verify PLC Tags`.
+
 ## v1.0.0 — 2026-12-13
 
 ### Safety & PLC Logic

@@ -384,12 +384,15 @@ def read_smc2(path: Path) -> Smc2Summary:
                 )
 
     # Pair topology EtherCAT node addresses & axis entity names
+    axes.sort(key=lambda a: a.axis_number)
     for idx, drv in enumerate(drives):
         if idx < len(topo_nodes):
             drv.node_address = topo_nodes[idx]
     for idx, ax in enumerate(axes):
         if idx < len(axis_names):
             ax.axis_name = axis_names[idx]
+        elif not ax.axis_name:
+            ax.axis_name = f"MC_Axis{ax.axis_number:03d}"
         if idx < len(drives):
             ax.ecat_node = drives[idx].node_address
 

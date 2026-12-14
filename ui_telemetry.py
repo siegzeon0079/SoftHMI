@@ -148,11 +148,14 @@ class TelemetryToolsMixin:
             if (self.worker is not None and self.worker._simulator is not None)
             else None
         )
+        ax_cfg = self._get_active_axis_dict() if hasattr(self, "_get_active_axis_dict") else {}
         dlg = TagAuditDialog(
             self.line_plc_ip.text().strip() or "192.168.250.1",
             self.cbo_tag_profile.currentText() or DEFAULT_TAG_PROFILE,
             sim_mode=sim_mode,
             sim_tags=sim_tags,
+            tag_prefix=str(ax_cfg.get("tag_prefix", "")),
+            axis_label=str(ax_cfg.get("label", "")),
             parent=self.window,
         )
         dlg.exec()

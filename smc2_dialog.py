@@ -93,6 +93,7 @@ class Smc2ImportDialog(QDialog):
         self.chk_apply_hw_labels = QCheckBox("Update Hardware Topology mimic labels (PLC / G5 Drive)")
         self.chk_apply_drive_params = QCheckBox("Load saved G5 Servo Drive parameters (Pn*)")
         self.chk_apply_soft_limits = QCheckBox("Apply Axis software travel limits to Travel Bar")
+        self.chk_apply_axes = QCheckBox("Import all detected Axes into Multi-Axis selector")
 
         for chk in (
             self.chk_apply_ip,
@@ -100,6 +101,7 @@ class Smc2ImportDialog(QDialog):
             self.chk_apply_scaling,
             self.chk_apply_hw_labels,
             self.chk_apply_drive_params,
+            self.chk_apply_axes,
         ):
             chk.setChecked(True)
             root.addWidget(chk)
@@ -141,27 +143,31 @@ class Smc2ImportDialog(QDialog):
             f"{len(summary.local_var_names)} POU-local",
         ]
         if summary.drives:
-            d = summary.drives[0]
-            lines.append(
-                f"Servo Drive: {d.model} (fw {d.firmware or '?'}, device {d.device_name}, "
-                f"EtherCAT Node {d.node_address}) — {len(d.parameters)} saved Pn* params"
-            )
+            for idx, d in enumerate(summary.drives):
+                prefix = f"Servo Drive {idx + 1}" if len(summary.drives) > 1 else "Servo Drive"
+                lines.append(
+                    f"{prefix}: {d.model} (fw {d.firmware or '?'}, device {d.device_name}, "
+                    f"EtherCAT Node {d.node_address}) — {len(d.parameters)} saved Pn* params"
+                )
         else:
             lines.append("Servo Drive: None detected in .smc2")
 
         if summary.axes:
-            ax = summary.axes[0]
-            lim_txt = (
-                f"Enabled ({ax.soft_limit_neg:,.0f} .. +{ax.soft_limit_pos:,.0f})"
-                if ax.soft_limit_enabled
-                else "Disabled (Invalid)"
-            )
-            lines.append(
-                f"Axis ({ax.axis_name}): {ax.pulses_per_rev:,.0f} pls/rev, "
-                f"{ax.pulses_per_unit:g} pls/{ax.unit_label} (unit={ax.unit_label}), "
-                f"Homing={ax.homing_mode or 'Default'}, Soft Limits={lim_txt}"
-            )
-            self.chk_apply_soft_limits.setChecked(ax.soft_limit_enabled)
+            any_soft_lim = False
+            for ax in summary.axes:
+                lim_txt = (
+                    f"Enabled ({ax.soft_limit_neg:,.0f} .. +{ax.soft_limit_pos:,.0f})"
+                    if ax.soft_limit_enabled
+                    else "Disabled (Invalid)"
+                )
+                if ax.soft_limit_enabled:
+                    any_soft_lim = True
+                lines.append(
+                    f"Axis ({ax.axis_name}, Node {ax.ecat_node}): {ax.pulses_per_rev:,.0f} pls/rev, "
+                    f"{ax.pulses_per_unit:g} pls/{ax.unit_label} (unit={ax.unit_label}), "
+                    f"Homing={ax.homing_mode or 'Default'}, Soft Limits={lim_txt}"
+                )
+            self.chk_apply_soft_limits.setChecked(any_soft_lim)
         else:
             lines.append("Axis: None detected in .smc2")
             self.chk_apply_soft_limits.setChecked(False)
@@ -209,6 +215,7 @@ class Smc2ImportDialog(QDialog):
             "apply_hw_labels": self.chk_apply_hw_labels.isChecked(),
             "apply_drive_params": self.chk_apply_drive_params.isChecked(),
             "apply_soft_limits": self.chk_apply_soft_limits.isChecked(),
+            "apply_axes": self.chk_apply_axes.isChecked(),
         }
 
     @Slot()

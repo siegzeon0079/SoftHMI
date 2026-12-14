@@ -17,13 +17,13 @@ QFrame#frame_header {
     border-radius: 8px;
 }
 
-QFrame#frame_units {
+QFrame#frame_units, QFrame#frame_axis_bar {
     background-color: #141b26;
     border: 1px solid #2a3548;
     border-radius: 6px;
 }
 
-QLabel#lbl_scale_hint {
+QLabel#lbl_scale_hint, QLabel#lbl_axis_summary {
     color: #94a3b8;
     font-size: 12px;
 }
