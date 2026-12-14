@@ -2568,6 +2568,9 @@ class PlcWorker(QThread):
     def _connect_live(self) -> bool:
         try:
             from aphyt import omron  # Lazy import so Sim Mode works without aphyt installed
+            from aphyt_patch import patch_aphyt_eip
+
+            patch_aphyt_eip()
         except ImportError as exc:
             self.log_message.emit(f"aphyt library not installed: {exc}")
             return False

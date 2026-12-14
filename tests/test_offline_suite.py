@@ -672,6 +672,48 @@ def test_cip_word_bytes_and_case_insensitive_tag_resolution() -> None:
     print("[PASS] 10. CIP WORD bytes & case-insensitive tag resolution")
 
 
+def test_aphyt_patch_per_loop_lock_and_reply_timeout() -> None:
+    import asyncio
+    from aphyt.eip import eip as eip_mod
+    from aphyt_patch import patch_aphyt_eip
+
+    assert patch_aphyt_eip(connect_timeout=0.5, reply_timeout=0.15) is True
+
+    class _DummyWriter:
+        def write(self, _data: bytes) -> None:
+            pass
+
+        async def drain(self) -> None:
+            pass
+
+    class _StalledReader:
+        async def readexactly(self, n: int) -> bytes:
+            await asyncio.sleep(5.0)
+            return b"\x00" * n
+
+    class _DummyMsg:
+        def context_integer(self) -> int:
+            return 123
+
+        def bytes(self) -> bytes:
+            return b"\x00" * 24
+
+    async def _attempt() -> None:
+        disp = eip_mod.AsyncEIPConnectedCommandMixin()
+        disp.stream_writer = _DummyWriter()
+        disp.stream_reader = _StalledReader()
+        await disp.get_response(_DummyMsg())
+
+    for _ in range(2):
+        t0 = time.monotonic()
+        try:
+            asyncio.run(_attempt())
+            raise AssertionError("Expected TimeoutError on stalled CIP reply")
+        except TimeoutError:
+            assert (time.monotonic() - t0) < 1.0
+    print("[PASS] 11. aphyt_patch per-loop Lock and CIP reply timeout")
+
+
 def main() -> int:
     test_error_codes()
     test_config_manager()

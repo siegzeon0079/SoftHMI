@@ -69,6 +69,9 @@ def run_tag_audit(
 
     try:
         from aphyt import omron
+        from aphyt_patch import patch_aphyt_eip
+
+        patch_aphyt_eip()
     except ImportError as exc:
         return {
             "ok": False,

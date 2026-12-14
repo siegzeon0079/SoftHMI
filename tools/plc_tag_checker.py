@@ -45,6 +45,9 @@ def run_live_check(ip: str, profile: str) -> int:
 
     try:
         from aphyt import omron
+        from aphyt_patch import patch_aphyt_eip
+
+        patch_aphyt_eip()
     except ImportError as exc:
         print(f"[ERROR] aphyt is not installed: {exc}")
         return 2
