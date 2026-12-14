@@ -6,6 +6,7 @@ All notable changes to **SoftHMI** are documented in this file.
 
 ### Features
 - **Multi-Axis Support (`MC_Axis000..N`):** Added `cbo_active_axis` selector bar, `AxesConfigDialog` ([axis_dialog.py](axis_dialog.py)), per-axis tag prefix resolution ([axis_manager.py](axis_manager.py)) keeping shared station interlocks unprefixed, per-axis unit scaling / travel limits / motion presets, independent multi-axis `MotionSimulator` (`MultiAxisSimulator` in [plc_worker.py](plc_worker.py)), `.smc2` multi-axis & per-node drive auto-import, and axis-aware `Verify PLC Tags`.
+- **Live PLC Tag Watch & Symbol Browser:** Added non-modal `TagWatchDialog` ([tag_watch_dialog.py](tag_watch_dialog.py)) via Tab 3 `Tag Watch` (`btn_tag_watch`) with CIP/simulator symbol discovery, filtering, 100 ms live value + delta tracking, persisted `watch_tags`, CSV export, and Engineer-gated writes/BOOL toggles logged to Alarm History.
 
 ## v1.0.0 — 2026-12-13
 

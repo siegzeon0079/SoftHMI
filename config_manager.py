@@ -89,6 +89,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "smc2_project": {},
     "active_axis_id": "MC_Axis000",
     "axes": [default_axis_config(0).to_dict()],
+    "watch_tags": [],
 }
 
 
@@ -180,6 +181,11 @@ def _merge_config_dict(raw: dict[str, Any]) -> dict[str, Any]:
     valid_axis_ids = [ax["axis_id"] for ax in merged["axes"]]
     active_id = str(raw.get("active_axis_id", "")).strip()
     merged["active_axis_id"] = active_id if active_id in valid_axis_ids else valid_axis_ids[0]
+
+    if isinstance(raw.get("watch_tags"), list):
+        merged["watch_tags"] = list(
+            dict.fromkeys(str(t).strip() for t in raw["watch_tags"] if str(t).strip())
+        )
 
     if "require_alarm_ack" in raw:
         merged["require_alarm_ack"] = bool(raw["require_alarm_ack"])

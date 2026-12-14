@@ -182,6 +182,8 @@ class AdminMixin:
             self.btn_load_smc2.setEnabled(perms.can_load_smc2)
         if hasattr(self, "btn_manage_axes"):
             self.btn_manage_axes.setEnabled(perms.can_edit_tag_profile)
+        if hasattr(self, "_sync_tag_watch_permissions"):
+            self._sync_tag_watch_permissions()
         self.btn_open_designer.setEnabled(perms.can_use_designer)
         self.btn_reload_ui.setEnabled(perms.can_use_designer)
 
@@ -235,6 +237,7 @@ class AdminMixin:
         imported = self._config_mgr.import_bundle(source_path)
         self._config = imported
         self._active_axis_id = str(self._config.get("active_axis_id", "MC_Axis000"))
+        self._watch_tags = list(self._config.get("watch_tags", []))
         self._populate_axis_selector()
         self._load_active_axis_into_ui()
         self._load_config_into_ui()

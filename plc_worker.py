@@ -198,6 +198,19 @@ VERIFIED_PARAM_KEYS: tuple[str, ...] = (
 )
 
 
+def _infer_iec_type(value: Any) -> str:
+    """Infer an IEC 61131-3 type label from a Python value (bool before int!)."""
+    if isinstance(value, bool):
+        return "BOOL"
+    if isinstance(value, int):
+        return "DINT"
+    if isinstance(value, float):
+        return "LREAL"
+    if isinstance(value, str):
+        return "STRING"
+    return ""
+
+
 def _param_values_match(written: Any, actual: Any, tol: float = 1e-3) -> bool:
     """Compare written parameter against PLC readback within numeric tolerance."""
     if written is None or actual is None:
@@ -817,6 +830,7 @@ class PlcWorker(QThread):
     log_message = Signal(str)
     sdo_read_completed = Signal(dict)
     param_write_mismatch = Signal(str, object, object)
+    symbols_discovered = Signal(list)
 
     POLL_INTERVAL_S = 0.10
     RECONNECT_INITIAL_S = 1.0
@@ -887,6 +901,10 @@ class PlcWorker(QThread):
         """Thread-safe update of custom PLC tags to poll every 100 ms."""
         clean = list(dict.fromkeys(t.strip() for t in tags if t and t.strip()))
         self._write_queue.put(("__SET_EXTRA_TAGS__", clean))
+
+    def request_symbol_list(self) -> None:
+        """Thread-safe request to enumerate all available PLC/simulator symbols."""
+        self._write_queue.put(("__LIST_SYMBOLS__", None))
 
     def enqueue_write(self, tag_key_or_name: str, value: Any) -> None:
         """Thread-safe enqueue of a tag write (accepts profile key or raw PLC tag)."""
@@ -987,6 +1005,12 @@ class PlcWorker(QThread):
                     self._simulator.step(cycle_start - last_step)
                     last_step = cycle_start
                     raw = self._simulator.read_all()
+                    for extra_tag in self._extra_read_tags:
+                        if extra_tag not in raw:
+                            for sim in self._simulator._sims.values():
+                                if extra_tag in sim.tags:
+                                    raw[extra_tag] = sim.tags[extra_tag]
+                                    break
                 else:
                     raw = self._read_live_tags()
                     if raw is None:
@@ -1123,6 +1147,8 @@ class PlcWorker(QThread):
                     self._simulator.set_estop(not cur)
             elif tag_name == "__SET_EXTRA_TAGS__":
                 self._extra_read_tags = list(payload)
+            elif tag_name == "__LIST_SYMBOLS__":
+                self._emit_discovered_symbols()
             elif tag_name == "__SIM_SEED_SDO__":
                 if self._simulator is not None:
                     self._simulator.seed_sdo_values(payload)
@@ -1132,6 +1158,53 @@ class PlcWorker(QThread):
                     self._sdo_queue.append((node_adr, item))
             else:
                 self._write_single(tag_name, payload)
+
+    def _emit_discovered_symbols(self) -> None:
+        """Discover all published PLC or simulated tags and emit ``symbols_discovered``."""
+        if self.sim_mode:
+            if self._simulator is None:
+                self.symbols_discovered.emit([])
+                return
+            merged: dict[str, Any] = {}
+            for sim in self._simulator._sims.values():
+                for k, v in sim.tags.items():
+                    if k not in merged:
+                        merged[k] = v
+            for extra in self._extra_read_tags:
+                if extra not in merged:
+                    merged[extra] = None
+            symbols = [
+                {"name": name, "type": _infer_iec_type(val), "value": val}
+                for name, val in sorted(merged.items(), key=lambda kv: kv[0].lower())
+            ]
+            self.symbols_discovered.emit(symbols)
+            return
+
+        if self._eip is None:
+            self.symbols_discovered.emit([])
+            return
+
+        try:
+            if hasattr(self._eip, "update_variable_dictionary"):
+                self._eip.update_variable_dictionary()
+            if hasattr(self._eip, "user_variable_list"):
+                names = list(self._eip.user_variable_list())
+            elif hasattr(self._eip, "variable_list"):
+                names = list(self._eip.variable_list())
+            else:
+                names = []
+            var_dict = getattr(self._eip, "variable_dictionary", None)
+            symbols = []
+            for name in sorted(set(str(n) for n in names if n), key=str.lower):
+                dtype = ""
+                if isinstance(var_dict, dict) and name in var_dict:
+                    entry = var_dict[name]
+                    dtype = str(getattr(entry, "data_type_name", "") or getattr(entry, "type", "") or "")
+                symbols.append({"name": name, "type": dtype, "value": None})
+            self.symbols_discovered.emit(symbols)
+        except Exception as exc:
+            self.log_message.emit(f"Symbol discovery failed: {exc}")
+            self.symbols_discovered.emit([])
 
     def _write_heartbeat(self) -> None:
         """Increment the HMI heartbeat counter the PLC watchdog monitors."""

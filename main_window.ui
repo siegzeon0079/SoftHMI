@@ -1828,6 +1828,13 @@
               </widget>
              </item>
              <item>
+              <widget class="QPushButton" name="btn_tag_watch">
+               <property name="text">
+                <string>Tag Watch</string>
+               </property>
+              </widget>
+             </item>
+             <item>
               <spacer name="spacer_plc_tools_right">
                <property name="orientation">
                 <enum>Qt::Horizontal</enum>

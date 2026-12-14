@@ -55,6 +55,7 @@ from hmi_designer import CUSTOMIZABLE_LABELS, HmiDesignerDialog, generate_theme_
 from hmi_widgets import AxisTravelBarWidget, HardwareTopologyWidget, ServoMotorGaugeWidget
 from plc_worker import DEFAULT_TAG_PROFILE, MotionSimulator, PlcWorker, TelemetrySnapshot
 from smc2_dialog import DriveParamsDialog, Smc2ImportDialog
+from tag_watch_dialog import TagWatchDialog
 from smc2_reader import (
     ServoDriveInfo,
     ServoParam,
@@ -125,6 +126,8 @@ class SoftHMIController(
         self._designer_dialog: HmiDesignerDialog | None = None
         self._smc2_summary: Smc2Summary | None = None
         self._drive_params_dialog: DriveParamsDialog | None = None
+        self._tag_watch_dialog: TagWatchDialog | None = None
+        self._watch_tags: list[str] = list(self._config.get("watch_tags", []))
         smc2_cfg = self._config.get("smc2_project", {})
         self._travel_limit_pls: float = max(
             1.0,
@@ -374,6 +377,7 @@ class SoftHMIController(
         self.btn_clear_log = self._get(QPushButton, "btn_clear_log")
         self.btn_load_smc2 = self._get(QPushButton, "btn_load_smc2")
         self.btn_drive_params = self._get(QPushButton, "btn_drive_params")
+        self.btn_tag_watch = self._get(QPushButton, "btn_tag_watch")
         self.lbl_unacked_count = self._get(QLabel, "lbl_unacked_count")
         self.chk_require_ack = self._get(QCheckBox, "chk_require_ack")
         self.btn_ack_selected = self._get(QPushButton, "btn_ack_selected")
@@ -565,6 +569,7 @@ class SoftHMIController(
         self.chk_require_ack.blockSignals(True)
         self.chk_require_ack.setChecked(bool(self._config.get("require_alarm_ack", False)))
         self.chk_require_ack.blockSignals(False)
+        self._watch_tags = list(self._config.get("watch_tags", []))
 
         smc2_cfg = self._config.get("smc2_project", {})
         if isinstance(smc2_cfg, dict) and (smc2_cfg.get("plc_label") or smc2_cfg.get("drive_label")):
@@ -595,6 +600,7 @@ class SoftHMIController(
         self._config["decel"] = self._scaler.to_plc(self.spin_decel.value())
         self._config["jerk"] = float(self.spin_jerk.value())
         self._config["require_alarm_ack"] = bool(self.chk_require_ack.isChecked())
+        self._config["watch_tags"] = list(self._watch_tags)
         self._config_mgr.save(self._config)
 
     def _connect_signals(self) -> None:
@@ -636,6 +642,7 @@ class SoftHMIController(
         self.btn_clear_log.clicked.connect(self._on_clear_log_clicked)
         self.btn_load_smc2.clicked.connect(self._on_load_smc2_clicked)
         self.btn_drive_params.clicked.connect(self._on_drive_params_clicked)
+        self.btn_tag_watch.clicked.connect(self._on_tag_watch_clicked)
         self.chk_require_ack.toggled.connect(self._on_require_ack_toggled)
         self.btn_ack_selected.clicked.connect(self._on_ack_selected_clicked)
         self.btn_ack_all.clicked.connect(self._on_ack_all_clicked)
@@ -708,6 +715,7 @@ class SoftHMIController(
         self.worker.log_message.connect(self._on_worker_log)
         self.worker.sdo_read_completed.connect(self._on_sdo_read_completed)
         self.worker.param_write_mismatch.connect(self._on_param_write_mismatch)
+        self.worker.symbols_discovered.connect(self._on_symbols_discovered)
         self.worker.finished.connect(self._on_worker_finished)
         if sim_mode:
             self._seed_worker_sdo_from_config()
@@ -739,6 +747,7 @@ class SoftHMIController(
         self._conn_state = "disconnected"
         self._reset_lamps()
         self._refresh_hw_topology_offline()
+        self._sync_tag_watch_permissions()
 
     @Slot()
     def _on_worker_finished(self) -> None:
@@ -758,6 +767,10 @@ class SoftHMIController(
         self._set_status_pill(status_key, status_text)
         is_online = status_key in ("connected", "sim")
         self._set_motion_controls_enabled(is_online)
+        self._sync_tag_watch_permissions()
+        if is_online and self._tag_watch_dialog is not None and shiboken6.isValid(self._tag_watch_dialog):
+            if self.worker is not None:
+                self.worker.request_symbol_list()
         if not is_online:
             self._refresh_hw_topology_offline()
         level = "ALARM" if status_key == "error" else "INFO"
@@ -895,6 +908,8 @@ class SoftHMIController(
         # Tab 3 Function Block Diagnostics & Custom PLC Widgets
         self._update_fb_diagnostics(snap)
         self._update_custom_widgets(snap.custom_values)
+        if self._tag_watch_dialog is not None and shiboken6.isValid(self._tag_watch_dialog):
+            self._tag_watch_dialog.update_values(snap.custom_values)
 
         # Live trend chart & Lab Peak Hold
         if abs(snap.actual_vel) > self._peak_vel_pls:
@@ -1303,6 +1318,10 @@ class SoftHMIController(
             io_tag = str(getattr(step, "io_tag", "")).strip()
             if io_tag and io_tag.lower() not in BUILTIN_SNAPSHOT_ALIASES:
                 tags.append(io_tag)
+        for w_tag in getattr(self, "_watch_tags", ()):
+            w_clean = str(w_tag).strip()
+            if w_clean:
+                tags.append(w_clean)
         return list(dict.fromkeys(tags))
 
     def apply_ui_customization(self, custom_cfg: dict[str, Any], persist: bool = True) -> None:
@@ -1861,6 +1880,55 @@ class SoftHMIController(
     def _on_sdo_read_completed(self, result: dict[str, Any]) -> None:
         if self._drive_params_dialog is not None and shiboken6.isValid(self._drive_params_dialog):
             self._drive_params_dialog.on_sdo_result(result)
+
+    # --- Live PLC Tag Watch & Symbol Browser ---
+
+    def _sync_tag_watch_permissions(self) -> None:
+        if self._tag_watch_dialog is not None and shiboken6.isValid(self._tag_watch_dialog):
+            is_online = self.worker is not None and self._conn_state in ("connected", "sim")
+            self._tag_watch_dialog.set_write_permission(
+                self._active_role == ROLE_ENGINEER,
+                is_online,
+            )
+
+    @Slot()
+    def _on_tag_watch_clicked(self) -> None:
+        if self._tag_watch_dialog is None or not shiboken6.isValid(self._tag_watch_dialog):
+            self._tag_watch_dialog = TagWatchDialog(
+                initial_watch_tags=self._watch_tags,
+                on_refresh_symbols=self._request_tag_watch_symbols,
+                on_watch_tags_changed=self._on_watch_tags_changed,
+                on_write_tag=self._on_tag_watch_write,
+                parent=self.window,
+            )
+        self._sync_tag_watch_permissions()
+        self._tag_watch_dialog.show()
+        self._tag_watch_dialog.raise_()
+        self._tag_watch_dialog.activateWindow()
+        self._request_tag_watch_symbols()
+
+    def _request_tag_watch_symbols(self) -> None:
+        if self.worker is not None:
+            self.worker.request_symbol_list()
+
+    @Slot(list)
+    def _on_symbols_discovered(self, symbols: list[dict[str, Any]]) -> None:
+        if self._tag_watch_dialog is not None and shiboken6.isValid(self._tag_watch_dialog):
+            self._tag_watch_dialog.set_symbols(symbols)
+
+    def _on_watch_tags_changed(self, tags: list[str]) -> None:
+        self._watch_tags = list(dict.fromkeys(str(t).strip() for t in tags if str(t).strip()))
+        self._config["watch_tags"] = list(self._watch_tags)
+        if self.worker is not None:
+            self.worker.set_extra_read_tags(self._collect_extra_read_tags())
+        if self._save_on_exit:
+            self._save_ui_to_config()
+
+    def _on_tag_watch_write(self, tag_name: str, value: Any) -> None:
+        if self._active_role != ROLE_ENGINEER or self.worker is None:
+            return
+        self.worker.enqueue_write(tag_name, value)
+        self._append_alarm("WARN", "TAGWATCH", f"Engineer wrote {tag_name} = {value!r}")
 
     @Slot()
     def _on_escape_stop(self) -> None:
