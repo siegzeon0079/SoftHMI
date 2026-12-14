@@ -94,7 +94,7 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](sysmac_plc/
 - [ ] Keep E-Stop hardwired (not HMI-dependent) and display its state in the HMI
 
 ### Engineering
-- [x] Put project under git (repo exists with `origin`; `.gitignore` covers `build/`, `dist/`, `.venv/`, `__pycache__/`; changes committed)
+- [x] Put project under git (repo exists with `origin`; `.gitignore` covers `build/`, `dist/`, `.venv/`, `__pycache__/`, `*.smc2`, `*.pdf`, `logs/`, `softhmi_config.json`, `.pytest_cache/`, `.ruff_cache/`; changes committed)
 - [x] Split `main.py` into mixins: [ui_telemetry.py](ui_telemetry.py), [ui_sequence.py](ui_sequence.py), [ui_admin.py](ui_admin.py), plus [app_paths.py](app_paths.py) / [ui_constants.py](ui_constants.py)
   - [ ] Optional: also extract motion-control and diagnostics handlers (still in `main.py`, ~1,600 lines)
 - [x] Add CI ([.github/workflows/ci.yml](.github/workflows/ci.yml): Windows, offscreen Qt, `ruff check .` + `pytest`); run locally with `pip install -r requirements-dev.txt` then `python -m pytest -q`
@@ -106,6 +106,7 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](sysmac_plc/
   - [ ] Ladder rewiring (`mvr.Execute`, `HMI_Param_*` inputs, watchdog) is still manual in Sysmac Studio
 
 - [x] Fix malformed rows (extra column) for `HMI_Param_Accel/Decel/Jerk` in [TestLadder_GlobalVariables.tsv](sysmac_plc/TestLadder_GlobalVariables.tsv); profile and TSV now both list 48 variables
+- [x] Audit & fix [HMI_Interface.st](sysmac_plc/HMI_Interface.st) and [Section0_Ladder_Guide.md](sysmac_plc/Section0_Ladder_Guide.md) against Omron W508: removed invalid `Jerk`/`InVelocity` pins on `MC_MoveJog`, removed blank `=> ,` ST outputs, qualified `_eMC_BUFFER_MODE#_mcAborting` and `_eMC_DIRECTION#_mcNoDirection`, fixed `fbCoERead.Execute`, and noted W508 §3-141 `Status.ErrorStop` caveat on `MC_Stop`
 
 ### Features
 - [ ] Persist alarm history to disk, add export, and an acknowledge-required workflow
@@ -117,6 +118,7 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](sysmac_plc/
   - [ ] Verify `EC_CoESDORead` and `SDO_Mailbox_GlobalVariables.tsv` on the real NJ301 + Accurax G5 drive
 
 ### Packaging
+- [ ] Rebuild `dist/SoftHMI.exe` via [build_exe.ps1](build_exe.ps1) (current binary predates watchdog, `.smc2` auto-import, and Drive Params dialogs)
 - [ ] Slim the release: make bundled Qt Designer an optional download; code-sign the exe to reduce SmartScreen warnings
 
 ---
@@ -156,5 +158,7 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](sysmac_plc/
 | `btn_start_pg` | `QPushButton` | HMI ↔ PLC | `startpg` / `HMI_Cmd_StartPg` | `BOOL` | `Publish Only` | Section0 Rung 1 Start permissive (`Lock1`) |
 | `spin_accel` | `QDoubleSpinBox` | HMI → PLC | `HMI_Param_Accel` | `LREAL` | `Publish Only` | `MC_MoveRelative.Acceleration` / `MC_MoveJog.Acceleration` (`pls/s²`) |
 | `spin_decel` | `QDoubleSpinBox` | HMI → PLC | `HMI_Param_Decel` | `LREAL` | `Publish Only` | `MC_MoveRelative.Deceleration` / `MC_MoveJog.Deceleration` (`pls/s²`) |
-| `spin_jerk` | `QDoubleSpinBox` | HMI → PLC | `HMI_Param_Jerk` | `LREAL` | `Publish Only` | `MC_MoveRelative.Jerk` / `MC_MoveJog.Jerk` |
+| `spin_jerk` | `QDoubleSpinBox` | HMI → PLC | `HMI_Param_Jerk` | `LREAL` | `Publish Only` | `MC_MoveRelative.Jerk` / `MC_MoveAbsolute.Jerk` |
 | `frame_trend_chart` | `QFrame` | PLC → HMI | `HMI_Act_Vel`, `HMI_Act_Torque` | `LREAL`, `LREAL` | `Publish Only` | PyQtGraph dual-Y live trend (30 s rolling window) |
+| `btn_load_smc2` | `QPushButton` | HMI Local | *(N/A — Offline `.smc2` Reader)* | — | — | Parses Sysmac `.smc2` archive via [smc2_reader.py](smc2_reader.py) |
+| `btn_drive_params` | `QPushButton` | HMI ↔ PLC | `HMI_SDO_NodeAdr`, `HMI_SDO_Index`, `HMI_SDO_SubIndex`, `HMI_SDO_ReadReq`, `HMI_SDO_Done`, `HMI_SDO_Err`, `HMI_SDO_Data` | `UINT`, `UINT`, `USINT`, `BOOL`, `BOOL`, `BOOL`, `DINT` | `Publish Only` | Optional `EC_CoESDORead` mailbox ([SDO_Mailbox_GlobalVariables.tsv](sysmac_plc/SDO_Mailbox_GlobalVariables.tsv)) |
