@@ -139,6 +139,18 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](sysmac_plc/
 
 ---
 
+## Phase 7: v1.2.0 — Spanish Translation (EN / ES i18n)
+- [ ] **i18n Core & Persistence (`i18n.py`, `config_manager.py`):** Create a lightweight zero-dependency dictionary translator (`t(key, **kwargs)`, `en`/`es` catalogs with English fallback, PyInstaller-safe without `.qm` compilation) and persist `"language": "en"` in `softhmi_config.json` & setup bundles (keeping 2-key `operator_lock` compatibility)
+- [ ] **Language Switcher & Live Retranslation (`hmi_designer.py`, `main.py`, `ui_admin.py`):** Add `English / Español` selector in HMI Designer Studio (and/or compact switcher that preserves `1024×720` header/toolbar clearance) plus `apply_language()` live UI updates respecting custom `label_overrides`
+- [ ] **Main Window & Tab Mixins (`main_window.ui`, `main.py`, `ui_motion.py`, `ui_axis.py`, `ui_telemetry.py`, `ui_sequence.py`, `ui_diagnostics.py`, `ui_admin.py`):** Translate tabs, group headers, buttons, status pills, fault/E-Stop banners, pilot lamp captions, tooltips, and status bar messages while preserving IEC/PLCopen identifiers (`MC_Power`, `MC_Home`, `MC_Stop`, `MC_Axis000`)
+- [ ] **Custom Widgets & Hardware Mimics (`hmi_widgets.py`):** Translate `HardwareTopologyWidget`, `ServoMotorGaugeWidget`, and `AxisTravelBarWidget` painted labels/tooltips with concise Spanish text fitting fixed heights
+- [ ] **Dialogs & Engineering Tools (`hmi_designer.py`, `axis_dialog.py`, `smc2_dialog.py`, `tag_audit_dialog.py`, `tag_watch_dialog.py`, `user_roles.py`):** Translate all modal/non-modal dialogs and role labels (`Operador` / `Instructor` / `Ingeniero`, keeping compact `btn_operator_lock` width at `1024×720`)
+- [ ] **Omron Fault Codes & Accurax G5 Catalog (`error_codes.py`, `smc2_reader.py`):** Add Spanish translations for decoded NJ301/G5 error descriptions & corrective actions and G5 `Pn*` parameter descriptions/categories
+- [ ] **Localized Reports & Diff Exports (`lab_report.py`, `drive_snapshots.py`):** Localize HTML/Markdown Lab Report (`Informe de Laboratorio SoftHMI`) and Drive Parameter Diff Report headings/columns when `language == "es"`
+- [ ] **i18n Test Suite & 1024×720 Layout Verification (`tests/test_i18n.py`):** Verify 100% `en`/`es` key & placeholder parity, live switching, config round-trip, localized reports, and zero overlap/clipping at `1024×720` (normal & `touch_mode=True`) with Spanish strings
+
+---
+
 ## Qt `objectName` ↔ Sysmac Studio 1.30 Global Variable Mapping Table
 
 | Qt `objectName` | Qt Widget Class | Direction | Sysmac Studio Global Variable | IEC Data Type | Network Publish | Sysmac / PLCopen Mapping |
