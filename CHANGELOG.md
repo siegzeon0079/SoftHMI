@@ -2,6 +2,21 @@
 
 All notable changes to **SoftHMI** are documented in this file.
 
+## v1.3.0 — 2026-12-14
+
+### Features
+- **Accurax G5 EtherCAT Commissioning Suite (Phase 8.1–8.9):**
+  - **G5 Catalog & Unit-Version Decoder** ([g5_catalog.py](g5_catalog.py)): Vendor/Product Code lookup (`0x00000006` -> `R88D-KN02H-ECT`), CoE Object Dictionary metadata, motor-drive pairing rules, and Ver. `1.0`/`2.0`/`2.1+` capability gating.
+  - **EtherCAT Drive Network Scanner** ([drive_scanner.py](drive_scanner.py), [drive_scanner_dialog.py](drive_scanner_dialog.py)): Scans nodes `1–99` (`1018:01–04`, `1008`, `100A`, ESM state), detects replaced-drive serial mismatches, and supports one-click **Bind to Active Axis**.
+  - **Live CoE SDO Write, EEPROM & Factory Restore** ([smc2_dialog.py](smc2_dialog.py), [HMI_Interface.st](sysmac_plc/HMI_Interface.st), [SDO_Mailbox_GlobalVariables.tsv](sysmac_plc/SDO_Mailbox_GlobalVariables.tsv)): Engineer-gated `EC_CoESDOWrite` mailbox with G5 attribute interlocks (`A`/`B`/`C`/`D`), readback verification, Config Apply (`4100h`), EEPROM Save (`1010:01`), and double-confirmed Factory Restore (`1011:01`).
+  - **CiA 402 / STO Monitor & `10F3` Diagnosis History** ([g5_decoders.py](g5_decoders.py), [drive_diag_dialog.py](drive_diag_dialog.py), [error_codes.py](error_codes.py)): Live `6041h` Statusword, `4000h` Statusword 1, `60FDh` Digital Inputs + `STO` badge in `HardwareTopologyWidget`, 14-entry `10F3` history, `4001h` `Main.Sub` errors, amber G5 warnings (`A0`–`B2`), `2100h` Clear History, and `4107h` Drive Error Reset.
+  - **Operating Modes, Torque Limits, Software Limits, Backlash & Touch Probe:** Mode/Homing config (`6060h`/`6098h`/`6099h`), Forward/Reverse Torque Limits (`60E0h`/`60E1h`) with `TLIMT` pill, Drive Software Limits (`607Dh`/`3801h`) mismatch check, Backlash Compensation (`3704`–`3706h`), and Touch Probe 1/2 (`60B8`–`60BDh`).
+  - **Servo Tuning & Vibration Suppression Assistant** ([g5_tuning.py](g5_tuning.py), [tuning_dialog.py](tuning_dialog.py)): Guided Realtime Autotuning (`Pn002`–`Pn004`), Manual Gains (`Pn100`–`Pn102`), Notch/Adaptive/Damping filters (`3200`–`3217h`), Disturbance Observer (`3623`–`3624h`), Friction Comp (`3607`–`3609h`), automatic pre-tuning backup snapshots, and live `60F4h` Following Error trend overlay (`chk_show_follow_err`).
+  - **Motor-Drive Pairing, Abs Encoder Setup (`4102h`) & Preventive Maintenance Tracker** ([maintenance_tracker.py](maintenance_tracker.py), [maintenance_dialog.py](maintenance_dialog.py)): Pairing validation in `.smc2` import & scanner, `4102h` Servo-OFF interlocked reset, `R88A-BAT01G` battery guide, i576 Section 12-5 component life tracking persisted in `softhmi_config.json`, and Maintenance Summary in Lab Reports.
+  - **Hardware & Wiring Reference:** Added [Research.md](Research.md) for `R88D-KN02H-ECT` + `R88M-K20030H-BS2`.
+- **English / Spanish Localization (Phase 7):** Pure-Python [i18n.py](i18n.py), persisted `"language"` config, live `English / Español` switcher in `HmiDesignerDialog`, localized main UI, custom painted widgets, Omron/G5 error codes, dialog titles, and HTML/Markdown reports (`tests/test_i18n.py`, `1024×720` verified).
+- **Sysmac Studio Prep:** Added `HMI_Sts_EStop` to [TestLadder_GlobalVariables.tsv](sysmac_plc/TestLadder_GlobalVariables.tsv) and copy-paste TSV tables ([HMI_Interface_Internals.tsv](sysmac_plc/HMI_Interface_Internals.tsv), [HMI_Interface_Externals.tsv](sysmac_plc/HMI_Interface_Externals.tsv)); verified `pruebaplc_synced.smc2` builds with **61** `Publish Only` globals and `0 Errors` in Sysmac Studio v1.30.
+
 ## v1.1.0 — 2026-12-14
 
 ### Features
