@@ -464,3 +464,47 @@ def validate_sdo_write(
             )
 
     return (True, "")
+
+
+CIA402_MODES: dict[int, tuple[str, str]] = {
+    1: ("PP", "Profile Position"),
+    6: ("HM", "Homing"),
+    8: ("CSP", "Cyclic Synchronous Position"),
+    9: ("CSV", "Cyclic Synchronous Velocity"),
+    10: ("CST", "Cyclic Synchronous Torque"),
+}
+
+G5_HOMING_METHODS: dict[int, str] = {
+    8: "8: Origin Proximity + Z-Phase (Forward)",
+    12: "12: Origin Proximity + Z-Phase (Reverse)",
+    19: "19: Origin Proximity without Z-Phase (Forward)",
+    20: "20: Origin Proximity without Z-Phase (Reverse)",
+    33: "33: Z-Phase only (Reverse)",
+    34: "34: Z-Phase only (Forward)",
+    35: "35: Present Position as Home",
+}
+
+
+def validate_mode_for_version(mode: int, capabilities: G5Capabilities) -> tuple[bool, str]:
+    """Validate whether CiA 402 ``mode`` (6060 hex) is supported by ``capabilities``."""
+    m = int(mode)
+    if m not in CIA402_MODES:
+        return (False, f"Unsupported CiA 402 mode {m} (valid: 1=PP, 6=HM, 8=CSP, 9=CSV, 10=CST).")
+    if m == 8:
+        return (True, "")
+    if m in (6, 9, 10) and not capabilities.supports_csv_cst_hm:
+        return (False, f"Mode {CIA402_MODES[m][0]} ({m}) requires Unit Version 2.0 or higher.")
+    if m == 1 and not capabilities.supports_pp:
+        return (False, "Profile Position mode (PP=1) requires Unit Version 2.1+ (Sysmac Device).")
+    return (True, "")
+
+
+def validate_homing_method(method: int) -> tuple[bool, str]:
+    """Validate ``6098 hex`` Homing Method against G5 supported methods (i576 p. 628)."""
+    m = int(method)
+    if m in G5_HOMING_METHODS:
+        return (True, "")
+    return (
+        False,
+        f"Unsupported homing method {m} (G5 Error 91.1); valid: 8, 12, 19, 20, 33, 34, 35.",
+    )

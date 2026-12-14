@@ -30,8 +30,12 @@ from g5_catalog import (
     G5_MAGIC_RESTORE_DEFAULTS,
     G5_MAGIC_SAVE_EEPROM,
     G5_VENDOR_ID,
+    G5Capabilities,
     coe_byte_size,
+    decode_unit_version,
     lookup_drive_by_model,
+    validate_homing_method,
+    validate_mode_for_version,
     validate_sdo_write,
 )
 from g5_decoders import DiagHistoryEntry, decode_diag_history_entry
@@ -289,6 +293,8 @@ class TelemetrySnapshot:
     estop_active: bool = False
     sto_active: bool = False
     active_warning: int = 0
+    cia402_mode: int = 8
+    torque_limit_active: bool = False
     custom_values: dict[str, Any] = field(default_factory=dict)
     axis_id: str = "MC_Axis000"
     all_axes_status: dict[str, dict[str, Any]] = field(default_factory=dict)
@@ -388,11 +394,62 @@ class MotionSimulator:
             (0x1018, 4): 0x20260001,
             (0x1008, 0): "R88D-KN02H-ECT",
             (0x100A, 0): "V2.10",
+            (0x6060, 0): 8,
+            (0x6061, 0): 8,
+            (0x6098, 0): 35,
+            (0x6099, 1): 10000,
+            (0x6099, 2): 2000,
+            (0x60E0, 0): 3000,
+            (0x60E1, 0): 3000,
+            (0x3521, 0): 4,
+            (0x3522, 0): 300,
+            (0x3525, 0): 300,
+            (0x3526, 0): 300,
+            (0x607D, 1): -5000000,
+            (0x607D, 2): 5000000,
+            (0x3801, 0): 3,
+            (0x3704, 0): 0,
+            (0x3705, 0): 0,
+            (0x3706, 0): 0,
+            (0x60B8, 0): 0,
+            (0x60B9, 0): 0,
+            (0x60BA, 0): 0,
+            (0x60BB, 0): 0,
+            (0x60BC, 0): 0,
+            (0x60BD, 0): 0,
+            (0x3758, 0): 0,
         }
         self._default_sdo_store: dict[tuple[int, int], Any] = dict(self._sdo_store)
         self._eeprom_sdo_store: dict[tuple[int, int], Any] = dict(self._sdo_store)
         self._active_warning: int = 0
         self._diag_history: list[int] = []
+        self._unit_capabilities: G5Capabilities = decode_unit_version(0x00020001, 0x20260001).capabilities
+        self._torque_limited: bool = False
+
+    def set_unit_version(self, revision_u32: int, serial_u32: int = 0) -> None:
+        """Set simulated drive Unit Version capabilities (e.g. Ver. 2.0 vs 2.1)."""
+        self._unit_capabilities = decode_unit_version(revision_u32, serial_u32).capabilities
+
+    def trigger_touch_probe(self, probe: int = 1, edge: str = "pos") -> int:
+        """Simulate a Touch Probe 1/2 latch capture at the current position."""
+        pos = int(round(float(self.tags.get(self.t["act_pos"], 0.0))))
+        status = int(self._sdo_store.get((0x60B9, 0), 0) or 0)
+        if int(probe) == 2:
+            if edge == "neg":
+                self._sdo_store[(0x60BD, 0)] = pos
+                status |= 0x0400
+            else:
+                self._sdo_store[(0x60BC, 0)] = pos
+                status |= 0x0200
+        else:
+            if edge == "neg":
+                self._sdo_store[(0x60BB, 0)] = pos
+                status |= 0x0004
+            else:
+                self._sdo_store[(0x60BA, 0)] = pos
+                status |= 0x0002
+        self._sdo_store[(0x60B9, 0)] = status
+        return pos
 
     def seed_sdo_values(self, values: dict[tuple[int, int], Any]) -> None:
         """Seed simulated CoE SDO parameter dictionary (e.g., from a loaded .smc2)."""
@@ -433,7 +490,7 @@ class MotionSimulator:
                 (0x0001 if (homed and abs(pos) < 50.0) else 0)
                 | (0x0002 if not busy else 0)
                 | (0x0004 if abs(vel) < 10.0 else 0)
-                | (0x0008 if abs(trq) >= 295.0 else 0)
+                | (0x0008 if (self._torque_limited or abs(trq) >= 295.0) else 0)
                 | (0x0200 if rdy else 0)
             )
             return (True, sw1, "")
@@ -523,6 +580,20 @@ class MotionSimulator:
             self.tags[self.t["sts_error_id"]] = 0
             self._active_warning = 0
             return (True, val, "Drive errors and warnings reset")
+        if (idx, sub) == (0x6060, 0):
+            if servo_on:
+                return (False, None, "Turn Servo OFF before changing Mode of Operation (6060 hex).")
+            ok_m, msg_m = validate_mode_for_version(val, self._unit_capabilities)
+            if not ok_m:
+                return (False, None, msg_m)
+            self._sdo_store[(0x6060, 0)] = val
+            self._sdo_store[(0x6061, 0)] = val
+            return (True, val, "")
+        if (idx, sub) == (0x6098, 0):
+            ok_h, msg_h = validate_homing_method(val)
+            if not ok_h:
+                self.inject_fault(0xF191, drive_fault=True)
+                return (False, None, msg_h)
         self._sdo_store[(idx, sub)] = val
         return (True, val, "")
 
@@ -800,6 +871,17 @@ class MotionSimulator:
         else:
             torque = random.uniform(-0.08, 0.08)
 
+        pos_lim = max(0.0, float(self._sdo_store.get((0x60E0, 0), 3000)) / 10.0)
+        neg_lim = max(0.0, float(self._sdo_store.get((0x60E1, 0), 3000)) / 10.0)
+        if servo_on and torque > pos_lim:
+            torque = pos_lim
+            self._torque_limited = True
+        elif servo_on and torque < -neg_lim:
+            torque = -neg_lim
+            self._torque_limited = True
+        else:
+            self._torque_limited = False
+
         busy = servo_on and (
             self._move_active or self._homing_active or jog_fwd or jog_rev or abs(vel) > 0.5
         )
@@ -1008,6 +1090,9 @@ class MultiAxisSimulator:
     def inject_warning(self, warning_code: int) -> None:
         self.active_sim.inject_warning(warning_code)
 
+    def trigger_touch_probe(self, probe: int = 1, edge: str = "pos") -> int:
+        return self.active_sim.trigger_touch_probe(probe=probe, edge=edge)
+
     def set_drv_ready(self, ready: bool) -> None:
         self.active_sim.set_drv_ready(ready)
 
@@ -1074,6 +1159,7 @@ class PlcWorker(QThread):
     drive_scan_finished = Signal(list)
     drive_io_updated = Signal(dict)
     diag_history_loaded = Signal(dict)
+    touch_probe_updated = Signal(dict)
 
     POLL_INTERVAL_S = 0.10
     RECONNECT_INITIAL_S = 1.0
@@ -1271,6 +1357,15 @@ class PlcWorker(QThread):
         if self.sim_mode:
             self._write_queue.put(("__SIM_INJECT_WARNING__", int(warning_code)))
 
+    def trigger_sim_touch_probe(self, probe: int = 1, edge: str = "pos") -> None:
+        """Simulate a Touch Probe latch capture and emit updated probe values."""
+        if self.sim_mode:
+            self._write_queue.put(("__SIM_TRIGGER_PROBE__", (int(probe), str(edge))))
+
+    def read_touch_probe_status(self, node_adr: int = 1) -> None:
+        """Queue a read of ``60B8``, ``60B9``, and ``60BA``–``60BD``."""
+        self._write_queue.put(("__READ_PROBE__", int(node_adr)))
+
     def seed_sim_sdo(self, values: dict[tuple[int, int], Any]) -> None:
         """Thread-safe update of simulated CoE SDO values (e.g., from ``.smc2``)."""
         if self.sim_mode:
@@ -1446,6 +1541,13 @@ class PlcWorker(QThread):
                 self._diag_req_queue.append(("io", int(payload)))
             elif tag_name == "__READ_DIAG_HISTORY__":
                 self._diag_req_queue.append(("history", int(payload)))
+            elif tag_name == "__SIM_TRIGGER_PROBE__":
+                if self._simulator is not None:
+                    probe, edge = payload
+                    self._simulator.trigger_touch_probe(probe=probe, edge=edge)
+                    self._diag_req_queue.append(("probe", 1))
+            elif tag_name == "__READ_PROBE__":
+                self._diag_req_queue.append(("probe", int(payload)))
             elif tag_name == "__SIM_TOGGLE_DRV_READY__":
                 if self._simulator is not None:
                     cur = bool(self._simulator.tags[self._simulator.t["sts_drv_ready"]])
@@ -2194,6 +2296,24 @@ class PlcWorker(QThread):
                         "sysmac_error": self._parse_int_sdo(sysmac),
                     }
                 )
+            elif kind == "probe":
+                _, tp_func, _ = self._simulator.read_sdo(0x60B8, 0)
+                _, tp_sts, _ = self._simulator.read_sdo(0x60B9, 0)
+                _, tp1_pos, _ = self._simulator.read_sdo(0x60BA, 0)
+                _, tp1_neg, _ = self._simulator.read_sdo(0x60BB, 0)
+                _, tp2_pos, _ = self._simulator.read_sdo(0x60BC, 0)
+                _, tp2_neg, _ = self._simulator.read_sdo(0x60BD, 0)
+                self.touch_probe_updated.emit(
+                    {
+                        "node_adr": node_adr,
+                        "func": self._parse_int_sdo(tp_func),
+                        "status": self._parse_int_sdo(tp_sts),
+                        "tp1_pos": self._parse_int_sdo(tp1_pos),
+                        "tp1_neg": self._parse_int_sdo(tp1_neg),
+                        "tp2_pos": self._parse_int_sdo(tp2_pos),
+                        "tp2_neg": self._parse_int_sdo(tp2_neg),
+                    }
+                )
             else:
                 _, err_603f, _ = self._simulator.read_sdo(0x603F, 0)
                 _, sub_4001, _ = self._simulator.read_sdo(0x4001, 0)
@@ -2235,6 +2355,15 @@ class PlcWorker(QThread):
                     (0x60FD, 0, "digital_inputs"),
                     (0x2002, 1, "sysmac_error"),
                 ]
+            elif kind == "probe":
+                probes = [
+                    (0x60B8, 0, "func"),
+                    (0x60B9, 0, "status"),
+                    (0x60BA, 0, "tp1_pos"),
+                    (0x60BB, 0, "tp1_neg"),
+                    (0x60BC, 0, "tp2_pos"),
+                    (0x60BD, 0, "tp2_neg"),
+                ]
             else:
                 probes = [
                     (0x603F, 0, "error_603f"),
@@ -2266,6 +2395,18 @@ class PlcWorker(QThread):
                             "statusword1": self._parse_int_sdo(d.get("statusword1", 0)),
                             "digital_inputs": self._parse_int_sdo(d.get("digital_inputs", 0)),
                             "sysmac_error": self._parse_int_sdo(d.get("sysmac_error", 0)),
+                        }
+                    )
+                elif act["kind"] == "probe":
+                    self.touch_probe_updated.emit(
+                        {
+                            "node_adr": act["node_adr"],
+                            "func": self._parse_int_sdo(d.get("func", 0)),
+                            "status": self._parse_int_sdo(d.get("status", 0)),
+                            "tp1_pos": self._parse_int_sdo(d.get("tp1_pos", 0)),
+                            "tp1_neg": self._parse_int_sdo(d.get("tp1_neg", 0)),
+                            "tp2_pos": self._parse_int_sdo(d.get("tp2_pos", 0)),
+                            "tp2_neg": self._parse_int_sdo(d.get("tp2_neg", 0)),
                         }
                     )
                 else:
@@ -2527,6 +2668,16 @@ class PlcWorker(QThread):
                 self._simulator.active_sim._active_warning
                 if (self.sim_mode and self._simulator is not None)
                 else 0
+            ),
+            cia402_mode=(
+                int(self._simulator.active_sim._sdo_store.get((0x6061, 0), 8))
+                if (self.sim_mode and self._simulator is not None)
+                else 8
+            ),
+            torque_limit_active=(
+                self._simulator.active_sim._torque_limited
+                if (self.sim_mode and self._simulator is not None)
+                else False
             ),
             custom_values={tag: raw.get(tag) for tag in self._extra_read_tags},
             axis_id=self._active_axis_id,

@@ -13,7 +13,10 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
+    QDoubleSpinBox,
     QFileDialog,
+    QGridLayout,
+    QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QInputDialog,
@@ -21,6 +24,8 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPushButton,
+    QSpinBox,
+    QTabWidget,
     QTableWidget,
     QTableWidgetItem,
     QTextEdit,
@@ -30,6 +35,8 @@ from PySide6.QtWidgets import (
 
 from app_paths import writable_app_dir
 from g5_catalog import (
+    CIA402_MODES,
+    G5_HOMING_METHODS,
     G5_MAGIC_CONFIG_APPLY,
     G5_MAGIC_RESTORE_DEFAULTS,
     G5_MAGIC_SAVE_EEPROM,
@@ -268,17 +275,19 @@ class DriveParamsDialog(QDialog):
         on_read_live: Callable[[int, list[dict[str, Any]]], None] | None = None,
         on_load_smc2: Callable[[], None] | None = None,
         on_write_live: Callable[[int, list[dict[str, Any]]], None] | None = None,
+        travel_limit_pls: float = 5_000_000.0,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Accurax G5 Servo Drive Parameters")
-        self.resize(960, 580)
+        self.resize(960, 600)
         self._drive_info: ServoDriveInfo | None = None
         self._project_name: str = project_name
         self._compare_snapshot: DriveSnapshot | None = None
         self._on_read_live = on_read_live
         self._on_load_smc2 = on_load_smc2
         self._on_write_live = on_write_live
+        self._travel_limit_pls = float(travel_limit_pls)
         self._can_write = False
         self._is_online = False
         self._row_items: list[dict[str, Any]] = []
@@ -293,6 +302,10 @@ class DriveParamsDialog(QDialog):
         self.lbl_drive_summary = QLabel("")
         self.lbl_drive_summary.setStyleSheet("font-weight: 600;")
         root.addWidget(self.lbl_drive_summary)
+
+        self.tab_drive = QTabWidget()
+        tab_params = QWidget()
+        params_layout = QVBoxLayout(tab_params)
 
         toolbar = QHBoxLayout()
         self.line_filter = QLineEdit()
@@ -330,7 +343,7 @@ class DriveParamsDialog(QDialog):
         toolbar.addWidget(self.btn_load_smc2)
         toolbar.addWidget(self.btn_read_live)
         toolbar.addWidget(self.btn_export_csv)
-        root.addLayout(toolbar)
+        params_layout.addLayout(toolbar)
 
         snap_bar = QHBoxLayout()
         self.btn_save_snapshot = QPushButton("Save Snapshot...")
@@ -345,7 +358,7 @@ class DriveParamsDialog(QDialog):
         snap_bar.addWidget(self.btn_compare_snapshot)
         snap_bar.addWidget(self.btn_export_diff_md)
         snap_bar.addStretch(1)
-        root.addLayout(snap_bar)
+        params_layout.addLayout(snap_bar)
 
         write_bar = QHBoxLayout()
         self.btn_write_selected = QPushButton("Write Selected")
@@ -365,7 +378,7 @@ class DriveParamsDialog(QDialog):
         write_bar.addWidget(self.btn_save_eeprom)
         write_bar.addWidget(self.btn_restore_defaults)
         write_bar.addStretch(1)
-        root.addLayout(write_bar)
+        params_layout.addLayout(write_bar)
 
         self.tbl_params = QTableWidget(0, 9)
         self.tbl_params.setHorizontalHeaderLabels(
@@ -389,7 +402,11 @@ class DriveParamsDialog(QDialog):
             self.COL_WRITE,
         ):
             hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
-        root.addWidget(self.tbl_params, 1)
+        params_layout.addWidget(self.tbl_params, 1)
+
+        self.tab_drive.addTab(tab_params, "Parameters (CoE SDO)")
+        self.tab_drive.addTab(self._build_mode_limits_tab(), "Mode, Torque & Limits")
+        root.addWidget(self.tab_drive, 1)
 
         bottom = QHBoxLayout()
         self.lbl_live_progress = QLabel("Offline view. Connect to PLC or Simulation Mode to read live CoE SDOs.")
@@ -401,6 +418,183 @@ class DriveParamsDialog(QDialog):
 
         self.set_project_params(drive_info, project_name)
         self.set_write_permission(False, False)
+        self._refresh_limit_mismatch_label()
+
+    def _build_mode_limits_tab(self) -> QWidget:
+        tab = QWidget()
+        lay = QVBoxLayout(tab)
+        lay.setSpacing(10)
+
+        # 1. Operating Mode & Homing
+        grp_mode = QGroupBox("CiA 402 Operating Mode & Homing (Servo OFF)")
+        g_mode = QGridLayout(grp_mode)
+        self.cbo_cia_mode = QComboBox()
+        for code, (abbr, name) in CIA402_MODES.items():
+            self.cbo_cia_mode.addItem(f"{abbr} ({code}) — {name}", code)
+        self.cbo_cia_mode.setCurrentIndex(2)  # CSP (8)
+        self.cbo_homing_method = QComboBox()
+        for m_code, m_desc in G5_HOMING_METHODS.items():
+            self.cbo_homing_method.addItem(m_desc, m_code)
+        self.cbo_homing_method.setCurrentIndex(len(G5_HOMING_METHODS) - 1)  # 35
+        self.spin_home_speed_sw = QSpinBox()
+        self.spin_home_speed_sw.setRange(1, 500_000_000)
+        self.spin_home_speed_sw.setValue(10000)
+        self.spin_home_speed_zero = QSpinBox()
+        self.spin_home_speed_zero.setRange(1, 500_000_000)
+        self.spin_home_speed_zero.setValue(2000)
+        self.btn_apply_mode_homing = QPushButton("Apply Mode & Homing")
+        self.btn_apply_mode_homing.clicked.connect(self._on_apply_mode_homing_clicked)
+
+        g_mode.addWidget(QLabel("Mode (6060h):"), 0, 0)
+        g_mode.addWidget(self.cbo_cia_mode, 0, 1)
+        g_mode.addWidget(QLabel("Homing Method (6098h):"), 0, 2)
+        g_mode.addWidget(self.cbo_homing_method, 0, 3)
+        g_mode.addWidget(QLabel("Switch Speed (6099:01):"), 1, 0)
+        g_mode.addWidget(self.spin_home_speed_sw, 1, 1)
+        g_mode.addWidget(QLabel("Zero Speed (6099:02):"), 1, 2)
+        g_mode.addWidget(self.spin_home_speed_zero, 1, 3)
+        g_mode.addWidget(self.btn_apply_mode_homing, 2, 3)
+        lay.addWidget(grp_mode)
+
+        # 2. Dynamic Torque Limits
+        grp_trq = QGroupBox("Dynamic Torque Limits (60E0h / 60E1h)")
+        g_trq = QGridLayout(grp_trq)
+        self.spin_trq_lim_fwd = QDoubleSpinBox()
+        self.spin_trq_lim_fwd.setRange(0.0, 500.0)
+        self.spin_trq_lim_fwd.setDecimals(1)
+        self.spin_trq_lim_fwd.setSuffix(" %")
+        self.spin_trq_lim_fwd.setValue(300.0)
+        self.spin_trq_lim_rev = QDoubleSpinBox()
+        self.spin_trq_lim_rev.setRange(0.0, 500.0)
+        self.spin_trq_lim_rev.setDecimals(1)
+        self.spin_trq_lim_rev.setSuffix(" %")
+        self.spin_trq_lim_rev.setValue(300.0)
+        self.btn_trq_preset_30 = QPushButton("Safe Lab 30%")
+        self.btn_trq_preset_30.clicked.connect(lambda: self._set_torque_preset(30.0))
+        self.btn_trq_preset_100 = QPushButton("Medium 100%")
+        self.btn_trq_preset_100.clicked.connect(lambda: self._set_torque_preset(100.0))
+        self.btn_trq_preset_300 = QPushButton("Rated 300%")
+        self.btn_trq_preset_300.clicked.connect(lambda: self._set_torque_preset(300.0))
+        self.btn_apply_torque_limits = QPushButton("Write Torque Limits")
+        self.btn_apply_torque_limits.clicked.connect(self._on_apply_torque_limits_clicked)
+
+        g_trq.addWidget(QLabel("Forward Limit (60E0h):"), 0, 0)
+        g_trq.addWidget(self.spin_trq_lim_fwd, 0, 1)
+        g_trq.addWidget(QLabel("Reverse Limit (60E1h):"), 0, 2)
+        g_trq.addWidget(self.spin_trq_lim_rev, 0, 3)
+        preset_row = QHBoxLayout()
+        preset_row.addWidget(self.btn_trq_preset_30)
+        preset_row.addWidget(self.btn_trq_preset_100)
+        preset_row.addWidget(self.btn_trq_preset_300)
+        preset_row.addStretch(1)
+        preset_row.addWidget(self.btn_apply_torque_limits)
+        g_trq.addLayout(preset_row, 1, 0, 1, 4)
+        lay.addWidget(grp_trq)
+
+        # 3. Software Position Limits & Backlash Compensation
+        grp_lim = QGroupBox("Software Position Limits (607Dh / 3801h) & Backlash (3704–3706h)")
+        g_lim = QGridLayout(grp_lim)
+        self.spin_sw_lim_min = QSpinBox()
+        self.spin_sw_lim_min.setRange(-2_000_000_000, 2_000_000_000)
+        self.spin_sw_lim_min.setValue(-5_000_000)
+        self.spin_sw_lim_min.valueChanged.connect(self._refresh_limit_mismatch_label)
+        self.spin_sw_lim_max = QSpinBox()
+        self.spin_sw_lim_max.setRange(-2_000_000_000, 2_000_000_000)
+        self.spin_sw_lim_max.setValue(5_000_000)
+        self.spin_sw_lim_max.valueChanged.connect(self._refresh_limit_mismatch_label)
+        self.cbo_sw_lim_func = QComboBox()
+        self.cbo_sw_lim_func.addItems(["0: Disabled", "1: Pos Enabled", "2: Neg Enabled", "3: Both Enabled"])
+        self.cbo_sw_lim_func.setCurrentIndex(3)
+        self.lbl_limit_mismatch = QLabel("")
+
+        self.cbo_backlash_sel = QComboBox()
+        self.cbo_backlash_sel.addItems(["0: Disabled", "1: Forward Comp", "2: Reverse Comp"])
+        self.spin_backlash_amt = QSpinBox()
+        self.spin_backlash_amt.setRange(-32768, 32767)
+        self.spin_backlash_tc = QSpinBox()
+        self.spin_backlash_tc.setRange(0, 6400)
+        self.btn_apply_limits_backlash = QPushButton("Write Limits & Backlash")
+        self.btn_apply_limits_backlash.clicked.connect(self._on_apply_limits_backlash_clicked)
+
+        g_lim.addWidget(QLabel("Min Limit (607D:01):"), 0, 0)
+        g_lim.addWidget(self.spin_sw_lim_min, 0, 1)
+        g_lim.addWidget(QLabel("Max Limit (607D:02):"), 0, 2)
+        g_lim.addWidget(self.spin_sw_lim_max, 0, 3)
+        g_lim.addWidget(QLabel("Limit Func (3801h):"), 1, 0)
+        g_lim.addWidget(self.cbo_sw_lim_func, 1, 1)
+        g_lim.addWidget(self.lbl_limit_mismatch, 1, 2, 1, 2)
+        g_lim.addWidget(QLabel("Backlash Mode (3704h):"), 2, 0)
+        g_lim.addWidget(self.cbo_backlash_sel, 2, 1)
+        g_lim.addWidget(QLabel("Backlash Amt (3705h):"), 2, 2)
+        g_lim.addWidget(self.spin_backlash_amt, 2, 3)
+        g_lim.addWidget(QLabel("Time Const (3706h):"), 3, 0)
+        g_lim.addWidget(self.spin_backlash_tc, 3, 1)
+        g_lim.addWidget(self.btn_apply_limits_backlash, 3, 3)
+        lay.addWidget(grp_lim)
+        lay.addStretch(1)
+        return tab
+
+    def set_travel_limit_pls(self, limit_pls: float) -> None:
+        self._travel_limit_pls = max(1.0, float(limit_pls))
+        self._refresh_limit_mismatch_label()
+
+    def _refresh_limit_mismatch_label(self) -> None:
+        if not hasattr(self, "lbl_limit_mismatch"):
+            return
+        lim = int(round(self._travel_limit_pls))
+        lo = self.spin_sw_lim_min.value()
+        hi = self.spin_sw_lim_max.value()
+        if abs(lo) != lim or abs(hi) != lim:
+            self.lbl_limit_mismatch.setText(f"Mismatch vs HMI/PLC ±{lim:,} pls")
+            self.lbl_limit_mismatch.setStyleSheet("color: #fbbf24; font-weight: 600;")
+        else:
+            self.lbl_limit_mismatch.setText(f"Matches HMI/PLC ±{lim:,} pls")
+            self.lbl_limit_mismatch.setStyleSheet("color: #34d399;")
+
+    def _set_torque_preset(self, pct: float) -> None:
+        self.spin_trq_lim_fwd.setValue(pct)
+        self.spin_trq_lim_rev.setValue(pct)
+
+    @Slot()
+    def _on_apply_mode_homing_clicked(self) -> None:
+        if self._on_write_live is None or not self._can_write:
+            return
+        node_adr = self._drive_info.node_address if self._drive_info is not None else 1
+        items = [
+            {"key": "0x6060:00", "index": 0x6060, "subindex": 0, "value": int(self.cbo_cia_mode.currentData()), "verify": True},
+            {"key": "0x6098:00", "index": 0x6098, "subindex": 0, "value": int(self.cbo_homing_method.currentData()), "verify": True},
+            {"key": "0x6099:01", "index": 0x6099, "subindex": 1, "value": int(self.spin_home_speed_sw.value()), "verify": True},
+            {"key": "0x6099:02", "index": 0x6099, "subindex": 2, "value": int(self.spin_home_speed_zero.value()), "verify": True},
+        ]
+        self._on_write_live(node_adr, items)
+
+    @Slot()
+    def _on_apply_torque_limits_clicked(self) -> None:
+        if self._on_write_live is None or not self._can_write:
+            return
+        node_adr = self._drive_info.node_address if self._drive_info is not None else 1
+        fwd_tenth = int(round(self.spin_trq_lim_fwd.value() * 10.0))
+        rev_tenth = int(round(self.spin_trq_lim_rev.value() * 10.0))
+        items = [
+            {"key": "0x60E0:00", "index": 0x60E0, "subindex": 0, "value": fwd_tenth, "verify": True},
+            {"key": "0x60E1:00", "index": 0x60E1, "subindex": 0, "value": rev_tenth, "verify": True},
+        ]
+        self._on_write_live(node_adr, items)
+
+    @Slot()
+    def _on_apply_limits_backlash_clicked(self) -> None:
+        if self._on_write_live is None or not self._can_write:
+            return
+        node_adr = self._drive_info.node_address if self._drive_info is not None else 1
+        items = [
+            {"key": "0x607D:01", "index": 0x607D, "subindex": 1, "value": int(self.spin_sw_lim_min.value()), "verify": True},
+            {"key": "0x607D:02", "index": 0x607D, "subindex": 2, "value": int(self.spin_sw_lim_max.value()), "verify": True},
+            {"key": "0x3801:00", "index": 0x3801, "subindex": 0, "value": int(self.cbo_sw_lim_func.currentIndex()), "verify": True},
+            {"key": "0x3704:00", "index": 0x3704, "subindex": 0, "value": int(self.cbo_backlash_sel.currentIndex()), "verify": True},
+            {"key": "0x3705:00", "index": 0x3705, "subindex": 0, "value": int(self.spin_backlash_amt.value()), "verify": True},
+            {"key": "0x3706:00", "index": 0x3706, "subindex": 0, "value": int(self.spin_backlash_tc.value()), "verify": True},
+        ]
+        self._on_write_live(node_adr, items)
 
     @staticmethod
     def _coe_attr_label(index: int | None, subindex: int) -> str:
@@ -422,6 +616,9 @@ class DriveParamsDialog(QDialog):
             self.btn_apply_config,
             self.btn_save_eeprom,
             self.btn_restore_defaults,
+            self.btn_apply_mode_homing,
+            self.btn_apply_torque_limits,
+            self.btn_apply_limits_backlash,
         ):
             btn.setEnabled(allow)
         for r in range(self.tbl_params.rowCount()):

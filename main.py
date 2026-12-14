@@ -54,7 +54,7 @@ from drive_diag_dialog import DriveDiagDialog
 from drive_scanner import DriveScanResult
 from drive_scanner_dialog import DriveScannerDialog
 from error_codes import decode_error_id, decode_g5_warning
-from g5_catalog import G5_MAGIC_CLEAR_HISTORY, G5_MAGIC_ERROR_RESET
+from g5_catalog import CIA402_MODES, G5_MAGIC_CLEAR_HISTORY, G5_MAGIC_ERROR_RESET
 from g5_decoders import DiagHistoryEntry, decode_cia402_statusword, decode_g5_digital_inputs
 from hmi_designer import CUSTOMIZABLE_LABELS, HmiDesignerDialog, generate_theme_qss
 from hmi_widgets import AxisTravelBarWidget, HardwareTopologyWidget, ServoMotorGaugeWidget
@@ -336,6 +336,7 @@ class SoftHMIController(
         self.lbl_sts_busy = self._get(QLabel, "lbl_sts_busy")
         self.lbl_sts_pos_quick = self._get(QLabel, "lbl_sts_pos_quick")
         self.lbl_sts_vel_quick = self._get(QLabel, "lbl_sts_vel_quick")
+        self.lbl_sts_cia_mode = self._get(QLabel, "lbl_sts_cia_mode")
         self.frame_motor_visual = self._get(QFrame, "frame_motor_visual")
 
         # Tab 2: Telemetry
@@ -739,6 +740,7 @@ class SoftHMIController(
         self.worker.drive_scan_finished.connect(self._on_drive_scan_finished)
         self.worker.drive_io_updated.connect(self._on_drive_io_updated)
         self.worker.diag_history_loaded.connect(self._on_diag_history_loaded)
+        self.worker.touch_probe_updated.connect(self._on_touch_probe_updated)
         self.worker.finished.connect(self._on_worker_finished)
         if sim_mode:
             self._seed_worker_sdo_from_config()
@@ -842,6 +844,13 @@ class SoftHMIController(
         self.lbl_sts_vel_quick.setText(
             f"{disp_vel:,.{vel_dec}f} {self._scaler.unit}/s ({actual_rpm:,.1f} RPM)"
         )
+        mode_abbr = CIA402_MODES.get(snap.cia402_mode, (f"Mode {snap.cia402_mode}", ""))[0]
+        if snap.torque_limit_active:
+            self.lbl_sts_cia_mode.setText(f"{mode_abbr} | TLIMT")
+            self.lbl_sts_cia_mode.setStyleSheet("color: #fbbf24; font-weight: 700;")
+        else:
+            self.lbl_sts_cia_mode.setText(mode_abbr)
+            self.lbl_sts_cia_mode.setStyleSheet("color: #38bdf8; font-weight: 600;")
 
         # Sync toggle buttons from PLC feedback without triggering clicked()
         self.btn_mc_enable.setChecked(snap.mc_en)
@@ -1911,10 +1920,12 @@ class SoftHMIController(
                 on_read_live=self._request_live_sdo_reads,
                 on_load_smc2=self._on_load_smc2_clicked,
                 on_write_live=self._request_live_sdo_writes,
+                travel_limit_pls=self._travel_limit_pls,
                 parent=self.window,
             )
         else:
             self._drive_params_dialog.set_project_params(drv, proj_name)
+            self._drive_params_dialog.set_travel_limit_pls(self._travel_limit_pls)
         self._sync_drive_params_permissions()
         self._drive_params_dialog.show()
         self._drive_params_dialog.raise_()
@@ -2092,6 +2103,9 @@ class SoftHMIController(
                 on_error_reset=self._on_drive_error_reset_requested,
                 on_clear_history=self._on_clear_drive_history_requested,
                 on_merge_alarms=self._on_merge_diag_history_to_alarms,
+                on_arm_tp=self._on_arm_touch_probe_requested,
+                on_sim_latch=self._on_sim_latch_requested,
+                on_read_tp=self._on_read_touch_probe_requested,
                 parent=self.window,
             )
         else:
@@ -2150,6 +2164,25 @@ class SoftHMIController(
                 continue
             lvl = "WARN" if entry.severity == "WARN" else "FAULT"
             self._append_alarm(lvl, "G5_10F3", f"[{entry.code_hex}] {entry.title}")
+
+    def _on_arm_touch_probe_requested(self, node_adr: int) -> None:
+        self._request_live_sdo_writes(
+            node_adr,
+            [{"key": "Touch Probe (60B8)", "index": 0x60B8, "subindex": 0, "value": 0x0011, "verify": True}],
+        )
+
+    def _on_sim_latch_requested(self) -> None:
+        if self.worker is not None and self.worker.sim_mode:
+            self.worker.trigger_sim_touch_probe(probe=1, edge="pos")
+
+    def _on_read_touch_probe_requested(self, node_adr: int) -> None:
+        if self.worker is not None:
+            self.worker.read_touch_probe_status(node_adr)
+
+    @Slot(dict)
+    def _on_touch_probe_updated(self, payload: dict[str, Any]) -> None:
+        if self._drive_diag_dialog is not None and shiboken6.isValid(self._drive_diag_dialog):
+            self._drive_diag_dialog.update_touch_probe(payload)
 
     def _on_watch_tags_changed(self, tags: list[str]) -> None:
         self._watch_tags = list(dict.fromkeys(str(t).strip() for t in tags if str(t).strip()))

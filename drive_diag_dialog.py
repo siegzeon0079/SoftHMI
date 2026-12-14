@@ -42,16 +42,22 @@ class DriveDiagDialog(QDialog):
         on_error_reset: Callable[[int], None] | None = None,
         on_clear_history: Callable[[int], None] | None = None,
         on_merge_alarms: Callable[[list[DiagHistoryEntry]], None] | None = None,
+        on_arm_tp: Callable[[int], None] | None = None,
+        on_sim_latch: Callable[[], None] | None = None,
+        on_read_tp: Callable[[int], None] | None = None,
         parent=None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Accurax G5 Drive Diagnostics & 10F3 History")
-        self.resize(900, 560)
+        self.resize(900, 620)
         self._node_adr = int(node_adr)
         self._on_refresh = on_refresh
         self._on_error_reset = on_error_reset
         self._on_clear_history = on_clear_history
         self._on_merge_alarms = on_merge_alarms
+        self._on_arm_tp = on_arm_tp
+        self._on_sim_latch = on_sim_latch
+        self._on_read_tp = on_read_tp
         self._can_write = False
         self._is_online = False
         self._entries: list[DiagHistoryEntry] = []
@@ -118,6 +124,22 @@ class DriveDiagDialog(QDialog):
         io_layout.addLayout(grid)
         root.addWidget(grp_io)
 
+        # Touch Probe / Latch (60B8-60BD)
+        grp_tp = QGroupBox("Touch Probe / Latch (60B8–60BDh)")
+        tp_lay = QHBoxLayout(grp_tp)
+        self.btn_arm_tp1 = QPushButton("Arm TP1 (60B8)")
+        self.btn_arm_tp1.clicked.connect(lambda: self._on_arm_tp(self._node_adr) if self._on_arm_tp else None)
+        self.btn_sim_latch = QPushButton("Sim: Trigger Latch")
+        self.btn_sim_latch.clicked.connect(lambda: self._on_sim_latch() if self._on_sim_latch else None)
+        self.btn_read_tp = QPushButton("Read Latch")
+        self.btn_read_tp.clicked.connect(lambda: self._on_read_tp(self._node_adr) if self._on_read_tp else None)
+        self.lbl_tp_values = QLabel("60B9h: 0x0000 | TP1+: 0 | TP1-: 0 | TP2+: 0 | TP2-: 0")
+        tp_lay.addWidget(self.btn_arm_tp1)
+        tp_lay.addWidget(self.btn_sim_latch)
+        tp_lay.addWidget(self.btn_read_tp)
+        tp_lay.addWidget(self.lbl_tp_values, 1)
+        root.addWidget(grp_tp)
+
         # 10F3 Diagnosis History table
         self.tbl_diag_history = QTableWidget(0, len(self._HIST_COLS))
         self.tbl_diag_history.setHorizontalHeaderLabels(list(self._HIST_COLS))
@@ -156,6 +178,19 @@ class DriveDiagDialog(QDialog):
         self.btn_error_reset.setEnabled(self._can_write and self._is_online)
         self.btn_clear_history.setEnabled(self._can_write and self._is_online)
         self.btn_merge_alarms.setEnabled(bool(self._entries))
+        self.btn_arm_tp1.setEnabled(self._can_write and self._is_online)
+        self.btn_sim_latch.setEnabled(self._is_online and self._on_sim_latch is not None)
+        self.btn_read_tp.setEnabled(self._is_online)
+
+    def update_touch_probe(self, payload: dict[str, Any]) -> None:
+        sts = int(payload.get("status", 0) or 0)
+        tp1_p = int(payload.get("tp1_pos", 0) or 0)
+        tp1_n = int(payload.get("tp1_neg", 0) or 0)
+        tp2_p = int(payload.get("tp2_pos", 0) or 0)
+        tp2_n = int(payload.get("tp2_neg", 0) or 0)
+        self.lbl_tp_values.setText(
+            f"60B9h: 0x{sts:04X} | TP1+: {tp1_p:,} | TP1-: {tp1_n:,} | TP2+: {tp2_p:,} | TP2-: {tp2_n:,}"
+        )
 
     @Slot()
     def _on_refresh_clicked(self) -> None:
