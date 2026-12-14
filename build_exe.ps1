@@ -1,3 +1,7 @@
+param(
+    [switch]$Lite
+)
+
 $ErrorActionPreference = "Stop"
 
 if (-not (Test-Path ".venv\Scripts\python.exe")) {
@@ -10,17 +14,28 @@ if (-not (Test-Path ".venv\Scripts\pyinstaller.exe")) {
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
-Write-Host "Building standalone SoftHMI.exe..."
+if ($Lite) {
+    $env:SOFTHMI_LITE = "1"
+    $exeName = "SoftHMI-Lite.exe"
+    $smokeArgs = @("--smoke-test", "--no-designer-check")
+    Write-Host "Building standalone SoftHMI-Lite.exe (without Qt Designer)..."
+} else {
+    $env:SOFTHMI_LITE = "0"
+    $exeName = "SoftHMI.exe"
+    $smokeArgs = @("--smoke-test")
+    Write-Host "Building standalone SoftHMI.exe..."
+}
+
 & .venv\Scripts\pyinstaller.exe --noconfirm --clean SoftHMI.spec
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-$exe = Get-Item "dist\SoftHMI.exe"
+$exe = Get-Item "dist\$exeName"
 $sizeMb = [math]::Round($exe.Length / 1MB, 2)
 Write-Host "Built $($exe.FullName) ($sizeMb MB)"
 
-Write-Host "Running headless smoke test on dist\SoftHMI.exe..."
+Write-Host "Running headless smoke test on dist\$exeName..."
 $env:QT_QPA_PLATFORM = "offscreen"
-$proc = Start-Process -FilePath ".\dist\SoftHMI.exe" -ArgumentList "--smoke-test" -Wait -PassThru
+$proc = Start-Process -FilePath ".\dist\$exeName" -ArgumentList $smokeArgs -Wait -PassThru
 if ($proc.ExitCode -ne 0) {
     Write-Error "Smoke test failed with exit code $($proc.ExitCode)"
 }

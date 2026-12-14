@@ -239,6 +239,10 @@ class SequenceRunner:
             return None
 
         t_now = time.monotonic() if now is None else now
+        if getattr(snap, "estop_active", False):
+            self.state = "FAULTED"
+            self.status_message = "Sequence: FAULTED — Hardwired E-Stop active"
+            return None
         if not snap.servo_on or snap.axis_error or snap.drive_fault or snap.error_id != 0:
             self.state = "FAULTED"
             reason = "Servo disabled" if not snap.servo_on else f"Axis fault (0x{snap.error_id:04X})"

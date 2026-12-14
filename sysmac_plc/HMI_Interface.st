@@ -29,9 +29,10 @@
     WD_TIMEOUT   : TIME  := T#1s;
 
   Global Variables added for watchdog (Publish Only):
-    HMI_Heartbeat   : UDINT  -- written by SoftHMI every 100 ms
-    HMI_Sts_WdTrip  : BOOL   -- PLC watchdog tripped
-    HMI_Sts_TravelBlocked : BOOL -- move refused by PLC travel clamp
+    HMI_Heartbeat         : UDINT -- written by SoftHMI every 100 ms
+    HMI_Sts_WdTrip        : BOOL  -- PLC watchdog tripped
+    HMI_Sts_TravelBlocked : BOOL  -- move refused by PLC travel clamp
+    HMI_Sts_EStop         : BOOL  -- optional hardwired E-Stop status (TRUE = active)
 
   UNVERIFIED ON HARDWARE: this logic has only been reviewed offline.
 *)
@@ -47,7 +48,7 @@ END_IF;
 wdTon(IN := wd_armed AND NOT wd_changed, PT := WD_TIMEOUT);
 wd_trip := wd_armed AND wdTon.Q;
 HMI_Sts_WdTrip := wd_trip;
-cmdOk := NOT wd_trip AND NOT HMI_Cmd_Stop;
+cmdOk := NOT wd_trip AND NOT HMI_Cmd_Stop AND NOT HMI_Sts_EStop;
 
 IF wd_trip THEN
     // Prevent a stale latched command from restarting motion when the HMI returns
@@ -69,7 +70,7 @@ Lock1 := mc_en AND MC_Axis000.DrvStatus.Ready AND (startpg OR HMI_Cmd_ServoOn);
 // ---------------------------------------------------------------------------
 pwr1(
     Axis    := MC_Axis000,
-    Enable  := Lock1 AND NOT MC_Axis000.MFaultLvl.Active AND NOT MC_Axis000.DrvStatus.DrvAlarm,
+    Enable  := Lock1 AND NOT MC_Axis000.MFaultLvl.Active AND NOT MC_Axis000.DrvStatus.DrvAlarm AND NOT HMI_Sts_EStop,
     Status  => pwr_Status,
     Busy    => Pwr_Bsy,
     Error   => Pwr_Err,
@@ -176,6 +177,8 @@ HMI_Sts_ECATOk     := NOT _EC_ErrFlag;
 HMI_Sts_DrvMainPwr := MC_Axis000.DrvStatus.MainPower;
 HMI_Sts_DrvPOT     := MC_Axis000.DrvStatus.P_OT;
 HMI_Sts_DrvNOT     := MC_Axis000.DrvStatus.N_OT;
+// Optional: map physical safety relay / STO input (TRUE = E-Stop open/active):
+// HMI_Sts_EStop   := NOT Safety_EStop_OK;
 
 // ---------------------------------------------------------------------------
 // 9. Optional Accurax G5 CoE SDO Parameter Reader (EC_CoESDORead)

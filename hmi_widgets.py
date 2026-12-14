@@ -201,6 +201,7 @@ class HardwareTopologyWidget(QWidget):
         self._busy = False
         self._homed = False
         self._torque = 0.0
+        self._estop_active = False
         self._plc_label = "OMRON NJ301-1100 PLC"
         self._drive_label = "ACCURAX G5 (R88D-KN02H)"
         self._motor_label = "SERVO MOTOR (R88M-K20030H)"
@@ -242,6 +243,7 @@ class HardwareTopologyWidget(QWidget):
         busy: bool,
         homed: bool,
         torque: float,
+        estop_active: bool = False,
     ) -> None:
         """Update PLC, EtherCAT, and Accurax G5 drive mimic state."""
         self._conn_state = conn_state
@@ -260,6 +262,7 @@ class HardwareTopologyWidget(QWidget):
         self._busy = busy
         self._homed = homed
         self._torque = torque
+        self._estop_active = bool(estop_active)
         self.update()
 
     def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802
@@ -270,7 +273,7 @@ class HardwareTopologyWidget(QWidget):
         w = float(self.width())
         h = float(self.height())
         online = self._conn_state in ("connected", "sim")
-        has_fault = online and (self._drive_fault or self._axis_error or self._error_id != 0)
+        has_fault = online and (self._drive_fault or self._axis_error or self._error_id != 0 or self._estop_active)
 
         pad_x = 10.0
         pad_y = 8.0
@@ -331,12 +334,15 @@ class HardwareTopologyWidget(QWidget):
         )
 
         # 2. Accurax G5 Servo Drive Card
-        drv_border = QColor("#ef4444") if (online and (self._drive_fault or not self._ecat_ok)) else (QColor("#10b981") if (online and self._servo_on) else (QColor("#f59e0b") if (online and not self._drv_ready) else QColor("#334155")))
+        drv_border = QColor("#ef4444") if (online and (self._drive_fault or not self._ecat_ok or self._estop_active)) else (QColor("#10b981") if (online and self._servo_on) else (QColor("#f59e0b") if (online and not self._drv_ready) else QColor("#334155")))
         self._draw_card(p, drv_rect, self._drive_label, drv_border)
 
         if not online:
             seg_text = "--"
             seg_color = QColor("#64748b")
+        elif self._estop_active:
+            seg_text = "ES"
+            seg_color = QColor("#ef4444")
         elif self._error_id:
             seg_text = f"E.{self._error_id >> 8:02X}"
             seg_color = QColor("#ef4444")
@@ -361,7 +367,7 @@ class HardwareTopologyWidget(QWidget):
         p.setPen(seg_color)
         p.drawText(seg_rect, Qt.AlignmentFlag.AlignCenter, seg_text)
 
-        drv_status_txt = "OFFLINE" if not online else ("ALARM" if (self._drive_fault or self._error_id) else ("SERVO ON" if self._servo_on else ("READY (bb)" if self._drv_ready else "NOT READY")))
+        drv_status_txt = "OFFLINE" if not online else ("E-STOP" if self._estop_active else ("ALARM" if (self._drive_fault or self._error_id) else ("SERVO ON" if self._servo_on else ("READY (bb)" if self._drv_ready else "NOT READY"))))
         p.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
         p.setPen(seg_color)
         p.drawText(

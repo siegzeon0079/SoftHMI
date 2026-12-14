@@ -42,11 +42,14 @@ Edit the layout visually in Qt Designer:
 - **Live Hardware Status Mimic (`HardwareTopologyWidget`):** Displays real-time NJ301-1100 PLC (`PWR/RUN/ERR/EIP`), EtherCAT (`ECAT OP/ERR`), Accurax G5 7-segment & LEDs (`--`/`bb`/`run`/`nrd`/`E.xx`, `MAIN/RDY/SVON/ALM/POT/NOT`), and `R88M-K20030H-BS2` motor state.
 - **Motion Control, Travel Bar & Positioning Modes:** Toggle between **`Relative (MC_MoveRelative)`** and **`Absolute (MC_MoveAbsolute)`**, monitor live position against `±5,000,000 pls` software limits (`N_OT`/`P_OT`) on the linear `AxisTravelBarWidget`, or run multi-step recipes in **Sequence & Teach**.
 - **Industrial Visuals & Lab Telemetry Tools:** Animated `ServoMotorGaugeWidget`, glowing circular pilot lamps, dual-Y-axis PyQtGraph trend with **Pause Trend**, **Peak Hold** (Velocity / RPM / Torque + Reset), **Export PNG**, **Load CSV** offline replay + interactive crosshair cursor, **Record CSV**, Tab 3 Function Block diagnostics, **Verify PLC Tags** in-app CIP audit (`tag_audit_dialog.py`), and Omron ErrorID decoder (`error_codes.py`).
-- **Motion Sequence & Teach Tab (`Sequence & Teach`):** Build multi-step routines (`Home`, `MoveRelative`, `Dwell`), **Teach Pos** from live axis position, run Single Cycle or **Loop**, and save/load JSON recipes (`sequence_runner.py`).
-- **Classroom Operator Lock & Release Packaging:** Click **Lock** in the toolbar to lock configuration, scaling, HMI Designer, and sequence editing during lab sessions (unlock with Instructor PIN, default `1234`, configurable in **HMI Designer**). Use **Export Setup...** / **Import Setup...** in **HMI Designer** to copy configs between lab PCs, or run `.\package_release.ps1` to generate a ready-to-distribute `release\SoftHMI_Release_<date>.zip`.
+- **Motion Sequence & Teach Tab (`Sequence & Teach`):** Build multi-step routines (`Home`, `MoveRelative`, `Dwell`, `WaitTag` with timeout, `JumpIf` conditional branch), **Teach Pos** from live axis position, run Single Cycle or **Loop**, and save/load JSON recipes (`sequence_runner.py`).
+- **Sysmac `.smc2` Auto-Import & G5 Drive Parameters (`Load .smc2` / `Drive Params`):** Parse controller IP, EtherCAT node, `MC_Axis000` scaling/limits, and `Pn*` parameters directly from `.smc2` archives (`smc2_reader.py`), and compare against live drive values via the optional `EC_CoESDORead` CoE SDO mailbox (`HMI_SDO_*`).
+- **Persistent Alarm History & Acknowledge Workflow:** Persists alarms to `logs/alarm_history.json` (`alarm_manager.py`), exports CSV/JSON, and enforces **`Require Ack`** before `MC_Reset` when enabled.
+- **User Roles & Release Packaging:** Switch between **`Operator`**, **`Instructor`**, and **`Engineer`** roles via the toolbar role button (`user_roles.py`, Instructor/Engineer PINs configurable in **HMI Designer**). Use **Export Setup...** / **Import Setup...** in **HMI Designer** to copy configs between lab PCs, or run `.\package_release.ps1` to generate `release\SoftHMI_Release_<date>.zip`.
 - **Safety Fail-Safes:**
   - Press **`Esc`** anytime while connected for instant `MC_Stop`.
   - Window focus loss (`WindowDeactivate`) automatically releases `HMI_Cmd_JogFwd` and `HMI_Cmd_JogRev`.
+  - PLC watchdog (`HMI_Heartbeat` / `HMI_Sts_WdTrip`), PLC travel clamp (`HMI_Sts_TravelBlocked`), hardwired E-Stop status (`HMI_Sts_EStop`), and parameter write readback verification (`PARAM` mismatch warnings).
 
 ---
 
@@ -75,13 +78,12 @@ Edit the layout visually in Qt Designer:
 
 ## 4. Testing & Rebuilding `SoftHMI.exe`
 ```powershell
-# Offline unit & mocked-aphyt PLC tests
+# Lint & full pytest suite (offline unit, mocked-aphyt, and headless Simulation Mode)
+.venv\Scripts\ruff.exe check .
 $env:QT_QPA_PLATFORM='offscreen'
-.venv\Scripts\python.exe tests\test_offline_suite.py
+.venv\Scripts\python.exe -m pytest -q
 
-# Headless Simulation Mode UI integration tests
-.venv\Scripts\python.exe tests\test_sim_mode.py
-
-# Rebuild dist\SoftHMI.exe and run headless smoke test
+# Rebuild full dist\SoftHMI.exe (with Qt Designer) or -Lite (smaller, without Qt Designer)
 .\build_exe.ps1
+.\build_exe.ps1 -Lite
 ```

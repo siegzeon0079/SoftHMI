@@ -1,23 +1,27 @@
 # -*- mode: python ; coding: utf-8 -*-
 """PyInstaller spec for building standalone SoftHMI.exe."""
 
+import os
 from pathlib import Path
 
 import PySide6
+from PySide6.QtCore import QFileSystemWatcher
 from PyInstaller.utils.hooks import collect_submodules
 
+lite_build = os.environ.get("SOFTHMI_LITE", "").strip().lower() in ("1", "true", "yes")
 pyside6_dir = Path(PySide6.__file__).resolve().parent
 designer_binaries = []
-for bin_name in (
-    "designer.exe",
-    "Qt6Designer.dll",
-    "Qt6DesignerComponents.dll",
-    "Qt6PrintSupport.dll",
-    "Qt6Network.dll",
-):
-    candidate = pyside6_dir / bin_name
-    if candidate.exists():
-        designer_binaries.append((str(candidate), "PySide6"))
+if not lite_build:
+    for bin_name in (
+        "designer.exe",
+        "Qt6Designer.dll",
+        "Qt6DesignerComponents.dll",
+        "Qt6PrintSupport.dll",
+        "Qt6Network.dll",
+    ):
+        candidate = pyside6_dir / bin_name
+        if candidate.exists():
+            designer_binaries.append((str(candidate), "PySide6"))
 
 hidden_imports = collect_submodules("aphyt") + [
     "PySide6.QtUiTools",
@@ -43,6 +47,8 @@ hidden_imports = collect_submodules("aphyt") + [
     "app_paths",
     "ui_admin",
     "ui_constants",
+    "ui_diagnostics",
+    "ui_motion",
     "ui_sequence",
     "ui_telemetry",
     "sequence_runner",
@@ -93,7 +99,7 @@ exe = EXE(
     a.binaries,
     a.datas,
     [],
-    name="SoftHMI",
+    name="SoftHMI-Lite" if lite_build else "SoftHMI",
     icon="assets/softhmi.ico",
     debug=False,
     bootloader_ignore_signals=False,

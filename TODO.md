@@ -91,12 +91,14 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](sysmac_plc/
 - [ ] Fix `pruebaplc.smc2` `Section0`: `mvr.Execute` is driven by `Hm_D` (auto-starts a move after homing) with hard-coded `Distance 100000000.0` / `Velocity 10000000.0`; all variables are local and `NoPublication` (see [Section0_Ladder_Guide.md](sysmac_plc/Section0_Ladder_Guide.md) Step 2 and 3b)
   - [x] Offline fix drafted: [HMI_Interface.st](sysmac_plc/HMI_Interface.st) and the ladder guide now trigger `mvr` from `HMI_Cmd_MoveRel` only
   - [ ] Apply the same edits to `Section0` in Sysmac Studio (variables can be pre-staged with `tools/smc2_tool.py sync`)
-- [ ] Keep E-Stop hardwired (not HMI-dependent) and display its state in the HMI
+- [x] Keep E-Stop hardwired (not HMI-dependent) and display its state in the HMI ([HMI_Sts_EStop](plc_worker.py): banner, `HardwareTopologyWidget` `ES` mimic, `ESTOP` alarm, sequence abort, `Sim: E-Stop` button; drafted offline)
+  - [ ] Map physical safety relay / STO input to `HMI_Sts_EStop` on the real NJ301 (see [HMI_Interface.st](sysmac_plc/HMI_Interface.st) Section 7)
 
 ### Engineering
 - [x] Put project under git (repo exists with `origin`; `.gitignore` covers `build/`, `dist/`, `.venv/`, `__pycache__/`, `*.smc2`, `*.pdf`, `logs/`, `softhmi_config.json`, `.pytest_cache/`, `.ruff_cache/`; changes committed)
 - [x] Split `main.py` into mixins: [ui_telemetry.py](ui_telemetry.py), [ui_sequence.py](ui_sequence.py), [ui_admin.py](ui_admin.py), plus [app_paths.py](app_paths.py) / [ui_constants.py](ui_constants.py)
-  - [ ] Optional: also extract motion-control and diagnostics handlers (still in `main.py`, ~2,100 lines)
+  - [x] Extracted motion-control and diagnostics handlers into [ui_motion.py](ui_motion.py) and [ui_diagnostics.py](ui_diagnostics.py)
+  - [x] Verified GitHub Actions CI green on `windows-latest` (`49191552273`) and verified [HMI_Interface.st](sysmac_plc/HMI_Interface.st) `HMI_*` tag parity against TSVs (`36/36`)
 - [x] Add CI ([.github/workflows/ci.yml](.github/workflows/ci.yml): Windows, offscreen Qt, `ruff check .` + `pytest`); run locally with `pip install -r requirements-dev.txt` then `python -m pytest -q`
 - [x] Pin exact dependency versions in `requirements.txt`; dev tools in `requirements-dev.txt`
 - [x] Add rotating log files ([app_logging.py](app_logging.py) -> `logs/softhmi.log`) and automatic PLC reconnect with backoff (1 s to 10 s) in [plc_worker.py](plc_worker.py); stale queued writes/pulses are discarded on reconnect
@@ -119,7 +121,8 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](sysmac_plc/
 
 ### Packaging
 - [x] Rebuild `dist/SoftHMI.exe` via [build_exe.ps1](build_exe.ps1) (rebuilt `66.47 MB`, verified via `dist\SoftHMI.exe --smoke-test` ExitCode `0`)
-- [ ] Slim the release: make bundled Qt Designer an optional download; code-sign the exe to reduce SmartScreen warnings
+- [x] Add `-Lite` build option (`build_exe.ps1 -Lite` -> `dist/SoftHMI-Lite.exe` without bundled Qt Designer)
+- [ ] Code-sign the exe to reduce SmartScreen warnings
 
 ---
 
@@ -165,3 +168,4 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](sysmac_plc/
 | `btn_operator_lock` | `QPushButton` | HMI Local | *(N/A — Role Switch)* | — | — | Switches `Operator` / `Instructor` / `Engineer` roles via [user_roles.py](user_roles.py) |
 | `chk_require_ack`, `btn_ack_selected`, `btn_ack_all`, `btn_export_alarms` | `QCheckBox` / `QPushButton` | HMI Local | *(N/A — Alarm Workflow)* | — | — | Persistent alarm history & ack-before-reset interlock via [alarm_manager.py](alarm_manager.py) |
 | `line_seq_tag`, `cbo_seq_op`, `line_seq_val`, `spin_seq_jump` | `QLineEdit` / `QComboBox` / `QSpinBox` | PLC → HMI | *(Dynamic `io_tag` or alias)* | `BOOL` / numeric | `Publish Only` | `WaitTag` / `JumpIf` sequence steps polled via `_collect_extra_read_tags()` |
+| `btn_sim_toggle_estop` / `lbl_fault_banner` | `QPushButton` / `QLabel` | PLC → HMI | `HMI_Sts_EStop` *(optional)* | `BOOL` | `Publish Only` | Hardwired E-Stop status display (`TRUE` = E-Stop open/active) |

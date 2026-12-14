@@ -19,14 +19,13 @@ from typing import Any, TextIO, TypeVar
 import pyqtgraph as pg
 import shiboken6
 from PySide6.QtCore import QEvent, QFile, QFileSystemWatcher, QIODevice, QObject, QSize, Qt, Slot
-from PySide6.QtGui import QColor, QIcon, QKeySequence, QShortcut
+from PySide6.QtGui import QIcon, QKeySequence, QShortcut
 from PySide6.QtUiTools import QUiLoader
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
     QDoubleSpinBox,
-    QFileDialog,
     QFrame,
     QGridLayout,
     QGroupBox,
@@ -41,12 +40,11 @@ from PySide6.QtWidgets import (
     QSpinBox,
     QStatusBar,
     QTableWidget,
-    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
-from alarm_manager import AlarmHistoryManager, AlarmRecord
+from alarm_manager import AlarmHistoryManager
 from app_logging import setup_logging
 from app_paths import bundled_resource_path, resource_path, writable_app_dir  # noqa: F401
 from config_manager import DEFAULT_CARD_ORDER, DEFAULT_UI_CUSTOMIZATION, ConfigManager
@@ -66,6 +64,8 @@ from smc2_reader import (
 )
 from ui_admin import AdminMixin
 from ui_constants import MAX_ALARM_ROWS, TREND_HISTORY_POINTS
+from ui_diagnostics import DiagnosticsMixin
+from ui_motion import MotionControlMixin
 from ui_sequence import SequenceTabMixin
 from ui_telemetry import TelemetryToolsMixin
 from sequence_runner import (
@@ -82,7 +82,14 @@ TWidget = TypeVar("TWidget", bound=QWidget)
 
 
 
-class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObject):
+class SoftHMIController(
+    MotionControlMixin,
+    DiagnosticsMixin,
+    TelemetryToolsMixin,
+    SequenceTabMixin,
+    AdminMixin,
+    QObject,
+):
     """Binds Qt Designer widgets to PlcWorker, ServoMotorGaugeWidget, and PyQtGraph."""
 
     def __init__(
@@ -96,6 +103,7 @@ class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObje
         self._save_on_exit = save_on_exit
         self._start_monotonic = time.monotonic()
         self._last_fault_active = False
+        self._last_estop_active = False
 
         cfg_file = config_path or (writable_app_dir() / "softhmi_config.json")
         self._config_mgr = ConfigManager(cfg_file)
@@ -350,6 +358,7 @@ class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObje
         self.btn_sim_fault_drive = self._get(QPushButton, "btn_sim_fault_drive")
         self.btn_sim_toggle_ready = self._get(QPushButton, "btn_sim_toggle_ready")
         self.btn_sim_toggle_ecat = self._get(QPushButton, "btn_sim_toggle_ecat")
+        self.btn_sim_toggle_estop = self._get(QPushButton, "btn_sim_toggle_estop")
         self.tbl_alarm_log = self._get(QTableWidget, "tbl_alarm_log")
         self.btn_verify_tags = self._get(QPushButton, "btn_verify_tags")
         self.btn_clear_log = self._get(QPushButton, "btn_clear_log")
@@ -639,6 +648,7 @@ class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObje
         self.btn_sim_fault_drive.clicked.connect(self._on_sim_fault_drive_clicked)
         self.btn_sim_toggle_ready.clicked.connect(self._on_sim_toggle_ready_clicked)
         self.btn_sim_toggle_ecat.clicked.connect(self._on_sim_toggle_ecat_clicked)
+        self.btn_sim_toggle_estop.clicked.connect(self._on_sim_toggle_estop_clicked)
 
     @Slot(bool)
     def _on_sim_mode_toggled(self, checked: bool) -> None:
@@ -673,6 +683,7 @@ class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObje
         self._torque_buf.clear()
         self._start_monotonic = time.monotonic()
         self._last_fault_active = False
+        self._last_estop_active = False
 
         self.worker = PlcWorker(
             ip_address=ip_addr,
@@ -785,9 +796,17 @@ class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObje
         )
 
         # Fault banner & Alarm log edge detection
-        has_fault = snap.axis_error or snap.drive_fault or snap.error_id != 0
+        estop_active = bool(getattr(snap, "estop_active", False))
+        has_fault = snap.axis_error or snap.drive_fault or snap.error_id != 0 or estop_active
         self._set_fault_banner(has_fault, snap.fault_message)
-        if has_fault and not self._last_fault_active:
+        if estop_active and not getattr(self, "_last_estop_active", False):
+            self._append_alarm("ALARM", "ESTOP", "Hardwired E-Stop activated — servo power inhibited.")
+        elif not estop_active and getattr(self, "_last_estop_active", False):
+            self._append_alarm("INFO", "ESTOP", "Hardwired E-Stop released.")
+        self._last_estop_active = estop_active
+
+        axis_fault = snap.axis_error or snap.drive_fault or snap.error_id != 0
+        if axis_fault and not self._last_fault_active:
             info = decode_error_id(snap.error_id)
             detail = (
                 f"{snap.fault_message} | Action: {info.action}"
@@ -795,9 +814,9 @@ class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObje
                 else snap.fault_message
             )
             self._append_alarm("FAULT", "AXIS", detail)
-        elif not has_fault and self._last_fault_active:
+        elif not axis_fault and self._last_fault_active:
             self._append_alarm("INFO", "AXIS", "Fault cleared.")
-        self._last_fault_active = has_fault
+        self._last_fault_active = axis_fault
 
         # PLC watchdog trip (heartbeat stale on the PLC side)
         wd_trip = bool(getattr(snap, "wd_trip", False))
@@ -835,6 +854,7 @@ class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObje
             busy=snap.busy,
             homed=snap.homed,
             torque=snap.actual_torque,
+            estop_active=estop_active,
         )
         self.motor_gauge.update_state(
             pos=disp_pos if self._scaler.unit == "rev" else snap.actual_pos,
@@ -932,116 +952,6 @@ class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObje
         self.lbl_fb_mv_errid.setText(f"0x{snap.move_err_id:04X}")
 
     @Slot()
-    def _on_mc_enable_clicked(self) -> None:
-        if self.worker is None:
-            return
-        state = self.btn_mc_enable.isChecked()
-        self.worker.enqueue_write("cmd_mc_en", state)
-        self._append_alarm("INFO", "CMD", f"MC Master Control set to {'ENABLED' if state else 'TRIPPED'}.")
-
-    @Slot()
-    def _on_start_pg_clicked(self) -> None:
-        if self.worker is None:
-            return
-        state = self.btn_start_pg.isChecked()
-        self.worker.enqueue_write("cmd_start_pg", state)
-        self._append_alarm("INFO", "CMD", f"startpg set to {state}.")
-
-    @Slot()
-    def _on_servo_clicked(self) -> None:
-        if self.worker is None:
-            return
-        cmd_state = self.btn_servo_on.isChecked()
-        self.worker.enqueue_write("cmd_servo_on", cmd_state)
-
-    @Slot()
-    def _on_reset_clicked(self) -> None:
-        if self.worker is None:
-            return
-        if self.chk_require_ack.isChecked():
-            unacked = self._alarm_mgr.unacked_count()
-            if unacked > 0:
-                self.statusbar.showMessage(
-                    f"Reset blocked: acknowledge {unacked} active alarm(s) before MC_Reset."
-                )
-                return
-        self.worker.enqueue_pulse("cmd_reset")
-        self._append_alarm("INFO", "CMD", "MC_Reset pulsed.")
-
-    @Slot()
-    def _on_home_clicked(self) -> None:
-        if self.worker is not None:
-            self.worker.enqueue_pulse("cmd_home")
-            self._append_alarm("INFO", "CMD", "MC_Home pulsed.")
-
-    @Slot()
-    def _on_stop_clicked(self) -> None:
-        self._abort_sequence("Aborted by MC_Stop")
-        if self.worker is None:
-            return
-        self.worker.enqueue_write("cmd_jog_fwd", False)
-        self.worker.enqueue_write("cmd_jog_rev", False)
-        self.worker.enqueue_pulse("cmd_stop")
-        self._append_alarm("WARN", "CMD", "MC_Stop commanded.")
-
-    @Slot()
-    def _on_jog_fwd_pressed(self) -> None:
-        if self.worker is None:
-            return
-        self._sync_motion_profile()
-        self.worker.enqueue_write("cmd_jog_rev", False)
-        self.worker.enqueue_write("cmd_jog_fwd", True)
-
-    @Slot()
-    def _on_jog_fwd_released(self) -> None:
-        if self.worker is not None:
-            self.worker.enqueue_write("cmd_jog_fwd", False)
-
-    @Slot()
-    def _on_jog_rev_pressed(self) -> None:
-        if self.worker is None:
-            return
-        self._sync_motion_profile()
-        self.worker.enqueue_write("cmd_jog_fwd", False)
-        self.worker.enqueue_write("cmd_jog_rev", True)
-
-    @Slot()
-    def _on_jog_rev_released(self) -> None:
-        if self.worker is not None:
-            self.worker.enqueue_write("cmd_jog_rev", False)
-
-    def _sync_motion_profile(self) -> None:
-        if self.worker is None:
-            return
-        vel_pls = self._scaler.clamp_vel_pls_s(self._scaler.to_plc(self.spin_target_vel.value()))
-        self.worker.enqueue_write("param_target_vel", vel_pls)
-        self.worker.enqueue_write("param_accel", self._scaler.to_plc(self.spin_accel.value()))
-        self.worker.enqueue_write("param_decel", self._scaler.to_plc(self.spin_decel.value()))
-        self.worker.enqueue_write("param_jerk", float(self.spin_jerk.value()))
-
-    @Slot(str)
-    def _on_move_mode_changed(self, mode_text: str) -> None:
-        is_abs = mode_text.startswith("Absolute")
-        self.lbl_target_pos.setText("Position:" if is_abs else "Distance:")
-        self.btn_move_rel.setText(
-            "EXECUTE ABSOLUTE MOVE" if is_abs else "EXECUTE RELATIVE MOVE"
-        )
-
-    @Slot()
-    def _on_move_rel_clicked(self) -> None:
-        if self.worker is None:
-            return
-        vel_pls = self._scaler.clamp_vel_pls_s(self._scaler.to_plc(self.spin_target_vel.value()))
-        target_pls = self._scaler.to_plc(self.spin_target_pos.value())
-        accel_pls = self._scaler.to_plc(self.spin_accel.value())
-        decel_pls = self._scaler.to_plc(self.spin_decel.value())
-        jerk = float(self.spin_jerk.value())
-        if self.cbo_move_mode.currentText().startswith("Absolute"):
-            self.worker.enqueue_move_absolute(target_pls, vel_pls, accel_pls, decel_pls, jerk)
-        else:
-            self.worker.enqueue_move_relative(target_pls, vel_pls, accel_pls, decel_pls, jerk)
-
-    @Slot()
     def _on_record_csv_clicked(self) -> None:
         if self.btn_record_csv.isChecked():
             self._start_csv_recording()
@@ -1090,125 +1000,6 @@ class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObje
         self.btn_record_csv.setText("Record CSV")
 
     @Slot()
-    def _on_clear_log_clicked(self) -> None:
-        keep_unacked = self.chk_require_ack.isChecked()
-        self._alarm_mgr.clear(keep_unacked=keep_unacked)
-        self._rebuild_alarm_table()
-        if keep_unacked and self._alarm_mgr.unacked_count() > 0:
-            self.statusbar.showMessage(
-                f"Cleared acknowledged entries; {self._alarm_mgr.unacked_count()} unacknowledged alarm(s) retained."
-            )
-
-    @Slot(bool)
-    def _on_require_ack_toggled(self, checked: bool) -> None:
-        self._config["require_alarm_ack"] = bool(checked)
-        self._update_unacked_badge()
-
-    @Slot()
-    def _on_ack_selected_clicked(self) -> None:
-        rows = sorted({idx.row() for idx in self.tbl_alarm_log.selectedIndexes()})
-        changed = False
-        for row in rows:
-            item0 = self.tbl_alarm_log.item(row, 0)
-            if item0 is None:
-                continue
-            rec_id = item0.data(Qt.ItemDataRole.UserRole)
-            if rec_id is not None and self._alarm_mgr.acknowledge(int(rec_id)):
-                changed = True
-        if changed:
-            self._rebuild_alarm_table()
-
-    @Slot()
-    def _on_ack_all_clicked(self) -> None:
-        self.acknowledge_all_alarms()
-
-    def acknowledge_all_alarms(self) -> int:
-        """Acknowledge all unacknowledged FAULT/ALARM entries and refresh the table."""
-        count = self._alarm_mgr.acknowledge_all()
-        if count > 0:
-            self._rebuild_alarm_table()
-        return count
-
-    @Slot()
-    def _on_export_alarms_clicked(self) -> None:
-        logs_dir = writable_app_dir() / "logs"
-        logs_dir.mkdir(parents=True, exist_ok=True)
-        path_str, selected_filter = QFileDialog.getSaveFileName(
-            self.window,
-            "Export Alarm History",
-            str(logs_dir / "alarm_history.csv"),
-            "CSV Files (*.csv);;JSON Files (*.json)",
-        )
-        if not path_str:
-            return
-        target = Path(path_str)
-        if "JSON" in selected_filter and target.suffix.lower() != ".json":
-            target = target.with_suffix(".json")
-        self.export_alarm_history(target)
-        self.statusbar.showMessage(f"Exported alarm history to {target.name}")
-
-    def export_alarm_history(self, target_path: Path) -> Path:
-        """Export persisted alarm history to CSV or JSON based on file extension."""
-        target_path = Path(target_path)
-        if target_path.suffix.lower() == ".json":
-            return self._alarm_mgr.export_json(target_path)
-        return self._alarm_mgr.export_csv(target_path)
-
-    def _populate_alarm_row(self, row: int, rec: AlarmRecord) -> None:
-        color_map = {
-            "FAULT": QColor("#fca5a5"),
-            "ALARM": QColor("#fca5a5"),
-            "WARN": QColor("#fde68a"),
-            "INFO": QColor("#cbd5e1"),
-        }
-        fg = color_map.get(rec.level, QColor("#cbd5e1"))
-        if not rec.requires_ack:
-            ack_txt = "—"
-            ack_fg = QColor("#64748b")
-        elif rec.acknowledged:
-            ack_txt = f"ACK {rec.acked_at}" if rec.acked_at else "ACK"
-            ack_fg = QColor("#34d399")
-        else:
-            ack_txt = "UNACKED"
-            ack_fg = QColor("#fbbf24")
-
-        values = (rec.timestamp, rec.level, rec.source, rec.message, ack_txt)
-        for col, text in enumerate(values):
-            item = QTableWidgetItem(text)
-            item.setForeground(ack_fg if col == 4 else fg)
-            if col == 0:
-                item.setData(Qt.ItemDataRole.UserRole, rec.id)
-            if col == 4:
-                item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            self.tbl_alarm_log.setItem(row, col, item)
-
-    def _rebuild_alarm_table(self) -> None:
-        self.tbl_alarm_log.setRowCount(0)
-        for idx, rec in enumerate(self._alarm_mgr.records):
-            self.tbl_alarm_log.insertRow(idx)
-            self._populate_alarm_row(idx, rec)
-        self._update_unacked_badge()
-
-    def _update_unacked_badge(self) -> None:
-        unacked = self._alarm_mgr.unacked_count()
-        if unacked > 0:
-            self.lbl_unacked_count.setText(f"Unacked: {unacked}")
-            self.lbl_unacked_count.setStyleSheet("color: #f87171; font-weight: 700;")
-        else:
-            self.lbl_unacked_count.setText("All Acked")
-            self.lbl_unacked_count.setStyleSheet("color: #34d399; font-weight: 600;")
-        self.btn_ack_all.setEnabled(unacked > 0)
-        self.btn_ack_selected.setEnabled(unacked > 0)
-
-    def _append_alarm(self, level: str, source: str, message: str) -> None:
-        rec = self._alarm_mgr.add(level, source, message)
-        if self.tbl_alarm_log.rowCount() >= MAX_ALARM_ROWS:
-            self.tbl_alarm_log.removeRow(self.tbl_alarm_log.rowCount() - 1)
-        self.tbl_alarm_log.insertRow(0)
-        self._populate_alarm_row(0, rec)
-        self._update_unacked_badge()
-
-    @Slot(str)
     def _on_preset_changed(self, preset_name: str) -> None:
         presets = self._config.get("presets", {})
         if preset_name not in presets:
@@ -1410,28 +1201,6 @@ class SoftHMIController(TelemetryToolsMixin, SequenceTabMixin, AdminMixin, QObje
             sp.blockSignals(False)
 
         self._update_target_vel_rpm()
-
-    @Slot()
-    def _on_sim_fault_limit_clicked(self) -> None:
-        if self.worker is not None:
-            self.worker.inject_sim_fault(0x5430, drive_fault=False)
-
-    @Slot()
-    def _on_sim_fault_drive_clicked(self) -> None:
-        if self.worker is not None:
-            self.worker.inject_sim_fault(0x1600, drive_fault=True)
-
-    @Slot()
-    def _on_sim_toggle_ready_clicked(self) -> None:
-        if self.worker is not None:
-            self.worker.toggle_sim_drv_ready()
-            self._append_alarm("WARN", "SIM", "Toggled simulated G5 DrvStatus.Ready.")
-
-    @Slot()
-    def _on_sim_toggle_ecat_clicked(self) -> None:
-        if self.worker is not None:
-            self.worker.toggle_sim_ecat()
-            self._append_alarm("WARN", "SIM", "Toggled simulated EtherCAT link.")
 
     @Slot()
     def _on_open_designer_clicked(self) -> None:
@@ -2130,10 +1899,12 @@ def main() -> int:
             from aphyt import omron
 
             assert hasattr(omron, "NSeries"), "aphyt.omron.NSeries missing from bundle"
-            designer_exe = find_designer_executable()
-            assert designer_exe is not None and designer_exe.exists(), (
-                f"Bundled Qt Designer not found: {designer_exe}"
-            )
+            skip_designer = "--no-designer-check" in sys.argv[1:] or "lite" in Path(sys.executable).stem.lower()
+            if not skip_designer:
+                designer_exe = find_designer_executable()
+                assert designer_exe is not None and designer_exe.exists(), (
+                    f"Bundled Qt Designer not found: {designer_exe}"
+                )
             controller.chk_sim_mode.setChecked(True)
             controller.btn_connect.click()
             deadline = time.monotonic() + 3.0

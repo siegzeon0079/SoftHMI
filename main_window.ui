@@ -1697,6 +1697,13 @@
               </widget>
              </item>
              <item>
+              <widget class="QPushButton" name="btn_sim_toggle_estop">
+               <property name="text">
+                <string>Sim: E-Stop</string>
+               </property>
+              </widget>
+             </item>
+             <item>
               <spacer name="spacer_alarm_left">
                <property name="orientation">
                 <enum>Qt::Horizontal</enum>

@@ -186,6 +186,8 @@ SDO_MAILBOX_TAGS: dict[str, str] = {
     "data": "HMI_SDO_Data",
 }
 
+ESTOP_STATUS_TAG = "HMI_Sts_EStop"
+
 VERIFIED_PARAM_KEYS: tuple[str, ...] = (
     "param_target_pos",
     "param_target_vel",
@@ -246,6 +248,7 @@ class TelemetrySnapshot:
     move_err: bool = False
     move_err_id: int = 0
     wd_trip: bool = False
+    estop_active: bool = False
     custom_values: dict[str, Any] = field(default_factory=dict)
 
 
@@ -276,6 +279,7 @@ class MotionSimulator:
             self.t["heartbeat"]: 0,
             self.t["sts_wd_trip"]: False,
             self.t["sts_travel_blocked"]: False,
+            ESTOP_STATUS_TAG: False,
             self.t["act_pos"]: 0.0,
             self.t["act_vel"]: 0.0,
             self.t["act_torque"]: 0.0,
@@ -399,6 +403,17 @@ class MotionSimulator:
         else:
             self.tags[self.t["sts_drv_ready"]] = True
 
+    def set_estop(self, active: bool) -> None:
+        """Simulate hardwired E-Stop circuit open/closed."""
+        flag = bool(active)
+        self.tags[ESTOP_STATUS_TAG] = flag
+        if flag:
+            self._move_active = False
+            self._homing_active = False
+            self._move_remaining = 0.0
+            for key in ("cmd_jog_fwd", "cmd_jog_rev", "cmd_move_rel", "cmd_move_abs", "cmd_home"):
+                self.tags[self.t[key]] = False
+
     def read_all(self) -> dict[str, Any]:
         """Return a shallow copy of current simulated PLC tags."""
         return dict(self.tags)
@@ -417,7 +432,8 @@ class MotionSimulator:
             self._wd_age += dt
         wd_trip = self._wd_armed and self._wd_age > self.WATCHDOG_TIMEOUT_S
         self.tags[self.t["sts_wd_trip"]] = wd_trip
-        if wd_trip:
+        estop = bool(self.tags.get(ESTOP_STATUS_TAG, False))
+        if wd_trip or estop:
             for key in ("cmd_jog_fwd", "cmd_jog_rev", "cmd_move_rel", "cmd_move_abs", "cmd_home"):
                 self.tags[self.t[key]] = False
 
@@ -427,7 +443,7 @@ class MotionSimulator:
         cmd_servo = bool(self.tags[self.t["cmd_servo_on"]])
         cmd_reset = bool(self.tags[self.t["cmd_reset"]])
         cmd_home = bool(self.tags[self.t["cmd_home"]])
-        cmd_stop = bool(self.tags[self.t["cmd_stop"]]) or wd_trip
+        cmd_stop = bool(self.tags[self.t["cmd_stop"]]) or wd_trip or estop
         jog_fwd = bool(self.tags[self.t["cmd_jog_fwd"]])
         jog_rev = bool(self.tags[self.t["cmd_jog_rev"]])
         cmd_move_rel = bool(self.tags[self.t["cmd_move_rel"]])
@@ -454,7 +470,7 @@ class MotionSimulator:
 
         # Section0 Rung 0-2: MC_en -> Lock1 -> MC_Power
         lock1 = mc_en and drv_ready and (startpg or cmd_servo)
-        servo_on = lock1 and not axis_error and not drive_fault
+        servo_on = lock1 and not axis_error and not drive_fault and not estop
         if not servo_on:
             if self._move_active:
                 self._move_aborted = True
@@ -749,6 +765,11 @@ class PlcWorker(QThread):
         if self.sim_mode:
             self._write_queue.put(("__SIM_TOGGLE_ECAT__", None))
 
+    def toggle_sim_estop(self) -> None:
+        """Thread-safe request to toggle simulated hardwired E-Stop."""
+        if self.sim_mode:
+            self._write_queue.put(("__SIM_TOGGLE_ESTOP__", None))
+
     def enqueue_sdo_reads(self, node_adr: int, items: list[dict[str, Any]]) -> None:
         """Queue CoE SDO parameter reads (``[{key, index, subindex}, ...]``)."""
         self._write_queue.put(("__ENQUEUE_SDO__", (int(node_adr), list(items))))
@@ -879,6 +900,10 @@ class PlcWorker(QThread):
                 if self._simulator is not None:
                     cur = bool(self._simulator.tags[self._simulator.t["sts_ecat_ok"]])
                     self._simulator.set_ecat_ok(not cur)
+            elif tag_name == "__SIM_TOGGLE_ESTOP__":
+                if self._simulator is not None:
+                    cur = bool(self._simulator.tags.get(ESTOP_STATUS_TAG, False))
+                    self._simulator.set_estop(not cur)
             elif tag_name == "__SET_EXTRA_TAGS__":
                 self._extra_read_tags = list(payload)
             elif tag_name == "__SIM_SEED_SDO__":
@@ -1117,6 +1142,13 @@ class PlcWorker(QThread):
                 self._missing_optional_tags.add(tag)
                 self.log_message.emit(f"Custom PLC tag not published: {tag}")
 
+        if ESTOP_STATUS_TAG not in data and ESTOP_STATUS_TAG not in self._missing_optional_tags:
+            try:
+                data[ESTOP_STATUS_TAG] = self._eip.read_variable(ESTOP_STATUS_TAG)
+            except Exception:
+                self._missing_optional_tags.add(ESTOP_STATUS_TAG)
+                self.log_message.emit(f"Optional PLC tag not published: {ESTOP_STATUS_TAG}")
+
         return data
 
     def _safe_shutdown_outputs(self) -> None:
@@ -1143,8 +1175,12 @@ class PlcWorker(QThread):
         axis_error = bool(raw.get(t["sts_axis_error"], False))
         drive_fault = bool(raw.get(t["sts_drive_fault"], False))
         error_id = int(raw.get(t["sts_error_id"], 0) or 0)
+        estop_active = bool(raw.get(ESTOP_STATUS_TAG, False))
 
-        fault_msg = format_fault_banner(axis_error, drive_fault, error_id)
+        if estop_active:
+            fault_msg = "E-STOP ACTIVE — HARDWIRED SAFETY CIRCUIT OPEN (release E-Stop, then MC_Reset)"
+        else:
+            fault_msg = format_fault_banner(axis_error, drive_fault, error_id)
 
         return TelemetrySnapshot(
             timestamp=time.monotonic(),
@@ -1183,5 +1219,6 @@ class PlcWorker(QThread):
             move_err=bool(raw.get(t["fb_mv_err"], False)),
             move_err_id=int(raw.get(t["fb_mv_errid"], 0) or 0),
             wd_trip=bool(raw.get(t["sts_wd_trip"], False)),
+            estop_active=estop_active,
             custom_values={tag: raw.get(tag) for tag in self._extra_read_tags},
         )
