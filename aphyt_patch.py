@@ -54,6 +54,14 @@ def patch_aphyt_eip(connect_timeout: float = 3.0, reply_timeout: float = 5.0) ->
             self.is_connected_explicit = True
         except (socket.error, TimeoutError):
             self.is_connected_explicit = False
+            writer = getattr(self, "stream_writer", None)
+            if writer is not None:
+                try:
+                    writer.close()
+                except Exception:
+                    pass
+                self.stream_writer = None
+                self.stream_reader = None
             raise
 
     async def _patched_get_response(self: Any, eip_message: Any) -> Any:
@@ -61,46 +69,63 @@ def patch_aphyt_eip(connect_timeout: float = 3.0, reply_timeout: float = 5.0) ->
             return self.eip_responses.pop(eip_message.context_integer())
 
         timeout = cls._softhmi_reply_timeout
-        self.stream_writer.write(eip_message.bytes())
-        await asyncio.wait_for(self.stream_writer.drain(), timeout=timeout)
+        max_busy_retries = 3
+        for attempt in range(max_busy_retries + 1):
+            if eip_message.context_integer() in self.eip_responses.keys():
+                return self.eip_responses.pop(eip_message.context_integer())
 
-        lock = _get_instance_lock(self)
-        async with lock:
-            try:
-                received_data = await asyncio.wait_for(self.stream_reader.readexactly(n=24), timeout=timeout)
-                payload_len = struct.unpack("<H", received_data[2:4])[0]
-                if payload_len:
-                    received_data += await asyncio.wait_for(
-                        self.stream_reader.readexactly(n=payload_len),
-                        timeout=timeout,
-                    )
-            except TimeoutError as exc:
-                raise TimeoutError(
-                    f"CIP reply timed out after {timeout:.1f}s "
-                    "(verify NJ301 is in RUN mode and Sysmac transfer is complete)"
-                ) from exc
+            self.stream_writer.write(eip_message.bytes())
+            await asyncio.wait_for(self.stream_writer.drain(), timeout=timeout)
 
-        length = struct.unpack("<H", received_data[2:4])[0] + 24
-        received_eip_message = eip_mod.EIPMessage()
-        received_eip_message.from_bytes(received_data[0:length])
+            lock = _get_instance_lock(self)
+            async with lock:
+                try:
+                    received_data = await asyncio.wait_for(self.stream_reader.readexactly(n=24), timeout=timeout)
+                    payload_len = struct.unpack("<H", received_data[2:4])[0]
+                    if payload_len:
+                        received_data += await asyncio.wait_for(
+                            self.stream_reader.readexactly(n=payload_len),
+                            timeout=timeout,
+                        )
+                except TimeoutError as exc:
+                    # Tear down stream so late/partial bytes cannot desynchronize future replies
+                    self.is_connected_explicit = False
+                    writer = getattr(self, "stream_writer", None)
+                    if writer is not None:
+                        try:
+                            writer.close()
+                        except Exception:
+                            pass
+                    raise TimeoutError(
+                        f"CIP reply timed out after {timeout:.1f}s "
+                        "(verify NJ301 is in RUN mode and Sysmac transfer is complete)"
+                    ) from exc
 
-        reply_command_specific_data = eip_mod.CommandSpecificData()
-        reply_command_specific_data.from_bytes(received_eip_message.command_data)
-        reply_packet = eip_mod.CommonPacketFormat([])
-        reply_packet.from_bytes(reply_command_specific_data.encapsulated_packet)
-        response = reply_packet.packets[1].bytes()
-        reply_data_and_address_item = eip_mod.DataAndAddressItem("", b"")
-        reply_data_and_address_item.from_bytes(response)
-        cip_reply = eip_mod.CIPReply(reply_data_and_address_item.data)
-        if cip_reply.general_status != b"\x02":
-            self.eip_responses[received_eip_message.context_integer()] = received_eip_message
-        try:
-            response = await self.get_response(eip_message)
-        except RecursionError as exc:
+            length = struct.unpack("<H", received_data[2:4])[0] + 24
+            received_eip_message = eip_mod.EIPMessage()
+            received_eip_message.from_bytes(received_data[0:length])
+
+            reply_command_specific_data = eip_mod.CommandSpecificData()
+            reply_command_specific_data.from_bytes(received_eip_message.command_data)
+            reply_packet = eip_mod.CommonPacketFormat([])
+            reply_packet.from_bytes(reply_command_specific_data.encapsulated_packet)
+            response = reply_packet.packets[1].bytes()
+            reply_data_and_address_item = eip_mod.DataAndAddressItem("", b"")
+            reply_data_and_address_item.from_bytes(response)
+            cip_reply = eip_mod.CIPReply(reply_data_and_address_item.data)
+
             if cip_reply.general_status == b"\x02":
-                raise eip_mod.CIPException(b"\x02", b"") from exc
-            raise exc
-        return response
+                # Resource unavailable — bounded backoff instead of unbounded recursion
+                if attempt >= max_busy_retries:
+                    raise eip_mod.CIPException(b"\x02", b"")
+                await asyncio.sleep(0.03 * (attempt + 1))
+                continue
+
+            if received_eip_message.context_integer() == eip_message.context_integer():
+                return received_eip_message
+            self.eip_responses[received_eip_message.context_integer()] = received_eip_message
+
+        raise eip_mod.CIPException(b"\x02", b"")
 
     cls.connect_explicit = _patched_connect_explicit
     cls.get_response = _patched_get_response

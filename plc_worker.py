@@ -40,6 +40,7 @@ from g5_catalog import (
     validate_sdo_write,
 )
 from g5_decoders import DiagHistoryEntry, decode_diag_history_entry
+from unit_scaler import DEFAULT_PULSES_PER_REV, MAX_MOTOR_RPM
 
 log = logging.getLogger("softhmi.plc")
 cmd_log = logging.getLogger("softhmi.cmd")
@@ -198,6 +199,29 @@ OPTIONAL_READ_KEYS = (
 FAST_OPTIONAL_READ_KEYS = tuple(k for k in OPTIONAL_READ_KEYS if not k.startswith("fb_"))
 SLOW_DIAG_READ_KEYS = tuple(k for k in OPTIONAL_READ_KEYS if k.startswith("fb_"))
 TOGGLE_VERIFY_KEYS = ("cmd_mc_en", "cmd_start_pg")
+MOMENTARY_CMD_KEYS = (
+    "cmd_jog_fwd",
+    "cmd_jog_rev",
+    "cmd_move_rel",
+    "cmd_move_abs",
+    "cmd_home",
+    "cmd_stop",
+    "cmd_reset",
+)
+SAFETY_CRITICAL_READ_KEYS = (
+    "sts_wd_trip",
+    "sts_drv_ready",
+    "sts_plc_run",
+    "sts_ecat_ok",
+    "sts_drv_main_pwr",
+    "sts_drv_pot",
+    "sts_drv_not",
+    "sts_lock1",
+    "cmd_mc_en",
+    "cmd_start_pg",
+)
+MAX_RESET_RETRIES = 3
+MAX_HEARTBEAT_FAILS = 3
 
 # Optional CoE SDO mailbox tags (only used on-demand by Drive Parameters -> Read Live)
 SDO_MAILBOX_TAGS: dict[str, str] = {
@@ -345,7 +369,7 @@ class MotionSimulator:
             self.t["cmd_move_rel"]: False,
             self.t["cmd_move_abs"]: False,
             self.t["param_target_pos"]: 500_000.0,
-            self.t["param_target_vel"]: 1_000_000.0,
+            self.t["param_target_vel"]: 500_000.0,
             self.t["param_accel"]: 500.0,
             self.t["param_decel"]: 500.0,
             self.t["param_jerk"]: 0.0,
@@ -1242,7 +1266,7 @@ class PlcWorker(QThread):
         self.tags = self._axis_tags[self._active_axis_id]
         self._running = True
         self._write_queue: queue.Queue[tuple[str, Any]] = queue.Queue()
-        self._scheduled_resets: list[tuple[float, str, Any]] = []
+        self._scheduled_resets: list[tuple[float, str, Any, int]] = []
         self._simulator = (
             MultiAxisSimulator(self._axis_tags, self._active_axis_id, axis_meta=self._axis_meta)
             if sim_mode
@@ -1274,11 +1298,25 @@ class PlcWorker(QThread):
         self._poll_ms_total: float = 0.0
         self._poll_samples: int = 0
         self._last_slow_poll_warn: float = 0.0
+        self._max_vel_pls_s: float = self._compute_active_max_vel()
+        self._heartbeat_fail_count: int = 0
+        self._force_reconnect: bool = False
+
+    def _compute_active_max_vel(self) -> float:
+        meta = self._axis_meta.get(self._active_axis_id, {})
+        ppr = max(1.0, float(meta.get("pulses_per_rev", DEFAULT_PULSES_PER_REV) or DEFAULT_PULSES_PER_REV))
+        return (MAX_MOTOR_RPM / 60.0) * ppr
 
     def _build_axis_meta(self, axes: list[dict[str, Any]] | None) -> dict[str, dict[str, Any]]:
         if not axes:
             ax0 = default_axis_config(0)
-            return {ax0.axis_id: {"ecat_node": ax0.ecat_node, "drive_model": ax0.drive_model}}
+            return {
+                ax0.axis_id: {
+                    "ecat_node": ax0.ecat_node,
+                    "drive_model": ax0.drive_model,
+                    "pulses_per_rev": ax0.pulses_per_rev,
+                }
+            }
         meta: dict[str, dict[str, Any]] = {}
         for idx, ax in enumerate(axes):
             if not isinstance(ax, dict):
@@ -1287,10 +1325,15 @@ class PlcWorker(QThread):
             meta[aid] = {
                 "ecat_node": int(ax.get("ecat_node", idx + 1) or (idx + 1)),
                 "drive_model": str(ax.get("drive_model", "R88D-KN02H-ECT") or "R88D-KN02H-ECT"),
+                "pulses_per_rev": max(1.0, float(ax.get("pulses_per_rev", DEFAULT_PULSES_PER_REV) or DEFAULT_PULSES_PER_REV)),
             }
         if not meta:
             ax0 = default_axis_config(0)
-            meta[ax0.axis_id] = {"ecat_node": ax0.ecat_node, "drive_model": ax0.drive_model}
+            meta[ax0.axis_id] = {
+                "ecat_node": ax0.ecat_node,
+                "drive_model": ax0.drive_model,
+                "pulses_per_rev": ax0.pulses_per_rev,
+            }
         return meta
 
     def _build_axis_tag_maps(self, axes: list[dict[str, Any]] | None) -> dict[str, dict[str, str]]:
@@ -1342,13 +1385,21 @@ class PlcWorker(QThread):
         decel: float = 500.0,
         jerk: float = 0.0,
     ) -> None:
-        """Write motion profile parameters before pulsing MC_MoveRelative execute."""
-        self.enqueue_write("param_target_pos", float(distance))
-        self.enqueue_write("param_target_vel", float(velocity))
-        self.enqueue_write("param_accel", float(accel))
-        self.enqueue_write("param_decel", float(decel))
-        self.enqueue_write("param_jerk", float(jerk))
-        self.enqueue_pulse("cmd_move_rel", duration_s=0.30)
+        """Atomically write motion profile parameters and pulse MC_MoveRelative execute."""
+        self._write_queue.put(
+            (
+                "__EXEC_MOVE__",
+                {
+                    "cmd_key": "cmd_move_rel",
+                    "target": float(distance),
+                    "vel": float(velocity),
+                    "accel": float(accel),
+                    "decel": float(decel),
+                    "jerk": float(jerk),
+                    "duration_s": 0.30,
+                },
+            )
+        )
 
     def enqueue_move_absolute(
         self,
@@ -1358,13 +1409,43 @@ class PlcWorker(QThread):
         decel: float = 500.0,
         jerk: float = 0.0,
     ) -> None:
-        """Write motion profile parameters before pulsing MC_MoveAbsolute execute."""
-        self.enqueue_write("param_target_pos", float(position))
-        self.enqueue_write("param_target_vel", float(velocity))
-        self.enqueue_write("param_accel", float(accel))
-        self.enqueue_write("param_decel", float(decel))
-        self.enqueue_write("param_jerk", float(jerk))
-        self.enqueue_pulse("cmd_move_abs", duration_s=0.30)
+        """Atomically write motion profile parameters and pulse MC_MoveAbsolute execute."""
+        self._write_queue.put(
+            (
+                "__EXEC_MOVE__",
+                {
+                    "cmd_key": "cmd_move_abs",
+                    "target": float(position),
+                    "vel": float(velocity),
+                    "accel": float(accel),
+                    "decel": float(decel),
+                    "jerk": float(jerk),
+                    "duration_s": 0.30,
+                },
+            )
+        )
+
+    def enqueue_jog_start(
+        self,
+        direction: str,
+        velocity: float,
+        accel: float = 500.0,
+        decel: float = 500.0,
+        jerk: float = 0.0,
+    ) -> None:
+        """Atomically write profile parameters and assert JogFwd or JogRev."""
+        self._write_queue.put(
+            (
+                "__START_JOG__",
+                {
+                    "direction": "fwd" if direction == "fwd" else "rev",
+                    "vel": float(velocity),
+                    "accel": float(accel),
+                    "decel": float(decel),
+                    "jerk": float(jerk),
+                },
+            )
+        )
 
     def inject_sim_fault(self, error_id: int, drive_fault: bool = False) -> None:
         """Thread-safe request to inject a fault into Simulation Mode."""
@@ -1472,6 +1553,13 @@ class PlcWorker(QThread):
                                     raw[extra_tag] = sim.tags[extra_tag]
                                     break
                 else:
+                    if self._force_reconnect:
+                        self._force_reconnect = False
+                        self.connection_changed.emit("error", "● CONNECTION LOST")
+                        log.warning("Reconnect requested for %s due to failed command/heartbeat writes", self.ip_address)
+                        if not self._reconnect_with_backoff():
+                            break
+                        continue
                     raw = self._read_live_tags()
                     if raw is None:
                         self.connection_changed.emit("error", "● CONNECTION LOST")
@@ -1503,33 +1591,49 @@ class PlcWorker(QThread):
             if not self._running:
                 self.connection_changed.emit("disconnected", "● DISCONNECTED")
 
-    def _reconnect_with_backoff(self) -> bool:
-        """Retry the live connection with exponential backoff until stopped.
-
-        Pending writes and scheduled pulses are discarded so stale motion
-        commands are never replayed after the link returns.
-        """
-        self._disconnect_live()
+    def _clear_transient_queues(self) -> None:
+        """Discard all queued writes, scheduled resets, and pending SDO/diag requests."""
         while True:
             try:
                 self._write_queue.get_nowait()
             except queue.Empty:
                 break
         self._scheduled_resets.clear()
-        self._missing_optional_tags.clear()
         self._sdo_queue.clear()
         self._sdo_active = None
+        self._sdo_write_queue.clear()
+        self._sdo_write_active = None
+        self._drive_scan = None
+        self._diag_req_queue.clear()
+        self._diag_req_active = None
+
+    def _sleep_stoppable(self, seconds: float) -> None:
+        """Sleep in 20 ms slices, waking only on stop_worker() (safe for backoff)."""
+        deadline = time.monotonic() + seconds
+        while self._running and time.monotonic() < deadline:
+            time.sleep(min(0.02, max(0.0, deadline - time.monotonic())))
+
+    def _reconnect_with_backoff(self) -> bool:
+        """Retry the live connection with exponential backoff until stopped.
+
+        Pending writes and scheduled pulses are discarded both on entry and
+        immediately after reconnecting so stale motion commands never replay.
+        """
+        self._disconnect_live()
+        self._clear_transient_queues()
+        self._missing_optional_tags.clear()
 
         delay = self.RECONNECT_INITIAL_S
         attempt = 0
         while self._running:
-            self._interruptible_sleep(delay)
+            self._sleep_stoppable(delay)
             if not self._running:
                 break
             attempt += 1
             self.connection_changed.emit("connecting", f"● RECONNECTING ({self.ip_address}) #{attempt}...")
             log.info("Reconnect attempt %d to %s", attempt, self.ip_address)
             if self._connect_live():
+                self._clear_transient_queues()
                 self.connection_changed.emit("connected", f"● CONNECTED ({self.ip_address})")
                 self.log_message.emit(f"Reconnected to PLC after {attempt} attempt(s).")
                 return True
@@ -1542,16 +1646,38 @@ class PlcWorker(QThread):
         while self._running and self._write_queue.empty() and time.monotonic() < deadline:
             time.sleep(min(0.02, max(0.0, deadline - time.monotonic())))
 
+    def _schedule_dedup_reset(self, due_time: float, tag_name: str, reset_val: Any, retries: int = 0) -> None:
+        self._scheduled_resets = [r for r in self._scheduled_resets if r[1] != tag_name]
+        self._scheduled_resets.append((due_time, tag_name, reset_val, retries))
+
     def _process_scheduled_resets(self, now: float) -> None:
-        still_pending: list[tuple[float, str, Any]] = []
-        for due_time, tag_name, reset_val in self._scheduled_resets:
+        still_pending: list[tuple[float, str, Any, int]] = []
+        for entry in self._scheduled_resets:
+            due_time, tag_name, reset_val = entry[0], entry[1], entry[2]
+            retries = int(entry[3]) if len(entry) >= 4 else 0
             if now >= due_time:
-                self._write_single(tag_name, reset_val)
+                ok = self._write_single(tag_name, reset_val)
+                if not ok:
+                    if retries < MAX_RESET_RETRIES:
+                        log.warning(
+                            "Failed to write reset %s=%r (retry %d/%d)",
+                            tag_name,
+                            reset_val,
+                            retries + 1,
+                            MAX_RESET_RETRIES,
+                        )
+                        still_pending.append((now + 0.05, tag_name, reset_val, retries + 1))
+                    else:
+                        msg = f"Failed to clear command tag {tag_name} after {MAX_RESET_RETRIES} retries; reconnecting."
+                        log.error(msg)
+                        self.log_message.emit(msg)
+                        self._force_reconnect = True
             else:
-                still_pending.append((due_time, tag_name, reset_val))
+                still_pending.append((due_time, tag_name, reset_val, retries))
         self._scheduled_resets = still_pending
 
     def _drain_write_queue(self) -> None:
+        jog_clear_tags = {self.tags[k] for k in ("cmd_jog_fwd", "cmd_jog_rev") if k in self.tags}
         while True:
             try:
                 tag_name, payload = self._write_queue.get_nowait()
@@ -1561,12 +1687,59 @@ class PlcWorker(QThread):
             if tag_name == "__WRITE_KEY__":
                 key_or_raw, val = payload
                 resolved_tag = self.tags.get(key_or_raw, key_or_raw)
-                self._write_single(resolved_tag, val)
+                ok = self._write_single(resolved_tag, val)
+                if not ok and resolved_tag in jog_clear_tags and val is False:
+                    self._schedule_dedup_reset(time.monotonic() + 0.05, resolved_tag, False, retries=1)
             elif tag_name == "__PULSE_KEY__":
                 key_or_raw, duration_s = payload
                 resolved_tag = self.tags.get(key_or_raw, key_or_raw)
-                self._write_single(resolved_tag, True)
-                self._scheduled_resets.append((time.monotonic() + float(duration_s), resolved_tag, False))
+                if self._write_single(resolved_tag, True):
+                    self._schedule_dedup_reset(time.monotonic() + float(duration_s), resolved_tag, False, retries=0)
+            elif tag_name == "__EXEC_MOVE__":
+                spec = payload
+                params_ok = all(
+                    self._write_single(self.tags[k], spec[sk])
+                    for k, sk in (
+                        ("param_target_pos", "target"),
+                        ("param_target_vel", "vel"),
+                        ("param_accel", "accel"),
+                        ("param_decel", "decel"),
+                        ("param_jerk", "jerk"),
+                    )
+                )
+                if not params_ok:
+                    msg = "Move aborted: parameter write or readback verification failed."
+                    log.error(msg)
+                    self.log_message.emit(msg)
+                    continue
+                cmd_tag = self.tags[spec["cmd_key"]]
+                if self._write_single(cmd_tag, True):
+                    self._schedule_dedup_reset(
+                        time.monotonic() + float(spec.get("duration_s", 0.30)),
+                        cmd_tag,
+                        False,
+                        retries=0,
+                    )
+            elif tag_name == "__START_JOG__":
+                spec = payload
+                opp_key = "cmd_jog_rev" if spec["direction"] == "fwd" else "cmd_jog_fwd"
+                act_key = "cmd_jog_fwd" if spec["direction"] == "fwd" else "cmd_jog_rev"
+                self._write_single(self.tags[opp_key], False)
+                params_ok = all(
+                    self._write_single(self.tags[k], spec[sk])
+                    for k, sk in (
+                        ("param_target_vel", "vel"),
+                        ("param_accel", "accel"),
+                        ("param_decel", "decel"),
+                        ("param_jerk", "jerk"),
+                    )
+                )
+                if not params_ok:
+                    msg = "Jog aborted: parameter write or readback verification failed."
+                    log.error(msg)
+                    self.log_message.emit(msg)
+                    continue
+                self._write_single(self.tags[act_key], True)
             elif tag_name == "__SELECT_AXIS__":
                 target_axis = str(payload)
                 if target_axis in self._axis_tags and target_axis != self._active_axis_id:
@@ -1574,6 +1747,7 @@ class PlcWorker(QThread):
                         self._write_single(self.tags[j_key], False)
                     self._active_axis_id = target_axis
                     self.tags = self._axis_tags[target_axis]
+                    self._max_vel_pls_s = self._compute_active_max_vel()
                     self._verified_param_tags = {
                         self.tags[k] for k in VERIFIED_PARAM_KEYS if k in self.tags
                     }
@@ -1595,6 +1769,7 @@ class PlcWorker(QThread):
                             self._write_single(self.tags[j_key], False)
                 self._active_axis_id = next_axis
                 self.tags = self._axis_tags[next_axis]
+                self._max_vel_pls_s = self._compute_active_max_vel()
                 self._verified_param_tags = {
                     self.tags[k] for k in VERIFIED_PARAM_KEYS if k in self.tags
                 }
@@ -1606,7 +1781,15 @@ class PlcWorker(QThread):
                     self._simulator.sync_axes(self._axis_tags, next_axis)
                     self._simulator._sync_sim_nodes_from_meta(self._axis_meta)
             elif tag_name == "__SCHEDULE_RESET__":
-                self._scheduled_resets.append(payload)
+                if len(payload) == 3:
+                    self._schedule_dedup_reset(float(payload[0]), str(payload[1]), payload[2], retries=0)
+                else:
+                    self._schedule_dedup_reset(
+                        float(payload[0]),
+                        str(payload[1]),
+                        payload[2],
+                        retries=int(payload[3]),
+                    )
             elif tag_name == "__SIM_INJECT_FAULT__":
                 if self._simulator is not None:
                     self._simulator.inject_fault(*payload)
@@ -1738,20 +1921,57 @@ class PlcWorker(QThread):
             return
         if self._eip is None:
             return
+        resolved = self._resolve_live_tag(tag)
         try:
-            self._eip.write_variable(tag, self._heartbeat)
+            self._eip.write_variable(resolved, self._heartbeat)
+            self._heartbeat_fail_count = 0
         except Exception as exc:
-            self._heartbeat_enabled = False
-            log.warning("Heartbeat tag %s not writable; PLC watchdog inactive: %s", tag, exc)
-            self.log_message.emit(f"Heartbeat tag {tag} not writable - PLC watchdog inactive.")
+            if self._canonical_tags and tag.lower() not in self._canonical_tags:
+                self._heartbeat_enabled = False
+                log.warning("Heartbeat tag %s not published; PLC watchdog inactive: %s", tag, exc)
+                self.log_message.emit(f"Heartbeat tag {tag} not published - PLC watchdog inactive.")
+                return
+            self._heartbeat_fail_count += 1
+            log.warning(
+                "Heartbeat write error (%s, attempt %d/%d): %s",
+                resolved,
+                self._heartbeat_fail_count,
+                MAX_HEARTBEAT_FAILS,
+                exc,
+            )
+            if self._heartbeat_fail_count >= MAX_HEARTBEAT_FAILS:
+                self.log_message.emit(f"Heartbeat write failed {MAX_HEARTBEAT_FAILS}x; reconnecting.")
+                self._force_reconnect = True
+
+    def _clear_all_axes_momentary_commands(self) -> None:
+        """Clear momentary motion commands across all configured axes."""
+        if self.sim_mode and self._simulator is not None:
+            for aid in list(self._axis_tags):
+                sim = self._simulator.get_axis_sim(aid)
+                if sim is not None:
+                    for key in MOMENTARY_CMD_KEYS:
+                        if key in sim.t:
+                            sim.write(sim.t[key], False)
+            return
+        if self._eip is None:
+            return
+        seen_tags: set[str] = set()
+        for tmap in self._axis_tags.values():
+            for key in MOMENTARY_CMD_KEYS:
+                tag = tmap.get(key)
+                if not tag or tag.lower() in seen_tags:
+                    continue
+                seen_tags.add(tag.lower())
+                if self._canonical_tags and tag.lower() not in self._canonical_tags:
+                    continue
+                try:
+                    self._eip.write_variable(self._resolve_live_tag(tag), False)
+                except Exception as exc:
+                    log.debug("Could not clear command tag %s: %s", tag, exc)
 
     def _clear_motion_commands(self) -> None:
         """Force momentary motion commands FALSE after (re)connecting so nothing stale can move the axis."""
-        for key in ("cmd_jog_fwd", "cmd_jog_rev", "cmd_move_rel", "cmd_move_abs", "cmd_home"):
-            try:
-                self._eip.write_variable(self.tags[key], False)
-            except Exception:
-                pass  # optional tag may be absent; connection errors surface on the next read
+        self._clear_all_axes_momentary_commands()
 
     def _step_sdo_queue(self, now: float) -> None:
         """Process on-demand CoE SDO parameter reads (1-2/tick in sim, handshake in live)."""
@@ -2537,7 +2757,19 @@ class PlcWorker(QThread):
             act["waiting"] = False
             act["step_idx"] += 1
 
-    def _write_single(self, tag_name: str, value: Any) -> None:
+    def _write_single(self, tag_name: str, value: Any) -> bool:
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            fval = float(value)
+            if not math.isfinite(fval):
+                log.warning("Rejected non-finite write (%s=%r)", tag_name, value)
+                self.log_message.emit(f"Rejected non-finite value for {tag_name}.")
+                return False
+            if tag_name == self.tags.get("param_target_vel"):
+                clamped = max(0.0, min(fval, self._max_vel_pls_s))
+                if clamped != fval:
+                    log.warning("Clamped target velocity %s from %.1f to %.1f pls/s", tag_name, fval, clamped)
+                    value = clamped
+
         if self.sim_mode:
             assert self._simulator is not None
             self._simulator.write(tag_name, value)
@@ -2547,16 +2779,18 @@ class PlcWorker(QThread):
                     log.warning("Parameter readback mismatch (%s): wrote %s, read %s", tag_name, value, actual)
                     self.param_write_mismatch.emit(tag_name, value, actual)
                     self.log_message.emit(f"Param mismatch ({tag_name}): wrote {value}, read {actual}")
-            return
+                    return False
+            return True
 
         if self._eip is None:
-            return
+            return False
         resolved = self._resolve_live_tag(tag_name)
         t0 = time.monotonic()
         try:
             self._eip.write_variable(resolved, value)
             dt_ms = (time.monotonic() - t0) * 1000.0
             status_suffix = ""
+            ok = True
             if tag_name in self._verified_param_tags:
                 actual = self._eip.read_variable(resolved)
                 if not _param_values_match(value, actual):
@@ -2564,6 +2798,7 @@ class PlcWorker(QThread):
                     log.warning("Parameter readback mismatch (%s): wrote %s, read %s", tag_name, value, actual)
                     self.param_write_mismatch.emit(tag_name, value, actual)
                     self.log_message.emit(f"Param mismatch ({tag_name}): wrote {value}, read {actual}")
+                    ok = False
                 else:
                     status_suffix = " [confirmed]"
             elif tag_name.lower() in self._toggle_verify_tags:
@@ -2582,9 +2817,11 @@ class PlcWorker(QThread):
                 else:
                     status_suffix = " [confirmed]"
             cmd_log.info("WRITE %s (plc=%s) = %r (%.1f ms)%s", tag_name, resolved, value, dt_ms, status_suffix)
+            return ok
         except Exception as exc:
             cmd_log.error("WRITE FAILED %s (plc=%s) = %r: %s", tag_name, resolved, value, exc)
             self.log_message.emit(f"Write failed ({tag_name}): {exc}")
+            return False
 
     def _resolve_live_tag(self, tag_name: str) -> str:
         """Resolve a tag name case-insensitively against the connected PLC dictionary."""
@@ -2652,13 +2889,26 @@ class PlcWorker(QThread):
                 remapped or "none",
             )
             self._eip = eip
+            self._missing_optional_tags.clear()
+            if self._canonical_tags:
+                for key in OPTIONAL_READ_KEYS:
+                    t_opt = self.tags[key]
+                    if t_opt.lower() not in self._canonical_tags:
+                        self._missing_optional_tags.add(t_opt)
+                for extra_opt in (ESTOP_STATUS_TAG, FOLLOW_ERR_TAG):
+                    if extra_opt.lower() not in self._canonical_tags:
+                        self._missing_optional_tags.add(extra_opt)
+                self._heartbeat_enabled = self.tags["heartbeat"].lower() in self._canonical_tags
+            else:
+                self._heartbeat_enabled = True
+            self._heartbeat_fail_count = 0
+            self._force_reconnect = False
             self._live_poll_count = 0
             self._cached_slow_tags.clear()
             self._last_logged_state.clear()
             self._poll_ms_total = 0.0
             self._poll_samples = 0
             self._last_slow_poll_warn = 0.0
-            self._heartbeat_enabled = True
             self._clear_motion_commands()
             return True
         except Exception as exc:
@@ -2693,7 +2943,10 @@ class PlcWorker(QThread):
                 continue
             try:
                 data[tag] = self._eip.read_variable(self._resolve_live_tag(tag))
-            except Exception:
+            except Exception as exc:
+                if self._canonical_tags and tag.lower() in self._canonical_tags and key in SAFETY_CRITICAL_READ_KEYS:
+                    self.log_message.emit(f"Safety tag read error ({tag}): {exc}")
+                    return None
                 self._missing_optional_tags.add(tag)
                 self.log_message.emit(f"Optional PLC tag not published: {tag}")
 
@@ -2725,7 +2978,10 @@ class PlcWorker(QThread):
         if ESTOP_STATUS_TAG not in data and ESTOP_STATUS_TAG not in self._missing_optional_tags:
             try:
                 data[ESTOP_STATUS_TAG] = self._eip.read_variable(self._resolve_live_tag(ESTOP_STATUS_TAG))
-            except Exception:
+            except Exception as exc:
+                if self._canonical_tags and ESTOP_STATUS_TAG.lower() in self._canonical_tags:
+                    self.log_message.emit(f"E-Stop tag read error ({ESTOP_STATUS_TAG}): {exc}")
+                    return None
                 self._missing_optional_tags.add(ESTOP_STATUS_TAG)
                 self.log_message.emit(f"Optional PLC tag not published: {ESTOP_STATUS_TAG}")
 
@@ -2739,16 +2995,8 @@ class PlcWorker(QThread):
         return data
 
     def _safe_shutdown_outputs(self) -> None:
-        """Ensure momentary jog commands are cleared on disconnect/exit."""
-        if self.sim_mode and self._simulator is not None:
-            for aid in list(self._axis_tags):
-                sim = self._simulator.get_axis_sim(aid)
-                if sim is not None:
-                    sim.write(sim.t["cmd_jog_fwd"], False)
-                    sim.write(sim.t["cmd_jog_rev"], False)
-            return
-        for key in ("cmd_jog_fwd", "cmd_jog_rev"):
-            self._write_single(self.tags[key], False)
+        """Ensure all momentary motion commands are cleared on disconnect/exit."""
+        self._clear_all_axes_momentary_commands()
 
     def _disconnect_live(self) -> None:
         if self._eip is None:

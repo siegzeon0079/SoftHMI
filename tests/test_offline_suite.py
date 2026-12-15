@@ -198,7 +198,7 @@ def test_mocked_live_plc_worker() -> None:
             time.sleep(0.02)
 
         assert plc_mem.get("HMI_Param_TargetPos") == 500_000.0
-        assert plc_mem.get("HMI_Param_TargetVel") == 1_000_000.0
+        assert plc_mem.get("HMI_Param_TargetVel") == 500_000.0  # clamped to 3,000 RPM max
         assert plc_mem.get("HMI_Param_Accel") == 500.0
         assert plc_mem.get("HMI_Param_Decel") == 500.0
         assert plc_mem.get("HMI_Param_Jerk") == 0.0

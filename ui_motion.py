@@ -72,9 +72,11 @@ class MotionControlMixin:
     def _on_jog_fwd_pressed(self) -> None:
         if self.worker is None:
             return
-        self._sync_motion_profile()
-        self.worker.enqueue_write("cmd_jog_rev", False)
-        self.worker.enqueue_write("cmd_jog_fwd", True)
+        vel_pls = self._scaler.clamp_vel_pls_s(self._scaler.to_plc(self.spin_target_vel.value()))
+        accel_pls = self._scaler.to_plc(self.spin_accel.value())
+        decel_pls = self._scaler.to_plc(self.spin_decel.value())
+        jerk_pls = self._scaler.to_plc(float(self.spin_jerk.value()))
+        self.worker.enqueue_jog_start("fwd", vel_pls, accel_pls, decel_pls, jerk_pls)
 
     @Slot()
     def _on_jog_fwd_released(self) -> None:
@@ -85,9 +87,11 @@ class MotionControlMixin:
     def _on_jog_rev_pressed(self) -> None:
         if self.worker is None:
             return
-        self._sync_motion_profile()
-        self.worker.enqueue_write("cmd_jog_fwd", False)
-        self.worker.enqueue_write("cmd_jog_rev", True)
+        vel_pls = self._scaler.clamp_vel_pls_s(self._scaler.to_plc(self.spin_target_vel.value()))
+        accel_pls = self._scaler.to_plc(self.spin_accel.value())
+        decel_pls = self._scaler.to_plc(self.spin_decel.value())
+        jerk_pls = self._scaler.to_plc(float(self.spin_jerk.value()))
+        self.worker.enqueue_jog_start("rev", vel_pls, accel_pls, decel_pls, jerk_pls)
 
     @Slot()
     def _on_jog_rev_released(self) -> None:
@@ -101,7 +105,7 @@ class MotionControlMixin:
         self.worker.enqueue_write("param_target_vel", vel_pls)
         self.worker.enqueue_write("param_accel", self._scaler.to_plc(self.spin_accel.value()))
         self.worker.enqueue_write("param_decel", self._scaler.to_plc(self.spin_decel.value()))
-        self.worker.enqueue_write("param_jerk", float(self.spin_jerk.value()))
+        self.worker.enqueue_write("param_jerk", self._scaler.to_plc(float(self.spin_jerk.value())))
 
     @Slot(str)
     def _on_move_mode_changed(self, mode_text: str) -> None:
@@ -119,7 +123,7 @@ class MotionControlMixin:
         target_pls = self._scaler.to_plc(self.spin_target_pos.value())
         accel_pls = self._scaler.to_plc(self.spin_accel.value())
         decel_pls = self._scaler.to_plc(self.spin_decel.value())
-        jerk = float(self.spin_jerk.value())
+        jerk = self._scaler.to_plc(float(self.spin_jerk.value()))
         if self.cbo_move_mode.currentText().startswith("Absolute"):
             self.worker.enqueue_move_absolute(target_pls, vel_pls, accel_pls, decel_pls, jerk)
         else:

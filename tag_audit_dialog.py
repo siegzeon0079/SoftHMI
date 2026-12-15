@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from PySide6.QtCore import Slot
+from PySide6.QtCore import QThread, Signal, Slot
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -132,10 +132,31 @@ def run_tag_audit(
             "missing": list(expected.items()),
         }
     finally:
+        if hasattr(eip, "unregister_session"):
+            try:
+                eip.unregister_session()
+            except Exception:
+                pass
         try:
             eip.close_explicit()
         except Exception:
             pass
+
+
+class _TagAuditThread(QThread):
+    """Background thread running live CIP tag audit without blocking the GUI."""
+
+    audit_finished = Signal(dict)
+
+    def __init__(self, ip: str, profile: str, tag_prefix: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._ip = ip
+        self._profile = profile
+        self._tag_prefix = tag_prefix
+
+    def run(self) -> None:
+        res = run_tag_audit(self._ip, self._profile, sim_mode=False, tag_prefix=self._tag_prefix)
+        self.audit_finished.emit(res)
 
 
 class TagAuditDialog(QDialog):
@@ -163,6 +184,7 @@ class TagAuditDialog(QDialog):
         self._tag_prefix = tag_prefix
         self._axis_label = axis_label
         self._last_result: dict[str, Any] = {}
+        self._audit_thread: _TagAuditThread | None = None
 
         root = QVBoxLayout(self)
         root.setSpacing(10)
@@ -201,14 +223,37 @@ class TagAuditDialog(QDialog):
 
     @Slot()
     def run_audit(self) -> None:
-        """Execute tag audit and populate the checklist table."""
-        res = run_tag_audit(
-            self._ip,
-            self._profile,
-            sim_mode=self._sim_mode,
-            sim_tags=self._sim_tags,
-            tag_prefix=self._tag_prefix,
-        )
+        """Execute tag audit (synchronously in sim mode, asynchronously in live mode)."""
+        if self._sim_mode:
+            res = run_tag_audit(
+                self._ip,
+                self._profile,
+                sim_mode=True,
+                sim_tags=self._sim_tags,
+                tag_prefix=self._tag_prefix,
+            )
+            self._apply_audit_result(res)
+            return
+
+        if self._audit_thread is not None and self._audit_thread.isRunning():
+            return
+        self.btn_rerun.setEnabled(False)
+        self.btn_copy_missing.setEnabled(False)
+        self.lbl_summary.setText(f"Running live CIP tag audit against {self._ip}...")
+        self.lbl_summary.setStyleSheet("color: #93c5fd; font-weight: 700;")
+        thread = _TagAuditThread(self._ip, self._profile, self._tag_prefix, parent=self)
+        thread.audit_finished.connect(self._on_async_audit_finished)
+        thread.finished.connect(thread.deleteLater)
+        self._audit_thread = thread
+        thread.start()
+
+    @Slot(dict)
+    def _on_async_audit_finished(self, res: dict[str, Any]) -> None:
+        self._audit_thread = None
+        self.btn_rerun.setEnabled(True)
+        self._apply_audit_result(res)
+
+    def _apply_audit_result(self, res: dict[str, Any]) -> None:
         self._last_result = res
         present = res.get("present", [])
         missing = res.get("missing", [])
@@ -247,6 +292,11 @@ class TagAuditDialog(QDialog):
                 if c_idx == 0:
                     item.setForeground(color)
                 self.tbl_tags.setItem(r_idx, c_idx, item)
+
+    def done(self, result: int) -> None:
+        if self._audit_thread is not None and self._audit_thread.isRunning():
+            self._audit_thread.wait(1500)
+        super().done(result)
 
     @Slot()
     def _on_copy_missing(self) -> None:

@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import copy
+import math
 import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from unit_scaler import DEFAULT_PULSES_PER_REV, DEFAULT_SCALES_BY_UNIT, SUPPORTED_UNITS
+from unit_scaler import DEFAULT_PULSES_PER_REV, DEFAULT_SCALES_BY_UNIT, MAX_MOTOR_RPM, SUPPORTED_UNITS
 
 SHARED_STATION_TAG_KEYS: frozenset[str] = frozenset(
     {
@@ -155,10 +156,12 @@ class AxisConfig:
 
         def _f(key: str, default: float) -> float:
             try:
-                return float(raw.get(key, default))
+                val = float(raw.get(key, default))
+                return val if math.isfinite(val) else default
             except (TypeError, ValueError):
                 return default
 
+        max_vel = (MAX_MOTOR_RPM / 60.0) * ppr
         return cls(
             axis_id=axis_id,
             label=label,
@@ -171,7 +174,7 @@ class AxisConfig:
             pulses_per_rev=ppr,
             travel_limit_pls=travel_limit,
             distance=_f("distance", base.distance),
-            velocity=max(1.0, _f("velocity", base.velocity)),
+            velocity=max(1.0, min(max_vel, _f("velocity", base.velocity))),
             accel=max(1.0, _f("accel", base.accel)),
             decel=max(1.0, _f("decel", base.decel)),
             jerk=max(0.0, _f("jerk", base.jerk)),

@@ -98,6 +98,11 @@ def run_live_check(ip: str, profile: str) -> int:
         print(f"[ERROR] PLC check failed: {exc}")
         return 1
     finally:
+        if hasattr(eip, "unregister_session"):
+            try:
+                eip.unregister_session()
+            except Exception:
+                pass
         try:
             eip.close_explicit()
         except Exception:

@@ -4,15 +4,15 @@ from __future__ import annotations
 
 SUPPORTED_UNITS: tuple[str, ...] = ("pls", "mm", "deg", "rev")
 
+DEFAULT_PULSES_PER_REV: float = 10_000.0
+MAX_MOTOR_RPM: float = 3_000.0
+
 DEFAULT_SCALES_BY_UNIT: dict[str, float] = {
     "pls": 1.0,
     "mm": 1.0,
     "deg": 1.0,
-    "rev": 1.0,
+    "rev": DEFAULT_PULSES_PER_REV,
 }
-
-DEFAULT_PULSES_PER_REV: float = 10_000.0
-MAX_MOTOR_RPM: float = 3_000.0
 
 
 class UnitScaler:
