@@ -60,6 +60,7 @@ hidden_imports = collect_submodules("aphyt") + [
     "tag_watch_dialog",
     "ui_admin",
     "ui_axis",
+    "multi_axis_dialog",
     "ui_constants",
     "ui_customization",
     "ui_diagnostics",

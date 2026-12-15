@@ -153,6 +153,7 @@ class SoftHMIController(
         self._commissioning_dialog: CommissioningWizardDialog | None = None
         self._commissioning_state = CommissioningState()
         self._profile_dialog: MotionProfileDialog | None = None
+        self._multi_axis_dialog: Any = None
         self._lab_tracker = LabSessionTracker()
         self._lab_dialog: LabExercisesDialog | None = None
         self._last_maint_ts: float | None = None
@@ -302,6 +303,22 @@ class SoftHMIController(
         self.cbo_active_axis = self._get(QComboBox, "cbo_active_axis")
         self.lbl_axis_summary = self._get(QLabel, "lbl_axis_summary")
         self.btn_manage_axes = self._get(QPushButton, "btn_manage_axes")
+        self.btn_axis_overview = QPushButton(t("btn.axis_overview"), self.frame_axis_bar)
+        self.btn_axis_overview.setObjectName("btn_axis_overview")
+        self.btn_stop_all_axes = QPushButton(t("btn.stop_all_axes"), self.frame_axis_bar)
+        self.btn_stop_all_axes.setObjectName("btn_stop_all_axes")
+        self.btn_stop_all_axes.setStyleSheet(
+            "background-color: #b91c1c; color: #ffffff; font-weight: 700; padding: 3px 10px;"
+        )
+        axis_lay = self.frame_axis_bar.layout()
+        if axis_lay is not None:
+            idx_mgr = axis_lay.indexOf(self.btn_manage_axes)
+            if idx_mgr >= 0:
+                axis_lay.insertWidget(idx_mgr, self.btn_axis_overview)
+                axis_lay.insertWidget(idx_mgr + 1, self.btn_stop_all_axes)
+            else:
+                axis_lay.addWidget(self.btn_axis_overview)
+                axis_lay.addWidget(self.btn_stop_all_axes)
         self.frame_hw_status = self._get(QFrame, "frame_hw_status")
 
         # Tab 1: Motion Control & Interlocks
@@ -663,6 +680,8 @@ class SoftHMIController(
         self.btn_reload_ui.clicked.connect(self.reload_ui)
         self.btn_operator_lock.clicked.connect(self._on_operator_lock_clicked)
         self.cbo_active_axis.currentIndexChanged.connect(self._on_active_axis_changed)
+        self.btn_axis_overview.clicked.connect(self._on_axis_overview_clicked)
+        self.btn_stop_all_axes.clicked.connect(self._on_stop_all_axes_clicked)
         self.btn_manage_axes.clicked.connect(self._on_manage_axes_clicked)
         self.chk_sim_mode.toggled.connect(self._on_sim_mode_toggled)
         self.btn_connect.clicked.connect(self._on_connect_clicked)
@@ -1164,6 +1183,8 @@ class SoftHMIController(
             self._tuning_dialog.update_following_error(follow_err, self._peak_follow_err_pls)
 
         self._update_maintenance_counters(snap)
+        if self._multi_axis_dialog is not None and shiboken6.isValid(self._multi_axis_dialog):
+            self._multi_axis_dialog.update_snapshot(snap)
         if self._commissioning_dialog is not None and shiboken6.isValid(self._commissioning_dialog):
             self._commissioning_dialog.update_telemetry(snap, self._scaler.pulses_per_rev)
         if self._lab_tracker.process_telemetry(snap, self._scaler.pulses_per_rev):
@@ -1302,6 +1323,10 @@ class SoftHMIController(
         self.btn_seq_teach.setEnabled(
             enabled and get_permissions(self._active_role).can_edit_recipes
         )
+        if hasattr(self, "btn_stop_all_axes"):
+            self.btn_stop_all_axes.setEnabled(enabled)
+        if self._multi_axis_dialog is not None and shiboken6.isValid(self._multi_axis_dialog):
+            self._multi_axis_dialog.set_controls_enabled(enabled)
 
         sim_online = enabled and self.chk_sim_mode.isChecked()
         for sim_btn in (

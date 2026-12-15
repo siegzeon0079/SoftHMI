@@ -110,6 +110,7 @@ class SequenceStep:
     condition_value: str = "TRUE"
     jump_target: int = 1
     timeout_s: float = 10.0
+    axis_id: str = ""
 
     def __post_init__(self) -> None:
         if self.step_type not in STEP_TYPES:
@@ -125,6 +126,7 @@ class SequenceStep:
         self.condition_value = str(self.condition_value).strip() or "TRUE"
         self.jump_target = max(1, int(self.jump_target))
         self.timeout_s = max(0.0, float(self.timeout_s))
+        self.axis_id = str(self.axis_id or "").strip()
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize step to a JSON-compatible dictionary."""
@@ -141,6 +143,7 @@ class SequenceStep:
             "condition_value": self.condition_value,
             "jump_target": self.jump_target,
             "timeout_s": self.timeout_s,
+            "axis_id": self.axis_id,
         }
 
     @classmethod
@@ -162,6 +165,7 @@ class SequenceStep:
             condition_value=str(raw.get("condition_value", "TRUE")),
             jump_target=int(raw.get("jump_target", 1)),
             timeout_s=float(raw.get("timeout_s", 10.0)),
+            axis_id=str(raw.get("axis_id", "") or ""),
         )
 
 
@@ -247,16 +251,30 @@ class SequenceRunner:
             self.state = "FAULTED"
             self.status_message = "Sequence: FAULTED — Hardwired E-Stop active"
             return None
-        if not snap.servo_on or snap.axis_error or snap.drive_fault or snap.error_id != 0:
+        step = self.steps[self.current_index]
+        target_st = (
+            snap.all_axes_status.get(step.axis_id)
+            if step.axis_id and isinstance(getattr(snap, "all_axes_status", None), dict)
+            else None
+        )
+        ax_servo_on = bool(target_st["servo_on"]) if target_st is not None else snap.servo_on
+        ax_fault = bool(target_st["fault"]) if target_st is not None else (
+            snap.axis_error or snap.drive_fault or snap.error_id != 0
+        )
+        ax_error_id = int(target_st.get("error_id", 0) or 0) if target_st is not None else snap.error_id
+        ax_busy = bool(target_st["busy"]) if target_st is not None else snap.busy
+        ax_homed = bool(target_st["homed"]) if target_st is not None else snap.homed
+        ax_pos = float(target_st["pos"]) if target_st is not None else float(snap.actual_pos)
+
+        if not ax_servo_on or ax_fault:
             self.state = "FAULTED"
-            reason = "Servo disabled" if not snap.servo_on else f"Axis fault (0x{snap.error_id:04X})"
+            reason = "Servo disabled" if not ax_servo_on else f"Axis fault (0x{ax_error_id:04X})"
             self.status_message = f"Sequence: FAULTED — {reason}"
             return None
 
-        step = self.steps[self.current_index]
         elapsed = t_now - self._step_started_at
 
-        if snap.busy:
+        if ax_busy:
             self._saw_busy = True
 
         if step.step_type == "Dwell":
@@ -292,10 +310,14 @@ class SequenceRunner:
         if step.step_type == "Home":
             if not self._dispatched:
                 self._dispatched = True
-                self._step_initial_done = bool(snap.homed or snap.home_done)
-                return {"action": "home"}
-            if (self._saw_busy and not snap.busy) or (
-                elapsed >= 0.5 and not snap.busy and (snap.homed or snap.home_done) and not self._step_initial_done
+                self._step_initial_done = bool(ax_homed or (snap.home_done if target_st is None else False))
+                cmd: dict[str, Any] = {"action": "home"}
+                if step.axis_id:
+                    cmd["axis_id"] = step.axis_id
+                return cmd
+            done_now = ax_homed or (snap.home_done if target_st is None else False)
+            if (self._saw_busy and not ax_busy) or (
+                elapsed >= 0.5 and not ax_busy and done_now and not self._step_initial_done
             ):
                 self._advance(t_now)
             return None
@@ -303,26 +325,26 @@ class SequenceRunner:
         if step.step_type == "MoveRelative":
             if not self._dispatched:
                 self._dispatched = True
-                self._step_initial_pos = float(snap.actual_pos)
-                self._step_initial_done = bool(snap.move_done)
-                return {
+                self._step_initial_pos = ax_pos
+                self._step_initial_done = bool(snap.move_done) if target_st is None else False
+                cmd = {
                     "action": "move_rel",
                     "distance_pls": step.distance_pls,
                     "velocity_pls": step.velocity_pls,
                     "accel_pls": step.accel_pls,
                     "decel_pls": step.decel_pls,
                 }
-            pos_moved = (
-                self._step_initial_pos is not None
-                and abs(float(snap.actual_pos) - self._step_initial_pos) >= 1.0
-            )
+                if step.axis_id:
+                    cmd["axis_id"] = step.axis_id
+                return cmd
+            pos_moved = self._step_initial_pos is not None and abs(ax_pos - self._step_initial_pos) >= 1.0
             if (
-                (self._saw_busy and not snap.busy)
+                (self._saw_busy and not ax_busy)
                 or abs(step.distance_pls) < 1e-6
                 or (
                     elapsed >= 0.5
-                    and not snap.busy
-                    and ((snap.move_done and not self._step_initial_done) or pos_moved)
+                    and not ax_busy
+                    and (((snap.move_done if target_st is None else False) and not self._step_initial_done) or pos_moved)
                 )
             ):
                 self._advance(t_now)

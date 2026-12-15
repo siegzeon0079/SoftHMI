@@ -153,16 +153,31 @@ class SequenceTabMixin:
         prev_idx = self._seq_runner.current_index
         cmd = self._seq_runner.tick(snap)
         if cmd is not None and self.worker is not None:
+            target_axis = str(cmd.get("axis_id", "") or "").strip()
             if cmd["action"] == "home":
-                self.worker.enqueue_pulse("cmd_home")
+                if target_axis:
+                    self.worker.enqueue_pulse_for_axis(target_axis, "cmd_home")
+                else:
+                    self.worker.enqueue_pulse("cmd_home")
             elif cmd["action"] == "move_rel":
-                self.worker.enqueue_move_relative(
-                    float(cmd["distance_pls"]),
-                    self._scaler.clamp_vel_pls_s(float(cmd["velocity_pls"])),
-                    float(cmd["accel_pls"]),
-                    float(cmd["decel_pls"]),
-                    0.0,
-                )
+                vel_clamped = self._scaler.clamp_vel_pls_s(float(cmd["velocity_pls"]))
+                if target_axis:
+                    self.worker.enqueue_move_relative_for_axis(
+                        target_axis,
+                        float(cmd["distance_pls"]),
+                        vel_clamped,
+                        float(cmd["accel_pls"]),
+                        float(cmd["decel_pls"]),
+                        0.0,
+                    )
+                else:
+                    self.worker.enqueue_move_relative(
+                        float(cmd["distance_pls"]),
+                        vel_clamped,
+                        float(cmd["accel_pls"]),
+                        float(cmd["decel_pls"]),
+                        0.0,
+                    )
         self.lbl_seq_status.setText(self._seq_runner.status_message)
         if self._seq_runner.current_index != prev_idx or not self._seq_runner.is_running:
             self._refresh_sequence_table()
@@ -208,7 +223,8 @@ class SequenceTabMixin:
             else:
                 status_txt = "PENDING"
 
-            row_vals = (str(idx + 1), step.step_type, dist_txt, vel_txt, dwell_txt, step.note, status_txt)
+            step_label = f"{step.step_type} [{step.axis_id}]" if step.axis_id else step.step_type
+            row_vals = (str(idx + 1), step_label, dist_txt, vel_txt, dwell_txt, step.note, status_txt)
             for col, val in enumerate(row_vals):
                 item = QTableWidgetItem(val)
                 if status_txt == "ACTIVE":

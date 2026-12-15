@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QDialog
 
 from axis_dialog import AxesConfigDialog
 from axis_manager import default_axis_config, normalize_axes_list
+from multi_axis_dialog import MultiAxisOverviewDialog
 from plc_worker import MotionSimulator
 from unit_scaler import DEFAULT_PULSES_PER_REV, DEFAULT_SCALES_BY_UNIT, UnitScaler
 from user_roles import get_permissions
@@ -51,6 +52,12 @@ class AxisControlMixin:
                 self._config["active_axis_id"] = self._active_axis_id
         self.cbo_active_axis.setCurrentIndex(idx)
         self.cbo_active_axis.blockSignals(False)
+        multi = len(axes) > 1
+        if hasattr(self, "btn_axis_overview"):
+            self.btn_axis_overview.setVisible(multi)
+        if hasattr(self, "btn_stop_all_axes"):
+            self.btn_stop_all_axes.setVisible(multi)
+            self.btn_stop_all_axes.setEnabled(self.worker is not None and self._conn_state in ("connected", "sim"))
         self._refresh_axis_summary_label()
 
     def _save_active_axis_from_ui(self) -> None:
@@ -211,6 +218,9 @@ class AxisControlMixin:
             self._drive_params_dialog.set_default_node_adr(active_node)
             self._drive_params_dialog.set_project_params(drv, proj_name)
 
+        if self._multi_axis_dialog is not None and shiboken6.isValid(self._multi_axis_dialog):
+            self._multi_axis_dialog.set_axes(self._get_axes_list(), self._active_axis_id)
+
         self._append_alarm("INFO", "AXIS", f"Active axis switched to {axis_id}.")
         if persist:
             self._save_ui_to_config()
@@ -252,5 +262,52 @@ class AxisControlMixin:
         else:
             self._refresh_hw_topology_offline()
 
+        if self._multi_axis_dialog is not None and shiboken6.isValid(self._multi_axis_dialog):
+            self._multi_axis_dialog.set_axes(normalized, target_id)
+
         if persist:
             self._save_ui_to_config()
+
+    @Slot()
+    def _on_stop_all_axes_clicked(self) -> None:
+        self._abort_sequence("Stopped all axes")
+        if self.worker is not None:
+            self.worker.stop_all_axes()
+            self._append_alarm("WARN", "SAFETY", "STOP ALL AXES issued across all configured axes.")
+
+    @Slot()
+    def _on_axis_overview_clicked(self) -> None:
+        if self._multi_axis_dialog is not None and shiboken6.isValid(self._multi_axis_dialog):
+            self._multi_axis_dialog.set_axes(self._get_axes_list(), self._active_axis_id)
+            self._multi_axis_dialog.set_controls_enabled(self.worker is not None and self._conn_state in ("connected", "sim"))
+            if self._last_snapshot is not None:
+                self._multi_axis_dialog.update_snapshot(self._last_snapshot)
+            self._multi_axis_dialog.show()
+            self._multi_axis_dialog.raise_()
+            self._multi_axis_dialog.activateWindow()
+            return
+
+        dlg = MultiAxisOverviewDialog(
+            axes=self._get_axes_list(),
+            active_axis_id=self._active_axis_id,
+            connected=(self.worker is not None and self._conn_state in ("connected", "sim")),
+            parent=self.window,
+        )
+        dlg.stop_all_requested.connect(self._on_stop_all_axes_clicked)
+        dlg.servo_off_all_requested.connect(
+            lambda: self.worker.servo_off_all_axes() if self.worker is not None else None
+        )
+        dlg.axis_servo_toggled.connect(
+            lambda aid, en: self.worker.enqueue_write_for_axis(aid, "cmd_servo_on", en) if self.worker is not None else None
+        )
+        dlg.axis_home_requested.connect(
+            lambda aid: self.worker.enqueue_pulse_for_axis(aid, "cmd_home") if self.worker is not None else None
+        )
+        dlg.axis_stop_requested.connect(
+            lambda aid: self.worker.enqueue_pulse_for_axis(aid, "cmd_stop") if self.worker is not None else None
+        )
+        dlg.axis_select_requested.connect(lambda aid: self.select_axis(aid, persist=True))
+        if self._last_snapshot is not None:
+            dlg.update_snapshot(self._last_snapshot)
+        self._multi_axis_dialog = dlg
+        dlg.show()

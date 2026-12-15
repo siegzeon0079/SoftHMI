@@ -185,6 +185,8 @@ class CustomizationMixin:
             (self.btn_open_designer, "btn.open_designer", ""),
             (self.btn_reload_ui, "btn.reload_ui", ""),
             (self.btn_manage_axes, "btn.manage_axes", ""),
+            (self.btn_axis_overview, "btn.axis_overview", ""),
+            (self.btn_stop_all_axes, "btn.stop_all_axes", ""),
             (self.btn_save_preset, "btn.save_preset", ""),
             (self.chk_show_follow_err, "chk.follow_err", ""),
             (self.btn_export_chart, "btn.export_chart", ""),
@@ -491,6 +493,7 @@ class CustomizationMixin:
             "_maintenance_dialog",
             "_commissioning_dialog",
             "_profile_dialog",
+            "_multi_axis_dialog",
             "_lab_dialog",
         ):
             dlg = getattr(self, attr, None)
