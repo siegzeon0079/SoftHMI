@@ -316,6 +316,19 @@ Keep `PlcWorker` ([plc_worker.py](plc_worker.py)) unchanged at the signal/queue/
 ### 3. Implementation Roadmap
 See **Phase 11** below for the atomic, dependency-ordered tasks, target files, and model assignments for `PlcTransport` and `NativeCipTransport`.
 
+### 4. FINS Protocol Complement Investigation (NJ301-1100)
+*Evaluated whether a custom pure-Python Omron FINS/UDP (`9600/UDP`) or FINS/TCP (`9600/TCP`) module should complement EtherNet/IP CIP (`aphyt` + `NativeCipTransport`).*
+
+| Capability | EtherNet/IP CIP (`aphyt` / `NativeCipTransport`) | Omron FINS (`9600/UDP` or `9600/TCP`) | Recommendation |
+|---|---|---|---|
+| **Symbolic Tags (`HMI_*`, `MC_Axis*`)** | Native (`0x4C`/`0x4D`/`0x0A`, `0x6A`/`0x5F` discovery) | Not supported (requires `AT` mapping to `DM`/`CIO`/`WR`/`HR`) | Keep on **CIP** |
+| **PLC CPU Mode (`RUN` / `MONITOR` / `PROGRAM`)** | Requires a published user tag (`HMI_Sts_PLCRun`) | Native FINS `0601` (CPU Unit Status Read) without PLC code | **FINS complement candidate** |
+| **Direct Memory Diagnostics (`DM`/`CIO`/`HR`)** | Requires `Publish Only` symbols | Native FINS `0101`/`0102` direct memory read/write | **FINS complement candidate** |
+| **CPU Error Log & PLC Clock** | Not exposed via symbolic CIP | Native FINS `2102` (Error Log Read) & `0701` (Clock Read) | **FINS complement candidate** |
+| **CoE SDO / Drive Params (`EC_CoESDORead`)** | Handled via `HMI_SDO_*` symbolic mailbox | Indirect via `DM` mapping only | Keep on **CIP** |
+
+**Conclusion:** Keep CIP (`aphyt` + `NativeCipTransport`) as the sole motion/tag/SDO transport. If future lab diagnostics need tagless CPU status (`0601`), CPU error log (`2102`), or raw `DM`/`CIO` inspection, add a small optional `FinsDiagnosticClient` behind a separate read-only diagnostic hook without altering `PlcTransport`.
+
 ---
 
 ## Phase 11: v1.5.0 — Native Pure-Python Sync CIP Transport (`NativeCipTransport`)
@@ -373,6 +386,21 @@ See **Phase 11** below for the atomic, dependency-ordered tasks, target files, a
 - [ ] **Bench Verification on `192.168.250.1` `[Model: Manual / Hardware]`:**
   - [ ] Run `tools/plc_tag_checker.py --ip 192.168.250.1 --backend native_cip` and confirm `48/48` `Test Ladder (Section0)` tags + `HMI_Sts_EStop` discovery
   - [ ] Benchmark poll cycle latency (`poll_ms`) of `NativeCipTransport` (`0x0A` batching) vs `AphytCipTransport` over 5+ minutes of jog/move/SDO operations and verify clean disconnect/reconnect on Ethernet cable pull
+
+---
+
+## Phase 12: v1.5.0 — Dynamic 3-Axis Live Control, Overview Dashboard & PLC Templates (Completed)
+- [x] **Simultaneous Live Multi-Axis Polling & G5 Status Parity (`axis_manager.py`, `tag_profiles.py`, `plc_worker.py`, `sdo_mailbox.py`) `[Model: Gemini Neon]`:**
+  - [x] Poll summary telemetry (`pos`, `vel`, `torque`, `servo_on`, `homed`, `busy`, `fault`, `error_id`) for all configured axes simultaneously (`0x0A` batching on `NativeCipTransport`, round-robin on `aphyt`)
+  - [x] Resolve `HMI_Act_FollowErr` and optional live G5 status tags (`HMI_Sts_G5Warning`, `HMI_Sts_CiA402Mode`, `HMI_Sts_TorqueLim`) per axis prefix, with SDO-cached live fallback from `sdo_mailbox.py`
+  - [x] Add thread-safe `stop_all_axes()`, `servo_off_all_axes()`, `enqueue_write_for_axis()`, `enqueue_pulse_for_axis()`, and `enqueue_move_relative_for_axis()` (with `MultiAxisSimulator.write()` per-axis routing)
+- [x] **Dynamic Multi-Axis Overview Dialog & Sequences (`multi_axis_dialog.py`, `ui_axis.py`, `main.py`, `sequence_runner.py`, `ui_sequence.py`, `i18n.py`) `[Model: Gemini Hydrogen]`:**
+  - [x] Add `MultiAxisOverviewDialog` rendering 1..N axis cards dynamically with live state, per-axis Servo/Home/Stop/Select, and global `STOP ALL` / `SERVO OFF ALL`
+  - [x] Add compact `All Axes...` and `STOP ALL` axis-bar buttons visible when `len(axes) > 1` (verified `1024×720` clearance in EN & ES)
+  - [x] Add optional `axis_id` routing to `SequenceStep` / `SequenceRunner` for multi-axis recipes without active-axis switching
+- [x] **3-Axis Sysmac PLC Templates & Generator (`sysmac_plc/FB_HMI_Axis.st`, `sysmac_plc/HMI_MultiAxis_3Axes_Example.st`, `tools/smc2_tool.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
+  - [x] Create W508-compliant reusable `FB_HMI_Axis` Function Block ST template and 3-axis POU example
+  - [x] Add `gen-multiaxis` CLI subcommand to `tools/smc2_tool.py` generating deduplicated N-axis Sysmac Global Variable TSVs verified with `sync` & `verify_archive()`
 
 ---
 

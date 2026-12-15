@@ -2,7 +2,20 @@
 
 All notable changes to **SoftHMI** are documented in this file.
 
-## Unreleased (v1.4.0-dev) — 2026-12-14
+## v1.5.0 — 2026-12-15
+
+### Features (Phase 11 — Native Pure-Python Sync CIP Transport)
+- **Pluggable `PlcTransport` & `NativeCipTransport`** ([plc_transport.py](plc_transport.py), [native_cip.py](native_cip.py)):
+  - Added zero-dependency synchronous EtherNet/IP CIP transport (`socket`/`struct`, `44818/TCP`) implementing `RegisterSession` (`0x65`), `UnregisterSession` (`0x66`), `SendRRData` (`0x6F`), Omron NJ301 Tag Name Server discovery (`0x6A` / `0x5F` `GET_INSTANCE_LIST_EX2` + `0x01`), `0x4C`/`0x4D` Read/Write Tag (with 2-byte Omron `BOOL` layout), and `0x0A` Multiple Service Packet batching under the 502-byte UCMM budget (`0x1E` partial error isolation + `0x02` bounded retry).
+  - Added Engineer-gated **PLC Transport Backend** selector in [hmi_designer.py](hmi_designer.py) (`aphyt` default or `native_cip`), persisted `"connection_backend"` in [config_manager.py](config_manager.py), `--backend` flag in [tools/plc_tag_checker.py](tools/plc_tag_checker.py), and an in-process `MockNJ301CipServer` loopback test suite ([tests/test_native_cip.py](tests/test_native_cip.py), [tests/test_plc_transport.py](tests/test_plc_transport.py)).
+
+### Features (Phase 12 — Dynamic 3-Axis Live Control, Dashboard & PLC Templates)
+- **Simultaneous Live Multi-Axis Polling & G5 Status Parity** ([plc_worker.py](plc_worker.py), [sdo_mailbox.py](sdo_mailbox.py), [axis_manager.py](axis_manager.py)): Polls summary status for all configured axes simultaneously (`0x0A` batched on `NativeCipTransport`, round-robin on `aphyt`), resolves `HMI_Act_FollowErr` and optional live G5 status tags per axis prefix, and caches live SDO diagnostics (`4000h` `TLIMT`, `603Fh`, `6060h`/`6061h`).
+- **Dynamic Multi-Axis Overview Dialog & Multi-Axis Sequences** ([multi_axis_dialog.py](multi_axis_dialog.py), [ui_axis.py](ui_axis.py), [sequence_runner.py](sequence_runner.py)): Added non-modal N-axis overview cards with per-axis Servo/Home/Stop/Select, global **STOP ALL** / **SERVO OFF ALL** bar controls, and optional per-step `axis_id` routing in `SequenceRunner`.
+- **3-Axis Sysmac PLC Templates & TSV Generator** ([sysmac_plc/FB_HMI_Axis.st](sysmac_plc/FB_HMI_Axis.st), [sysmac_plc/HMI_MultiAxis_3Axes_Example.st](sysmac_plc/HMI_MultiAxis_3Axes_Example.st), [tools/smc2_tool.py](tools/smc2_tool.py)): Added reusable W508 `FB_HMI_Axis` Function Block ST template, 3-axis POU example, and `smc2_tool.py gen-multiaxis --axes 3`.
+
+### Security, Safety & Engineering (Phase 10 Waves 1–3)
+- **Safety & Concurrency:** Atomic move/jog parameter writes with readback verification, Jog release on hide/disable/focus-out, bounded reconnect backoff with queue draining, `QThread`-based async tag audit, `PBKDF2-HMAC` PIN hashing with stripped bundle exports, `HMI_Interface.st` `R_TRIG` edge gating & `sdoBuf := 0` zeroing, modular splits (`tag_profiles.py`, `motion_simulator.py`, `sdo_mailbox.py`, `drive_params_dialog.py`, `ui_units.py`, `ui_customization.py`, `ui_smc2_drives.py`), and GitHub Actions Windows CI (`.github/workflows/ci.yml`).
 
 ### Features (Phase 9 — HMI Commissioning & Classroom Tools)
 - **First-Power-Up Bench Commissioning Wizard** ([commissioning_wizard.py](commissioning_wizard.py), [commissioning_dialog.py](commissioning_dialog.py)): 9-step bench checklist (CN8 STO, 24 VDC brake, one-click no-CN1 `3504=1` / `3400=0` disable, pairing check, 30% safe torque limits `60E0`/`60E1`, live telemetry checks, and Markdown sign-off export).

@@ -3,7 +3,7 @@
 Standalone PySide6 + PyQtGraph desktop HMI replacing Omron NA-Soft for an educational motion-control training station. **SoftHMI is primarily an HMI application**: it connects to any Omron NJ301-1100 exposing published global CIP variables (`Publish Only`), so PLC-side ladder/ST additions are minimal and optional depending on which bench functions you want to drive from the HMI.
 - **PLC:** Omron NJ301-1100 (Sysmac Studio v1.30 / v1.60)
 - **Servo Drive & Motor:** Omron Accurax G5 EtherCAT (`R88D-KN02H-ECT`) + `R88M-K20030H-BS2`
-- **Protocol:** EtherNet/IP CIP symbolic tag read/write via `aphyt` (100 ms polling, case-insensitive live tag resolution & IEC `WORD` byte decoding)
+- **Protocol:** EtherNet/IP CIP symbolic tag read/write via `aphyt` (default) or zero-dependency `NativeCipTransport` (`0x0A` UCMM batching, selectable in **HMI Designer** or `--backend native_cip`)
 
 ---
 
@@ -51,6 +51,7 @@ Edit the layout visually in Qt Designer:
   - **Motion Profile Preview (`profile_dialog.py`):** Pre-move Position / Velocity (RPM) / Inertial Torque calculator & 3-plot preview (Trapezoidal, Triangular, S-Curve) with `> 3,000 RPM` and torque warnings.
   - **Classroom Lab Exercises & Auto-Grader (`lab_exercises_dialog.py`):** 5 structured labs with live objective grading (`PASS` / `PENDING`) and EN/ES Markdown/HTML export.
   - **Pre-Transfer `.smc2` Safety Audit (`smc2_dialog.py` / `tools/smc2_tool.py audit`):** Checks archive XML integrity (including Sysmac v1.60 `[SLWD` entries), published globals, unsafe `100000000.0` literals, `Hm_D` / `HMI_Cmd_*` rung hazards, swapped `mv_Actv`/`mv_Bsy` pins, and motor-drive pairing.
+- **Dynamic Multi-Axis Support (`MC_Axis000..N`):** Switch active axis via `cbo_active_axis`, open **All Axes...** (`MultiAxisOverviewDialog`) for simultaneous multi-axis live cards + **STOP ALL** / **SERVO OFF ALL**, and run multi-axis `SequenceStep(axis_id=...)` recipes.
 - **Persistent Alarm History & Acknowledge Workflow:** Persists alarms to `logs/alarm_history.json` (`alarm_manager.py`), exports CSV/JSON, and enforces **`Require Ack`** before `MC_Reset` when enabled.
 - **User Roles & Release Packaging:** Switch between **`Operator`**, **`Instructor`**, and **`Engineer`** roles via the toolbar role button (`user_roles.py`, Instructor/Engineer PINs configurable in **HMI Designer**). Use **Export Setup...** / **Import Setup...** in **HMI Designer** to copy configs between lab PCs, or run `.\package_release.ps1` to generate `release\SoftHMI_Release_<date>.zip`.
 - **Safety Fail-Safes:**
@@ -65,7 +66,7 @@ Edit the layout visually in Qt Designer:
 2. Follow [sysmac_plc/Section0_Ladder_Guide.md](sysmac_plc/Section0_Ladder_Guide.md) to update your `Section0` Ladder (or use [sysmac_plc/HMI_Interface.st](sysmac_plc/HMI_Interface.st) in a periodic ST POU), build (`F7`), transfer to the NJ301-1100, and switch to **RUN**.
 3. Follow [sysmac_plc/Commissioning_Checklist.md](sysmac_plc/Commissioning_Checklist.md) and run the read-only tag pre-flight checker before launching the full HMI against hardware:
    ```powershell
-   .venv\Scripts\python.exe tools\plc_tag_checker.py --ip 192.168.250.1 --profile "Test Ladder (Section0)"
+   .venv\Scripts\python.exe tools\plc_tag_checker.py --ip 192.168.250.1 --profile "Test Ladder (Section0)" --backend native_cip
    ```
 
 ---
@@ -80,6 +81,7 @@ Edit the layout visually in Qt Designer:
 .venv\Scripts\python.exe tools\smc2_tool.py sync   pruebaplc.smc2 --tsv sysmac_plc\TestLadder_GlobalVariables.tsv -o pruebaplc_synced.smc2
 .venv\Scripts\python.exe tools\smc2_tool.py verify pruebaplc.smc2 pruebaplc_synced.smc2
 .venv\Scripts\python.exe tools\smc2_tool.py audit  pruebaplc_synced.smc2
+.venv\Scripts\python.exe tools\smc2_tool.py gen-multiaxis --axes 3 -o sysmac_plc\MultiAxis_3Axes_GlobalVariables.tsv
 ```
 
 `sync` publishes every TSV variable as a global (`Publish Only`): existing globals are re-published, POU locals are promoted (the POU keeps a `VAR_EXTERNAL` reference) and missing ones are created. Add `--dry-run` to preview. Ladder/ST bodies are **not** edited (do rung changes in Sysmac Studio per the Section0 guide). Always open the result in Sysmac Studio, press `F7`, and keep the original; the XML value used for `Publish Only` is `PublicationOnly` (verified in Sysmac Studio v1.30; overridable with `--publish-value`).
