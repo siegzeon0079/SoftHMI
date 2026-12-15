@@ -15,6 +15,18 @@ cmdOk	BOOL	FALSE	FALSE	FALSE	Motion permissive (not wd_trip, stop, or E-Stop)
 rtHome	R_TRIG		FALSE	FALSE	Rising-edge trigger for HMI_Cmd_Home
 rtMoveRel	R_TRIG		FALSE	FALSE	Rising-edge trigger for HMI_Cmd_MoveRel
 rtMoveAbs	R_TRIG		FALSE	FALSE	Rising-edge trigger for HMI_Cmd_MoveAbs
+mvr_D	BOOL	FALSE	FALSE	FALSE	MC_MoveRelative Done scratchpad
+mvr_Bsy	BOOL	FALSE	FALSE	FALSE	MC_MoveRelative Busy scratchpad
+mvr_Actv	BOOL	FALSE	FALSE	FALSE	MC_MoveRelative Active scratchpad
+mvr_Ca	BOOL	FALSE	FALSE	FALSE	MC_MoveRelative CommandAborted scratchpad
+mvr_Err	BOOL	FALSE	FALSE	FALSE	MC_MoveRelative Error scratchpad
+mvr_ErrID	WORD	16#0000	FALSE	FALSE	MC_MoveRelative ErrorID scratchpad
+mva_D	BOOL	FALSE	FALSE	FALSE	MC_MoveAbsolute Done scratchpad
+mva_Bsy	BOOL	FALSE	FALSE	FALSE	MC_MoveAbsolute Busy scratchpad
+mva_Actv	BOOL	FALSE	FALSE	FALSE	MC_MoveAbsolute Active scratchpad
+mva_Ca	BOOL	FALSE	FALSE	FALSE	MC_MoveAbsolute CommandAborted scratchpad
+mva_Err	BOOL	FALSE	FALSE	FALSE	MC_MoveAbsolute Error scratchpad
+mva_ErrID	WORD	16#0000	FALSE	FALSE	MC_MoveAbsolute ErrorID scratchpad
 fbCoERead	EC_CoESDORead		FALSE	FALSE	EtherCAT CoE SDO reader FB
 fbCoEWrite	EC_CoESDOWrite		FALSE	FALSE	EtherCAT CoE SDO writer FB
 sdoObj	_sSDO_ACCESS		FALSE	FALSE	CoE SDO target object descriptor

@@ -6,15 +6,14 @@ Qt Designer (``pyside6-designer``) take effect immediately without regenerating 
 
 from __future__ import annotations
 
-import copy
-import logging
 import csv
+import logging
 import sys
 import time
 from collections import deque
 from datetime import datetime
 from pathlib import Path
-from typing import Any, TextIO, TypeVar
+from typing import TYPE_CHECKING, Any, TextIO, TypeVar
 
 import pyqtgraph as pg
 import shiboken6
@@ -29,7 +28,6 @@ from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
     QGroupBox,
-    QHBoxLayout,
     QHeaderView,
     QLCDNumber,
     QLabel,
@@ -40,70 +38,58 @@ from PySide6.QtWidgets import (
     QSpinBox,
     QStatusBar,
     QTableWidget,
-    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from alarm_manager import AlarmHistoryManager
-from axis_manager import axis_configs_from_smc2
 from app_logging import install_exception_hooks, log_session_banner, setup_logging
 from app_paths import bundled_resource_path, resource_path, writable_app_dir  # noqa: F401
-from commissioning_dialog import CommissioningWizardDialog
 from commissioning_wizard import CommissioningState
-from config_manager import DEFAULT_CARD_ORDER, DEFAULT_UI_CUSTOMIZATION, ConfigManager
-from designer_launcher import ensure_editable_ui_files, find_designer_executable, launch_designer
-from drive_diag_dialog import DriveDiagDialog
-from drive_scanner import DriveScanResult
-from drive_scanner_dialog import DriveScannerDialog
+from config_manager import DEFAULT_UI_CUSTOMIZATION, ConfigManager
+from designer_launcher import find_designer_executable
 from error_codes import decode_error_id, decode_g5_warning
-from g5_catalog import CIA402_MODES, G5_MAGIC_CLEAR_HISTORY, G5_MAGIC_ERROR_RESET
-from g5_decoders import DiagHistoryEntry, decode_cia402_statusword, decode_g5_digital_inputs
-from hmi_designer import CUSTOMIZABLE_LABELS, HmiDesignerDialog, generate_theme_qss
+from g5_catalog import CIA402_MODES
+from hmi_designer import generate_theme_qss
 from hmi_widgets import AxisTravelBarWidget, HardwareTopologyWidget, ServoMotorGaugeWidget
-from i18n import get_language, normalize_language, set_language, t
+from i18n import t
 from lab_exercises import LabSessionTracker
-from lab_exercises_dialog import LabExercisesDialog
-from maintenance_dialog import MaintenanceDialog
-from maintenance_tracker import DriveMaintenanceRecord, is_absolute_motor
 from plc_worker import DEFAULT_TAG_PROFILE, MotionSimulator, PlcWorker, TelemetrySnapshot
-from profile_dialog import MotionProfileDialog
-from smc2_dialog import DriveParamsDialog, Smc2ImportDialog
-from tag_watch_dialog import TagWatchDialog
-from tuning_dialog import TuningAssistantDialog
-from smc2_reader import (
-    ServoDriveInfo,
-    ServoParam,
-    Smc2Summary,
-    lookup_g5_param,
-    pn_to_coe,
-    read_smc2,
-)
-from ui_admin import AdminMixin
-from ui_axis import AxisControlMixin
-from ui_constants import MAX_ALARM_ROWS, TREND_HISTORY_POINTS
-from ui_diagnostics import DiagnosticsMixin
-from ui_motion import MotionControlMixin
-from ui_sequence import SequenceTabMixin
-from ui_telemetry import TelemetryToolsMixin
 from sequence_runner import (
-    BUILTIN_SNAPSHOT_ALIASES,
     DEFAULT_SEQUENCE,
     SequenceRunner,
     SequenceStep,
 )
+from ui_admin import AdminMixin
+from ui_axis import AxisControlMixin
+from ui_constants import MAX_ALARM_ROWS, TREND_HISTORY_POINTS
+from ui_customization import CustomizationMixin
+from ui_diagnostics import DiagnosticsMixin
+from ui_motion import MotionControlMixin
+from ui_sequence import SequenceTabMixin
+from ui_smc2_drives import Smc2DrivesMixin
+from ui_telemetry import TelemetryToolsMixin
+from ui_units import UnitsMixin
 from unit_scaler import DEFAULT_PULSES_PER_REV, DEFAULT_SCALES_BY_UNIT, UnitScaler
 from user_roles import (
-    DEFAULT_ENGINEER_PIN,
-    DEFAULT_INSTRUCTOR_PIN,
     ROLE_ENGINEER,
     ROLE_OPERATOR,
     VALID_ROLES,
     get_permissions,
-    get_role_label,
-    get_role_short_label,
-    hash_pin,
 )
+
+if TYPE_CHECKING:
+    from commissioning_dialog import CommissioningWizardDialog
+    from drive_diag_dialog import DriveDiagDialog
+    from drive_params_dialog import DriveParamsDialog
+    from drive_scanner_dialog import DriveScannerDialog
+    from hmi_designer import HmiDesignerDialog
+    from lab_exercises_dialog import LabExercisesDialog
+    from maintenance_dialog import MaintenanceDialog
+    from profile_dialog import MotionProfileDialog
+    from smc2_reader import Smc2Summary
+    from tag_watch_dialog import TagWatchDialog
+    from tuning_dialog import TuningAssistantDialog
 
 TWidget = TypeVar("TWidget", bound=QWidget)
 
@@ -117,6 +103,9 @@ class SoftHMIController(
     TelemetryToolsMixin,
     SequenceTabMixin,
     AdminMixin,
+    UnitsMixin,
+    CustomizationMixin,
+    Smc2DrivesMixin,
     QObject,
 ):
     """Binds Qt Designer widgets to PlcWorker, ServoMotorGaugeWidget, and PyQtGraph."""
@@ -133,6 +122,7 @@ class SoftHMIController(
         self._start_monotonic = time.monotonic()
         self._last_fault_active = False
         self._last_estop_active = False
+        self._last_travel_blocked = False
         self._pending_toggle_writes: dict[str, tuple[bool, float]] = {}
         self._shutting_down: bool = False
         self._orphan_workers: list[PlcWorker] = []
@@ -249,7 +239,7 @@ class SoftHMIController(
         self.window.installEventFilter(self)
         self._sync_sim_mode_ui(self.chk_sim_mode.isChecked())
         self._set_motion_controls_enabled(False)
-        self._set_status_pill("disconnected", "● DISCONNECTED")
+        self._set_status_pill("disconnected", t("conn.disconnected"))
         self._refresh_hw_topology_offline()
         if ui_fallback_warning:
             self._append_alarm("WARN", "UI", ui_fallback_warning)
@@ -775,6 +765,7 @@ class SoftHMIController(
         self._start_monotonic = time.monotonic()
         self._last_fault_active = False
         self._last_estop_active = False
+        self._last_travel_blocked = False
         self._pending_toggle_writes: dict[str, tuple[bool, float]] = {}
 
         self.worker = PlcWorker(
@@ -803,7 +794,7 @@ class SoftHMIController(
             self._seed_worker_sdo_from_config()
 
         self.btn_connect.setChecked(True)
-        self.btn_connect.setText("Disconnect")
+        self.btn_connect.setText(t("btn.disconnect"))
         self.chk_sim_mode.setEnabled(False)
         self.cbo_tag_profile.setEnabled(False)
         self.line_plc_ip.setEnabled(False)
@@ -850,12 +841,12 @@ class SoftHMIController(
 
         self._set_motion_controls_enabled(False)
         self.btn_connect.setChecked(False)
-        self.btn_connect.setText("Connect")
+        self.btn_connect.setText(t("btn.connect"))
         perms = get_permissions(self._active_role)
         self.chk_sim_mode.setEnabled(perms.can_edit_connection)
         self.cbo_tag_profile.setEnabled(perms.can_edit_tag_profile)
         self._sync_sim_mode_ui(self.chk_sim_mode.isChecked())
-        self._set_status_pill("disconnected", "● DISCONNECTED")
+        self._set_status_pill("disconnected", t("conn.disconnected"))
         self._conn_state = "disconnected"
         self._reset_lamps()
         self._refresh_hw_topology_offline()
@@ -881,7 +872,7 @@ class SoftHMIController(
             self._stop_csv_recording()
             self._set_motion_controls_enabled(False)
             self.btn_connect.setChecked(False)
-            self.btn_connect.setText("Connect")
+            self.btn_connect.setText(t("btn.connect"))
             perms = get_permissions(self._active_role)
             self.chk_sim_mode.setEnabled(perms.can_edit_connection)
             self.cbo_tag_profile.setEnabled(perms.can_edit_tag_profile)
@@ -906,7 +897,16 @@ class SoftHMIController(
         if self._shutting_down or not shiboken6.isValid(self.window):
             return
         self._conn_state = status_key
-        self._set_status_pill(status_key, status_text)
+        if status_key == "sim":
+            disp_status = t("conn.sim")
+        elif status_key == "disconnected":
+            disp_status = t("conn.disconnected")
+        elif status_key == "connected":
+            ip_txt = self.worker.ip_address if self.worker is not None else self.line_plc_ip.text().strip()
+            disp_status = f"{t('conn.connected')} ({ip_txt})" if ip_txt else t("conn.connected")
+        else:
+            disp_status = status_text
+        self._set_status_pill(status_key, disp_status)
         is_online = status_key in ("connected", "sim")
         self._set_motion_controls_enabled(is_online)
         self._sync_tag_watch_permissions()
@@ -982,9 +982,9 @@ class SoftHMIController(
         self.lcd_actual_torque.display(f"{snap.actual_torque:6.1f}")
 
         # Quick status labels on Tab 1
-        self.lbl_sts_servo.setText("ENABLED" if snap.servo_on else "DISABLED")
-        self.lbl_sts_homed.setText("HOMED" if snap.homed else "NOT HOMED")
-        self.lbl_sts_busy.setText("BUSY" if snap.busy else "IDLE")
+        self.lbl_sts_servo.setText(t("sts.enabled") if snap.servo_on else t("sts.disabled"))
+        self.lbl_sts_homed.setText(t("sts.homed") if snap.homed else t("sts.not_homed"))
+        self.lbl_sts_busy.setText(t("sts.busy") if snap.busy else t("sts.idle"))
         self.lbl_sts_pos_quick.setText(f"{disp_pos:,.{pos_dec}f} {self._scaler.unit}")
         self.lbl_sts_vel_quick.setText(
             f"{disp_vel:,.{vel_dec}f} {self._scaler.unit}/s ({actual_rpm:,.1f} RPM)"
@@ -1017,7 +1017,7 @@ class SoftHMIController(
             "Servo power (pwr_Status) did not change (check DrvStatus.Ready, startpg, or Rung 1 HMI_Cmd_ServoOn).",
         )
         self.btn_servo_on.setText(
-            "SERVO ON (MC_Power)" if self.btn_servo_on.isChecked() else "SERVO OFF (MC_Power)"
+            t("btn.servo_on") if self.btn_servo_on.isChecked() else t("btn.servo_off")
         )
 
         # Fault banner & Alarm log edge detection
@@ -1050,6 +1050,11 @@ class SoftHMIController(
         elif not wd_trip and getattr(self, "_last_wd_trip", False):
             self._append_alarm("INFO", "WDOG", "PLC watchdog recovered.")
         self._last_wd_trip = wd_trip
+
+        travel_blocked = bool(getattr(snap, "travel_blocked", False))
+        if travel_blocked and not getattr(self, "_last_travel_blocked", False):
+            self._append_alarm("WARN", "LIMIT", "PLC travel clamp blocked move beyond +/-TRAVEL_LIMIT.")
+        self._last_travel_blocked = travel_blocked
 
         # Pilot lamps
         self._set_lamp(self.led_mc_en, "blue" if snap.mc_en else "off")
@@ -1090,13 +1095,13 @@ class SoftHMIController(
                 "color: #fbbf24; background-color: #451a03; padding: 2px 6px; border-radius: 3px; font-weight: 600;"
             )
         else:
-            self.lbl_g5_warn_banner.setText("G5 Warnings: None")
+            self.lbl_g5_warn_banner.setText(t("g5.warn_none"))
             self.lbl_g5_warn_banner.setStyleSheet("color: #94a3b8;")
         if snap.sto_active:
-            self.lbl_g5_sto_pill.setText("STO: ACTIVE")
+            self.lbl_g5_sto_pill.setText(t("g5.sto_active"))
             self.lbl_g5_sto_pill.setStyleSheet("color: #ef4444; font-weight: 700;")
         else:
-            self.lbl_g5_sto_pill.setText("STO: SAFE")
+            self.lbl_g5_sto_pill.setText(t("g5.sto_safe"))
             self.lbl_g5_sto_pill.setStyleSheet("color: #10b981; font-weight: 600;")
         self.motor_gauge.update_state(
             pos=disp_pos if self._scaler.unit == "rev" else snap.actual_pos,
@@ -1244,7 +1249,7 @@ class SoftHMIController(
             "error_id",
         ])
         self._csv_rows = 0
-        self.btn_record_csv.setText("Stop Recording")
+        self.btn_record_csv.setText(t("btn.stop_recording"))
         self.lbl_record_status.setText(f"Recording: {self._csv_path.name}")
         self._append_alarm("INFO", "CSV", f"Started recording to {self._csv_path.name}")
 
@@ -1256,1480 +1261,12 @@ class SoftHMIController(
             self._append_alarm("INFO", "CSV", f"Saved {self._csv_rows} rows to {path_name}")
             self.lbl_record_status.setText(f"Saved: {path_name} ({self._csv_rows} rows)")
         else:
-            self.lbl_record_status.setText("Recorder: IDLE")
+            self.lbl_record_status.setText(t("sts.recorder_idle"))
 
         self._csv_file = None
         self._csv_writer = None
         self.btn_record_csv.setChecked(False)
-        self.btn_record_csv.setText("Record CSV")
-
-    @Slot()
-    def _on_preset_changed(self, preset_name: str) -> None:
-        presets = self._config.get("presets", {})
-        if preset_name not in presets:
-            return
-        vals = presets[preset_name]
-        self._set_motion_spinboxes_from_plc(
-            distance_pls=float(vals.get("distance", 500_000.0)),
-            velocity_pls=float(vals.get("velocity", 1_000_000.0)),
-            accel_pls=float(vals.get("accel", 500.0)),
-            decel_pls=float(vals.get("decel", 500.0)),
-            jerk=float(vals.get("jerk", 0.0)),
-        )
-        self._append_alarm("INFO", "PRESET", f"Loaded preset '{preset_name}'.")
-
-    @Slot()
-    def _on_save_preset_clicked(self) -> None:
-        preset_name = self.cbo_preset.currentText().strip() or "Custom"
-        presets = self._config.setdefault("presets", {})
-        presets[preset_name] = {
-            "distance": self._scaler.to_plc(self.spin_target_pos.value()),
-            "velocity": self._scaler.to_plc(self.spin_target_vel.value()),
-            "accel": self._scaler.to_plc(self.spin_accel.value()),
-            "decel": self._scaler.to_plc(self.spin_decel.value()),
-            "jerk": float(self.spin_jerk.value()),
-        }
-        self._save_ui_to_config()
-        self._append_alarm("INFO", "PRESET", f"Saved preset '{preset_name}' to softhmi_config.json.")
-
-    @Slot(str)
-    def _on_unit_changed(self, new_unit: str) -> None:
-        scales = self._config.setdefault("scales_by_unit", dict(DEFAULT_SCALES_BY_UNIT))
-        new_scale = float(scales.get(new_unit, 1.0))
-        self._switch_scaler(new_unit, new_scale)
-
-    @Slot(float)
-    def _on_scale_changed(self, new_scale: float) -> None:
-        unit = self._scaler.unit
-        scales = self._config.setdefault("scales_by_unit", dict(DEFAULT_SCALES_BY_UNIT))
-        scales[unit] = max(1e-6, float(new_scale))
-        self._switch_scaler(unit, scales[unit])
-
-    def _switch_scaler(self, new_unit: str, new_scale: float) -> None:
-        old_scaler = self._scaler
-        dist_pls = old_scaler.to_plc(self.spin_target_pos.value())
-        vel_pls = old_scaler.to_plc(self.spin_target_vel.value())
-        accel_pls = old_scaler.to_plc(self.spin_accel.value())
-        decel_pls = old_scaler.to_plc(self.spin_decel.value())
-        jerk = float(self.spin_jerk.value())
-
-        self._scaler = UnitScaler(new_unit, new_scale, self._scaler.pulses_per_rev)
-
-        self.spin_pulses_per_unit.blockSignals(True)
-        self.spin_pulses_per_unit.setValue(self._scaler.effective_scale)
-        perms = get_permissions(self._active_role)
-        self.spin_pulses_per_unit.setEnabled(perms.can_edit_scaling and (self._scaler.unit != "pls"))
-        self.spin_pulses_per_unit.blockSignals(False)
-
-        self._apply_unit_formatting()
-
-        self.chk_require_ack.blockSignals(True)
-        self.chk_require_ack.setChecked(bool(self._config.get("require_alarm_ack", False)))
-        self.chk_require_ack.blockSignals(False)
-
-        smc2_cfg = self._config.get("smc2_project", {})
-        if isinstance(smc2_cfg, dict) and (smc2_cfg.get("plc_label") or smc2_cfg.get("drive_label")):
-            self.hw_topology.set_hardware_labels(
-                plc_label=smc2_cfg.get("plc_label"),
-                drive_label=smc2_cfg.get("drive_label"),
-            )
-        self._set_motion_spinboxes_from_plc(dist_pls, vel_pls, accel_pls, decel_pls, jerk)
-
-        if self._vel_buf or self._follow_err_buf:
-            ratio = old_scaler.effective_scale / self._scaler.effective_scale
-            buf_maxlen = self._time_buf.maxlen or TREND_HISTORY_POINTS
-            t_list = list(self._time_buf)
-            if self._vel_buf:
-                self._vel_buf = deque((v * ratio for v in self._vel_buf), maxlen=buf_maxlen)
-                self.curve_vel.setData(t_list, list(self._vel_buf))
-            if self._follow_err_buf:
-                self._follow_err_buf = deque((fe * ratio for fe in self._follow_err_buf), maxlen=buf_maxlen)
-                if hasattr(self, "curve_follow_err") and len(self._follow_err_buf) == len(t_list):
-                    self.curve_follow_err.setData(t_list, list(self._follow_err_buf))
-
-        if self._last_snapshot is not None:
-            self._on_telemetry_updated(self._last_snapshot)
-
-    @Slot(float)
-    def _on_ppr_changed(self, new_ppr: float) -> None:
-        ppr = max(1.0, float(new_ppr))
-        self._scaler.pulses_per_rev = ppr
-        self._config["pulses_per_rev"] = ppr
-        self.spin_target_vel.setMaximum(max(0.001, self._scaler.max_vel_display()))
-        self.spin_seq_vel.setMaximum(max(0.001, self._scaler.max_vel_display()))
-        self._update_target_vel_rpm()
-        self._refresh_peak_stats_label()
-        self._refresh_sequence_table()
-        if hasattr(self, "travel_bar"):
-            self.travel_bar.update_state(
-                pos_pls=self._last_snapshot.actual_pos if self._last_snapshot is not None else 0.0,
-                limit_pls=self._travel_limit_pls,
-                display_scale=self._scaler.effective_scale,
-                unit=self._scaler.unit,
-                drv_pot=self._last_snapshot.drv_pot if self._last_snapshot is not None else False,
-                drv_not=self._last_snapshot.drv_not if self._last_snapshot is not None else False,
-                homed=self._last_snapshot.homed if self._last_snapshot is not None else False,
-                fault=False,
-            )
-        if self._last_snapshot is not None:
-            self._on_telemetry_updated(self._last_snapshot)
-
-    @Slot()
-    def _update_target_vel_rpm(self) -> None:
-        raw_vel = self._scaler.clamp_vel_pls_s(self._scaler.to_plc(self.spin_target_vel.value()))
-        rpm = self._scaler.to_rpm(raw_vel)
-        self.lbl_target_vel_rpm.setText(f"({rpm:,.1f} RPM)")
-
-    def _apply_unit_formatting(self) -> None:
-        pos_dec = self._scaler.pos_decimals()
-        vel_dec = self._scaler.vel_decimals()
-
-        for sp in (self.spin_target_pos, self.spin_target_vel, self.spin_accel, self.spin_decel):
-            sp.blockSignals(True)
-
-        self.spin_target_pos.setSuffix(self._scaler.pos_suffix())
-        self.spin_target_pos.setDecimals(pos_dec)
-        self.spin_target_pos.setRange(-10_000_000.0, 10_000_000.0)
-
-        self.spin_target_vel.setSuffix(self._scaler.vel_suffix())
-        self.spin_target_vel.setDecimals(vel_dec)
-        self.spin_target_vel.setRange(0.001, max(0.001, self._scaler.max_vel_display()))
-
-        self.spin_accel.setSuffix(self._scaler.accel_suffix())
-        self.spin_accel.setDecimals(vel_dec)
-        self.spin_accel.setRange(0.001, 10_000_000.0)
-
-        self.spin_decel.setSuffix(self._scaler.accel_suffix())
-        self.spin_decel.setDecimals(vel_dec)
-        self.spin_decel.setRange(0.001, 10_000_000.0)
-
-        for sp in (self.spin_target_pos, self.spin_target_vel, self.spin_accel, self.spin_decel):
-            sp.blockSignals(False)
-
-        for sp in (self.spin_seq_dist, self.spin_seq_vel):
-            sp.blockSignals(True)
-        self.spin_seq_dist.setSuffix(self._scaler.pos_suffix())
-        self.spin_seq_dist.setDecimals(pos_dec)
-        self.spin_seq_vel.setSuffix(self._scaler.vel_suffix())
-        self.spin_seq_vel.setDecimals(vel_dec)
-        self.spin_seq_vel.setRange(0.001, max(0.001, self._scaler.max_vel_display()))
-        for sp in (self.spin_seq_dist, self.spin_seq_vel):
-            sp.blockSignals(False)
-
-        self.grp_actual_pos.setTitle(f"Actual Position ({self._scaler.unit})")
-        self.grp_actual_vel.setTitle(f"Actual Velocity ({self._scaler.unit}/s)")
-        self.plot_widget.setLabel("left", "Velocity", units=f"{self._scaler.unit}/s", color="#38bdf8")
-        self.lbl_scale_hint.setText(self._scaler.format_hint())
-        self._refresh_peak_stats_label()
-        self._refresh_sequence_table()
-        if hasattr(self, "travel_bar"):
-            self.travel_bar.update_state(
-                pos_pls=self._last_snapshot.actual_pos if self._last_snapshot is not None else 0.0,
-                limit_pls=self._travel_limit_pls,
-                display_scale=self._scaler.effective_scale,
-                unit=self._scaler.unit,
-                drv_pot=self._last_snapshot.drv_pot if self._last_snapshot is not None else False,
-                drv_not=self._last_snapshot.drv_not if self._last_snapshot is not None else False,
-                homed=self._last_snapshot.homed if self._last_snapshot is not None else False,
-                fault=False,
-            )
-        if self._last_snapshot is None:
-            self.lbl_sts_pos_quick.setText(f"{0.0:.{pos_dec}f} {self._scaler.unit}")
-            self.lbl_sts_vel_quick.setText(f"{0.0:.{vel_dec}f} {self._scaler.unit}/s (0.0 RPM)")
-            self.lbl_actual_vel_rpm.setText("(0.0 RPM)")
-
-    def _set_motion_spinboxes_from_plc(
-        self,
-        distance_pls: float,
-        velocity_pls: float,
-        accel_pls: float,
-        decel_pls: float,
-        jerk: float,
-    ) -> None:
-        for sp in (
-            self.spin_target_pos,
-            self.spin_target_vel,
-            self.spin_accel,
-            self.spin_decel,
-            self.spin_jerk,
-        ):
-            sp.blockSignals(True)
-
-        self.spin_target_pos.setValue(self._scaler.to_display(distance_pls))
-        self.spin_target_vel.setValue(
-            self._scaler.to_display(self._scaler.clamp_vel_pls_s(velocity_pls))
-        )
-        self.spin_accel.setValue(self._scaler.to_display(accel_pls))
-        self.spin_decel.setValue(self._scaler.to_display(decel_pls))
-        self.spin_jerk.setValue(jerk)
-
-        for sp in (
-            self.spin_target_pos,
-            self.spin_target_vel,
-            self.spin_accel,
-            self.spin_decel,
-            self.spin_jerk,
-        ):
-            sp.blockSignals(False)
-
-        self._update_target_vel_rpm()
-
-    @Slot()
-    def _on_open_designer_clicked(self) -> None:
-        if (
-            self._designer_dialog is not None
-            and shiboken6.isValid(self._designer_dialog)
-            and self._designer_dialog.isVisible()
-        ):
-            self._designer_dialog.raise_()
-            self._designer_dialog.activateWindow()
-            return
-
-        current_ui_cfg = self._config.get("ui_customization", DEFAULT_UI_CUSTOMIZATION)
-        ur_cfg = self._config.get("user_roles", {})
-        pin = str(ur_cfg.get("instructor_pin", self._config.get("operator_lock", {}).get("pin", DEFAULT_INSTRUCTOR_PIN)))
-        eng_pin = str(ur_cfg.get("engineer_pin", DEFAULT_ENGINEER_PIN))
-        dlg = HmiDesignerDialog(
-            current_ui_cfg,
-            self._default_labels,
-            lock_pin=pin,
-            engineer_pin=eng_pin,
-            language=str(self._config.get("language", "en")),
-            parent=self.window,
-        )
-        dlg.customization_applied.connect(
-            lambda cfg, d=dlg: self._apply_designer_changes(cfg, d.get_lock_pin(), d.get_engineer_pin())
-        )
-        dlg.reset_requested.connect(self.reset_ui_customization)
-        dlg.open_qt_designer_requested.connect(self._launch_external_qt_designer)
-        dlg.export_setup_requested.connect(self._on_export_setup_clicked)
-        dlg.import_setup_requested.connect(self._on_import_setup_clicked)
-        self._designer_dialog = dlg
-        dlg.show()
-
-    def _apply_designer_changes(self, cfg: dict[str, Any], lock_pin: str, engineer_pin: str = DEFAULT_ENGINEER_PIN) -> None:
-        clean_inst = hash_pin(str(lock_pin or DEFAULT_INSTRUCTOR_PIN))
-        clean_eng = hash_pin(str(engineer_pin or DEFAULT_ENGINEER_PIN))
-        op_lock = self._config.setdefault("operator_lock", {"enabled": False, "pin": clean_inst})
-        op_lock["pin"] = clean_inst
-        ur_cfg = self._config.setdefault(
-            "user_roles",
-            {"active_role": self._active_role, "instructor_pin": clean_inst, "engineer_pin": clean_eng},
-        )
-        ur_cfg["instructor_pin"] = clean_inst
-        ur_cfg["engineer_pin"] = clean_eng
-        self.apply_ui_customization(cfg, persist=True)
-
-    @Slot()
-    def _launch_external_qt_designer(self) -> None:
-        try:
-            ui_target = ensure_editable_ui_files(
-                writable_app_dir(),
-                resource_path("main_window.ui"),
-                resource_path("styles.qss"),
-            )
-            watched = set(self._ui_watcher.files())
-            if str(ui_target) not in watched:
-                self._ui_watcher.addPath(str(ui_target))
-            launch_designer(ui_target)
-            self._append_alarm("INFO", "DESIGNER", f"Opened {ui_target.name} in Qt Designer (Advanced).")
-            self.statusbar.showMessage(f"Qt Designer launched ({ui_target}). Save and click 'Reload UI'.")
-        except Exception as exc:
-            QMessageBox.warning(self.window, "Qt Designer Launch Error", str(exc))
-
-    @Slot(str)
-    def _on_external_ui_changed(self, path_str: str) -> None:
-        if shiboken6.isValid(self.btn_reload_ui):
-            self.btn_reload_ui.setText("Reload UI *")
-        self.statusbar.showMessage(f"Detected changes in {Path(path_str).name}. Click 'Reload UI *' to apply.")
-        if path_str not in self._ui_watcher.files() and Path(path_str).exists():
-            self._ui_watcher.addPath(path_str)
-
-    def _capture_default_labels(self) -> None:
-        defaults: dict[str, str] = {}
-        for obj_name, _ in CUSTOMIZABLE_LABELS:
-            w = self.window.findChild(QWidget, obj_name)
-            if isinstance(w, QGroupBox):
-                defaults[obj_name] = w.title()
-            elif isinstance(w, QPushButton):
-                defaults[obj_name] = w.text()
-        self._default_labels = defaults
-
-    def _collect_extra_read_tags(self) -> list[str]:
-        ui_cfg = self._config.get("ui_customization", DEFAULT_UI_CUSTOMIZATION)
-        tags: list[str] = []
-        for cw in ui_cfg.get("custom_widgets", []):
-            tag = str(cw.get("plc_tag", "")).strip()
-            if tag:
-                tags.append(tag)
-        for step in getattr(self, "_seq_steps", ()):
-            io_tag = str(getattr(step, "io_tag", "")).strip()
-            if io_tag and io_tag.lower() not in BUILTIN_SNAPSHOT_ALIASES:
-                tags.append(io_tag)
-        for w_tag in getattr(self, "_watch_tags", ()):
-            w_clean = str(w_tag).strip()
-            if w_clean:
-                tags.append(w_clean)
-        return list(dict.fromkeys(tags))
-
-    def apply_language(self, lang: str, persist: bool = True) -> None:
-        """Apply UI language (``'en'`` or ``'es'``) live across tabs, controls, and custom widgets."""
-        clean_lang = set_language(lang)
-        self._config["language"] = clean_lang
-
-        tab_widget = self.window.findChild(QTabWidget, "tab_main")
-        if tab_widget is not None:
-            for idx, key in enumerate(("tab.motion", "tab.telemetry", "tab.diagnostics", "tab.sequence")):
-                if idx < tab_widget.count():
-                    tab_widget.setTabText(idx, t(key, lang=clean_lang))
-
-        ui_cfg = self._config.get("ui_customization", DEFAULT_UI_CUSTOMIZATION)
-        overrides = ui_cfg.get("label_overrides", {}) if isinstance(ui_cfg, dict) else {}
-
-        widget_keys: list[tuple[QWidget, str, str]] = [
-            (self.grp_axis_power, "grp.axis_power", "grp_axis_power"),
-            (self.grp_jog_control, "grp.jog_control", "grp_jog_control"),
-            (self.grp_move_relative, "grp.move_relative", "grp_move_relative"),
-            (self.grp_motion_status, "grp.motion_status", "grp_motion_status"),
-            (self.btn_reset, "btn.reset", "btn_reset"),
-            (self.btn_home, "btn.home", "btn_home"),
-            (self.btn_stop, "btn.stop", "btn_stop"),
-            (self.btn_jog_rev, "btn.jog_rev", "btn_jog_rev"),
-            (self.btn_jog_fwd, "btn.jog_fwd", "btn_jog_fwd"),
-            (self.btn_move_rel, "btn.move_rel", "btn_move_rel"),
-            (self.btn_profile_preview, "btn.profile_preview", ""),
-            (self.chk_sim_mode, "chk.sim_mode", ""),
-            (self.btn_open_designer, "btn.open_designer", ""),
-            (self.btn_reload_ui, "btn.reload_ui", ""),
-            (self.btn_manage_axes, "btn.manage_axes", ""),
-            (self.btn_save_preset, "btn.save_preset", ""),
-            (self.btn_record_csv, "btn.record_csv", ""),
-            (self.chk_show_follow_err, "chk.follow_err", ""),
-            (self.btn_export_chart, "btn.export_chart", ""),
-            (self.btn_load_csv, "btn.load_csv", ""),
-            (self.btn_export_report, "btn.export_report", ""),
-            (self.btn_reset_peaks, "btn.reset_peaks", ""),
-            (self.btn_verify_tags, "btn.verify_tags", ""),
-            (self.btn_clear_log, "btn.clear_log", ""),
-            (self.btn_load_smc2, "btn.load_smc2", ""),
-            (self.btn_drive_params, "btn.drive_params", ""),
-            (self.btn_tag_watch, "btn.tag_watch", ""),
-            (self.btn_scan_drives, "btn.scan_drives", ""),
-            (self.btn_refresh_drive_io, "btn.refresh_drive_io", ""),
-            (self.btn_drive_history, "btn.drive_history", ""),
-            (self.btn_commissioning_wizard, "btn.commissioning_wizard", ""),
-            (self.btn_lab_exercises, "btn.lab_exercises", ""),
-            (self.chk_require_ack, "chk.require_ack", ""),
-            (self.btn_ack_selected, "btn.ack_selected", ""),
-            (self.btn_ack_all, "btn.ack_all", ""),
-            (self.btn_export_alarms, "btn.export_alarms", ""),
-            (self.btn_seq_add, "btn.seq_add", ""),
-            (self.btn_seq_teach, "btn.seq_teach", ""),
-            (self.btn_seq_remove, "btn.seq_remove", ""),
-            (self.btn_seq_run, "btn.seq_run", ""),
-            (self.btn_seq_stop, "btn.seq_stop", ""),
-            (self.btn_seq_save, "btn.seq_save", ""),
-            (self.btn_seq_load, "btn.seq_load", ""),
-            (self.chk_seq_loop, "chk.seq_loop", ""),
-        ]
-        for w, key, ov_key in widget_keys:
-            if ov_key:
-                self._default_labels[ov_key] = t(key, lang=clean_lang)
-            if ov_key and str(overrides.get(ov_key, "")).strip():
-                continue
-            txt = t(key, lang=clean_lang)
-            if isinstance(w, QGroupBox):
-                w.setTitle(txt)
-            elif isinstance(w, (QPushButton, QCheckBox)):
-                w.setText(txt)
-
-        self.btn_connect.setText(
-            t("btn.disconnect", lang=clean_lang) if self.worker is not None else t("btn.connect", lang=clean_lang)
-        )
-        self.btn_pause_trend.setText(
-            t("btn.resume_trend", lang=clean_lang) if self._trend_paused else t("btn.pause_trend", lang=clean_lang)
-        )
-        self.btn_servo_on.setText(
-            t("btn.servo_on", lang=clean_lang) if self.btn_servo_on.isChecked() else t("btn.servo_off", lang=clean_lang)
-        )
-        if self._conn_state in ("connected", "sim", "disconnected", "error"):
-            self._set_status_pill(self._conn_state, t(f"conn.{self._conn_state}", lang=clean_lang))
-        if self.lbl_fault_banner.property("fault") != "true":
-            self.lbl_fault_banner.setText(t("fault.normal", lang=clean_lang))
-        if hasattr(self, "btn_operator_lock"):
-            self.btn_operator_lock.setText(get_role_short_label(self._active_role, lang=clean_lang))
-            self.btn_operator_lock.setToolTip(
-                f"Active Role: {get_role_label(self._active_role, lang=clean_lang)}"
-            )
-        if hasattr(self, "lbl_g5_warn_banner") and self._last_snapshot is None:
-            self.lbl_g5_warn_banner.setText(t("g5.warn_none", lang=clean_lang))
-        if hasattr(self, "lbl_g5_sto_pill") and self._last_snapshot is None:
-            self.lbl_g5_sto_pill.setText(t("g5.sto_safe", lang=clean_lang))
-
-        self.hw_topology.update()
-        self.motor_gauge.update()
-        self.travel_bar.update()
-
-        if persist and self._save_on_exit:
-            self._save_ui_to_config()
-
-    def apply_ui_customization(self, custom_cfg: dict[str, Any], persist: bool = True) -> None:
-        """Apply theme, visibility, 2x2 card order, labels, and custom PLC widgets live."""
-        cfg = copy.deepcopy(DEFAULT_UI_CUSTOMIZATION)
-        cfg.update(custom_cfg)
-        if "language" in cfg:
-            self._config["language"] = normalize_language(cfg.pop("language"))
-        self._config["ui_customization"] = cfg
-
-        # 1. Branding & Theme
-        station_title = str(cfg.get("station_title", "SoftHMI | NJ301-1100")).strip() or "SoftHMI | NJ301-1100"
-        self.lbl_app_title.setText(station_title)
-        self.window.setWindowTitle(f"{station_title} — Omron NJ301 / Accurax G5")
-        self._apply_stylesheet()
-
-        # 2. Panel Visibility
-        self.frame_hw_status.setVisible(bool(cfg.get("show_hw_mimic", True)))
-        self.frame_motor_visual.setVisible(bool(cfg.get("show_motor_gauge", True)))
-        show_mc = bool(cfg.get("show_mc_interlocks", True))
-        self.btn_mc_enable.setVisible(show_mc)
-        self.btn_start_pg.setVisible(show_mc)
-
-        show_adv = bool(cfg.get("show_advanced_profile", True))
-        for w in (
-            self.lbl_accel,
-            self.spin_accel,
-            self.lbl_decel,
-            self.spin_decel,
-            self.lbl_jerk,
-            self.spin_jerk,
-        ):
-            w.setVisible(show_adv)
-
-        show_csv = bool(cfg.get("show_csv_bar", True))
-        self.btn_record_csv.setVisible(show_csv)
-        self.lbl_record_status.setVisible(show_csv)
-
-        # 3. 2x2 Card Order on Motion Tab
-        card_map: dict[str, QGroupBox] = {
-            "grp_axis_power": self.grp_axis_power,
-            "grp_jog_control": self.grp_jog_control,
-            "grp_move_relative": self.grp_move_relative,
-            "grp_motion_status": self.grp_motion_status,
-        }
-        order = cfg.get("card_order", DEFAULT_CARD_ORDER)
-        if not isinstance(order, list) or set(order) != set(DEFAULT_CARD_ORDER):
-            order = list(DEFAULT_CARD_ORDER)
-        grid = self.motion_grid_host.layout()
-        if isinstance(grid, QGridLayout):
-            positions = [(1, 0), (1, 1), (2, 0), (2, 1)]
-            for key in DEFAULT_CARD_ORDER:
-                grid.removeWidget(card_map[key])
-            for key, (r, c) in zip(order, positions):
-                grid.addWidget(card_map[key], r, c)
-
-        # 4. Friendly Label Overrides
-        overrides = cfg.get("label_overrides", {})
-        for obj_name, _ in CUSTOMIZABLE_LABELS:
-            w = self.window.findChild(QWidget, obj_name)
-            text = str(overrides.get(obj_name, "")).strip() or self._default_labels.get(obj_name, "")
-            if isinstance(w, QGroupBox):
-                w.setTitle(text)
-            elif isinstance(w, QPushButton):
-                w.setText(text)
-
-        # 5. Custom PLC-Bound Widgets
-        self._rebuild_custom_widgets(cfg.get("custom_widgets", []))
-        if self.worker is not None:
-            self.worker.set_extra_read_tags(self._collect_extra_read_tags())
-
-        self.apply_language(str(self._config.get("language", get_language())), persist=False)
-
-        if persist and self._save_on_exit:
-            self._save_ui_to_config()
-
-    @Slot()
-    def reset_ui_customization(self) -> None:
-        """Restore all UI customization settings to factory defaults."""
-        if getattr(sys, "frozen", False):
-            for fname in ("main_window.ui", "styles.qss"):
-                override = writable_app_dir() / fname
-                if override.exists():
-                    override.unlink(missing_ok=True)
-        self.apply_ui_customization(copy.deepcopy(DEFAULT_UI_CUSTOMIZATION), persist=True)
-        self._append_alarm("INFO", "DESIGNER", "Reset HMI Designer settings to defaults.")
-
-    def _rebuild_custom_widgets(self, custom_widgets: list[dict[str, Any]]) -> None:
-        layout = self.grp_custom_widgets.layout()
-        if not isinstance(layout, QGridLayout):
-            return
-
-        self._custom_widget_refs.clear()
-        while layout.count():
-            item = layout.takeAt(0)
-            w = item.widget()
-            if w is not None:
-                w.deleteLater()
-
-        if not custom_widgets:
-            self.grp_custom_widgets.setVisible(False)
-            return
-
-        self.grp_custom_widgets.setVisible(True)
-        online = self._conn_state in ("connected", "sim")
-
-        for idx, cw in enumerate(custom_widgets):
-            w_type = str(cw.get("widget_type", "Pilot Lamp"))
-            label = str(cw.get("label", "Custom"))
-            tag = str(cw.get("plc_tag", "")).strip()
-            on_color = str(cw.get("on_color", "green"))
-            unit = str(cw.get("unit", ""))
-
-            row = idx // 3
-            col = idx % 3
-
-            cell = QFrame(self.grp_custom_widgets)
-            cell_lay = QHBoxLayout(cell)
-            cell_lay.setContentsMargins(6, 4, 6, 4)
-            cell_lay.setSpacing(8)
-
-            if w_type == "Pilot Lamp":
-                lamp = QLabel(cell)
-                lamp.setProperty("lamp", "true")
-                lamp.setProperty("state", "off")
-                self._repolish(lamp)
-                lbl = QLabel(label, cell)
-                cell_lay.addWidget(lamp)
-                cell_lay.addWidget(lbl, 1)
-                self._custom_widget_refs.append({
-                    "type": w_type,
-                    "tag": tag,
-                    "color": on_color,
-                    "widget": lamp,
-                })
-            elif w_type == "Toggle Button":
-                btn = QPushButton(label, cell)
-                btn.setCheckable(True)
-                btn.setEnabled(online)
-                btn.clicked.connect(
-                    lambda checked, t=tag: self._on_custom_tag_write(t, bool(checked))
-                )
-                cell_lay.addWidget(btn)
-                self._custom_widget_refs.append({
-                    "type": w_type,
-                    "tag": tag,
-                    "widget": btn,
-                })
-            elif w_type == "Momentary Button":
-                btn = QPushButton(label, cell)
-                btn.setEnabled(online)
-                btn.pressed.connect(
-                    lambda t=tag: self._on_custom_tag_write(t, True)
-                )
-                btn.released.connect(
-                    lambda t=tag: self._on_custom_tag_write(t, False)
-                )
-                cell_lay.addWidget(btn)
-                self._custom_widget_refs.append({
-                    "type": w_type,
-                    "tag": tag,
-                    "widget": btn,
-                })
-            else:  # Numeric Readout
-                lbl_cap = QLabel(f"{label}:", cell)
-                lbl_val = QLabel(f"0.0 {unit}".strip(), cell)
-                lbl_val.setStyleSheet("font-weight: 700; color: #38bdf8;")
-                cell_lay.addWidget(lbl_cap)
-                cell_lay.addWidget(lbl_val, 1)
-                self._custom_widget_refs.append({
-                    "type": w_type,
-                    "tag": tag,
-                    "unit": unit,
-                    "widget": lbl_val,
-                })
-
-            layout.addWidget(cell, row, col)
-
-    def _on_custom_tag_write(self, tag: str, value: Any) -> None:
-        if self.worker is None:
-            return
-        logging.getLogger("softhmi.ui").info("[CUSTOM] Write %s = %r", tag, value)
-        self.worker.enqueue_write(tag, value)
-
-    def _update_custom_widgets(self, custom_values: dict[str, Any]) -> None:
-        for ref in self._custom_widget_refs:
-            widget = ref.get("widget")
-            if widget is None or not shiboken6.isValid(widget):
-                continue
-            tag = ref["tag"]
-            if tag not in custom_values or custom_values[tag] is None:
-                continue
-            val = custom_values[tag]
-            w_type = ref["type"]
-            if w_type == "Pilot Lamp":
-                self._set_lamp(widget, ref["color"] if bool(val) else "off")
-            elif w_type == "Toggle Button":
-                widget.setChecked(bool(val))
-            elif w_type == "Numeric Readout":
-                unit = ref.get("unit", "")
-                if isinstance(val, float):
-                    txt = f"{val:,.2f} {unit}".strip()
-                else:
-                    txt = f"{val} {unit}".strip()
-                widget.setText(txt)
-
-    def _close_modeless_dialogs(self) -> None:
-        """Close and clear all open modeless child dialogs cleanly."""
-        for attr in (
-            "_designer_dialog",
-            "_drive_params_dialog",
-            "_tag_watch_dialog",
-            "_drive_scanner_dialog",
-            "_drive_diag_dialog",
-            "_tuning_dialog",
-            "_maintenance_dialog",
-            "_commissioning_dialog",
-            "_profile_dialog",
-            "_lab_dialog",
-        ):
-            dlg = getattr(self, attr, None)
-            if dlg is not None and shiboken6.isValid(dlg):
-                try:
-                    dlg.close()
-                except Exception:
-                    pass
-            setattr(self, attr, None)
-
-    @Slot()
-    def reload_ui(self) -> bool:
-        """Reload main_window.ui and styles.qss safely without restarting the app."""
-        old_window = self.window
-        was_visible = old_window.isVisible()
-        self._close_modeless_dialogs()
-        self._disconnect()
-        if self._save_on_exit:
-            self._save_ui_to_config()
-
-        try:
-            new_window = self._load_ui()
-        except Exception as exc:
-            QMessageBox.warning(old_window, "Reload UI Failed", str(exc))
-            return False
-
-        try:
-            if shiboken6.isValid(old_window):
-                old_window.removeEventFilter(self)
-            self.window = new_window
-            self._apply_stylesheet()
-            self._bind_widgets()
-            self._capture_default_labels()
-            self._apply_icons()
-            self._setup_hw_topology()
-            self._setup_travel_bar()
-            self._setup_motor_gauge()
-            self._setup_trend_chart()
-            self._setup_alarm_table()
-            self._setup_sequence_table()
-            self._load_config_into_ui()
-            self.apply_ui_customization(
-                self._config.get("ui_customization", DEFAULT_UI_CUSTOMIZATION),
-                persist=False,
-            )
-            self.apply_language(str(self._config.get("language", "en")), persist=False)
-            self._connect_signals()
-            self.set_user_role(self._active_role, persist=False)
-            self._esc_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Escape), self.window)
-            self._esc_shortcut.activated.connect(self._on_escape_stop)
-            self.window.installEventFilter(self)
-            self._sync_sim_mode_ui(self.chk_sim_mode.isChecked())
-            self._set_motion_controls_enabled(False)
-            self._set_status_pill("disconnected", "● DISCONNECTED")
-            self._refresh_hw_topology_offline()
-            self.btn_reload_ui.setText("Reload UI")
-            if was_visible:
-                self.window.show()
-            if shiboken6.isValid(old_window):
-                old_window.close()
-                old_window.deleteLater()
-            self._append_alarm("INFO", "UI", "Reloaded main_window.ui and styles.qss.")
-            return True
-        except Exception as exc:
-            self.window = old_window
-            if shiboken6.isValid(old_window):
-                old_window.installEventFilter(self)
-            QMessageBox.warning(old_window, "Reload UI Failed", f"Reverted to previous UI:\n{exc}")
-            return False
-
-    def _refresh_hw_topology_offline(self) -> None:
-        if hasattr(self, "travel_bar"):
-            self.travel_bar.update_state(
-                pos_pls=0.0,
-                limit_pls=self._travel_limit_pls,
-                display_scale=self._scaler.effective_scale,
-                unit=self._scaler.unit,
-            )
-        self.hw_topology.update_state(
-            conn_state=self._conn_state,
-            ip_address=self.line_plc_ip.text().strip(),
-            poll_ms=0.0,
-            plc_run=False,
-            ecat_ok=False,
-            drv_main_pwr=False,
-            drv_ready=False,
-            servo_on=False,
-            drive_fault=False,
-            axis_error=False,
-            error_id=0,
-            drv_pot=False,
-            drv_not=False,
-            busy=False,
-            homed=False,
-            torque=0.0,
-        )
-
-    # --- Sysmac Project (.smc2) Auto-Import & G5 Drive Parameters ---
-
-    def _seed_worker_sdo_from_config(self) -> None:
-        if self.worker is None or not self.worker.sim_mode:
-            return
-        smc2_cfg = self._config.get("smc2_project", {})
-        by_node = smc2_cfg.get("pn_params_by_node", {}) if isinstance(smc2_cfg, dict) else {}
-        axes = self._get_axes_list()
-        if by_node:
-            for ax in axes:
-                node_key = str(int(ax.get("ecat_node", 1) or 1))
-                entry = by_node.get(node_key)
-                pn_map = entry.get("pn_params", {}) if isinstance(entry, dict) else {}
-                sdo_vals: dict[tuple[int, int], Any] = {}
-                for idx_name, val in pn_map.items():
-                    coe = pn_to_coe(str(idx_name))
-                    if coe is not None:
-                        try:
-                            num = float(val)
-                            sdo_vals[coe] = int(num) if num.is_integer() else num
-                        except (TypeError, ValueError):
-                            sdo_vals[coe] = val
-                if sdo_vals:
-                    self.worker.seed_sim_sdo(sdo_vals, axis_id=str(ax["axis_id"]))
-            return
-        pn_map = smc2_cfg.get("pn_params", {}) if isinstance(smc2_cfg, dict) else {}
-        sdo_values: dict[tuple[int, int], Any] = {}
-        for idx_name, val in pn_map.items():
-            coe = pn_to_coe(str(idx_name))
-            if coe is not None:
-                try:
-                    num = float(val)
-                    sdo_values[coe] = int(num) if num.is_integer() else num
-                except (TypeError, ValueError):
-                    sdo_values[coe] = val
-        if sdo_values:
-            self.worker.seed_sim_sdo(sdo_values)
-
-    def load_smc2_project(
-        self,
-        path: Path,
-        apply_options: dict[str, bool] | None = None,
-    ) -> Smc2Summary:
-        """Read a Sysmac Studio ``.smc2`` archive and apply selected settings to SoftHMI."""
-        summary = read_smc2(Path(path))
-        self._apply_smc2_summary(summary, apply_options)
-        return summary
-
-    def _apply_smc2_summary(
-        self,
-        summary: Smc2Summary,
-        apply_options: dict[str, bool] | None = None,
-    ) -> None:
-        if not get_permissions(self._active_role).can_load_smc2:
-            self._append_alarm("WARN", "ROLE", "Blocked .smc2 apply: Engineer role required.")
-            self.statusbar.showMessage("Permission denied: Engineer role required to load .smc2 projects.")
-            return
-        opts = {
-            "apply_ip": True,
-            "apply_profile": True,
-            "apply_scaling": True,
-            "apply_hw_labels": True,
-            "apply_drive_params": True,
-            "apply_soft_limits": any(ax.soft_limit_enabled for ax in summary.axes),
-            "apply_axes": True,
-        }
-        if apply_options:
-            opts.update(apply_options)
-
-        self._smc2_summary = summary
-        smc2_cfg = self._config.setdefault("smc2_project", {})
-        if not isinstance(smc2_cfg, dict):
-            smc2_cfg = {}
-            self._config["smc2_project"] = smc2_cfg
-        smc2_cfg["path"] = str(summary.path)
-        smc2_cfg["project_name"] = summary.controller.project_name or summary.path.stem
-
-        is_idle = self.worker is None
-        if opts["apply_ip"] and is_idle and summary.controller.ip_address:
-            self.line_plc_ip.setText(summary.controller.ip_address)
-
-        if opts["apply_profile"] and is_idle:
-            p_idx = self.cbo_tag_profile.findText(summary.recommended_profile)
-            if p_idx >= 0:
-                self.cbo_tag_profile.setCurrentIndex(p_idx)
-
-        if opts.get("apply_axes", True) and summary.axes:
-            existing_by_id = {ax["axis_id"]: ax for ax in self._get_axes_list()}
-            imported_axes = []
-            for ax_cfg in axis_configs_from_smc2(summary):
-                ax_dict = ax_cfg.to_dict()
-                prev = existing_by_id.get(ax_dict["axis_id"])
-                if prev:
-                    for m_key in ("distance", "velocity", "accel", "decel", "jerk"):
-                        ax_dict[m_key] = prev.get(m_key, ax_dict[m_key])
-                    if not opts["apply_scaling"]:
-                        ax_dict["display_unit"] = prev.get("display_unit", ax_dict["display_unit"])
-                        ax_dict["scales_by_unit"] = prev.get("scales_by_unit", ax_dict["scales_by_unit"])
-                        ax_dict["pulses_per_rev"] = prev.get("pulses_per_rev", ax_dict["pulses_per_rev"])
-                    if not opts["apply_soft_limits"]:
-                        ax_dict["travel_limit_pls"] = prev.get("travel_limit_pls", ax_dict["travel_limit_pls"])
-                elif not opts["apply_soft_limits"]:
-                    ax_dict["travel_limit_pls"] = MotionSimulator.SOFT_LIMIT_UNITS
-                imported_axes.append(ax_dict)
-            target_aid = (
-                self._active_axis_id
-                if self._active_axis_id in {a["axis_id"] for a in imported_axes}
-                else imported_axes[0]["axis_id"]
-            )
-            self.apply_axes_config(imported_axes, active_axis_id=target_aid, persist=False)
-        else:
-            if opts["apply_scaling"] and summary.axes:
-                ax = summary.axes[0]
-                self.spin_pulses_per_rev.blockSignals(True)
-                self.spin_pulses_per_rev.setValue(ax.pulses_per_rev)
-                self.spin_pulses_per_rev.blockSignals(False)
-                self._on_ppr_changed(ax.pulses_per_rev)
-
-                scales = self._config.setdefault("scales_by_unit", dict(DEFAULT_SCALES_BY_UNIT))
-                if ax.unit_label != "pls":
-                    scales[ax.unit_label] = max(1e-6, float(ax.pulses_per_unit))
-                self.cbo_display_unit.blockSignals(True)
-                u_idx = self.cbo_display_unit.findText(ax.unit_label)
-                if u_idx >= 0:
-                    self.cbo_display_unit.setCurrentIndex(u_idx)
-                self.cbo_display_unit.blockSignals(False)
-                self._switch_scaler(ax.unit_label, float(scales.get(ax.unit_label, 1.0)))
-
-            if opts["apply_soft_limits"] and summary.axes and summary.axes[0].soft_limit_enabled:
-                ax = summary.axes[0]
-                lim_disp = max(abs(ax.soft_limit_pos), abs(ax.soft_limit_neg))
-                lim_pls = max(1.0, lim_disp * ax.pulses_per_unit)
-                self._travel_limit_pls = lim_pls
-                smc2_cfg["travel_limit_pls"] = lim_pls
-
-        if opts["apply_hw_labels"]:
-            plc_lbl = f"OMRON {summary.controller.model} PLC"
-            if summary.drives:
-                d = summary.drives[0]
-                active_ax_cfg = self._get_active_axis_dict()
-                drv_model = str(active_ax_cfg.get("drive_model", d.model))
-                drv_lbl = (
-                    f"ACCURAX G5 ({drv_model} | {active_ax_cfg['axis_id']})"
-                    if len(self._get_axes_list()) > 1
-                    else f"ACCURAX G5 ({drv_model})"
-                )
-                smc2_cfg["ecat_node"] = d.node_address
-                smc2_cfg["drive_model"] = d.model
-                smc2_cfg["drive_firmware"] = d.firmware
-            else:
-                drv_lbl = None
-            smc2_cfg["plc_label"] = plc_lbl
-            if drv_lbl:
-                smc2_cfg["drive_label"] = drv_lbl
-            self.hw_topology.set_hardware_labels(plc_label=plc_lbl, drive_label=drv_lbl)
-
-        if opts["apply_drive_params"] and summary.drives:
-            d = summary.drives[0]
-            smc2_cfg["ecat_node"] = d.node_address
-            smc2_cfg["drive_model"] = d.model
-            smc2_cfg["drive_firmware"] = d.firmware
-            smc2_cfg["pn_params"] = {p.index: p.value for p in d.parameters}
-            smc2_cfg["pn_params_by_node"] = {
-                str(drv.node_address): {
-                    "model": drv.model,
-                    "firmware": drv.firmware,
-                    "pn_params": {p.index: p.value for p in drv.parameters},
-                }
-                for drv in summary.drives
-            }
-            self._seed_worker_sdo_from_config()
-
-        if self._last_snapshot is not None:
-            self._on_telemetry_updated(self._last_snapshot)
-        else:
-            self._refresh_hw_topology_offline()
-
-        if self._drive_params_dialog is not None and shiboken6.isValid(self._drive_params_dialog):
-            drv, proj_name = self._current_drive_info()
-            active_node = int(self._get_active_axis_dict().get("ecat_node", 1) or 1)
-            self._drive_params_dialog.set_default_node_adr(active_node)
-            self._drive_params_dialog.set_project_params(drv, proj_name)
-
-        self._save_ui_to_config()
-        self._append_alarm(
-            "INFO",
-            "SMC2",
-            f"Loaded {summary.path.name}: {summary.controller.model} ({summary.controller.ip_address}), "
-            f"{len(summary.published_global_names)} published globals.",
-        )
-
-    @Slot()
-    def _on_load_smc2_clicked(self) -> None:
-        if not get_permissions(self._active_role).can_load_smc2:
-            self._append_alarm("WARN", "ROLE", "Blocked .smc2 load: Engineer role required.")
-            self.statusbar.showMessage("Permission denied: Engineer role required to load .smc2 projects.")
-            return
-        dlg = Smc2ImportDialog(
-            summary=self._smc2_summary,
-            on_apply=self._apply_smc2_summary,
-            on_open_drive_params=self._on_drive_params_clicked,
-            parent=self.window,
-        )
-        dlg.exec()
-
-    def _current_drive_info(self) -> tuple[ServoDriveInfo | None, str]:
-        active_ax = self._get_active_axis_dict()
-        active_node = int(active_ax.get("ecat_node", 1) or 1)
-        if self._smc2_summary is not None and self._smc2_summary.drives:
-            proj_title = self._smc2_summary.controller.project_name or self._smc2_summary.path.stem
-            matched = next((d for d in self._smc2_summary.drives if d.node_address == active_node), None)
-            return matched or self._smc2_summary.drives[0], proj_title
-        smc2_cfg = self._config.get("smc2_project", {})
-        by_node = smc2_cfg.get("pn_params_by_node", {}) if isinstance(smc2_cfg, dict) else {}
-        node_entry = by_node.get(str(active_node)) if isinstance(by_node, dict) else None
-        if isinstance(node_entry, dict) and node_entry.get("pn_params"):
-            pn_map = node_entry["pn_params"]
-            drv_model = str(node_entry.get("model", active_ax.get("drive_model", "R88D-KN02H-ECT")))
-            drv_fw = str(node_entry.get("firmware", ""))
-            drv_node = active_node
-        else:
-            pn_map = smc2_cfg.get("pn_params", {}) if isinstance(smc2_cfg, dict) else {}
-            drv_model = str(smc2_cfg.get("drive_model", "R88D-KN02H-ECT"))
-            drv_fw = str(smc2_cfg.get("drive_firmware", ""))
-            drv_node = int(smc2_cfg.get("ecat_node", active_node) or active_node)
-        if pn_map:
-            params: list[ServoParam] = []
-            for idx_name, val in pn_map.items():
-                coe = pn_to_coe(str(idx_name))
-                desc, unit, cat = lookup_g5_param(str(idx_name))
-                params.append(
-                    ServoParam(
-                        index=str(idx_name),
-                        value=str(val),
-                        coe_index=coe[0] if coe else None,
-                        coe_subindex=coe[1] if coe else 0,
-                        description=desc,
-                        unit=unit,
-                        category=cat,
-                    )
-                )
-            drv = ServoDriveInfo(
-                model=drv_model,
-                firmware=drv_fw,
-                node_address=drv_node,
-                parameters=params,
-            )
-            return drv, str(smc2_cfg.get("project_name", ""))
-        return None, ""
-
-    def _sync_drive_params_permissions(self) -> None:
-        if self._drive_params_dialog is not None and shiboken6.isValid(self._drive_params_dialog):
-            is_online = self.worker is not None and self._conn_state in ("connected", "sim")
-            perms = get_permissions(self._active_role)
-            self._drive_params_dialog.set_write_permission(
-                perms.can_write_drive_sdo,
-                is_online,
-                can_load_smc2=perms.can_load_smc2,
-            )
-
-    @Slot()
-    def _on_drive_params_clicked(self) -> None:
-        drv, proj_name = self._current_drive_info()
-        active_node = int(self._get_active_axis_dict().get("ecat_node", 1) or 1)
-        if self._drive_params_dialog is None or not shiboken6.isValid(self._drive_params_dialog):
-            self._drive_params_dialog = DriveParamsDialog(
-                drive_info=drv,
-                project_name=proj_name,
-                on_read_live=self._request_live_sdo_reads,
-                on_load_smc2=self._on_load_smc2_clicked,
-                on_write_live=self._request_live_sdo_writes,
-                on_open_tuning=self._on_open_tuning_assistant,
-                on_open_maintenance=self._on_open_maintenance_dialog,
-                travel_limit_pls=self._travel_limit_pls,
-                default_node_adr=active_node,
-                parent=self.window,
-            )
-        else:
-            self._drive_params_dialog.set_default_node_adr(active_node)
-            self._drive_params_dialog.set_project_params(drv, proj_name)
-            self._drive_params_dialog.set_travel_limit_pls(self._travel_limit_pls)
-        self._sync_drive_params_permissions()
-        self._drive_params_dialog.show()
-        self._drive_params_dialog.raise_()
-        self._drive_params_dialog.activateWindow()
-
-    def _sync_tuning_permissions(self) -> None:
-        if self._tuning_dialog is not None and shiboken6.isValid(self._tuning_dialog):
-            is_online = self.worker is not None and self._conn_state in ("connected", "sim")
-            can_write = get_permissions(self._active_role).can_write_drive_sdo
-            self._tuning_dialog.set_permissions(can_write, is_online)
-
-    @Slot()
-    def _on_open_tuning_assistant(self) -> None:
-        drv, proj_name = self._current_drive_info()
-        ax = self._get_active_axis_dict()
-        node = drv.node_address if drv is not None else int(ax.get("ecat_node", 1) or 1)
-        model = drv.model if drv is not None else str(ax.get("drive_model", "R88D-KN02H-ECT"))
-        if self._tuning_dialog is None or not shiboken6.isValid(self._tuning_dialog):
-            self._tuning_dialog = TuningAssistantDialog(
-                node_adr=node,
-                drive_model=model,
-                project_name=proj_name,
-                on_write_live=self._request_live_sdo_writes,
-                on_reset_peak_fe=self._on_reset_peaks_clicked,
-                parent=self.window,
-            )
-        else:
-            self._tuning_dialog.set_target(node, model, proj_name)
-        self._sync_tuning_permissions()
-        self._tuning_dialog.show()
-        self._tuning_dialog.raise_()
-        self._tuning_dialog.activateWindow()
-
-    def _get_active_maintenance_record(self) -> DriveMaintenanceRecord:
-        ax = self._get_active_axis_dict()
-        node = int(ax.get("ecat_node", 1) or 1)
-        drive_key = f"Node {node}"
-        drive_model = str(ax.get("drive_model", "R88D-KN02H-ECT") or "R88D-KN02H-ECT")
-        records = self._config.setdefault("maintenance_records", {})
-        raw = records.get(drive_key)
-        if isinstance(raw, dict):
-            rec = DriveMaintenanceRecord.from_dict(raw, default_key=drive_key)
-        else:
-            motor = "R88M-K20030H-BS2"
-            rec = DriveMaintenanceRecord(
-                drive_key=drive_key,
-                drive_model=drive_model,
-                motor_model=motor,
-                is_absolute_encoder=is_absolute_motor(motor),
-            )
-            records[drive_key] = rec.to_dict()
-        return rec
-
-    def _update_maintenance_counters(self, snap: TelemetrySnapshot) -> None:
-        records = self._config.setdefault("maintenance_records", {})
-        rec = self._get_active_maintenance_record()
-        now_ts = float(snap.timestamp)
-        if self._last_maint_ts is not None and 0.0 < (now_ts - self._last_maint_ts) < 5.0:
-            rec.operating_hours += (now_ts - self._last_maint_ts) / 3600.0
-        self._last_maint_ts = now_ts
-        if snap.servo_on and not self._last_maint_servo_on:
-            rec.servo_on_cycles += 1
-        self._last_maint_servo_on = bool(snap.servo_on)
-        records[rec.drive_key] = rec.to_dict()
-        if self._maintenance_dialog is not None and shiboken6.isValid(self._maintenance_dialog):
-            self._sync_maintenance_permissions()
-
-    def _sync_maintenance_permissions(self) -> None:
-        if self._maintenance_dialog is not None and shiboken6.isValid(self._maintenance_dialog):
-            is_online = self.worker is not None and self._conn_state in ("connected", "sim")
-            can_write = get_permissions(self._active_role).can_write_drive_sdo
-            servo_on = bool(getattr(self._last_snapshot, "servo_on", False))
-            self._maintenance_dialog.set_permissions(can_write, is_online, servo_on)
-
-    def _on_save_maintenance_record(self, rec: DriveMaintenanceRecord) -> None:
-        records = self._config.setdefault("maintenance_records", {})
-        records[rec.drive_key] = rec.to_dict()
-        if self._drive_params_dialog is not None and shiboken6.isValid(self._drive_params_dialog):
-            self._drive_params_dialog.set_motor_model(rec.motor_model)
-        if self._save_on_exit:
-            self._save_ui_to_config()
-
-    @Slot()
-    def _on_open_maintenance_dialog(self) -> None:
-        ax = self._get_active_axis_dict()
-        node = int(ax.get("ecat_node", 1) or 1)
-        rec = self._get_active_maintenance_record()
-        if self._maintenance_dialog is None or not shiboken6.isValid(self._maintenance_dialog):
-            self._maintenance_dialog = MaintenanceDialog(
-                record=rec,
-                node_adr=node,
-                on_save_record=self._on_save_maintenance_record,
-                on_write_live=self._request_live_sdo_writes,
-                parent=self.window,
-            )
-        else:
-            self._maintenance_dialog.set_record(rec, node)
-        self._sync_maintenance_permissions()
-        self._maintenance_dialog.show()
-        self._maintenance_dialog.raise_()
-        self._maintenance_dialog.activateWindow()
-
-    def _sync_commissioning_permissions(self) -> None:
-        if self._commissioning_dialog is not None and shiboken6.isValid(self._commissioning_dialog):
-            is_online = self.worker is not None and self._conn_state in ("connected", "sim")
-            can_write = get_permissions(self._active_role).can_write_drive_sdo
-            self._commissioning_dialog.set_permissions(can_write, is_online)
-
-    @Slot()
-    def _on_open_commissioning_wizard(self) -> None:
-        ax = self._get_active_axis_dict()
-        node = int(ax.get("ecat_node", 1) or 1)
-        drv_model = str(ax.get("drive_model", "R88D-KN02H-ECT") or "R88D-KN02H-ECT")
-        rec = self._get_active_maintenance_record()
-        ip_addr = self.line_plc_ip.text().strip() or "192.168.250.1"
-        if self._commissioning_dialog is None or not shiboken6.isValid(self._commissioning_dialog):
-            self._commissioning_dialog = CommissioningWizardDialog(
-                state=self._commissioning_state,
-                on_write_live=self._request_live_sdo_writes,
-                parent=self.window,
-            )
-        self._commissioning_dialog.set_target(drv_model, rec.motor_model, ip_addr, node)
-        self._sync_commissioning_permissions()
-        self._commissioning_dialog.show()
-        self._commissioning_dialog.raise_()
-        self._commissioning_dialog.activateWindow()
-
-    def _pull_tab1_motion_params(self) -> dict[str, float]:
-        return {
-            "distance": self._scaler.to_plc(self.spin_target_pos.value()),
-            "velocity": self._scaler.to_plc(self.spin_target_vel.value()),
-            "accel": self._scaler.to_plc(self.spin_accel.value()),
-            "decel": self._scaler.to_plc(self.spin_decel.value()),
-            "jerk": float(self.spin_jerk.value()),
-            "pulses_per_rev": self._scaler.pulses_per_rev,
-        }
-
-    def _apply_profile_to_tab1(
-        self,
-        distance_pls: float,
-        velocity_pls_s: float,
-        accel_pls_s2: float,
-        decel_pls_s2: float,
-        jerk_pls_s3: float,
-    ) -> None:
-        self.spin_target_pos.setValue(self._scaler.to_display(distance_pls))
-        self.spin_target_vel.setValue(self._scaler.to_display(velocity_pls_s))
-        self.spin_accel.setValue(self._scaler.to_display(accel_pls_s2))
-        self.spin_decel.setValue(self._scaler.to_display(decel_pls_s2))
-        self.spin_jerk.setValue(float(jerk_pls_s3))
-
-    @Slot()
-    def _on_open_profile_preview(self) -> None:
-        params = self._pull_tab1_motion_params()
-        if self._profile_dialog is None or not shiboken6.isValid(self._profile_dialog):
-            self._profile_dialog = MotionProfileDialog(
-                distance_pls=params["distance"],
-                velocity_pls_s=params["velocity"],
-                accel_pls_s2=params["accel"],
-                decel_pls_s2=params["decel"],
-                jerk_pls_s3=params["jerk"],
-                pulses_per_rev=params["pulses_per_rev"],
-                on_pull_tab1=self._pull_tab1_motion_params,
-                on_apply_tab1=self._apply_profile_to_tab1,
-                parent=self.window,
-            )
-        else:
-            self._profile_dialog.set_parameters(
-                params["distance"],
-                params["velocity"],
-                params["accel"],
-                params["decel"],
-                params["jerk"],
-                params["pulses_per_rev"],
-            )
-        self._profile_dialog.show()
-        self._profile_dialog.raise_()
-        self._profile_dialog.activateWindow()
-
-    @Slot()
-    def _on_open_lab_exercises(self) -> None:
-        if self._lab_dialog is None or not shiboken6.isValid(self._lab_dialog):
-            self._lab_dialog = LabExercisesDialog(self._lab_tracker, parent=self.window)
-        else:
-            self._lab_dialog.refresh_ui()
-        self._lab_dialog.show()
-        self._lab_dialog.raise_()
-        self._lab_dialog.activateWindow()
-
-    def _request_live_sdo_reads(self, node_adr: int, items: list[dict[str, Any]]) -> None:
-        if self.worker is None:
-            QMessageBox.information(
-                self.window,
-                "Not Connected",
-                "Connect in Simulation Mode or to a live NJ301 PLC before reading drive CoE parameters.",
-            )
-            return
-        self.worker.enqueue_sdo_reads(node_adr, items)
-
-    def _request_live_sdo_writes(self, node_adr: int, items: list[dict[str, Any]]) -> None:
-        if not get_permissions(self._active_role).can_write_drive_sdo:
-            QMessageBox.warning(
-                self.window,
-                "Engineer Role Required",
-                "Switch to Engineer role before writing CoE SDO parameters to the Servo Drive.",
-            )
-            return
-        if self.worker is None:
-            QMessageBox.information(
-                self.window,
-                "Not Connected",
-                "Connect in Simulation Mode or to a live NJ301 PLC before writing drive CoE parameters.",
-            )
-            return
-        self.worker.enqueue_sdo_writes(node_adr, items)
-
-    @Slot(dict)
-    def _on_sdo_read_completed(self, result: dict[str, Any]) -> None:
-        if self._drive_params_dialog is not None and shiboken6.isValid(self._drive_params_dialog):
-            self._drive_params_dialog.on_sdo_result(result)
-
-    @Slot(dict)
-    def _on_sdo_write_result(self, result: dict[str, Any]) -> None:
-        if self._drive_params_dialog is not None and shiboken6.isValid(self._drive_params_dialog):
-            self._drive_params_dialog.on_sdo_write_result(result)
-        if self._maintenance_dialog is not None and shiboken6.isValid(self._maintenance_dialog):
-            self._maintenance_dialog.on_sdo_write_result(result)
-        key = str(result.get("key", ""))
-        if result.get("ok") and result.get("readback_match", True):
-            self._append_alarm("INFO", "SDO", f"SDO write OK: {key} = {result.get('value')}")
-        else:
-            self._append_alarm("ALARM", "SDO", f"SDO write failed ({key}): {result.get('error', '')}")
-
-    # --- Live PLC Tag Watch & Symbol Browser ---
-
-    def _sync_tag_watch_permissions(self) -> None:
-        if self._tag_watch_dialog is not None and shiboken6.isValid(self._tag_watch_dialog):
-            is_online = self.worker is not None and self._conn_state in ("connected", "sim")
-            self._tag_watch_dialog.set_write_permission(
-                self._active_role == ROLE_ENGINEER,
-                is_online,
-            )
-
-    @Slot()
-    def _on_tag_watch_clicked(self) -> None:
-        if self._tag_watch_dialog is None or not shiboken6.isValid(self._tag_watch_dialog):
-            self._tag_watch_dialog = TagWatchDialog(
-                initial_watch_tags=self._watch_tags,
-                on_refresh_symbols=self._request_tag_watch_symbols,
-                on_watch_tags_changed=self._on_watch_tags_changed,
-                on_write_tag=self._on_tag_watch_write,
-                parent=self.window,
-            )
-        self._sync_tag_watch_permissions()
-        self._tag_watch_dialog.show()
-        self._tag_watch_dialog.raise_()
-        self._tag_watch_dialog.activateWindow()
-        self._request_tag_watch_symbols()
-
-    def _request_tag_watch_symbols(self) -> None:
-        if self.worker is not None:
-            self.worker.request_symbol_list()
-
-    @Slot(list)
-    def _on_symbols_discovered(self, symbols: list[dict[str, Any]]) -> None:
-        if self._tag_watch_dialog is not None and shiboken6.isValid(self._tag_watch_dialog):
-            self._tag_watch_dialog.set_symbols(symbols)
-
-    # --- EtherCAT Servo Drive Network Scanner ---
-
-    def _sync_drive_scanner_permissions(self) -> None:
-        if self._drive_scanner_dialog is not None and shiboken6.isValid(self._drive_scanner_dialog):
-            is_online = self.worker is not None and self._conn_state in ("connected", "sim")
-            self._drive_scanner_dialog.set_permissions(
-                self._active_role == ROLE_ENGINEER,
-                is_online,
-            )
-
-    @Slot()
-    def _on_scan_drives_clicked(self) -> None:
-        nodes = [int(ax.get("ecat_node", 1) or 1) for ax in self._get_axes_list()]
-        if self._drive_scanner_dialog is None or not shiboken6.isValid(self._drive_scanner_dialog):
-            self._drive_scanner_dialog = DriveScannerDialog(
-                initial_range="1-8",
-                configured_nodes=nodes,
-                on_start_scan=self._request_drive_scan,
-                on_cancel_scan=self._cancel_drive_scan,
-                on_bind_axis=self._on_bind_scanned_drive,
-                parent=self.window,
-            )
-        else:
-            self._drive_scanner_dialog.set_configured_nodes(nodes)
-        self._sync_drive_scanner_permissions()
-        self._drive_scanner_dialog.show()
-        self._drive_scanner_dialog.raise_()
-        self._drive_scanner_dialog.activateWindow()
-
-    def _request_drive_scan(self, nodes: list[int]) -> None:
-        if self.worker is None:
-            QMessageBox.information(
-                self.window,
-                "Not Connected",
-                "Connect in Simulation Mode or to a live NJ301 PLC before scanning EtherCAT drives.",
-            )
-            return
-        self.worker.enqueue_drive_scan(nodes)
-
-    def _cancel_drive_scan(self) -> None:
-        if self.worker is not None:
-            self.worker.cancel_drive_scan()
-
-    @Slot(int, int, int)
-    def _on_drive_scan_progress(self, done: int, total: int, current_node: int) -> None:
-        if self._drive_scanner_dialog is not None and shiboken6.isValid(self._drive_scanner_dialog):
-            self._drive_scanner_dialog.on_scan_progress(done, total, current_node)
-
-    @Slot(list)
-    def _on_drive_scan_finished(self, results: list[Any]) -> None:
-        if self._drive_scanner_dialog is not None and shiboken6.isValid(self._drive_scanner_dialog):
-            self._drive_scanner_dialog.on_scan_finished(results)
-
-    def _on_bind_scanned_drive(self, result: DriveScanResult) -> None:
-        if not get_permissions(self._active_role).can_edit_tag_profile:
-            self._append_alarm("WARN", "ROLE", "Blocked drive bind: Engineer role required.")
-            self.statusbar.showMessage("Permission denied: Engineer role required to bind drives.")
-            return
-        ax = self._get_active_axis_dict()
-        ax["ecat_node"] = int(result.node_adr)
-        ax["drive_model"] = str(result.device_name or "R88D-KN02H-ECT")
-        self._load_active_axis_into_ui()
-        if self._drive_params_dialog is not None and shiboken6.isValid(self._drive_params_dialog):
-            self._drive_params_dialog.set_default_node_adr(int(result.node_adr))
-        if self.worker is not None:
-            self.worker.update_axes(self._get_axes_list(), self._active_axis_id)
-        self._save_ui_to_config()
-        self._append_alarm(
-            "INFO",
-            "ECAT",
-            f"Bound {ax['axis_id']} to Node {result.node_adr} ({ax['drive_model']}).",
-        )
-        self.statusbar.showMessage(f"Bound {ax['axis_id']} to Node {result.node_adr} ({ax['drive_model']}).")
-
-    # --- Accurax G5 Statusword, CN1/CN8 I/O & 10F3 Diagnosis History ---
-
-    def _sync_drive_diag_permissions(self) -> None:
-        is_online = self.worker is not None and self._conn_state in ("connected", "sim")
-        if hasattr(self, "btn_refresh_drive_io"):
-            self.btn_refresh_drive_io.setEnabled(is_online)
-        if self._drive_diag_dialog is not None and shiboken6.isValid(self._drive_diag_dialog):
-            can_write = get_permissions(self._active_role).can_write_drive_sdo
-            self._drive_diag_dialog.set_permissions(can_write, is_online)
-
-    @Slot()
-    def _on_refresh_drive_io_clicked(self) -> None:
-        if self.worker is None:
-            return
-        node = int(self._get_active_axis_dict().get("ecat_node", 1) or 1)
-        self.worker.refresh_drive_io_status(node)
-
-    @Slot()
-    def _on_drive_history_clicked(self) -> None:
-        node = int(self._get_active_axis_dict().get("ecat_node", 1) or 1)
-        if self._drive_diag_dialog is None or not shiboken6.isValid(self._drive_diag_dialog):
-            self._drive_diag_dialog = DriveDiagDialog(
-                node_adr=node,
-                on_refresh=self._request_drive_diag_refresh,
-                on_error_reset=self._on_drive_error_reset_requested,
-                on_clear_history=self._on_clear_drive_history_requested,
-                on_merge_alarms=self._on_merge_diag_history_to_alarms,
-                on_arm_tp=self._on_arm_touch_probe_requested,
-                on_sim_latch=self._on_sim_latch_requested,
-                on_read_tp=self._on_read_touch_probe_requested,
-                parent=self.window,
-            )
-        else:
-            self._drive_diag_dialog.set_node_adr(node)
-        self._sync_drive_diag_permissions()
-        self._drive_diag_dialog.show()
-        self._drive_diag_dialog.raise_()
-        self._drive_diag_dialog.activateWindow()
-        if self.worker is not None and self._conn_state in ("connected", "sim"):
-            self._request_drive_diag_refresh(node)
-
-    def _request_drive_diag_refresh(self, node_adr: int) -> None:
-        if self.worker is None:
-            return
-        self.worker.refresh_drive_io_status(node_adr)
-        self.worker.enqueue_diag_history_read(node_adr)
-
-    @Slot(dict)
-    def _on_drive_io_updated(self, payload: dict[str, Any]) -> None:
-        sw = decode_cia402_statusword(int(payload.get("statusword", 0)))
-        din = decode_g5_digital_inputs(int(payload.get("digital_inputs", 0)))
-        self.lbl_g5_state_pill.setText(f"CiA 402: {sw.state_name}")
-        if din.sto_active:
-            self.lbl_g5_sto_pill.setText("STO: ACTIVE")
-            self.lbl_g5_sto_pill.setStyleSheet("color: #ef4444; font-weight: 700;")
-        else:
-            self.lbl_g5_sto_pill.setText("STO: SAFE")
-            self.lbl_g5_sto_pill.setStyleSheet("color: #10b981; font-weight: 600;")
-        if self._drive_diag_dialog is not None and shiboken6.isValid(self._drive_diag_dialog):
-            self._drive_diag_dialog.update_drive_io(payload)
-
-    @Slot(dict)
-    def _on_diag_history_loaded(self, payload: dict[str, Any]) -> None:
-        if self._drive_diag_dialog is not None and shiboken6.isValid(self._drive_diag_dialog):
-            self._drive_diag_dialog.update_diag_history(payload)
-
-    def _on_drive_error_reset_requested(self, node_adr: int) -> None:
-        self._request_live_sdo_writes(
-            node_adr,
-            [{"key": "Error Reset (4107)", "index": 0x4107, "subindex": 0, "value": G5_MAGIC_ERROR_RESET, "verify": False}],
-        )
-        if self.worker is not None:
-            self._request_drive_diag_refresh(node_adr)
-
-    def _on_clear_drive_history_requested(self, node_adr: int) -> None:
-        self._request_live_sdo_writes(
-            node_adr,
-            [{"key": "Clear History (2100)", "index": 0x2100, "subindex": 0, "value": G5_MAGIC_CLEAR_HISTORY, "verify": False}],
-        )
-        if self.worker is not None:
-            self.worker.enqueue_diag_history_read(node_adr)
-
-    def _on_merge_diag_history_to_alarms(self, entries: list[DiagHistoryEntry]) -> None:
-        for entry in entries:
-            if entry.severity == "EMPTY":
-                continue
-            lvl = "WARN" if entry.severity == "WARN" else "FAULT"
-            self._append_alarm(lvl, "G5_10F3", f"[{entry.code_hex}] {entry.title}")
-
-    def _on_arm_touch_probe_requested(self, node_adr: int) -> None:
-        self._request_live_sdo_writes(
-            node_adr,
-            [{"key": "Touch Probe (60B8)", "index": 0x60B8, "subindex": 0, "value": 0x0011, "verify": True}],
-        )
-
-    def _on_sim_latch_requested(self) -> None:
-        if self.worker is not None and self.worker.sim_mode:
-            self.worker.trigger_sim_touch_probe(probe=1, edge="pos")
-
-    def _on_read_touch_probe_requested(self, node_adr: int) -> None:
-        if self.worker is not None:
-            self.worker.read_touch_probe_status(node_adr)
-
-    @Slot(dict)
-    def _on_touch_probe_updated(self, payload: dict[str, Any]) -> None:
-        if self._drive_diag_dialog is not None and shiboken6.isValid(self._drive_diag_dialog):
-            self._drive_diag_dialog.update_touch_probe(payload)
-
-    def _on_watch_tags_changed(self, tags: list[str]) -> None:
-        self._watch_tags = list(dict.fromkeys(str(t).strip() for t in tags if str(t).strip()))
-        self._config["watch_tags"] = list(self._watch_tags)
-        if self.worker is not None:
-            self.worker.set_extra_read_tags(self._collect_extra_read_tags())
-        if self._save_on_exit:
-            self._save_ui_to_config()
-
-    def _on_tag_watch_write(self, tag_name: str, value: Any) -> None:
-        if self._active_role != ROLE_ENGINEER or self.worker is None:
-            return
-        self.worker.enqueue_write(tag_name, value)
-        self._append_alarm("WARN", "TAGWATCH", f"Engineer wrote {tag_name} = {value!r}")
+        self.btn_record_csv.setText(t("btn.record_csv"))
 
     @Slot()
     def _on_escape_stop(self) -> None:

@@ -391,11 +391,11 @@ class HmiDesignerDialog(QDialog):
         # --- Footer ---
         footer = QHBoxLayout()
         self.btn_advanced_qt_designer = QPushButton("Qt Designer (Advanced)")
-        self.btn_export_setup = QPushButton("Export Setup...")
-        self.btn_import_setup = QPushButton("Import Setup...")
-        self.btn_reset_defaults = QPushButton("Reset Defaults")
+        self.btn_export_setup = QPushButton(t("dlg.designer.export_setup"))
+        self.btn_import_setup = QPushButton(t("dlg.designer.import_setup"))
+        self.btn_reset_defaults = QPushButton(t("dlg.designer.reset"))
         self.btn_apply = QPushButton("Apply Live")
-        self.btn_close = QPushButton("Close")
+        self.btn_close = QPushButton(t("dlg.common.close"))
 
         footer.addWidget(self.btn_advanced_qt_designer)
         footer.addWidget(self.btn_export_setup)

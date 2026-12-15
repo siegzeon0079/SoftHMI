@@ -182,13 +182,72 @@ def _attr(value: str) -> str:
     return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
 
 
-def _new_global_element(name: str, dtype: str, initial: str, comment: str, publication: str,
-                        retain: bool = False, constant: bool = False) -> str:
+def _is_supported_type(dtype: str) -> bool:
+    return dtype in ELEMENTARY_TYPES or bool(re.fullmatch(r"STRING\[\d+\]", dtype))
+
+
+def _collect_existing_ids(proj: Project) -> set[str]:
+    used: set[str] = set()
+    for tbl in proj.tables():
+        for var in tbl.vars:
+            vid = var.attrs.get("Id", "").strip()
+            if vid:
+                used.add(vid.lower())
+    return used
+
+
+def _fresh_uuid(used_ids: set[str]) -> str:
+    while True:
+        cand = str(uuid.uuid4())
+        if cand.lower() not in used_ids:
+            used_ids.add(cand.lower())
+            return cand
+
+
+def _new_global_element(
+    name: str,
+    dtype: str,
+    initial: str,
+    comment: str,
+    publication: str,
+    retain: bool = False,
+    constant: bool = False,
+    template: str | None = None,
+    var_id: str | None = None,
+) -> str:
+    new_id = var_id or str(uuid.uuid4())
+    if template:
+        updates = {
+            "DataTypeName": dtype,
+            "Name": name,
+            "Address": "",
+            "Length": "",
+            "Retained": str(retain).lower(),
+            "InitialValue": initial,
+            "Comment": comment,
+            "NetworkPublication": publication,
+            "IsReadOnlyNetwork": "false",
+            "Edge": "NoEdge",
+            "Id": new_id,
+            "Order": "",
+            "IsControllerVariable": "false",
+            "IsReadOnly": "false",
+            "IsConstant": str(constant).lower(),
+            "Group": "VAR_GLOBAL",
+            "IsAddedInOnlineEdit": "false",
+            "InitialValueArrayLength": "",
+        }
+        elem = template
+        for key, value in updates.items():
+            pattern = re.compile(rf'(\b{key}=")[^"]*(")')
+            if pattern.search(elem):
+                elem = pattern.sub(lambda m, v=_attr(value): m.group(1) + v + m.group(2), elem, count=1)
+        return elem
     return (
         f'<Variable DataTypeName="{_attr(dtype)}" Name="{_attr(name)}" Address="" Length="" '
         f'Retained="{str(retain).lower()}" InitialValue="{_attr(initial)}" Comment="{_attr(comment)}" '
         f'NetworkPublication="{_attr(publication)}" IsReadOnlyNetwork="false" Edge="NoEdge" '
-        f'Id="{uuid.uuid4()}" Order="" IsControllerVariable="false" IsReadOnly="false" '
+        f'Id="{new_id}" Order="" IsControllerVariable="false" IsReadOnly="false" '
         f'IsConstant="{str(constant).lower()}" Group="VAR_GLOBAL" IsAddedInOnlineEdit="false" '
         f'InitialValueArrayLength="" />'
     )
@@ -264,13 +323,14 @@ def op_sync(proj: Project, rows: list[dict[str, str]], publish_value: str) -> li
     log: list[str] = []
     gtable = proj.global_table()
     gtext = gtable.text
+    used_ids = _collect_existing_ids(proj)
     globals_by_name = {v.name.lower(): v for v in gtable.vars}
-    locals_by_name: dict[str, tuple[VarTable, Var]] = {}
+    locals_by_name: dict[str, list[tuple[VarTable, Var]]] = {}
     for lt in proj.local_tables():
         for v in lt.vars:
             if v.group == "VAR_EXTERNAL":
                 continue  # reference to a global declared in this POU, not a real local
-            locals_by_name.setdefault(v.name.lower(), (lt, v))
+            locals_by_name.setdefault(v.name.lower(), []).append((lt, v))
 
     seen: set[str] = set()
     for row in rows:
@@ -279,7 +339,14 @@ def op_sync(proj: Project, rows: list[dict[str, str]], publish_value: str) -> li
             raise Smc2Error(f"Duplicate name in TSV: {row['Name']}")
         seen.add(key)
         g = globals_by_name.get(key)
-        l_entry = locals_by_name.get(key)
+        l_entries = locals_by_name.get(key, [])
+        if len(l_entries) > 1:
+            pou_names = ", ".join(t_entry.entry.split("/")[-1] for t_entry, _ in l_entries)
+            raise Smc2Error(
+                f"{row['Name']} is declared as a local variable in multiple POUs ({pou_names}); "
+                "resolve in Sysmac Studio first."
+            )
+        l_entry = l_entries[0] if l_entries else None
         if g is not None and l_entry is not None:
             raise Smc2Error(f"{row['Name']} exists as both a global and a POU local; resolve in Sysmac Studio first.")
         if g is not None and g.is_system:
@@ -289,8 +356,8 @@ def op_sync(proj: Project, rows: list[dict[str, str]], publish_value: str) -> li
             raise Smc2Error(f"{row['Name']}: type mismatch (project {g.data_type}, TSV {dtype}).")
         if l_entry is not None and l_entry[1].data_type != dtype:
             raise Smc2Error(f"{row['Name']}: type mismatch (local {l_entry[1].data_type}, TSV {dtype}).")
-        if g is None and dtype not in ELEMENTARY_TYPES:
-            raise Smc2Error(f"{row['Name']}: only elementary types are supported, got {dtype}.")
+        if g is None and not _is_supported_type(dtype):
+            raise Smc2Error(f"{row['Name']}: only elementary or STRING[N] types are supported, got {dtype}.")
 
     publications = {r["Name"].lower(): _publication_xml(r["Network Publish"], publish_value) for r in rows}
     rows_by_name = {r["Name"].lower(): r for r in rows}
@@ -306,6 +373,7 @@ def op_sync(proj: Project, rows: list[dict[str, str]], publish_value: str) -> li
             log.append(f"unchanged global {var.name}")
 
     # 2) promote locals + create missing; collect new elements in TSV order
+    global_template = gtext[gtable.vars[-1].span[0]: gtable.vars[-1].span[1]] if gtable.vars else None
     new_elems: list[str] = []
     removals: dict[str, list[Var]] = {}
     for row in rows:
@@ -315,15 +383,35 @@ def op_sync(proj: Project, rows: list[dict[str, str]], publish_value: str) -> li
         pub = publications[key]
         comment = row.get("Comment", "")
         if key in locals_by_name:
-            lt, lv = locals_by_name[key]
+            lt, lv = locals_by_name[key][0]
             initial = row.get("Initial Value", "") or lv.initial
-            new_elems.append(_new_global_element(row["Name"], lv.data_type, initial, comment or lv.comment, pub,
-                                                 retain=lv.attrs.get("Retained") == "true"))
+            local_template = lt.text[lv.span[0]: lv.span[1]]
+            new_elems.append(
+                _new_global_element(
+                    row["Name"],
+                    lv.data_type,
+                    initial,
+                    comment or lv.comment,
+                    pub,
+                    retain=lv.attrs.get("Retained") == "true",
+                    template=local_template,
+                    var_id=_fresh_uuid(used_ids),
+                )
+            )
             removals.setdefault(lt.entry, []).append(lv)
             log.append(f"promoted local {row['Name']} -> global ({pub}), POU keeps an External reference")
         else:
-            new_elems.append(_new_global_element(row["Name"], row["Data Type"], row.get("Initial Value", ""),
-                                                 comment, pub))
+            new_elems.append(
+                _new_global_element(
+                    row["Name"],
+                    row["Data Type"],
+                    row.get("Initial Value", ""),
+                    comment,
+                    pub,
+                    template=global_template,
+                    var_id=_fresh_uuid(used_ids),
+                )
+            )
             log.append(f"added global {row['Name']} ({row['Data Type']}, {pub})")
 
     if new_elems:

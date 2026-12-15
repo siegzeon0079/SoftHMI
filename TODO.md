@@ -140,7 +140,7 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](sysmac_plc/
 
 ---
 
-## Phase 7: v1.2.0 — Spanish Translation (EN / ES i18n)
+## Phase 7: v1.3.0 — Spanish Translation (EN / ES i18n)
 *Model tags: `[Model: Gemini Hydrogen]` = self-contained implementation / UI / tests; `[Model: Gemini Neon]` = PLC ST / safety-critical protocol work; `[Model: Gemini Neon → Gemini Hydrogen]` = plan/design with Neon, execute with Hydrogen; `[Model: Manual / Hardware]` = physical bench / Sysmac Studio verification.*
 
 - [x] **i18n Core & Persistence (`i18n.py`, `config_manager.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:** Create a lightweight zero-dependency dictionary translator (`t(key, **kwargs)`, `en`/`es` catalogs with English fallback, PyInstaller-safe without `.qm` compilation) and persist `"language": "en"` in `softhmi_config.json` & setup bundles (keeping 2-key `operator_lock` compatibility)
@@ -154,8 +154,8 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](sysmac_plc/
 
 ---
 
-## Phase 8: v1.3.0+ — Accurax G5 (`R88D-KN02H-ECT`) & EtherCAT Feature Backlog
-*Derived from [i576 Accurax G5 EtherCAT User's Manual](i576_accurax_g5_servomotors_drives_with_ethercat_control_users_manual_en.pdf) for initial target `R88D-KN02H-ECT` (200 VAC, 200 W, `R88M-K20030H`/`T`, CiA 402 / CoE). Broken into atomic, single-PR tasks ordered by dependency:*
+## Phase 8: v1.3.0 — Accurax G5 (`R88D-KN02H-ECT`) & EtherCAT Feature Backlog
+*Derived from the Omron i576 Accurax G5 EtherCAT User's Manual (local PDF, excluded via `.gitignore`) for initial target `R88D-KN02H-ECT` (200 VAC, 200 W, `R88M-K20030H`/`T`, CiA 402 / CoE). Broken into atomic, single-PR tasks ordered by dependency:*
 
 ### 8.1 G5 Object Dictionary, Product Catalog & Unit-Version Decoder (Foundation)
 - [x] **Create `g5_catalog.py` (pure Python, no Qt) `[Model: Gemini Hydrogen]`:** Add `G5_VENDOR_ID = 0x00000083`, `G5_PRODUCT_CODES` table from i576 p. 589 (`0x00000006` -> `R88D-KN02H-ECT`, plus all 100V/200V/400V models, rated watts, voltage, and valid `R88M-K*` motor pairings from Section 2-3-3)
@@ -260,26 +260,26 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](sysmac_plc/
   - [x] Route SDO mailbox tags through `_resolve_live_tag()`, call `unregister_session()` in audit tools (`M5`), and deduplicate rapid double-click pulse commands (`L1`) `[Model: Gemini Hydrogen]`
   - [x] Log Servo/Jog/Move/Custom-tag UI actions to `softhmi.ui`; in `app_logging.py`, set `propagate=False`, close stale file handlers on directory change, and validate `SOFTHMI_LOG_LEVEL` against named levels (`M9`) `[Model: Gemini Hydrogen]`
 
-### Wave 3 — CI, Packaging, i18n, PLC Tooling & Refactoring
-- [ ] **CI & Dependency Hygiene (`.github/workflows/ci.yml`, `requirements-dev.txt`) `[Model: Gemini Hydrogen]`:**
-  - [ ] Change CI pip `cache-dependency-path` from `requirements-dev.txt` to `requirements*.txt` and add `timeout-minutes: 15` (`H18`) `[Model: Gemini Hydrogen]`
-  - [ ] Pin versions in `requirements-dev.txt` and add `pyinstaller` (`M12`) `[Model: Gemini Hydrogen]`
-- [ ] **PyInstaller Spec & Release Packaging (`SoftHMI.spec`, `package_release.ps1`) `[Model: Gemini Hydrogen]`:**
-  - [ ] Add the 8 missing root modules (`aphyt_patch`, `axis_dialog`, `axis_manager`, `drive_snapshots`, `lab_report`, `plc_worker`, `tag_watch_dialog`, `ui_axis`) to `SoftHMI.spec` `hidden_imports` (`H19`) `[Model: Gemini Hydrogen]`
-  - [ ] Include `plc_worker.py` and `aphyt_patch.py` alongside `tools/plc_tag_checker.py` in `package_release.ps1` or remove the runtime dependency (`M12`) `[Model: Gemini Hydrogen]`
-- [ ] **Test Suite Quality & Coverage (`tests/conftest.py`, `tests/`) `[Model: Gemini Hydrogen]`:**
-  - [ ] Add shared `qapp` and `wait_until` fixtures in `tests/conftest.py` (`M12`) `[Model: Gemini Hydrogen]`
-  - [ ] Add direct tests for `drive_diag_dialog.py`, Wave 2 role/lifecycle fixes, and `SequenceRunner` long dwells/sticky flags (`M12`) `[Model: Gemini Hydrogen]`
-- [ ] **Spanish i18n Completeness (`main.py`, `ui_i18n.py`) `[Model: Gemini Hydrogen]`:**
-  - [ ] Keep translated Spanish status/alarm labels intact across `_on_telemetry_updated()` ticks in `main.py` (`M10`) `[Model: Gemini Hydrogen]`
-  - [ ] Translate dialog body controls (not just window titles) across dialogs (`M10`) `[Model: Gemini Hydrogen]`
-- [ ] **PLC Tooling, ST/TSV Parity & Docs (`tools/smc2_tool.py`, `sysmac_plc/`, `plc_worker.py`, `aphyt_patch.py`, `smc2_dialog.py`, `TODO.md`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
-  - [ ] Update `tools/smc2_tool.py` `op_sync` to preserve target Sysmac XML version/GUIDs and detect multi-POU local variable collisions (`H17`) `[Model: Gemini Neon]`
-  - [ ] Wire `fbMoveAbs` diagnostic outputs, add symmetric SDO `Busy` interlocks, clamp velocity `>= 1.0`, add `HMI_Act_FollowErr` & `HMI_SDO_StrData` to TSVs, poll `HMI_Sts_TravelBlocked` in Python, update `Section0_Ladder_Guide.md` (49 tags + `fbMoveAbs`/E-Stop), and sync `GlobalVariables_Sysmac.tsv` (`29` `Standard (HMI_*)` tags) (`M11`, `L5`) `[Model: Gemini Neon → Gemini Hydrogen]`
-  - [ ] Add `aphyt_patch.py` version check (`L2`), remove duplicate `_refresh_pairing_status` in `smc2_dialog.py` (`L4`), and clean up broken PDF link / `v1.2.0` vs `v1.3.0` label drift in `TODO.md` (`L6`) `[Model: Gemini Hydrogen]`
-- [ ] **CIP Poll Batching & Core Module Refactoring (`plc_worker.py`, `main.py`, `smc2_dialog.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
-  - [ ] Batch or stagger non-critical CIP tag reads in `plc_worker.py` so normal poll ticks stay within the 100 ms budget (`M3`) `[Model: Gemini Neon]`
-  - [ ] Split oversized modules along clean boundaries: `plc_worker.py` → `tag_profiles.py`, `motion_simulator.py`, `sdo_mailbox.py`; `main.py` → `ui_customization.py`, `ui_units.py`, `ui_smc2_drives.py`; `smc2_dialog.py` → `drive_params_dialog.py` (`H20`) `[Model: Gemini Neon → Gemini Hydrogen]`
+### Wave 3 — CI, Packaging, i18n, PLC Tooling & Refactoring (Completed)
+- [x] **CI & Dependency Hygiene (`.github/workflows/ci.yml`, `requirements-dev.txt`) `[Model: Gemini Hydrogen]`:**
+  - [x] Change CI pip `cache-dependency-path` from `requirements-dev.txt` to `requirements*.txt` and add `timeout-minutes: 15` (`H18`) `[Model: Gemini Hydrogen]`
+  - [x] Pin versions in `requirements-dev.txt` and add `pyinstaller` (`M12`) `[Model: Gemini Hydrogen]`
+- [x] **PyInstaller Spec & Release Packaging (`SoftHMI.spec`, `package_release.ps1`) `[Model: Gemini Hydrogen]`:**
+  - [x] Add the 8 missing root modules (`aphyt_patch`, `axis_dialog`, `axis_manager`, `drive_snapshots`, `lab_report`, `plc_worker`, `tag_watch_dialog`, `ui_axis`) to `SoftHMI.spec` `hidden_imports` (`H19`) `[Model: Gemini Hydrogen]`
+  - [x] Include `plc_worker.py` and `aphyt_patch.py` alongside `tools/plc_tag_checker.py` in `package_release.ps1` or remove the runtime dependency (`M12`) `[Model: Gemini Hydrogen]`
+- [x] **Test Suite Quality & Coverage (`tests/conftest.py`, `tests/`) `[Model: Gemini Hydrogen]`:**
+  - [x] Add shared `qapp` and `wait_until` fixtures in `tests/conftest.py` (`M12`) `[Model: Gemini Hydrogen]`
+  - [x] Add direct tests for `drive_diag_dialog.py`, Wave 2 role/lifecycle fixes, and `SequenceRunner` long dwells/sticky flags (`M12`) `[Model: Gemini Hydrogen]`
+- [x] **Spanish i18n Completeness (`main.py`, `ui_i18n.py`) `[Model: Gemini Hydrogen]`:**
+  - [x] Keep translated Spanish status/alarm labels intact across `_on_telemetry_updated()` ticks in `main.py` (`M10`) `[Model: Gemini Hydrogen]`
+  - [x] Translate dialog body controls (not just window titles) across dialogs (`M10`) `[Model: Gemini Hydrogen]`
+- [x] **PLC Tooling, ST/TSV Parity & Docs (`tools/smc2_tool.py`, `sysmac_plc/`, `plc_worker.py`, `aphyt_patch.py`, `smc2_dialog.py`, `TODO.md`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
+  - [x] Update `tools/smc2_tool.py` `op_sync` to preserve target Sysmac XML version/GUIDs and detect multi-POU local variable collisions (`H17`) `[Model: Gemini Neon]`
+  - [x] Wire `fbMoveAbs` diagnostic outputs, add symmetric SDO `Busy` interlocks, clamp velocity `>= 1.0`, add `HMI_Act_FollowErr` & `HMI_SDO_StrData` to TSVs, poll `HMI_Sts_TravelBlocked` in Python, update `Section0_Ladder_Guide.md` (49 tags + `fbMoveAbs`/E-Stop), and sync `GlobalVariables_Sysmac.tsv` (`29` `Standard (HMI_*)` tags) (`M11`, `L5`) `[Model: Gemini Neon → Gemini Hydrogen]`
+  - [x] Add `aphyt_patch.py` version check (`L2`), remove duplicate `_refresh_pairing_status` in `smc2_dialog.py` (`L4`), and clean up broken PDF link / `v1.2.0` vs `v1.3.0` label drift in `TODO.md` (`L6`) `[Model: Gemini Hydrogen]`
+- [x] **CIP Poll Batching & Core Module Refactoring (`plc_worker.py`, `main.py`, `smc2_dialog.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
+  - [x] Batch or stagger non-critical CIP tag reads in `plc_worker.py` so normal poll ticks stay within the 100 ms budget (`M3`) `[Model: Gemini Neon]`
+  - [x] Split oversized modules along clean boundaries: `plc_worker.py` → `tag_profiles.py`, `motion_simulator.py`, `sdo_mailbox.py`; `main.py` → `ui_customization.py`, `ui_units.py`, `ui_smc2_drives.py`; `smc2_dialog.py` → `drive_params_dialog.py` (`H20`) `[Model: Gemini Neon → Gemini Hydrogen]`
 
 ### Physical PLC Bench Updates (`pruebaplc_synced_6.smc2` `Section0` in Sysmac Studio)
 - [ ] **P0 — Inline ST Watchdog, E-Stop Clear & Parameter Clamp (Before Rung 0) `[Model: Manual / Hardware]`:** Monitor `HMI_Heartbeat` (`1s` TON), clear `HMI_Cmd_ServoOn` + momentary motion commands on `wd_trip OR HMI_Sts_EStop`, compute `cmd_vel := LIMIT(1.0, ABS(HMI_Param_TargetVel), 500000.0)`, and add `R_TRIG` edges (`rtHome`, `rtMoveRel`, `rtMoveAbs`)
@@ -287,6 +287,92 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](sysmac_plc/
 - [ ] **P0 — Update Rungs 1, 2, 4, 5 & Axis Velocity Cap `[Model: Manual / Hardware]`:** OR `HMI_Cmd_ServoOn` on Rung 1, add `/MFaultLvl.Active` + `/DrvAlarm` + `/HMI_Sts_EStop` on Rung 2, gate Rung 4 with `rtHome.Q` & `cmdOk` (stop auto-homing on power-on), gate Rung 5 with `rtMoveRel.Q` & travel clamp, and cap `MC_Axis000` `MaxVelocity`/`MaxJogVelocity` to `500,000`
 - [ ] **P1 — Rungs 6, 8, 8b & Rung 9 Telemetry Feedback `[Model: Manual / Hardware]`:** Add `fbReset` (`MC_Reset`), `fbJog` (`MC_MoveJog`), `fbMoveAbs` (`MC_MoveAbsolute`), and Rung 9 Inline ST copying `MC_Axis000.Act.*`, `Details.Homed`, `DrvStatus.*`, `MFaultLvl.*`, `HMI_Sts_PLCRun`, `HMI_Sts_ECATOk`, and latched `HMI_Sts_TravelBlocked`
 - [ ] **P2 — Rung 10 CoE SDO Mailbox (Optional) `[Model: Manual / Hardware]`:** Add `EC_CoESDORead` / `EC_CoESDOWrite` with `sdoBuf := 0` before reads and symmetric `Busy` interlocks
+
+---
+
+## Investigation: Second PLC Connection Method
+
+**Goal:** Add a second PLC connection method for the Omron **NJ301-1100** (Sysmac Studio v1.30) that integrates seamlessly with `PlcWorker`, tag profiles (`Test Ladder (Section0)` / `Standard (HMI_*)`), multi-axis routing, CoE SDO mailbox, watchdog (`HMI_Heartbeat`), `TagAuditDialog`, `TagWatchDialog`, and Windows PyInstaller packaging.
+
+### 1. Evaluated Connection Options for Omron NJ301-1100
+
+| Option | Protocol / Transport | PLC-Side Changes | Symbol Discovery | Batch Polling (`0x0A`) | Dependencies & License | Verdict |
+|---|---|---|---|---|---|---|
+| **1. Native Pure-Python Sync CIP** *(Recommended Primary)* | EtherNet/IP Explicit CIP (`44818/TCP`, `0x4C`/`0x4D` + `0x0A` Multi-Service + `0x6B`/`0x6C`) | **None** (uses existing `Publish Only` globals) | **Yes** (Class `0x6B`/`0x6C`) | **Yes** (~2–5 ms/tick, also solves Wave 3 `M3`) | **None** (Python stdlib `socket`/`struct`) | **Best drop-in**; removes `aphyt` GPLv2 + asyncio loop lock + monkey-patch fragility |
+| **2. `libplctag` (`plctag.dll` + `ctypes`/`pyplctag`)** | EtherNet/IP CIP (`protocol=ab_eip&plc=omron-njnx`) | **None** (uses existing `Publish Only` globals) | **No** (`@tags` is Rockwell-only; requires `.smc2`/TSV fallback) | Partial (`elem_count=1` & string prefix quirks) | External `plctag.dll` (MPL 2.0 / LGPL 2+) | Viable C-backed alternative if PyInstaller bundles `plctag.dll` |
+| **3. Omron FINS/UDP** (`9600/UDP`, stdlib `socket` or `fins-driver`) | FINS Memory Area Read/Write (`0101`/`0102`) | **High** (enable FINS/UDP + CJ Memory Settings + `AT` map every tag to `DM`/`CIO`) | **No** | Contiguous DM block reads only | None (stdlib UDP) or `fins-driver` | Best **non-CIP fallback** if CIP Class 3 channels are exhausted, but breaks zero-PLC-change symbolic workflow |
+| **4. Modbus TCP** (`pymodbus`) | Modbus TCP (`502/TCP`) | **High** (NJ301 has no built-in server; requires `MTCP_NJNX` FB library + register map) | **No** | Coils/Registers only | `pymodbus` | Too much PLC ladder/ST overhead for NJ301 |
+| **5. OPC UA** (`asyncua`) | OPC UA (`4840/TCP`) | **Blocked** (NJ301-1100 has no native OPC UA server; built-in only on NJ501/NX102/NX1P2/NX701) | N/A | N/A | N/A | **Ruled out** without an external gateway |
+| **6. `pycomm3`** (`LogixDriver` / `CIPDriver`) | EtherNet/IP CIP | **None** | **No** | Rockwell-specific | `pycomm3` | **Ruled out** (`LogixDriver` is Allen-Bradley only; raw `CIPDriver` has no edge over Option 1) |
+| **7. Built-in USB Port** | Proprietary Sysmac USB | N/A | N/A | N/A | Undocumented | **Ruled out** (Sysmac Studio programming/debug only) |
+
+### 2. Recommended Seamless Integration Architecture (`plc_transport.py`)
+Keep `PlcWorker` ([plc_worker.py](plc_worker.py)) unchanged at the signal/queue/simulator boundary by extracting a thin transport abstraction:
+- **`PlcTransport` protocol (`plc_transport.py`):** `connect(ip, timeout_s)`, `close()`, `is_connected()`, `list_variables() -> dict[str, str]`, `read_tag(name)`, `read_tags(names) -> dict[str, Any]` (supports single or `0x0A` Multiple Service Packet batching), `write_tag(name, value)`.
+- **`AphytCipTransport` (Default):** Wraps existing `aphyt` + [aphyt_patch.py](aphyt_patch.py) so current behavior remains 100% unchanged.
+- **`NativeCipTransport` (Second Method):** Pure-Python synchronous TCP CIP client implementing `RegisterSession` (`0x65`), `ForwardOpen` / `UnconnectedSend`, `0x4C` Read Tag, `0x4D` Write Tag, `0x0A` Multiple Service Packet batch reads, and Omron `0x6B`/`0x6C` variable dictionary discovery with deterministic `socket.settimeout(...)` (no `asyncio` event-loop locks).
+- **`create_transport(backend)` factory + UI/Config:** Persist `"connection_backend": "aphyt" | "native_cip"` in [config_manager.py](config_manager.py), expose selector in [hmi_designer.py](hmi_designer.py) / header (preserving `1024×720` clearance), and reuse the same factory in [tag_audit_dialog.py](tag_audit_dialog.py) and [tools/plc_tag_checker.py](tools/plc_tag_checker.py).
+
+### 3. Implementation Roadmap
+See **Phase 11** below for the atomic, dependency-ordered tasks, target files, and model assignments for `PlcTransport` and `NativeCipTransport`.
+
+---
+
+## Phase 11: v1.5.0 — Native Pure-Python Sync CIP Transport (`NativeCipTransport`)
+*Zero-dependency synchronous EtherNet/IP CIP transport (`socket`/`struct`) for Omron NJ301-1100 (`44818/TCP`), engineered to drop in seamlessly behind a shared `PlcTransport` interface alongside the existing `aphyt` backend. Model tags follow the Phase 7/8/10 convention (`[Model: Gemini Neon]` = protocol framing/codecs/concurrency; `[Model: Gemini Hydrogen]` = config/UI/CLI/packaging/tests; `[Model: Gemini Neon → Gemini Hydrogen]` = design with Neon, implement/test with Hydrogen; `[Model: Manual / Hardware]` = live NJ301 bench).*
+
+### 11.1 Transport Abstraction & `AphytCipTransport` Seam
+- [ ] **Define `PlcTransport` Protocol & Factory (`plc_transport.py`) `[Model: Gemini Neon]`:**
+  - [ ] Specify `PlcTransport` interface (`connect(ip, connect_timeout=3.0, reply_timeout=5.0)`, `close()`, `is_connected()`, `refresh_variables()`, `list_user_variables()`, `get_variable_types()`, `read_tag(name)`, `read_tags(names) -> dict[str, Any]`, `write_tag(name, value)`) and `TransportError` / `TagNotFoundError` exceptions
+  - [ ] Implement `create_transport(backend: str = "aphyt") -> PlcTransport` supporting `"aphyt"` and `"native_cip"` (with clean `ValueError` on unknown backend)
+- [ ] **Implement `AphytCipTransport` Wrapper (`plc_transport.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
+  - [ ] Wrap `aphyt.omron.NSeries` + [aphyt_patch.py](aphyt_patch.py) inside `AphytCipTransport`, preserving `connect_explicit`, `register_session`, `update_variable_dictionary`, `unregister_session`, `close_explicit`, and single-tag `read_tags()` fallback
+- [ ] **Refactor `PlcWorker` to Use `PlcTransport` (`plc_worker.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
+  - [ ] Accept `connection_backend: str = "aphyt"` on `PlcWorker.__init__` and route `_connect_live()`, `_disconnect_live()`, `_read_live_tags()`, `_write_single()`, `_write_heartbeat()`, `_emit_discovered_symbols()`, `_step_sdo_queue()`, `_step_sdo_write_queue()`, `_step_drive_scan()`, and `_step_diag_requests()` through `self._transport`
+  - [ ] Use `self._transport.read_tags(...)` in `_read_live_tags()` so `NativeCipTransport` automatically batches core/optional reads via `0x0A` while `AphytCipTransport` remains 100% unchanged
+  - [ ] Keep `self._eip` compatibility or update existing `mocked aphyt` unit tests cleanly without breaking any Phase 1–10 tests
+
+### 11.2 Native EtherNet/IP Framing & Omron CIP Codec (`native_cip.py`)
+- [ ] **EtherNet/IP Encapsulation & TCP Framing (`native_cip.py`) `[Model: Gemini Neon]`:**
+  - [ ] Implement 24-byte EtherNet/IP encapsulation header pack/unpack (`command`, `length`, `session_handle`, `status`, `sender_context`, `options`) and deterministic `socket.create_connection` + `recv_exact()` with `SO_TCP_NODELAY` and socket close on timeout/partial frame
+  - [ ] Implement `RegisterSession` (`0x65`), `UnregisterSession` (`0x66`), and `SendRRData` (`0x6F`) UCMM Common Packet Format (Null Address Item `0x0000` + Unconnected Data Item `0x00B2`)
+  - [ ] Enforce bounded retry loop (max 3 retries, 30–90 ms backoff) on CIP General Status `0x02` (Resource Unavailable), mirroring [aphyt_patch.py](aphyt_patch.py)
+- [ ] **CIP Path & Omron Data Type Codec (`native_cip.py`) `[Model: Gemini Neon]`:**
+  - [ ] Implement ANSI Extended Symbolic Segment (`0x91` + length + ASCII tag + even-byte pad) and Logical Class/Instance (`0x20`/`0x24`) path builders
+  - [ ] Implement little-endian encode/decode for all SoftHMI & NJ301 IEC types: `BOOL` (`0xC1`), `SINT` (`0xC2`), `INT` (`0xC3`), `DINT` (`0xC4`), `LINT` (`0xC5`), `USINT` (`0xC6`), `UINT` (`0xC7`), `UDINT` (`0xC8`), `ULINT` (`0xC9`), `REAL` (`0xCA`), `LREAL` (`0xCB`), `STRING` (`0xD0` 2-byte length prefix), `BYTE` (`0xD1`), `WORD` (`0xD2`), `DWORD` (`0xD3`), `LWORD` (`0xD4`)
+
+### 11.3 Symbolic Read/Write (`0x4C`/`0x4D`), `0x0A` Batching & Symbol Discovery
+- [ ] **Single-Tag Read (`0x4C`) & Typed Write (`0x4D`) (`native_cip.py`, `plc_transport.py`) `[Model: Gemini Neon]`:**
+  - [ ] Implement `read_tag(name)` (`0x4C`, `elem_count=1`) decoding CIP data type code + payload (and 2-byte `WORD`/`UINT` handling compatible with `_cip_to_int`)
+  - [ ] Implement `write_tag(name, value)` (`0x4D`) using cached PLC variable type code from symbol discovery (with `0x4C` or `GetAttributeAll` type lookup fallback for uncached tags)
+- [ ] **Multiple Service Packet (`0x0A`) Batch Reader (`native_cip.py`, `plc_transport.py`) `[Model: Gemini Neon]`:**
+  - [ ] Pack `0x4C` sub-requests into `0x0A` Multiple Service Packet frames respecting the NJ301 UCMM `502`-byte request/reply budget (auto-chunking into minimal frames per poll cycle)
+  - [ ] Handle CIP `0x1E` (Embedded Service Error) cleanly: return valid values for succeeding sub-tags and surface per-tag status (`0x05` Path Destination Unknown, etc.) so missing optional tags are detected without failing the whole batch
+- [ ] **Omron Symbol Dictionary Discovery (`native_cip.py`, `plc_transport.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
+  - [ ] Query Omron Tag Name Server (`Class 0x6A` / `GetInstanceList` `0x55`) and Variable Object (`Class 0x6B` / `Class 0x6C` `GetAttributeAll` `0x01`) to populate user-published variable names, canonical casing, and IEC/CIP type names for `TagWatchDialog`, `TagAuditDialog`, and `plc_tag_checker.py`
+
+### 11.4 Config Persistence, Backend Selector, Audit Tools & Packaging
+- [ ] **Persist `connection_backend` Setting (`config_manager.py`) `[Model: Gemini Hydrogen]`:**
+  - [ ] Add `"connection_backend": "aphyt"` to `DEFAULT_CONFIG` and validate against `("aphyt", "native_cip")` in `_merge_config_dict()` (preserving bundle export/import compatibility)
+- [ ] **UI Backend Selector & i18n (`hmi_designer.py`, `main.py`, `ui_admin.py`, `i18n.py`) `[Model: Gemini Hydrogen]`:**
+  - [ ] Add `Connection Backend` (`aphyt (Default)` / `Native Sync CIP (0x0A Batch)`) selector in `HmiDesignerDialog` (Engineer-gated, applied while disconnected) or compact header control without regressing `1024×720` layout clearance
+  - [ ] Add EN/ES translations in `i18n.py` and log active backend in `PlcWorker` startup/connection messages (`softhmi.plc`)
+- [ ] **Audit Tools & PyInstaller Spec (`tag_audit_dialog.py`, `tools/plc_tag_checker.py`, `SoftHMI.spec`) `[Model: Gemini Hydrogen]`:**
+  - [ ] Route `run_tag_audit()` (`tag_audit_dialog.py`) and `tools/plc_tag_checker.py` through `create_transport(backend)` and add `--backend` CLI option
+  - [ ] Add `plc_transport` and `native_cip` to `SoftHMI.spec` `hidden_imports` (and `package_release.ps1` if needed)
+
+### 11.5 Loopback Mock CIP Server & Transport Parity Test Suite
+- [ ] **Build In-Process Loopback Mock NJ301 CIP Server (`tests/test_native_cip.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
+  - [ ] Implement a lightweight `socketserver` / `threading` TCP mock server speaking `0x65` `RegisterSession`, `0x66` `UnregisterSession`, `0x6F` `SendRRData`, `0x4C`, `0x4D`, `0x0A` (including `0x1E` partial errors), `0x02` busy retry, and `0x6A`/`0x6B` symbol listing
+  - [ ] Verify framing, all IEC/CIP types (`BOOL`, `WORD`, `UINT`, `DINT`, `UDINT`, `LREAL`, `STRING`), timeout cleanup on stalled sockets, and `0x0A` multi-chunk batching
+- [ ] **Transport Parity & `PlcWorker` Integration Tests (`tests/test_plc_transport.py`) `[Model: Gemini Hydrogen]`:**
+  - [ ] Verify `AphytCipTransport` vs `NativeCipTransport` parity across `PlcWorker` (live poll, parameter readback, SDO mailbox tags, `TagAuditDialog`, `TagWatchDialog`, reconnect backoff)
+  - [ ] Verify `config_manager.py` round-trip, `SoftHMI.spec` hidden imports, `ruff check .`, and full `pytest -q` pass
+
+### 11.6 Live NJ301-1100 Hardware Verification & Rollout
+- [ ] **Bench Verification on `192.168.250.1` `[Model: Manual / Hardware]`:**
+  - [ ] Run `tools/plc_tag_checker.py --ip 192.168.250.1 --backend native_cip` and confirm `48/48` `Test Ladder (Section0)` tags + `HMI_Sts_EStop` discovery
+  - [ ] Benchmark poll cycle latency (`poll_ms`) of `NativeCipTransport` (`0x0A` batching) vs `AphytCipTransport` over 5+ minutes of jog/move/SDO operations and verify clean disconnect/reconnect on Ethernet cable pull
 
 ---
 

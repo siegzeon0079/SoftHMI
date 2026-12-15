@@ -22,6 +22,18 @@
     rtHome    : R_TRIG;   // rising-edge detector for HMI_Cmd_Home
     rtMoveRel : R_TRIG;   // rising-edge detector for HMI_Cmd_MoveRel
     rtMoveAbs : R_TRIG;   // rising-edge detector for HMI_Cmd_MoveAbs
+    mvr_D     : BOOL;
+    mvr_Bsy   : BOOL;
+    mvr_Actv  : BOOL;
+    mvr_Ca    : BOOL;
+    mvr_Err   : BOOL;
+    mvr_ErrID : WORD;
+    mva_D     : BOOL;
+    mva_Bsy   : BOOL;
+    mva_Actv  : BOOL;
+    mva_Ca    : BOOL;
+    mva_Err   : BOOL;
+    mva_ErrID : WORD;
     // Optional Section 9 (CoE SDO Parameter Reader / Writer):
     fbCoERead  : EC_CoESDORead;
     fbCoEWrite : EC_CoESDOWrite;
@@ -147,12 +159,12 @@ mvr(
     Deceleration   := MAX(1.0, ABS(HMI_Param_Decel)),
     Jerk           := MAX(0.0, HMI_Param_Jerk),
     BufferMode     := _eMC_BUFFER_MODE#_mcAborting,
-    Done           => mv_D,
-    Busy           => mv_Bsy,
-    Active         => mv_Actv,
-    CommandAborted => mv_Ca,
-    Error          => mv_Err,
-    ErrorID        => mv_ErrID
+    Done           => mvr_D,
+    Busy           => mvr_Bsy,
+    Active         => mvr_Actv,
+    CommandAborted => mvr_Ca,
+    Error          => mvr_Err,
+    ErrorID        => mvr_ErrID
 );
 
 fbMoveAbs(
@@ -166,8 +178,27 @@ fbMoveAbs(
     Deceleration   := MAX(1.0, ABS(HMI_Param_Decel)),
     Jerk           := MAX(0.0, HMI_Param_Jerk),
     Direction      := _eMC_DIRECTION#_mcNoDirection, // Linear mode (use _eMC_DIRECTION#_mcShortestWay for Rotary)
-    BufferMode     := _eMC_BUFFER_MODE#_mcAborting
+    BufferMode     := _eMC_BUFFER_MODE#_mcAborting,
+    Done           => mva_D,
+    Busy           => mva_Bsy,
+    Active         => mva_Actv,
+    CommandAborted => mva_Ca,
+    Error          => mva_Err,
+    ErrorID        => mva_ErrID
 );
+
+mv_D    := mvr_D OR mva_D;
+mv_Bsy  := mvr_Bsy OR mva_Bsy;
+mv_Actv := mvr_Actv OR mva_Actv;
+mv_Ca   := mvr_Ca OR mva_Ca;
+mv_Err  := mvr_Err OR mva_Err;
+IF mva_Err THEN
+    mv_ErrID := mva_ErrID;
+ELSIF mvr_Err THEN
+    mv_ErrID := mvr_ErrID;
+ELSE
+    mv_ErrID := 16#0000;
+END_IF;
 
 // ---------------------------------------------------------------------------
 // 7. Telemetry & Axis Status Feedback -> SoftHMI (100 ms CIP Poll)
@@ -175,6 +206,7 @@ fbMoveAbs(
 HMI_Act_Pos        := MC_Axis000.Act.Pos;
 HMI_Act_Vel        := MC_Axis000.Act.Vel;
 HMI_Act_Torque     := MC_Axis000.Act.Trq;
+HMI_Act_FollowErr  := MC_Axis000.Cmd.Pos - MC_Axis000.Act.Pos;
 pwr_homed          := MC_Axis000.Details.Homed;
 HMI_Sts_Busy       := MC_Axis000.Status.Discrete OR MC_Axis000.Status.Continuous OR MC_Axis000.Details.Homing;
 HMI_Sts_AxisError  := MC_Axis000.MFaultLvl.Active;

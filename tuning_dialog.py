@@ -226,7 +226,7 @@ class TuningAssistantDialog(QDialog):
         self.btn_apply_tuning = QPushButton("Apply Tuning SDOs")
         self.btn_apply_tuning.setObjectName("btn_apply_tuning")
         self.btn_apply_tuning.clicked.connect(self.apply_tuning)
-        self.btn_close = QPushButton("Close")
+        self.btn_close = QPushButton(t("dlg.common.close"))
         self.btn_close.clicked.connect(self.close)
         btn_row.addWidget(self.btn_capture_backup)
         btn_row.addWidget(self.btn_apply_tuning)

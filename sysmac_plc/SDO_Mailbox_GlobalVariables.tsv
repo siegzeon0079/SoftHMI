@@ -6,6 +6,7 @@ HMI_SDO_ReadReq	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: EC_CoESDORead Exec
 HMI_SDO_Done	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: EC_CoESDORead Done handshake
 HMI_SDO_Err	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: EC_CoESDORead Error flag
 HMI_SDO_Data	DINT	0		FALSE	FALSE	Publish Only	SoftHMI: CoE SDO readback value (DINT)
+HMI_SDO_StrData	STRING[32]	''		FALSE	FALSE	Publish Only	SoftHMI: Optional CoE SDO string readback (1008h/100Ah)
 HMI_SDO_WriteData	DINT	0		FALSE	FALSE	Publish Only	SoftHMI: CoE SDO value to write (DINT)
 HMI_SDO_WriteSize	UDINT	2		FALSE	FALSE	Publish Only	SoftHMI: CoE SDO byte length (1, 2, or 4 bytes for EC_CoESDOWrite.Size)
 HMI_SDO_WriteReq	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: EC_CoESDOWrite Execute trigger

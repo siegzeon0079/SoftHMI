@@ -93,7 +93,7 @@ class LabExercisesDialog(QDialog):
         bottom.addWidget(self.btn_reset_lab)
         bottom.addWidget(self.btn_export_submission)
         bottom.addStretch(1)
-        self.btn_close = QPushButton("Close")
+        self.btn_close = QPushButton(t("dlg.common.close"))
         self.btn_close.clicked.connect(self.close)
         bottom.addWidget(self.btn_close)
         root.addLayout(bottom)

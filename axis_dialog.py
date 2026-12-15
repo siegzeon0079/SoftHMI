@@ -90,9 +90,9 @@ class AxesConfigDialog(QDialog):
         root.addWidget(self.tbl_axes, 1)
 
         action_row = QHBoxLayout()
-        self.btn_add_axis = QPushButton("Add Axis")
-        self.btn_remove_axis = QPushButton("Remove Selected")
-        self.btn_reset_default = QPushButton("Reset Default")
+        self.btn_add_axis = QPushButton(t("dlg.axis.add"))
+        self.btn_remove_axis = QPushButton(t("dlg.axis.remove"))
+        self.btn_reset_default = QPushButton(t("dlg.axis.reset"))
         action_row.addWidget(self.btn_add_axis)
         action_row.addWidget(self.btn_remove_axis)
         action_row.addWidget(self.btn_reset_default)

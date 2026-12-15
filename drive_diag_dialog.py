@@ -73,29 +73,29 @@ class DriveDiagDialog(QDialog):
         top.addWidget(self.lbl_node)
         top.addStretch(1)
 
-        self.btn_refresh = QPushButton("Refresh Status & History")
+        self.btn_refresh = QPushButton(t("dlg.diag.refresh"))
         self.btn_refresh.setObjectName("btn_diag_refresh")
         self.btn_refresh.clicked.connect(self._on_refresh_clicked)
         top.addWidget(self.btn_refresh)
 
-        self.btn_error_reset = QPushButton("Drive Error Reset (4107)")
+        self.btn_error_reset = QPushButton(t("dlg.diag.error_reset"))
         self.btn_error_reset.setObjectName("btn_diag_error_reset")
         self.btn_error_reset.clicked.connect(self._on_error_reset_clicked)
         top.addWidget(self.btn_error_reset)
 
-        self.btn_clear_history = QPushButton("Clear History (2100)")
+        self.btn_clear_history = QPushButton(t("dlg.diag.clear_history"))
         self.btn_clear_history.setObjectName("btn_diag_clear_history")
         self.btn_clear_history.clicked.connect(self._on_clear_history_clicked)
         top.addWidget(self.btn_clear_history)
 
-        self.btn_merge_alarms = QPushButton("Merge to Alarm Log")
+        self.btn_merge_alarms = QPushButton(t("dlg.diag.merge_alarms"))
         self.btn_merge_alarms.setObjectName("btn_diag_merge_alarms")
         self.btn_merge_alarms.clicked.connect(self._on_merge_clicked)
         top.addWidget(self.btn_merge_alarms)
         root.addLayout(top)
 
         # Live CiA 402 + Statusword 1 + CN1/CN8 I/O summary
-        grp_io = QGroupBox("CiA 402 Status & CN1 / CN8 STO I/O")
+        grp_io = QGroupBox(t("dlg.diag.grp_io"))
         io_layout = QVBoxLayout(grp_io)
 
         summary_row = QHBoxLayout()
@@ -103,7 +103,7 @@ class DriveDiagDialog(QDialog):
         self.lbl_state_machine.setStyleSheet("font-weight: 600;")
         self.lbl_sw1_flags = QLabel("4000h Flags: --")
         self.lbl_sysmac_status = QLabel("2002:01h Sysmac: --")
-        self.lbl_active_err = QLabel("Active Fault/Warning: None")
+        self.lbl_active_err = QLabel(t("dlg.diag.active_none"))
         summary_row.addWidget(self.lbl_state_machine, 1)
         summary_row.addWidget(self.lbl_sw1_flags, 1)
         summary_row.addWidget(self.lbl_sysmac_status, 1)
@@ -126,13 +126,13 @@ class DriveDiagDialog(QDialog):
         root.addWidget(grp_io)
 
         # Touch Probe / Latch (60B8-60BD)
-        grp_tp = QGroupBox("Touch Probe / Latch (60B8–60BDh)")
+        grp_tp = QGroupBox(t("dlg.diag.grp_tp"))
         tp_lay = QHBoxLayout(grp_tp)
-        self.btn_arm_tp1 = QPushButton("Arm TP1 (60B8)")
+        self.btn_arm_tp1 = QPushButton(t("dlg.diag.arm_tp1"))
         self.btn_arm_tp1.clicked.connect(lambda: self._on_arm_tp(self._node_adr) if self._on_arm_tp else None)
-        self.btn_sim_latch = QPushButton("Sim: Trigger Latch")
+        self.btn_sim_latch = QPushButton(t("dlg.diag.sim_latch"))
         self.btn_sim_latch.clicked.connect(lambda: self._on_sim_latch() if self._on_sim_latch else None)
-        self.btn_read_tp = QPushButton("Read Latch")
+        self.btn_read_tp = QPushButton(t("dlg.diag.read_tp"))
         self.btn_read_tp.clicked.connect(lambda: self._on_read_tp(self._node_adr) if self._on_read_tp else None)
         self.lbl_tp_values = QLabel("60B9h: 0x0000 | TP1+: 0 | TP1-: 0 | TP2+: 0 | TP2-: 0")
         tp_lay.addWidget(self.btn_arm_tp1)
@@ -143,7 +143,13 @@ class DriveDiagDialog(QDialog):
 
         # 10F3 Diagnosis History table
         self.tbl_diag_history = QTableWidget(0, len(self._HIST_COLS))
-        self.tbl_diag_history.setHorizontalHeaderLabels(list(self._HIST_COLS))
+        self.tbl_diag_history.setHorizontalHeaderLabels([
+            t("dlg.diag.col_slot"),
+            t("dlg.diag.col_code"),
+            t("dlg.diag.col_severity"),
+            t("dlg.diag.col_desc"),
+            t("dlg.diag.col_action"),
+        ])
         self.tbl_diag_history.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.tbl_diag_history.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.tbl_diag_history.verticalHeader().setVisible(False)
@@ -156,9 +162,9 @@ class DriveDiagDialog(QDialog):
         root.addWidget(self.tbl_diag_history, 1)
 
         bottom = QHBoxLayout()
-        self.lbl_diag_status = QLabel("Click 'Refresh Status & History' while connected.")
+        self.lbl_diag_status = QLabel(t("dlg.diag.status_hint"))
         bottom.addWidget(self.lbl_diag_status, 1)
-        self.btn_close = QPushButton("Close")
+        self.btn_close = QPushButton(t("dlg.common.close"))
         self.btn_close.clicked.connect(self.close)
         bottom.addWidget(self.btn_close)
         root.addLayout(bottom)
@@ -259,7 +265,7 @@ class DriveDiagDialog(QDialog):
         self._set_sig_badge("EXT1", f"EXT1: {'ON' if din.ext1 else 'OFF'}", on_green if din.ext1 else off_gray)
         self._set_sig_badge("EXT2", f"EXT2: {'ON' if din.ext2 else 'OFF'}", on_green if din.ext2 else off_gray)
         self._set_sig_badge("EXT3", f"EXT3: {'ON' if din.ext3 else 'OFF'}", on_green if din.ext3 else off_gray)
-        self._set_sig_badge("STO", "STO: ACTIVE" if din.sto_active else "STO: SAFE", red if din.sto_active else on_green)
+        self._set_sig_badge("STO", t("g5.sto_active") if din.sto_active else t("g5.sto_safe"), red if din.sto_active else on_green)
 
     def update_diag_history(self, payload: dict[str, Any]) -> None:
         err_603f = int(payload.get("error_603f", 0) or 0)
@@ -273,7 +279,7 @@ class DriveDiagDialog(QDialog):
             self.lbl_active_err.setText(f"Active Warning: {warn.name} — {warn.action}")
             self.lbl_active_err.setStyleSheet("color: #fbbf24; font-weight: 600;")
         else:
-            self.lbl_active_err.setText("Active Fault/Warning: None")
+            self.lbl_active_err.setText(t("dlg.diag.active_none"))
             self.lbl_active_err.setStyleSheet("color: #34d399; font-weight: 600;")
 
         entries: list[DiagHistoryEntry] = list(payload.get("entries", []))

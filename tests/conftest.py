@@ -7,7 +7,9 @@ import os
 import sys
 import threading
 import time
-from typing import Any
+from typing import Any, Callable
+
+import pytest
 
 DEFAULT_TEST_TIMEOUT_SEC = 30.0
 DEFAULT_SUITE_TIMEOUT_SEC = 180.0
@@ -112,3 +114,29 @@ def pytest_sessionfinish(session: Any, exitstatus: int) -> None:
             app.processEvents()
     except Exception:
         pass
+
+
+@pytest.fixture(scope="session")
+def qapp() -> Any:
+    """Provide a shared offscreen QApplication instance for Qt tests."""
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+
+    return QApplication.instance() or QApplication(sys.argv)
+
+
+@pytest.fixture()
+def wait_until(qapp: Any) -> Callable[..., bool]:
+    """Return a helper ``wait_until(predicate, timeout_s=3.0, step_s=0.02)`` that pumps Qt events."""
+
+    def _wait(predicate: Callable[[], Any], timeout_s: float = 3.0, step_s: float = 0.02) -> bool:
+        deadline = time.monotonic() + float(timeout_s)
+        while time.monotonic() < deadline:
+            qapp.processEvents()
+            if predicate():
+                return True
+            time.sleep(float(step_s))
+        qapp.processEvents()
+        return bool(predicate())
+
+    return _wait

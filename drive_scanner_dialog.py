@@ -70,7 +70,7 @@ class DriveScannerDialog(QDialog):
 
         # Top scan bar
         top = QHBoxLayout()
-        top.addWidget(QLabel("Nodes:"))
+        top.addWidget(QLabel(t("dlg.scan.nodes")))
         self.line_node_range = QLineEdit(initial_range)
         self.line_node_range.setPlaceholderText("e.g. 1-8, 12")
         self.line_node_range.setMaximumWidth(180)
@@ -81,12 +81,12 @@ class DriveScannerDialog(QDialog):
         self.cbo_preset.currentTextChanged.connect(self._on_preset_changed)
         top.addWidget(self.cbo_preset)
 
-        self.btn_start_scan = QPushButton("Scan Network")
+        self.btn_start_scan = QPushButton(t("dlg.scan.start"))
         self.btn_start_scan.setObjectName("btn_start_scan")
         self.btn_start_scan.clicked.connect(self._on_start_clicked)
         top.addWidget(self.btn_start_scan)
 
-        self.btn_cancel_scan = QPushButton("Cancel")
+        self.btn_cancel_scan = QPushButton(t("dlg.common.cancel"))
         self.btn_cancel_scan.setObjectName("btn_cancel_scan")
         self.btn_cancel_scan.setEnabled(False)
         self.btn_cancel_scan.clicked.connect(self._on_cancel_clicked)
@@ -103,7 +103,7 @@ class DriveScannerDialog(QDialog):
         self.progress_scan.setMaximumWidth(260)
         prog.addWidget(self.progress_scan)
 
-        self.lbl_scan_status = QLabel("Ready. Connect in Simulation Mode or to NJ301 PLC to scan.")
+        self.lbl_scan_status = QLabel(t("dlg.scan.status_ready"))
         prog.addWidget(self.lbl_scan_status, 1)
         root.addLayout(prog)
 
@@ -150,12 +150,12 @@ class DriveScannerDialog(QDialog):
 
         # Bottom action bar
         bottom = QHBoxLayout()
-        self.btn_bind_axis = QPushButton("Bind to Active Axis")
+        self.btn_bind_axis = QPushButton(t("dlg.scan.bind"))
         self.btn_bind_axis.setObjectName("btn_bind_axis")
         self.btn_bind_axis.clicked.connect(self._on_bind_clicked)
         bottom.addWidget(self.btn_bind_axis)
 
-        self.btn_export_csv = QPushButton("Export CSV")
+        self.btn_export_csv = QPushButton(t("dlg.common.export_csv"))
         self.btn_export_csv.setObjectName("btn_export_scan_csv")
         self.btn_export_csv.setEnabled(False)
         self.btn_export_csv.clicked.connect(self._on_export_csv_clicked)
@@ -163,7 +163,7 @@ class DriveScannerDialog(QDialog):
 
         bottom.addStretch(1)
 
-        self.btn_close = QPushButton("Close")
+        self.btn_close = QPushButton(t("dlg.common.close"))
         self.btn_close.clicked.connect(self.close)
         bottom.addWidget(self.btn_close)
         root.addLayout(bottom)

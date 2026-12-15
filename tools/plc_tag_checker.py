@@ -14,7 +14,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from plc_worker import DEFAULT_TAG_PROFILE, TAG_PROFILES
+from tag_profiles import DEFAULT_TAG_PROFILE, TAG_PROFILES
 
 
 def audit_tag_dictionary(

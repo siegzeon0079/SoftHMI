@@ -13,9 +13,29 @@ Upstream ``aphyt.eip.eip.AsyncEIPConnectedCommandMixin`` has two issues on Pytho
 from __future__ import annotations
 
 import asyncio
+import importlib.metadata
+import logging
 import socket
 import struct
 from typing import Any
+
+TESTED_APHYT_VERSIONS: tuple[str, ...] = ("0.1.30",)
+log = logging.getLogger("softhmi.plc")
+
+
+def _check_aphyt_version() -> str | None:
+    """Return installed ``aphyt`` version and warn if it differs from tested releases."""
+    try:
+        ver = importlib.metadata.version("aphyt")
+    except importlib.metadata.PackageNotFoundError:
+        return None
+    if ver not in TESTED_APHYT_VERSIONS:
+        log.warning(
+            "Untested aphyt version %s detected (tested: %s); verifying EIP patch compatibility.",
+            ver,
+            ", ".join(TESTED_APHYT_VERSIONS),
+        )
+    return ver
 
 
 def _get_instance_lock(self: Any) -> asyncio.Lock:
@@ -36,7 +56,11 @@ def patch_aphyt_eip(connect_timeout: float = 3.0, reply_timeout: float = 5.0) ->
     except ImportError:
         return False
 
+    _check_aphyt_version()
     cls = eip_mod.AsyncEIPConnectedCommandMixin
+    if not hasattr(cls, "connect_explicit") or not hasattr(cls, "get_response"):
+        log.warning("aphyt AsyncEIPConnectedCommandMixin signature changed; skipping monkeypatch.")
+        return False
     cls._softhmi_connect_timeout = float(connect_timeout)
     cls._softhmi_reply_timeout = float(reply_timeout)
 

@@ -215,7 +215,7 @@ class MaintenanceDialog(QDialog):
 
         bottom = QHBoxLayout()
         bottom.addStretch(1)
-        self.btn_close = QPushButton("Close")
+        self.btn_close = QPushButton(t("dlg.common.close"))
         self.btn_close.clicked.connect(self.close)
         bottom.addWidget(self.btn_close)
         root.addLayout(bottom)

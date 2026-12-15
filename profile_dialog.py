@@ -142,7 +142,7 @@ class MotionProfileDialog(QDialog):
         btns.addWidget(self.btn_pull_tab1)
         btns.addWidget(self.btn_apply_tab1)
         btns.addStretch(1)
-        self.btn_close = QPushButton("Close")
+        self.btn_close = QPushButton(t("dlg.common.close"))
         self.btn_close.clicked.connect(self.close)
         btns.addWidget(self.btn_close)
         root.addLayout(btns)

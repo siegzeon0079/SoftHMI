@@ -1,4 +1,6 @@
 Name	Data Type	Initial Value	AT	Retain	Constant	Network Publish	Comment
+HMI_Cmd_MCEnable	BOOL	TRUE		FALSE	FALSE	Publish Only	SoftHMI: Master Control enable (MC/MCR)
+HMI_Cmd_StartPg	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: Start permissive (latches HMI_Sts_Lock1)
 HMI_Cmd_ServoOn	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: MC_Power.Enable command
 HMI_Cmd_Reset	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: MC_Reset.Execute (300 ms pulse)
 HMI_Cmd_Home	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: MC_Home.Execute (300 ms pulse)
@@ -6,11 +8,23 @@ HMI_Cmd_Stop	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: MC_Stop.Execute (300 
 HMI_Cmd_JogFwd	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: MC_MoveJog.PositiveEnable (momentary)
 HMI_Cmd_JogRev	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: MC_MoveJog.NegativeEnable (momentary)
 HMI_Cmd_MoveRel	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: MC_MoveRelative.Execute (300 ms pulse)
-HMI_Param_TargetPos	LREAL	100.0		FALSE	FALSE	Publish Only	SoftHMI: MC_MoveRelative.Distance (mm)
-HMI_Param_TargetVel	LREAL	50.0		FALSE	FALSE	Publish Only	SoftHMI: Target Velocity (mm/s)
-HMI_Act_Pos	LREAL	0.0		FALSE	FALSE	Publish Only	SoftHMI: MC_Axis000.Act.Pos (mm)
-HMI_Act_Vel	LREAL	0.0		FALSE	FALSE	Publish Only	SoftHMI: MC_Axis000.Act.Vel (mm/s)
+HMI_Cmd_MoveAbs	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: MC_MoveAbsolute.Execute (300 ms pulse)
+HMI_Param_TargetPos	LREAL	500000.0		FALSE	FALSE	Publish Only	SoftHMI: Target Position / Distance (pls)
+HMI_Param_TargetVel	LREAL	500000.0		FALSE	FALSE	Publish Only	SoftHMI: Target Velocity (pls/s, max 500,000 = 3,000 RPM @ 10,000 pls/rev)
+HMI_Param_Accel	LREAL	500.0		FALSE	FALSE	Publish Only	SoftHMI: Acceleration (pls/s^2)
+HMI_Param_Decel	LREAL	500.0		FALSE	FALSE	Publish Only	SoftHMI: Deceleration (pls/s^2)
+HMI_Param_Jerk	LREAL	0.0		FALSE	FALSE	Publish Only	SoftHMI: Jerk
+HMI_Act_Pos	LREAL	0.0		FALSE	FALSE	Publish Only	SoftHMI: MC_Axis000.Act.Pos
+HMI_Act_Vel	LREAL	0.0		FALSE	FALSE	Publish Only	SoftHMI: MC_Axis000.Act.Vel
 HMI_Act_Torque	LREAL	0.0		FALSE	FALSE	Publish Only	SoftHMI: MC_Axis000.Act.Trq (% rated torque)
+HMI_Act_FollowErr	LREAL	0.0		FALSE	FALSE	Publish Only	SoftHMI: Following error (Cmd.Pos - Act.Pos)
+HMI_Sts_DrvReady	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: MC_Axis000.DrvStatus.Ready
+HMI_Sts_PLCRun	BOOL	TRUE		FALSE	FALSE	Publish Only	SoftHMI: NJ301 PLC CPU RUN status
+HMI_Sts_ECATOk	BOOL	TRUE		FALSE	FALSE	Publish Only	SoftHMI: EtherCAT slave ring OP status
+HMI_Sts_DrvMainPwr	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: MC_Axis000.DrvStatus.MainPower
+HMI_Sts_DrvPOT	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: MC_Axis000.DrvStatus.P_OT
+HMI_Sts_DrvNOT	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: MC_Axis000.DrvStatus.N_OT
+HMI_Sts_Lock1	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: Servo power permissive interlock
 HMI_Sts_ServoOn	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: MC_Axis000.DrvStatus.ServoOn
 HMI_Sts_Homed	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: MC_Axis000.Details.Homed
 HMI_Sts_Busy	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: Axis busy (Discrete/Continuous/Homing)
@@ -20,3 +34,18 @@ HMI_Sts_ErrorID	WORD	16#0000		FALSE	FALSE	Publish Only	SoftHMI: MC_Axis000.MFaul
 HMI_Heartbeat	UDINT	0		FALSE	FALSE	Publish Only	SoftHMI: heartbeat counter written every 100 ms (PLC watchdog input)
 HMI_Sts_WdTrip	BOOL	FALSE		FALSE	FALSE	Publish Only	PLC watchdog tripped (stale HMI heartbeat): axis stopped, commands cleared
 HMI_Sts_TravelBlocked	BOOL	FALSE		FALSE	FALSE	Publish Only	PLC travel clamp refused a move beyond +/-TRAVEL_LIMIT
+HMI_Sts_EStop	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: optional hardwired E-Stop status (TRUE = active)
+HMI_Sts_PwrBusy	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: MC_Power.Busy
+HMI_Sts_PwrErr	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: MC_Power.Error
+HMI_Sts_PwrErrID	WORD	16#0000		FALSE	FALSE	Publish Only	SoftHMI: MC_Power.ErrorID
+HMI_Sts_HomeDone	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: MC_Home.Done
+HMI_Sts_HomeBusy	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: MC_Home.Busy
+HMI_Sts_HomeAborted	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: MC_Home.CommandAborted
+HMI_Sts_HomeErr	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: MC_Home.Error
+HMI_Sts_HomeErrID	WORD	16#0000		FALSE	FALSE	Publish Only	SoftHMI: MC_Home.ErrorID
+HMI_Sts_MoveDone	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: Move Done (Relative/Absolute)
+HMI_Sts_MoveBusy	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: Move Busy (Relative/Absolute)
+HMI_Sts_MoveActive	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: Move Active (Relative/Absolute)
+HMI_Sts_MoveAborted	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: Move CommandAborted (Relative/Absolute)
+HMI_Sts_MoveErr	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: Move Error (Relative/Absolute)
+HMI_Sts_MoveErrID	WORD	16#0000		FALSE	FALSE	Publish Only	SoftHMI: Move ErrorID (Relative/Absolute)

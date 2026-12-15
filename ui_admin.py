@@ -48,7 +48,7 @@ class RoleSwitchDialog(QDialog):
         lay = QFormLayout(self)
         self.lbl_current = QLabel(get_role_label(self._current_role))
         self.lbl_current.setStyleSheet("font-weight: 700;")
-        lay.addRow("Current Role:", self.lbl_current)
+        lay.addRow(t("dlg.role.current"), self.lbl_current)
 
         self.cbo_role = QComboBox()
         for r in VALID_ROLES:
@@ -56,18 +56,14 @@ class RoleSwitchDialog(QDialog):
         idx = self.cbo_role.findData(self._current_role)
         if idx >= 0:
             self.cbo_role.setCurrentIndex(idx)
-        lay.addRow("Target Role:", self.cbo_role)
+        lay.addRow(t("dlg.role.target"), self.cbo_role)
 
         self.txt_pin = QLineEdit()
         self.txt_pin.setEchoMode(QLineEdit.EchoMode.Password)
-        self.txt_pin.setPlaceholderText("Required when elevating role")
-        lay.addRow("PIN:", self.txt_pin)
+        self.txt_pin.setPlaceholderText(t("dlg.role.pin_placeholder"))
+        lay.addRow(t("dlg.role.pin"), self.txt_pin)
 
-        self.lbl_hint = QLabel(
-            "Operator: run motion & ack alarms.\n"
-            "Instructor: + recipes, scaling, presets, ack policy.\n"
-            "Engineer: + HMI Designer, .smc2 import, tag profiles."
-        )
+        self.lbl_hint = QLabel(t("dlg.role.hint"))
         self.lbl_hint.setStyleSheet("color: #94a3b8; font-size: 11px;")
         lay.addRow(self.lbl_hint)
 

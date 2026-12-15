@@ -206,9 +206,9 @@ class TagAuditDialog(QDialog):
         root.addWidget(self.tbl_tags, 1)
 
         footer = QHBoxLayout()
-        self.btn_rerun = QPushButton("Re-Run Audit")
+        self.btn_rerun = QPushButton(t("dlg.audit.rerun"))
         self.btn_copy_missing = QPushButton("Copy Missing Tags")
-        self.btn_close = QPushButton("Close")
+        self.btn_close = QPushButton(t("dlg.common.close"))
         footer.addWidget(self.btn_rerun)
         footer.addWidget(self.btn_copy_missing)
         footer.addStretch(1)

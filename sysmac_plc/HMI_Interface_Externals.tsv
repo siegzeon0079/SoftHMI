@@ -35,6 +35,7 @@ HMI_Param_Jerk	LREAL	FALSE	SoftHMI: Jerk
 HMI_Act_Pos	LREAL	FALSE	SoftHMI: MC_Axis000.Act.Pos
 HMI_Act_Vel	LREAL	FALSE	SoftHMI: MC_Axis000.Act.Vel
 HMI_Act_Torque	LREAL	FALSE	SoftHMI: MC_Axis000.Act.Trq
+HMI_Act_FollowErr	LREAL	FALSE	SoftHMI: Following error (Cmd.Pos - Act.Pos)
 HMI_Sts_DrvReady	BOOL	FALSE	SoftHMI: MC_Axis000.DrvStatus.Ready
 HMI_Sts_PLCRun	BOOL	FALSE	SoftHMI: NJ301 PLC CPU RUN status
 HMI_Sts_ECATOk	BOOL	FALSE	SoftHMI: EtherCAT slave ring OP status
@@ -56,6 +57,7 @@ HMI_SDO_ReadReq	BOOL	FALSE	SoftHMI: EC_CoESDORead Execute trigger
 HMI_SDO_Done	BOOL	FALSE	SoftHMI: EC_CoESDORead Done handshake
 HMI_SDO_Err	BOOL	FALSE	SoftHMI: EC_CoESDORead Error flag
 HMI_SDO_Data	DINT	FALSE	SoftHMI: CoE SDO readback value (DINT)
+HMI_SDO_StrData	STRING[32]	FALSE	SoftHMI: Optional CoE SDO string readback (1008h/100Ah)
 HMI_SDO_WriteData	DINT	FALSE	SoftHMI: CoE SDO value to write (DINT)
 HMI_SDO_WriteSize	UDINT	FALSE	SoftHMI: CoE SDO byte length (1, 2, or 4 bytes for EC_CoESDOWrite.Size)
 HMI_SDO_WriteReq	BOOL	FALSE	SoftHMI: EC_CoESDOWrite Execute trigger

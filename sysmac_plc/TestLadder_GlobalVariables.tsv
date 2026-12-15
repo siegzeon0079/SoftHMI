@@ -34,6 +34,7 @@ HMI_Param_Jerk	LREAL	0.0		FALSE	FALSE	Publish Only	SoftHMI: Jerk
 HMI_Act_Pos	LREAL	0.0		FALSE	FALSE	Publish Only	SoftHMI: MC_Axis000.Act.Pos
 HMI_Act_Vel	LREAL	0.0		FALSE	FALSE	Publish Only	SoftHMI: MC_Axis000.Act.Vel
 HMI_Act_Torque	LREAL	0.0		FALSE	FALSE	Publish Only	SoftHMI: MC_Axis000.Act.Trq
+HMI_Act_FollowErr	LREAL	0.0		FALSE	FALSE	Publish Only	SoftHMI: Following error (Cmd.Pos - Act.Pos)
 HMI_Sts_DrvReady	BOOL	FALSE		FALSE	FALSE	Publish Only	SoftHMI: MC_Axis000.DrvStatus.Ready
 HMI_Sts_PLCRun	BOOL	TRUE		FALSE	FALSE	Publish Only	SoftHMI: NJ301 PLC CPU RUN status
 HMI_Sts_ECATOk	BOOL	TRUE		FALSE	FALSE	Publish Only	SoftHMI: EtherCAT slave ring OP status

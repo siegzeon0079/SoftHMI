@@ -14,19 +14,19 @@ Use this guide to update your existing `Section0` Ladder POU **offline** in Sysm
 
 ## Step 1 — Promote Variables to Global Variables (`Publish Only`)
 
-> **Using `pruebaplc_synced.smc2`?** All **61** `Publish Only` globals (48 Section0 + `HMI_Sts_EStop` + 12 CoE SDO Mailbox tags) are already pre-staged and verified (`0 Errors` in Sysmac Studio v1.30). **Skip Step 1** and go straight to **Step 2 (Rungs 1–5)** and **Step 3 (Rungs 6–9)**.
+> **Using `pruebaplc_synced.smc2`?** All **63** `Publish Only` globals (49 Section0 + `HMI_Sts_EStop` + `HMI_Act_FollowErr` + 13 CoE SDO Mailbox tags) are pre-staged. **Skip Step 1** and go straight to **Step 2 (Rungs 1–5)** and **Step 3 (Rungs 6–9)**.
 
 In your current `Section0` POU, `mc_en`, `startpg`, `Lock1`, `pwr_Status`, `Hm_D`, `mv_D`, etc. are declared in **Internals**. `aphyt` (EtherNet/IP CIP) can **only** read/write **Global Variables** whose **Network Publish** is set to **`Publish Only`**.
 
 1. Open **Programming → Data → Global Variables** in Sysmac Studio.
-2. Import or paste all **49 variables** from [TestLadder_GlobalVariables.tsv](TestLadder_GlobalVariables.tsv) (tab-separated, ready to paste into the Global Variables grid).
-3. Verify **Network Publish = `Publish Only`** on every row (all 49 variables).
+2. Import or paste all **50 variables** from [TestLadder_GlobalVariables.tsv](TestLadder_GlobalVariables.tsv) (tab-separated, ready to paste into the Global Variables grid).
+3. Verify **Network Publish = `Publish Only`** on every row (all 50 variables).
 4. Open `Section0` → **Internals** tab and **delete** the 19 promoted variables from **Internals** so they do not shadow the Global Variables:
    - `mc_en`, `startpg`, `Lock1`
    - `pwr_Status`, `Pwr_Bsy`, `Pwr_Err`, `Pwr_ErrID`, `pwr_homed`
    - `Hm_D`, `Hm_bsy`, `Hm_Ca`, `Hm_Err`, `Hm_ErrID`
    - `mv_D`, `mv_Actv`, `mv_Bsy`, `mv_Ca`, `mv_Err`, `mv_ErrID`
-5. Keep only FB instances in **Internals** (`pwr1` : `MC_Power`, `HM` : `MC_Home`, `mvr` : `MC_MoveRelative`, plus the new `fbReset` : `MC_Reset`, `fbStop` : `MC_Stop`, `fbJog` : `MC_MoveJog`).
+5. Keep only FB instances in **Internals** (`pwr1` : `MC_Power`, `HM` : `MC_Home`, `mvr` : `MC_MoveRelative`, plus the new `fbReset` : `MC_Reset`, `fbStop` : `MC_Stop`, `fbJog` : `MC_MoveJog`, `fbMoveAbs` : `MC_MoveAbsolute`).
 
 ---
 
@@ -107,6 +107,13 @@ In your current `Section0` POU, `mc_en`, `startpg`, `Lock1`, `pwr_Status`, `Hm_D
 - `Acceleration := HMI_Param_Accel` *(or `cmd_acc`)*
 - `Deceleration := HMI_Param_Decel` *(or `cmd_dec`)*
 
+### Rung 8b — `fbMoveAbs` (`MC_MoveAbsolute`)
+- `Axis := MC_Axis000`
+- `Execute`: `rtMoveAbs.Q AND pwr_Status AND cmdOk AND (ABS(HMI_Param_TargetPos) <= 5000000.0)`
+- `Position := HMI_Param_TargetPos`, `Velocity := cmd_vel`, `Acceleration := cmd_acc`, `Deceleration := cmd_dec`, `Jerk := cmd_jerk`
+- `Direction := _eMC_DIRECTION#_mcNoDirection`, `BufferMode := _eMC_BUFFER_MODE#_mcAborting`
+- Diagnostic outputs: combine `mvr` and `fbMoveAbs` scratchpad outputs (`mvr_D OR mva_D => mv_D`, `mvr_Bsy OR mva_Bsy => mv_Bsy`, `mvr_Actv OR mva_Actv => mv_Actv`, `mvr_Ca OR mva_Ca => mv_Ca`, `mvr_Err OR mva_Err => mv_Err`, and `mva_ErrID`/`mvr_ErrID => mv_ErrID`) as shown in [HMI_Interface.st](HMI_Interface.st).
+
 ### Rung 9 — Telemetry & Hardware Status Feedback (Inline ST Box)
 Insert an **Inline ST** box on Rung 9 (or equivalent `MOV` rungs) and paste:
 
@@ -114,17 +121,21 @@ Insert an **Inline ST** box on Rung 9 (or equivalent `MOV` rungs) and paste:
 HMI_Act_Pos        := MC_Axis000.Act.Pos;
 HMI_Act_Vel        := MC_Axis000.Act.Vel;
 HMI_Act_Torque     := MC_Axis000.Act.Trq;
+HMI_Act_FollowErr  := MC_Axis000.Cmd.Pos - MC_Axis000.Act.Pos;
 pwr_homed          := MC_Axis000.Details.Homed;
 HMI_Sts_DrvReady   := MC_Axis000.DrvStatus.Ready;
 HMI_Sts_Busy       := MC_Axis000.Status.Discrete OR MC_Axis000.Status.Continuous OR MC_Axis000.Details.Homing;
 HMI_Sts_AxisError  := MC_Axis000.MFaultLvl.Active;
 HMI_Sts_DriveFault := MC_Axis000.DrvStatus.DrvAlarm;
 HMI_Sts_ErrorID    := MC_Axis000.MFaultLvl.Code;
+HMI_Sts_TravelBlocked := (HMI_Cmd_MoveRel AND (ABS(MC_Axis000.Act.Pos + HMI_Param_TargetPos) > 5000000.0))
+                          OR (HMI_Cmd_MoveAbs AND (ABS(HMI_Param_TargetPos) > 5000000.0));
 HMI_Sts_PLCRun     := TRUE;
 HMI_Sts_ECATOk     := NOT _EC_ErrFlag;
 HMI_Sts_DrvMainPwr := MC_Axis000.DrvStatus.MainPower;
 HMI_Sts_DrvPOT     := MC_Axis000.DrvStatus.P_OT;
 HMI_Sts_DrvNOT     := MC_Axis000.DrvStatus.N_OT;
+// Optional: HMI_Sts_EStop := NOT Safety_EStop_OK;
 ```
 
 ---
@@ -140,13 +151,14 @@ IF wd_changed THEN wd_armed := TRUE; END_IF;
 wdTon(IN := wd_armed AND NOT wd_changed, PT := T#1s);
 wd_trip := wd_armed AND wdTon.Q;
 HMI_Sts_WdTrip := wd_trip;
-IF wd_trip THEN
+IF wd_trip OR HMI_Sts_EStop THEN
+    HMI_Cmd_ServoOn := FALSE;
     HMI_Cmd_JogFwd := FALSE; HMI_Cmd_JogRev := FALSE;
     HMI_Cmd_MoveRel := FALSE; HMI_Cmd_MoveAbs := FALSE; HMI_Cmd_Home := FALSE;
 END_IF;
 ```
 
-Then use `NOT wd_trip` in the `Execute`/`Enable` conditions of `HM`, `mvr`, `fbMoveAbs`, `fbJog`, and `fbStop.Execute := HMI_Cmd_Stop OR wd_trip`. For the travel clamp, add `ABS(MC_Axis000.Act.Pos + HMI_Param_TargetPos) <= 5000000.0` to `mvr.Execute` and `ABS(HMI_Param_TargetPos) <= 5000000.0` to `fbMoveAbs.Execute` (set `5000000.0` to your real software limit). The full version is in [HMI_Interface.st](HMI_Interface.st) sections 0 to 6.
+Then use `NOT wd_trip AND NOT HMI_Sts_EStop` in the `Execute`/`Enable` conditions of `HM`, `mvr`, `fbMoveAbs`, `fbJog`, and `fbStop.Execute := HMI_Cmd_Stop OR wd_trip OR HMI_Sts_EStop`. For the travel clamp, add `ABS(MC_Axis000.Act.Pos + HMI_Param_TargetPos) <= 5000000.0` to `mvr.Execute` and `ABS(HMI_Param_TargetPos) <= 5000000.0` to `fbMoveAbs.Execute` (set `5000000.0` to your real software limit). The full version is in [HMI_Interface.st](HMI_Interface.st) sections 0 to 6.
 
 The watchdog arms on the first heartbeat change, so it does not trip while no HMI has ever connected. It clears when the heartbeat resumes. SoftHMI also forces all momentary commands FALSE every time it (re)connects.
 
