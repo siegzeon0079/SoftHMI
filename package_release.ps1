@@ -123,13 +123,13 @@ Copy-Item -Recurse (Join-Path $RepoRoot "sysmac_plc") (Join-Path $StagingDir "sy
 
 $ToolsDest = Join-Path $StagingDir "tools"
 New-Item -ItemType Directory -Path $ToolsDest -Force | Out-Null
-foreach ($ToolName in @("plc_tag_checker.py", "smc2_tool.py")) {
+foreach ($ToolName in @("plc_tag_checker.py", "smc2_tool.py", "fins_diag_tool.py")) {
     $ToolPath = Join-Path $RepoRoot "tools\$ToolName"
     if (Test-Path $ToolPath) {
         Copy-Item $ToolPath (Join-Path $ToolsDest $ToolName)
     }
 }
-foreach ($ToolDep in @("tag_profiles.py", "aphyt_patch.py", "plc_transport.py", "native_cip.py", "smc2_reader.py", "g5_catalog.py")) {
+foreach ($ToolDep in @("tag_profiles.py", "aphyt_patch.py", "plc_transport.py", "native_cip.py", "fins_diag.py", "smc2_reader.py", "g5_catalog.py")) {
     $DepPath = Join-Path $RepoRoot $ToolDep
     if (Test-Path $DepPath) {
         Copy-Item $DepPath (Join-Path $StagingDir $ToolDep)

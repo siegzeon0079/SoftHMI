@@ -327,7 +327,7 @@ See **Phase 11** below for the atomic, dependency-ordered tasks, target files, a
 | **CPU Error Log & PLC Clock** | Not exposed via symbolic CIP | Native FINS `2102` (Error Log Read) & `0701` (Clock Read) | **FINS complement candidate** |
 | **CoE SDO / Drive Params (`EC_CoESDORead`)** | Handled via `HMI_SDO_*` symbolic mailbox | Indirect via `DM` mapping only | Keep on **CIP** |
 
-**Conclusion:** Keep CIP (`aphyt` + `NativeCipTransport`) as the sole motion/tag/SDO transport. If future lab diagnostics need tagless CPU status (`0601`), CPU error log (`2102`), or raw `DM`/`CIO` inspection, add a small optional `FinsDiagnosticClient` behind a separate read-only diagnostic hook without altering `PlcTransport`.
+**Conclusion:** Keep CIP (`aphyt` + `NativeCipTransport`) as the sole motion/tag/SDO transport. Added optional read-only [fins_diag.py](fins_diag.py) (`FinsDiagnosticClient`, `9600/UDP`) and [tools/fins_diag_tool.py](tools/fins_diag_tool.py) for tagless NJ301 CPU status (`0601`), PLC clock (`0701`), CPU error log (`2102`), and direct `DM`/`CIO`/`WR`/`HR` word reads (verified offline via [tests/test_fins_diag.py](tests/test_fins_diag.py)).
 
 ---
 
