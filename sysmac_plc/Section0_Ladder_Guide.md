@@ -19,8 +19,8 @@ Use this guide to update your existing `Section0` Ladder POU **offline** in Sysm
 In your current `Section0` POU, `mc_en`, `startpg`, `Lock1`, `pwr_Status`, `Hm_D`, `mv_D`, etc. are declared in **Internals**. `aphyt` (EtherNet/IP CIP) can **only** read/write **Global Variables** whose **Network Publish** is set to **`Publish Only`**.
 
 1. Open **Programming → Data → Global Variables** in Sysmac Studio.
-2. Import or paste all **48 variables** from [TestLadder_GlobalVariables.tsv](TestLadder_GlobalVariables.tsv) (tab-separated, ready to paste into the Global Variables grid).
-3. Verify **Network Publish = `Publish Only`** on every row (all 48 variables).
+2. Import or paste all **49 variables** from [TestLadder_GlobalVariables.tsv](TestLadder_GlobalVariables.tsv) (tab-separated, ready to paste into the Global Variables grid).
+3. Verify **Network Publish = `Publish Only`** on every row (all 49 variables).
 4. Open `Section0` → **Internals** tab and **delete** the 19 promoted variables from **Internals** so they do not shadow the Global Variables:
    - `mc_en`, `startpg`, `Lock1`
    - `pwr_Status`, `Pwr_Bsy`, `Pwr_Err`, `Pwr_ErrID`, `pwr_homed`
@@ -45,9 +45,9 @@ In your current `Section0` POU, `mc_en`, `startpg`, `Lock1`, `pwr_Status`, `Hm_D
   ```
 
 ### Rung 2 (`pwr1` — `MC_Power`)
-- Add Normally Closed (NC) fault interlocks in series with `Lock1` feeding `pwr1.Enable`:
+- Add Normally Closed (NC) fault/E-Stop interlocks in series with `Lock1` feeding `pwr1.Enable`:
   ```text
-  |---[ Lock1 ]---[/ MC_Axis000.MFaultLvl.Active ]---[/ MC_Axis000.DrvStatus.DrvAlarm ]---[ pwr1 (MC_Power) ]---|
+  |---[ Lock1 ]---[/ MC_Axis000.MFaultLvl.Active ]---[/ MC_Axis000.DrvStatus.DrvAlarm ]---[/ HMI_Sts_EStop ]---[ pwr1 (MC_Power) ]---|
   ```
 - Keep outputs `Status => pwr_Status`, `Busy => Pwr_Bsy`, `Error => Pwr_Err`, `ErrorID => Pwr_ErrID`.
 
@@ -77,7 +77,7 @@ In your current `Section0` POU, `mc_en`, `startpg`, `Lock1`, `pwr_Status`, `Hm_D
    >
    > **Optional PLC-side 3,000 RPM Clamp:** If you want PLC-side clamping in addition to SoftHMI's limit, add an **Inline ST** box *before* Rung 5 writing to local `LREAL` variables (`cmd_vel`, `cmd_acc`, `cmd_dec`, `cmd_jerk`) and wire those to `mvr`:
    > ```iecst
-   > cmd_vel  := MIN(500000.0, ABS(HMI_Param_TargetVel));
+   > cmd_vel  := LIMIT(1.0, ABS(HMI_Param_TargetVel), 500000.0);
    > cmd_acc  := MAX(1.0, ABS(HMI_Param_Accel));
    > cmd_dec  := MAX(1.0, ABS(HMI_Param_Decel));
    > cmd_jerk := MAX(0.0, HMI_Param_Jerk);
@@ -96,7 +96,7 @@ In your current `Section0` POU, `mc_en`, `startpg`, `Lock1`, `pwr_Status`, `Hm_D
 - Input `Execute := HMI_Cmd_Reset`, `Axis := MC_Axis000`.
 
 ### Rung 7 — `fbStop` (`MC_Stop`)
-- `Execute`: parallel **OR** branch of `HMI_Cmd_Stop` (NO) and `wd_trip` (NO).
+- `Execute`: parallel **OR** branch of `HMI_Cmd_Stop` (NO), `wd_trip` (NO), and `HMI_Sts_EStop` (NO).
 - `Axis := MC_Axis000`, `Deceleration := HMI_Param_Decel` *(or `cmd_dec` if using the Inline ST clamp)*, `Jerk := 0.0`, `BufferMode := _eMC_BUFFER_MODE#_mcAborting` *(per W508 §3-141, `MC_Stop` does not execute while `Status.ErrorStop` is `TRUE`)*.
 
 ### Rung 8 — `fbJog` (`MC_MoveJog`)

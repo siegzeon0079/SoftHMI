@@ -12,6 +12,9 @@ wd_changed	BOOL	FALSE	FALSE	FALSE	TRUE when HMI_Heartbeat changed this scan
 wd_armed	BOOL	FALSE	FALSE	FALSE	Latched on first HMI_Heartbeat change
 wd_trip	BOOL	FALSE	FALSE	FALSE	TRUE when watchdog timed out
 cmdOk	BOOL	FALSE	FALSE	FALSE	Motion permissive (not wd_trip, stop, or E-Stop)
+rtHome	R_TRIG		FALSE	FALSE	Rising-edge trigger for HMI_Cmd_Home
+rtMoveRel	R_TRIG		FALSE	FALSE	Rising-edge trigger for HMI_Cmd_MoveRel
+rtMoveAbs	R_TRIG		FALSE	FALSE	Rising-edge trigger for HMI_Cmd_MoveAbs
 fbCoERead	EC_CoESDORead		FALSE	FALSE	EtherCAT CoE SDO reader FB
 fbCoEWrite	EC_CoESDOWrite		FALSE	FALSE	EtherCAT CoE SDO writer FB
 sdoObj	_sSDO_ACCESS		FALSE	FALSE	CoE SDO target object descriptor

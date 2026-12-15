@@ -18,7 +18,10 @@
     wd_changed: BOOL;
     wd_armed  : BOOL;     // latched at first heartbeat change
     wd_trip   : BOOL;
-    cmdOk     : BOOL;     // motion permissive (no watchdog trip, no stop)
+    cmdOk     : BOOL;     // motion permissive (no watchdog trip, no stop, no E-Stop)
+    rtHome    : R_TRIG;   // rising-edge detector for HMI_Cmd_Home
+    rtMoveRel : R_TRIG;   // rising-edge detector for HMI_Cmd_MoveRel
+    rtMoveAbs : R_TRIG;   // rising-edge detector for HMI_Cmd_MoveAbs
     // Optional Section 9 (CoE SDO Parameter Reader / Writer):
     fbCoERead  : EC_CoESDORead;
     fbCoEWrite : EC_CoESDOWrite;
@@ -52,14 +55,19 @@ wd_trip := wd_armed AND wdTon.Q;
 HMI_Sts_WdTrip := wd_trip;
 cmdOk := NOT wd_trip AND NOT HMI_Cmd_Stop AND NOT HMI_Sts_EStop;
 
-IF wd_trip THEN
-    // Prevent a stale latched command from restarting motion when the HMI returns
+IF wd_trip OR HMI_Sts_EStop THEN
+    // Prevent a stale latched command or servo enable from restarting motion when HMI/E-Stop recovers
+    HMI_Cmd_ServoOn := FALSE;
     HMI_Cmd_JogFwd  := FALSE;
     HMI_Cmd_JogRev  := FALSE;
     HMI_Cmd_MoveRel := FALSE;
     HMI_Cmd_MoveAbs := FALSE;
     HMI_Cmd_Home    := FALSE;
 END_IF;
+
+rtHome(CLK := HMI_Cmd_Home);
+rtMoveRel(CLK := HMI_Cmd_MoveRel);
+rtMoveAbs(CLK := HMI_Cmd_MoveAbs);
 
 // ---------------------------------------------------------------------------
 // 1. Section0 Rung 0-1: Master Control & Drive Ready Interlock
@@ -91,7 +99,7 @@ fbReset(
 // ---------------------------------------------------------------------------
 fbStop(
     Axis         := MC_Axis000,
-    Execute      := HMI_Cmd_Stop OR wd_trip,
+    Execute      := HMI_Cmd_Stop OR wd_trip OR HMI_Sts_EStop,
     Deceleration := MAX(1000.0, ABS(HMI_Param_Decel) * 2.0),
     Jerk         := 0.0,
     BufferMode   := _eMC_BUFFER_MODE#_mcAborting
@@ -102,7 +110,7 @@ fbStop(
 // ---------------------------------------------------------------------------
 HM(
     Axis           := MC_Axis000,
-    Execute        := HMI_Cmd_Home AND pwr_Status AND NOT pwr_homed AND cmdOk,
+    Execute        := rtHome.Q AND pwr_Status AND NOT pwr_homed AND cmdOk,
     Done           => Hm_D,
     Busy           => Hm_bsy,
     CommandAborted => Hm_Ca,
@@ -118,7 +126,7 @@ fbJog(
     PositiveEnable := HMI_Cmd_JogFwd AND NOT HMI_Cmd_JogRev AND pwr_Status AND cmdOk AND (MC_Axis000.Act.Pos < TRAVEL_LIMIT),
     NegativeEnable := HMI_Cmd_JogRev AND NOT HMI_Cmd_JogFwd AND pwr_Status AND cmdOk AND (MC_Axis000.Act.Pos > -TRAVEL_LIMIT),
     // Cap commanded velocity at 500,000 pls/s (= 3,000 RPM @ 10,000 pls/rev for R88M-K20030H-BS2; adjust if gear ratio differs)
-    Velocity       := MIN(MAX_VEL, ABS(HMI_Param_TargetVel)),
+    Velocity       := LIMIT(1.0, ABS(HMI_Param_TargetVel), MAX_VEL),
     Acceleration   := MAX(1.0, ABS(HMI_Param_Accel)),
     Deceleration   := MAX(1.0, ABS(HMI_Param_Decel))
 );
@@ -128,13 +136,13 @@ fbJog(
 // ---------------------------------------------------------------------------
 mvr(
     Axis           := MC_Axis000,
-    // Only the HMI command starts a move. Do NOT OR in Hm_D: it stays TRUE after homing
+    // Only a rising edge on HMI_Cmd_MoveRel starts a move. Do NOT OR in Hm_D: it stays TRUE after homing
     // and would auto-start a relative move.
-    Execute        := HMI_Cmd_MoveRel AND pwr_Status AND cmdOk
+    Execute        := rtMoveRel.Q AND pwr_Status AND cmdOk
                       AND (ABS(MC_Axis000.Act.Pos + HMI_Param_TargetPos) <= TRAVEL_LIMIT),
     Distance       := HMI_Param_TargetPos,
     // Cap commanded velocity at 500,000 pls/s (= 3,000 RPM @ 10,000 pls/rev for R88M-K20030H-BS2; adjust if gear ratio differs)
-    Velocity       := MIN(MAX_VEL, ABS(HMI_Param_TargetVel)),
+    Velocity       := LIMIT(1.0, ABS(HMI_Param_TargetVel), MAX_VEL),
     Acceleration   := MAX(1.0, ABS(HMI_Param_Accel)),
     Deceleration   := MAX(1.0, ABS(HMI_Param_Decel)),
     Jerk           := MAX(0.0, HMI_Param_Jerk),
@@ -149,11 +157,11 @@ mvr(
 
 fbMoveAbs(
     Axis           := MC_Axis000,
-    Execute        := HMI_Cmd_MoveAbs AND pwr_Status AND cmdOk
+    Execute        := rtMoveAbs.Q AND pwr_Status AND cmdOk
                       AND (ABS(HMI_Param_TargetPos) <= TRAVEL_LIMIT),
     Position       := HMI_Param_TargetPos,
     // Cap commanded velocity at 500,000 pls/s (= 3,000 RPM @ 10,000 pls/rev for R88M-K20030H-BS2; adjust if gear ratio differs)
-    Velocity       := MIN(MAX_VEL, ABS(HMI_Param_TargetVel)),
+    Velocity       := LIMIT(1.0, ABS(HMI_Param_TargetVel), MAX_VEL),
     Acceleration   := MAX(1.0, ABS(HMI_Param_Accel)),
     Deceleration   := MAX(1.0, ABS(HMI_Param_Decel)),
     Jerk           := MAX(0.0, HMI_Param_Jerk),
@@ -186,11 +194,18 @@ HMI_Sts_DrvNOT     := MC_Axis000.DrvStatus.N_OT;
 // 9. Optional Accurax G5 CoE SDO Parameter Reader (EC_CoESDORead)
 //    UNVERIFIED ON HARDWARE — requires SDO_Mailbox_GlobalVariables.tsv
 // ---------------------------------------------------------------------------
-sdoObj.Index            := HMI_SDO_Index;
-sdoObj.Subindex         := HMI_SDO_SubIndex;
-sdoObj.IsCompleteAccess := FALSE;
+IF NOT fbCoERead.Busy AND NOT fbCoEWrite.Busy THEN
+    sdoObj.Index            := HMI_SDO_Index;
+    sdoObj.Subindex         := HMI_SDO_SubIndex;
+    sdoObj.IsCompleteAccess := FALSE;
+    sdoWrBuf                := HMI_SDO_WriteData;
+END_IF;
+IF NOT HMI_SDO_ReadReq AND NOT fbCoERead.Busy THEN
+    // Clear upper bytes before 1-byte / 2-byte CoE SDO reads
+    sdoBuf := 0;
+END_IF;
 fbCoERead(
-    Execute := HMI_SDO_ReadReq,
+    Execute := HMI_SDO_ReadReq AND NOT HMI_SDO_WriteReq AND NOT fbCoEWrite.Busy,
     NodeAdr := HMI_SDO_NodeAdr,
     SdoObj  := sdoObj,
     ReadDat := sdoBuf,
@@ -209,11 +224,10 @@ END_IF;
 // 9b. Optional Accurax G5 CoE SDO Parameter Writer (EC_CoESDOWrite)
 //     UNVERIFIED ON HARDWARE — requires SDO_Mailbox_GlobalVariables.tsv
 //     Shares sdoObj / HMI_SDO_NodeAdr / HMI_SDO_Index / HMI_SDO_SubIndex;
-//     interlocked with NOT HMI_SDO_ReadReq to prevent mailbox collision.
+//     interlocked with NOT HMI_SDO_ReadReq AND NOT fbCoERead.Busy.
 // ---------------------------------------------------------------------------
-sdoWrBuf := HMI_SDO_WriteData;
 fbCoEWrite(
-    Execute  := HMI_SDO_WriteReq AND NOT HMI_SDO_ReadReq,
+    Execute  := HMI_SDO_WriteReq AND NOT HMI_SDO_ReadReq AND NOT fbCoERead.Busy,
     NodeAdr  := HMI_SDO_NodeAdr,
     SdoObj   := sdoObj,
     WriteDat := sdoWrBuf,
