@@ -16,6 +16,16 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
+from native_cip import (
+    CIP_BOOL,
+    CIP_DINT,
+    CIP_LREAL,
+    CIP_UDINT,
+    CIP_UINT,
+    CIP_WORD,
+    SVC_MULTIPLE_SERVICE_PACKET,
+    NativeCipTransport,
+)
 from plc_transport import (
     BACKEND_APHYT,
     BACKEND_NATIVE_CIP,
@@ -25,6 +35,9 @@ from plc_transport import (
     create_transport,
 )
 from plc_worker import PlcWorker
+from sdo_mailbox import SDO_MAILBOX_TAGS
+from tag_profiles import DEFAULT_TAG_PROFILE, ESTOP_STATUS_TAG, FOLLOW_ERR_TAG, TAG_PROFILES
+from tests.test_native_cip import MockNJ301CipServer
 
 
 def test_create_transport_factory() -> None:
@@ -34,12 +47,14 @@ def test_create_transport_factory() -> None:
     assert t_aphyt.backend_name == BACKEND_APHYT
     assert t_aphyt.supports_batch_read is False
 
+    t_native = create_transport(BACKEND_NATIVE_CIP)
+    assert isinstance(t_native, NativeCipTransport)
+    assert isinstance(t_native, PlcTransport)
+    assert t_native.backend_name == BACKEND_NATIVE_CIP
+    assert t_native.supports_batch_read is True
+
     with pytest.raises(ValueError, match="Unknown PLC connection backend"):
         create_transport("modbus_invalid")
-
-    # Before Phase 11.2/11.3 lands native_cip.py, native_cip raises NotImplementedError
-    with pytest.raises(NotImplementedError):
-        create_transport(BACKEND_NATIVE_CIP)
 
 
 def test_aphyt_cip_transport_lifecycle_and_error_cleanup(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -207,3 +222,67 @@ def test_plc_worker_batch_transport_and_legacy_eip_property() -> None:
     assert worker._eip is legacy
     worker._eip = None
     assert worker._transport is None
+
+
+
+def _build_section0_mock_tags() -> dict[str, tuple[int, Any]]:
+    profile = TAG_PROFILES[DEFAULT_TAG_PROFILE]
+    tags: dict[str, tuple[int, Any]] = {}
+    for key, plc_tag in profile.items():
+        if key.startswith("param_"):
+            tags[plc_tag] = (CIP_LREAL, 100.0)
+        elif key.startswith("act_"):
+            tags[plc_tag] = (CIP_LREAL, 12.5 if key == "act_pos" else 0.0)
+        elif key == "sts_error_id":
+            tags[plc_tag] = (CIP_WORD, 0)
+        elif key == "heartbeat":
+            tags[plc_tag] = (CIP_UDINT, 1)
+        else:
+            tags[plc_tag] = (CIP_BOOL, key in ("sts_drv_ready", "sts_ecat_ok", "sts_mc_ok"))
+    tags[ESTOP_STATUS_TAG] = (CIP_BOOL, False)
+    tags[FOLLOW_ERR_TAG] = (CIP_LREAL, 0.25)
+    for k, plc_tag in SDO_MAILBOX_TAGS.items():
+        if k in ("read_req", "read_done", "read_err", "write_req", "write_done", "write_err"):
+            tags[plc_tag] = (CIP_BOOL, False)
+        elif k in ("sdo_data", "sdo_write_data"):
+            tags[plc_tag] = (CIP_DINT, 0)
+        else:
+            tags[plc_tag] = (CIP_UINT, 0)
+    return tags
+
+
+def test_plc_worker_end_to_end_with_native_cip_mock_server() -> None:
+    mock_tags = _build_section0_mock_tags()
+    with MockNJ301CipServer(mock_tags) as srv:
+        worker = PlcWorker(
+            f"127.0.0.1:{srv.port}",
+            sim_mode=False,
+            tag_profile=DEFAULT_TAG_PROFILE,
+            connection_backend=BACKEND_NATIVE_CIP,
+        )
+        assert worker._connect_live() is True
+        assert worker._transport is not None
+        assert worker._transport.backend_name == BACKEND_NATIVE_CIP
+
+        srv.request_counts.clear()
+        raw = worker._read_live_tags()
+        assert raw is not None
+        assert raw[worker.tags["act_pos"]] == pytest.approx(12.5)
+        assert raw[ESTOP_STATUS_TAG] is False
+        assert raw[FOLLOW_ERR_TAG] == pytest.approx(0.25)
+        assert srv.request_counts[SVC_MULTIPLE_SERVICE_PACKET] >= 2
+
+        assert worker._write_single(worker.tags["param_target_vel"], 2500.0) is True
+        assert srv.tags[worker.tags["param_target_vel"]][1] == pytest.approx(2500.0)
+
+        worker._write_heartbeat()
+        assert srv.tags[worker.tags["heartbeat"]][1] == 1
+
+        discovered: list[list[dict[str, Any]]] = []
+        worker.symbols_discovered.connect(discovered.append)
+        worker._emit_discovered_symbols()
+        assert discovered
+        assert any(s["name"] == worker.tags["act_pos"] and s["type"] == "LREAL" for s in discovered[0])
+
+        worker._disconnect_live()
+        assert worker._transport is None

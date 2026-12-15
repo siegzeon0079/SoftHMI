@@ -332,24 +332,24 @@ See **Phase 11** below for the atomic, dependency-ordered tasks, target files, a
   - [x] Use `self._transport.read_tags(...)` in `_read_live_tags()` so `NativeCipTransport` automatically batches core/optional reads via `0x0A` while `AphytCipTransport` remains 100% unchanged
   - [x] Keep `self._eip` compatibility or update existing `mocked aphyt` unit tests cleanly without breaking any Phase 1–10 tests
 
-### 11.2 Native EtherNet/IP Framing & Omron CIP Codec (`native_cip.py`)
-- [ ] **EtherNet/IP Encapsulation & TCP Framing (`native_cip.py`) `[Model: Gemini Neon]`:**
-  - [ ] Implement 24-byte EtherNet/IP encapsulation header pack/unpack (`command`, `length`, `session_handle`, `status`, `sender_context`, `options`) and deterministic `socket.create_connection` + `recv_exact()` with `SO_TCP_NODELAY` and socket close on timeout/partial frame
-  - [ ] Implement `RegisterSession` (`0x65`), `UnregisterSession` (`0x66`), and `SendRRData` (`0x6F`) UCMM Common Packet Format (Null Address Item `0x0000` + Unconnected Data Item `0x00B2`)
-  - [ ] Enforce bounded retry loop (max 3 retries, 30–90 ms backoff) on CIP General Status `0x02` (Resource Unavailable), mirroring [aphyt_patch.py](aphyt_patch.py)
-- [ ] **CIP Path & Omron Data Type Codec (`native_cip.py`) `[Model: Gemini Neon]`:**
-  - [ ] Implement ANSI Extended Symbolic Segment (`0x91` + length + ASCII tag + even-byte pad) and Logical Class/Instance (`0x20`/`0x24`) path builders
-  - [ ] Implement little-endian encode/decode for all SoftHMI & NJ301 IEC types: `BOOL` (`0xC1`), `SINT` (`0xC2`), `INT` (`0xC3`), `DINT` (`0xC4`), `LINT` (`0xC5`), `USINT` (`0xC6`), `UINT` (`0xC7`), `UDINT` (`0xC8`), `ULINT` (`0xC9`), `REAL` (`0xCA`), `LREAL` (`0xCB`), `STRING` (`0xD0` 2-byte length prefix), `BYTE` (`0xD1`), `WORD` (`0xD2`), `DWORD` (`0xD3`), `LWORD` (`0xD4`)
+### 11.2 Native EtherNet/IP Framing & Omron CIP Codec (`native_cip.py`) (Completed)
+- [x] **EtherNet/IP Encapsulation & TCP Framing (`native_cip.py`) `[Model: Gemini Neon]`:**
+  - [x] Implement 24-byte EtherNet/IP encapsulation header pack/unpack (`command`, `length`, `session_handle`, `status`, `sender_context`, `options`) and deterministic `socket.create_connection` + `recv_exact()` with `SO_TCP_NODELAY` and socket close on timeout/partial frame
+  - [x] Implement `RegisterSession` (`0x65`), `UnregisterSession` (`0x66`), and `SendRRData` (`0x6F`) UCMM Common Packet Format (Null Address Item `0x0000` + Unconnected Data Item `0x00B2`)
+  - [x] Enforce bounded retry loop (max 3 retries, 30–90 ms backoff) on CIP General Status `0x02` (Resource Unavailable), mirroring [aphyt_patch.py](aphyt_patch.py)
+- [x] **CIP Path & Omron Data Type Codec (`native_cip.py`) `[Model: Gemini Neon]`:**
+  - [x] Implement ANSI Extended Symbolic Segment (`0x91` + length + ASCII tag + even-byte pad) and Logical Class/Instance (`0x20`/`0x24`) path builders
+  - [x] Implement little-endian encode/decode for all SoftHMI & NJ301 IEC types: `BOOL` (`0xC1`), `SINT` (`0xC2`), `INT` (`0xC3`), `DINT` (`0xC4`), `LINT` (`0xC5`), `USINT` (`0xC6`), `UINT` (`0xC7`), `UDINT` (`0xC8`), `ULINT` (`0xC9`), `REAL` (`0xCA`), `LREAL` (`0xCB`), `STRING` (`0xD0` 2-byte length prefix), `BYTE` (`0xD1`), `WORD` (`0xD2`), `DWORD` (`0xD3`), `LWORD` (`0xD4`)
 
-### 11.3 Symbolic Read/Write (`0x4C`/`0x4D`), `0x0A` Batching & Symbol Discovery
-- [ ] **Single-Tag Read (`0x4C`) & Typed Write (`0x4D`) (`native_cip.py`, `plc_transport.py`) `[Model: Gemini Neon]`:**
-  - [ ] Implement `read_tag(name)` (`0x4C`, `elem_count=1`) decoding CIP data type code + payload (and 2-byte `WORD`/`UINT` handling compatible with `_cip_to_int`)
-  - [ ] Implement `write_tag(name, value)` (`0x4D`) using cached PLC variable type code from symbol discovery (with `0x4C` or `GetAttributeAll` type lookup fallback for uncached tags)
-- [ ] **Multiple Service Packet (`0x0A`) Batch Reader (`native_cip.py`, `plc_transport.py`) `[Model: Gemini Neon]`:**
-  - [ ] Pack `0x4C` sub-requests into `0x0A` Multiple Service Packet frames respecting the NJ301 UCMM `502`-byte request/reply budget (auto-chunking into minimal frames per poll cycle)
-  - [ ] Handle CIP `0x1E` (Embedded Service Error) cleanly: return valid values for succeeding sub-tags and surface per-tag status (`0x05` Path Destination Unknown, etc.) so missing optional tags are detected without failing the whole batch
-- [ ] **Omron Symbol Dictionary Discovery (`native_cip.py`, `plc_transport.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
-  - [ ] Query Omron Tag Name Server (`Class 0x6A` / `GetInstanceList` `0x55`) and Variable Object (`Class 0x6B` / `Class 0x6C` `GetAttributeAll` `0x01`) to populate user-published variable names, canonical casing, and IEC/CIP type names for `TagWatchDialog`, `TagAuditDialog`, and `plc_tag_checker.py`
+### 11.3 Symbolic Read/Write (`0x4C`/`0x4D`), `0x0A` Batching & Symbol Discovery (Completed)
+- [x] **Single-Tag Read (`0x4C`) & Typed Write (`0x4D`) (`native_cip.py`, `plc_transport.py`) `[Model: Gemini Neon]`:**
+  - [x] Implement `read_tag(name)` (`0x4C`, `elem_count=1`) decoding CIP data type code + payload (and 2-byte `WORD`/`UINT` handling compatible with `_cip_to_int`)
+  - [x] Implement `write_tag(name, value)` (`0x4D`) using cached PLC variable type code from symbol discovery (with `0x4C` or `GetAttributeAll` type lookup fallback for uncached tags)
+- [x] **Multiple Service Packet (`0x0A`) Batch Reader (`native_cip.py`, `plc_transport.py`) `[Model: Gemini Neon]`:**
+  - [x] Pack `0x4C` sub-requests into `0x0A` Multiple Service Packet frames respecting the NJ301 UCMM `502`-byte request/reply budget (auto-chunking into minimal frames per poll cycle)
+  - [x] Handle CIP `0x1E` (Embedded Service Error) cleanly: return valid values for succeeding sub-tags and surface per-tag status (`0x05` Path Destination Unknown, etc.) so missing optional tags are detected without failing the whole batch
+- [x] **Omron Symbol Dictionary Discovery (`native_cip.py`, `plc_transport.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
+  - [x] Query Omron Tag Name Server (`Class 0x6A` / `GET_INSTANCE_LIST_EX2` `0x5F`) and Variable Object (`GetAttributeAll` `0x01`) to populate user-published variable names, canonical casing, and IEC/CIP type names for `TagWatchDialog`, `TagAuditDialog`, and `plc_tag_checker.py`
 
 ### 11.4 Config Persistence, Backend Selector, Audit Tools & Packaging
 - [ ] **Persist `connection_backend` Setting (`config_manager.py`) `[Model: Gemini Hydrogen]`:**
