@@ -1,0 +1,114 @@
+"""Unit and GUI tests for Phase 15.3 3-axis stage & trajectory visualizer."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import sys
+from typing import Any
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+from axis_manager import default_axis_config
+from multi_axis_dialog import MultiAxisOverviewDialog
+from stage_visualizer import (
+    VIEW_ISO_3D,
+    VIEW_SIDE_XZ,
+    VIEW_TOP_XY,
+    TrajectoryBuffer,
+    extract_sequence_waypoints,
+    extract_xyz_from_snapshot,
+    project_point_3d,
+)
+from stage_visualizer_dialog import StageVisualizerDialog
+from tag_profiles import TelemetrySnapshot
+
+
+def _make_snap(pos_x: float, pos_y: float, pos_z: float) -> TelemetrySnapshot:
+    return TelemetrySnapshot(
+        timestamp=0.0,
+        actual_pos=pos_x,
+        actual_vel=0.0,
+        actual_torque=0.0,
+        servo_on=True,
+        homed=True,
+        busy=False,
+        axis_error=False,
+        drive_fault=False,
+        error_id=0,
+        fault_message="",
+        poll_ms=5.0,
+        axis_id="MC_Axis000",
+        all_axes_status={
+            "MC_Axis000": {"pos": pos_x},
+            "MC_Axis001": {"pos": pos_y},
+            "MC_Axis002": {"pos": pos_z},
+        },
+    )
+
+
+def test_stage_projection_buffer_and_waypoints() -> None:
+    assert project_point_3d(100.0, 200.0, 300.0, VIEW_TOP_XY) == (100.0, 200.0)
+    assert project_point_3d(100.0, 200.0, 300.0, VIEW_SIDE_XZ) == (100.0, 300.0)
+    iso_x, iso_y = project_point_3d(100.0, 0.0, 300.0, VIEW_ISO_3D)
+    assert iso_x > 80.0 and iso_y == 250.0
+
+    buf = TrajectoryBuffer(maxlen=4)
+    assert buf.append(0.0, 0.0, 0.0) is True
+    assert buf.append(0.0, 0.0, 0.0) is False  # deduplicated
+    for i in range(1, 6):
+        assert buf.append(float(i * 10), float(i * 20), float(i * 5)) is True
+    assert len(buf) == 4
+    assert buf.latest() == (50.0, 100.0, 25.0)
+    buf.clear()
+    assert len(buf) == 0
+
+    snap = _make_snap(1200.0, -3400.0, 560.0)
+    assert extract_xyz_from_snapshot(snap, ["MC_Axis000", "MC_Axis001", "MC_Axis002"]) == (1200.0, -3400.0, 560.0)
+
+    wps = extract_sequence_waypoints(
+        [
+            {"step_type": "MoveRelative", "axis_id": "MC_Axis000", "distance_pls": 5000.0},
+            {"step_type": "MoveRelative", "axis_id": "MC_Axis001", "distance_pls": 2500.0},
+            {"step_type": "Home", "axis_id": "MC_Axis000"},
+        ],
+        ["MC_Axis000", "MC_Axis001", "MC_Axis002"],
+    )
+    assert wps == [
+        (0.0, 0.0, 0.0),
+        (5000.0, 0.0, 0.0),
+        (5000.0, 2500.0, 0.0),
+        (0.0, 2500.0, 0.0),
+    ]
+
+
+def test_stage_visualizer_dialog_multi_axis_hook_and_spec(qapp: Any) -> None:
+    axes = [default_axis_config(0).to_dict(), default_axis_config(1).to_dict(), default_axis_config(2).to_dict()]
+    dlg = StageVisualizerDialog(axes)
+    dlg.resize(720, 540)
+    dlg.show()
+
+    for pos_x, pos_y, pos_z in ((0.0, 0.0, 0.0), (50_000.0, 25_000.0, 10_000.0), (120_000.0, 80_000.0, 30_000.0)):
+        dlg.update_snapshot(_make_snap(pos_x, pos_y, pos_z))
+
+    for view in (VIEW_TOP_XY, VIEW_SIDE_XZ, VIEW_ISO_3D):
+        dlg.set_view_mode(view)
+        qapp.processEvents()
+        assert not dlg.canvas.grab().isNull()
+
+    assert "120,000.0" in dlg.lbl_coords.text()
+    dlg.clear_trail()
+    assert len(dlg._buffer) == 0
+    dlg.close()
+
+    ov = MultiAxisOverviewDialog(axes, "MC_Axis000", connected=True)
+    assert ov.btn_stage_view.isVisibleTo(ov) is True
+    ov.close()
+
+    spec_text = (ROOT_DIR / "scripts" / "SoftHMI.spec").read_text(encoding="utf-8")
+    assert '"stage_visualizer"' in spec_text
+    assert '"stage_visualizer_dialog"' in spec_text

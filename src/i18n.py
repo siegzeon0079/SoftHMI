@@ -268,6 +268,19 @@ CATALOGS: dict[str, dict[str, str]] = {
             "Proceed?"
         ),
         "dlg.usb_direct.cn1_power_cycle": "Cycle drive control power now for Attribute C changes to take effect.",
+        "dlg.usb_direct.restore_snapshot": "Restore G5 Snapshot...",
+        "dlg.usb_direct.restore_confirm_title": "Confirm G5 Snapshot Restore",
+        "dlg.usb_direct.restore_confirm_body": (
+            "Restore {count} parameters from '{name}' to the G5 drive and save to EEPROM?\n\n"
+            "Ensure Servo is OFF before continuing."
+        ),
+        "btn.fins_diag": "FINS Info",
+        "dlg.fins_diag.title": "Omron FINS/UDP PLC Diagnostics",
+        "dlg.fins_diag.refresh": "Read CPU Status && Log",
+        "dlg.fins_diag.read_mem": "Read Memory",
+        "btn.stage_view": "Stage View...",
+        "dlg.stage_viz.title": "3-Axis Stage && Trajectory Visualizer",
+        "dlg.stage_viz.clear_trail": "Clear Trail",
     },
     "es": {
         # Tabs
@@ -499,6 +512,19 @@ CATALOGS: dict[str, dict[str, str]] = {
             "¿Continuar?"
         ),
         "dlg.usb_direct.cn1_power_cycle": "Reinicie la alimentación de control del drive para aplicar los cambios Atributo C.",
+        "dlg.usb_direct.restore_snapshot": "Restaurar Respaldo G5...",
+        "dlg.usb_direct.restore_confirm_title": "Confirmar Restauración G5",
+        "dlg.usb_direct.restore_confirm_body": (
+            "¿Restaurar {count} parámetros desde '{name}' al drive G5 y guardar en EEPROM?\n\n"
+            "Asegúrese de que el Servo esté en OFF antes de continuar."
+        ),
+        "btn.fins_diag": "FINS PLC",
+        "dlg.fins_diag.title": "Diagnóstico PLC FINS/UDP Omron",
+        "dlg.fins_diag.refresh": "Leer Estado CPU y Registro",
+        "dlg.fins_diag.read_mem": "Leer Memoria",
+        "btn.stage_view": "Vista Ejes...",
+        "dlg.stage_viz.title": "Visualizador 3 Ejes y Trayectoria",
+        "dlg.stage_viz.clear_trail": "Limpiar Traza",
     },
 }
 

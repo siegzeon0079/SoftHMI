@@ -13,6 +13,7 @@ from axis_dialog import AxesConfigDialog
 from axis_manager import default_axis_config, normalize_axes_list
 from multi_axis_dialog import MultiAxisOverviewDialog
 from plc_worker import MotionSimulator
+from stage_visualizer_dialog import StageVisualizerDialog
 from unit_scaler import DEFAULT_PULSES_PER_REV, DEFAULT_SCALES_BY_UNIT, UnitScaler
 from user_roles import get_permissions
 
@@ -270,6 +271,8 @@ class AxisControlMixin:
 
         if self._multi_axis_dialog is not None and shiboken6.isValid(self._multi_axis_dialog):
             self._multi_axis_dialog.set_axes(normalized, target_id)
+        if self._stage_visualizer_dialog is not None and shiboken6.isValid(self._stage_visualizer_dialog):
+            self._stage_visualizer_dialog.set_axes(normalized)
 
         if persist:
             self._save_ui_to_config()
@@ -313,7 +316,24 @@ class AxisControlMixin:
             lambda aid: self.worker.enqueue_pulse_for_axis(aid, "cmd_stop") if self.worker is not None else None
         )
         dlg.axis_select_requested.connect(lambda aid: self.select_axis(aid, persist=True))
+        dlg.stage_view_requested.connect(self._on_stage_view_clicked)
         if self._last_snapshot is not None:
             dlg.update_snapshot(self._last_snapshot)
         self._multi_axis_dialog = dlg
+        dlg.show()
+
+    @Slot()
+    def _on_stage_view_clicked(self) -> None:
+        if self._stage_visualizer_dialog is not None and shiboken6.isValid(self._stage_visualizer_dialog):
+            self._stage_visualizer_dialog.set_axes(self._get_axes_list())
+            if self._last_snapshot is not None:
+                self._stage_visualizer_dialog.update_snapshot(self._last_snapshot)
+            self._stage_visualizer_dialog.show()
+            self._stage_visualizer_dialog.raise_()
+            self._stage_visualizer_dialog.activateWindow()
+            return
+        dlg = StageVisualizerDialog(self._get_axes_list(), parent=self.window)
+        if self._last_snapshot is not None:
+            dlg.update_snapshot(self._last_snapshot)
+        self._stage_visualizer_dialog = dlg
         dlg.show()

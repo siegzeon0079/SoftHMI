@@ -487,30 +487,30 @@ See **Phase 11** below for the atomic, dependency-ordered tasks, target files, a
 
 ---
 
-## Phase 15: v1.7.0 — Bench Usability, In-App FINS & 3-Axis Stage Visualizer
+## Phase 15: v1.7.0 — Bench Usability, In-App FINS & 3-Axis Stage Visualizer (Completed)
 
-### 15.1 G5 USB Snapshot Restore CLI & Dialog (`g5-restore`)
-- [ ] **CLI `g5-restore` Subcommand (`tools/usb_direct_tool.py`, `tools/README.md`) `[Model: Gemini Hydrogen]`:**
-  - [ ] Add `g5-restore --input <snapshot.json> [--backend ...] [--target ...] [--no-save-eeprom] [--apply-writes] [--unlock-hardware-writes]` with dry-run parameter preview by default and Servo-OFF / `allow_hardware_writes` interlocks `[Model: Gemini Hydrogen]`
-  - [ ] Document `g5-restore` rollback workflow alongside `g5-disable-cn1` in [tools/README.md](../tools/README.md) `[Model: Gemini Hydrogen]`
-- [ ] **In-App Restore Action & Tests (`src/usb_direct_dialog.py`, `src/i18n.py`, `tests/test_usb_direct.py`) `[Model: Gemini Hydrogen]`:**
-  - [ ] Add Engineer-gated **"Restore G5 Snapshot..."** button in `UsbDirectDialog` (JSON file picker, parameter-count confirmation dialog, `restore_snapshot()` call, and post-write power-cycle notice) `[Model: Gemini Hydrogen]`
-  - [ ] Add EN/ES translations in [src/i18n.py](../src/i18n.py) and offline CLI/GUI restore tests in [tests/test_usb_direct.py](../tests/test_usb_direct.py) (`ruff check .` + `pytest -q`) `[Model: Gemini Hydrogen]`
+### 15.1 G5 USB Snapshot Restore CLI & Dialog (`g5-restore`) (Completed)
+- [x] **CLI `g5-restore` Subcommand (`tools/usb_direct_tool.py`, `tools/README.md`) `[Model: Gemini Hydrogen]`:**
+  - [x] Add `g5-restore --input <snapshot.json> [--backend ...] [--target ...] [--no-save-eeprom] [--apply-writes] [--unlock-hardware-writes]` with dry-run parameter preview by default and Servo-OFF / `allow_hardware_writes` interlocks `[Model: Gemini Hydrogen]`
+  - [x] Document `g5-restore` rollback workflow alongside `g5-disable-cn1` in [tools/README.md](../tools/README.md) `[Model: Gemini Hydrogen]`
+- [x] **In-App Restore Action & Tests (`src/usb_direct_dialog.py`, `src/i18n.py`, `tests/test_usb_direct.py`) `[Model: Gemini Hydrogen]`:**
+  - [x] Add Engineer-gated **"Restore G5 Snapshot..."** button in `UsbDirectDialog` (JSON file picker, parameter-count confirmation dialog, `restore_snapshot()` call, and post-write power-cycle notice) `[Model: Gemini Hydrogen]`
+  - [x] Add EN/ES translations in [src/i18n.py](../src/i18n.py) and offline CLI/GUI restore tests in [tests/test_usb_direct.py](../tests/test_usb_direct.py) (`ruff check .` + `pytest -q`) `[Model: Gemini Hydrogen]`
 
-### 15.2 In-App FINS/UDP PLC Diagnostics Dialog (`src/fins_diag_dialog.py`, `src/ui_diagnostics.py`)
-- [ ] **Build Non-Modal `FinsDiagDialog` & Async `QThread` Worker (`src/fins_diag_dialog.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
-  - [ ] Execute `FinsDiagnosticClient` queries (`0601` CPU status/mode, `0701` PLC clock, `2102` CPU error log, `0101` `DM`/`CIO`/`WR`/`HR`/`AR` word reads) in a background `QThread` (with synthetic NJ301 response in Simulation Mode) so the GUI never blocks `[Model: Gemini Neon]`
-  - [ ] Render CPU mode pill (`RUN`/`MONITOR`/`PROGRAM`), PLC clock, error-log table, and interactive memory viewer (`AREA:ADDR:COUNT` displaying hex, unsigned, and signed 16-bit values) `[Model: Gemini Hydrogen]`
-- [ ] **Wire Tab 3 Launcher, Packaging & Tests (`src/ui_diagnostics.py`, `src/i18n.py`, `scripts/SoftHMI.spec`, `tests/test_fins_diag.py`) `[Model: Gemini Hydrogen]`:**
-  - [ ] Add compact **PLC FINS Info** button in Tab 3 Diagnostics (preserving `1024×720` clearance in EN & ES) and register `fins_diag_dialog` in [scripts/SoftHMI.spec](../scripts/SoftHMI.spec) `[Model: Gemini Hydrogen]`
-  - [ ] Add Simulation Mode + loopback `MockOmronFinsUdpServer` dialog tests in [tests/test_fins_diag.py](../tests/test_fins_diag.py) `[Model: Gemini Hydrogen]`
+### 15.2 In-App FINS/UDP PLC Diagnostics Dialog (`src/fins_diag_dialog.py`, `src/ui_diagnostics.py`) (Completed)
+- [x] **Build Non-Modal `FinsDiagDialog` & Async `QThread` Worker (`src/fins_diag_dialog.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
+  - [x] Execute `FinsDiagnosticClient` queries (`0601` CPU status/mode, `0701` PLC clock, `2102` CPU error log, `0101` `DM`/`CIO`/`WR`/`HR`/`AR` word reads) in a background `QThread` (with synthetic NJ301 response in Simulation Mode) so the GUI never blocks `[Model: Gemini Neon]`
+  - [x] Render CPU mode pill (`RUN`/`MONITOR`/`PROGRAM`), PLC clock, error-log table, and interactive memory viewer (`AREA:ADDR:COUNT` displaying hex, unsigned, and signed 16-bit values) `[Model: Gemini Hydrogen]`
+- [x] **Wire Tab 3 Launcher, Packaging & Tests (`src/ui_diagnostics.py`, `src/i18n.py`, `scripts/SoftHMI.spec`, `tests/test_fins_diag.py`) `[Model: Gemini Hydrogen]`:**
+  - [x] Add compact **PLC FINS Info** button in Tab 3 Diagnostics (preserving `1024×720` clearance in EN & ES) and register `fins_diag_dialog` in [scripts/SoftHMI.spec](../scripts/SoftHMI.spec) `[Model: Gemini Hydrogen]`
+  - [x] Add Simulation Mode + loopback `MockOmronFinsUdpServer` dialog tests in [tests/test_fins_diag.py](../tests/test_fins_diag.py) `[Model: Gemini Hydrogen]`
 
-### 15.3 Dynamic 3-Axis X-Y / X-Y-Z Stage & Trajectory Visualizer (`src/stage_visualizer.py`, `src/stage_visualizer_dialog.py`)
-- [ ] **Pure-Python 3-Axis Projection & Trajectory Buffer (`src/stage_visualizer.py`) `[Model: Gemini Neon]`:**
-  - [ ] Create zero-Qt trajectory ring buffer and orthogonal (`X-Y`, `X-Z`) + isometric `3D→2D` projection helpers tracking live `(X, Y, Z)` positions from multi-axis telemetry, software travel limits, and planned `SequenceStep` waypoints `[Model: Gemini Neon]`
-- [ ] **Interactive `StageVisualizerDialog`, Packaging & Tests (`src/stage_visualizer_dialog.py`, `src/ui_axis.py`, `src/i18n.py`, `scripts/SoftHMI.spec`, `tests/test_stage_visualizer.py`) `[Model: Gemini Hydrogen]`:**
-  - [ ] Render live toolhead marker, trail history, travel-limit bounding box, view-mode selector (`Top X-Y` / `Side X-Z` / `Isometric 3D`), **Clear Trail** button, and axis legend `[Model: Gemini Hydrogen]`
-  - [ ] Wire **Stage View...** launcher in `MultiAxisOverviewDialog` / axis bar (`len(axes) >= 2`), add EN/ES keys in [src/i18n.py](../src/i18n.py), register in [scripts/SoftHMI.spec](../scripts/SoftHMI.spec), and add unit + GUI tests in `tests/test_stage_visualizer.py` (`1024×720` verified) `[Model: Gemini Hydrogen]`
+### 15.3 Dynamic 3-Axis X-Y / X-Y-Z Stage & Trajectory Visualizer (`src/stage_visualizer.py`, `src/stage_visualizer_dialog.py`) (Completed)
+- [x] **Pure-Python 3-Axis Projection & Trajectory Buffer (`src/stage_visualizer.py`) `[Model: Gemini Neon]`:**
+  - [x] Create zero-Qt trajectory ring buffer and orthogonal (`X-Y`, `X-Z`) + isometric `3D→2D` projection helpers tracking live `(X, Y, Z)` positions from multi-axis telemetry, software travel limits, and planned `SequenceStep` waypoints `[Model: Gemini Neon]`
+- [x] **Interactive `StageVisualizerDialog`, Packaging & Tests (`src/stage_visualizer_dialog.py`, `src/ui_axis.py`, `src/i18n.py`, `scripts/SoftHMI.spec`, `tests/test_stage_visualizer.py`) `[Model: Gemini Hydrogen]`:**
+  - [x] Render live toolhead marker, trail history, travel-limit bounding box, view-mode selector (`Top X-Y` / `Side X-Z` / `Isometric 3D`), **Clear Trail** button, and axis legend `[Model: Gemini Hydrogen]`
+  - [x] Wire **Stage View...** launcher in `MultiAxisOverviewDialog` / axis bar (`len(axes) >= 2`), add EN/ES keys in [src/i18n.py](../src/i18n.py), register in [scripts/SoftHMI.spec](../scripts/SoftHMI.spec), and add unit + GUI tests in `tests/test_stage_visualizer.py` (`1024×720` verified) `[Model: Gemini Hydrogen]`
 
 ---
 

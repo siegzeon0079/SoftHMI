@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from app_paths import writable_app_dir
-from drive_snapshots import save_drive_snapshot
+from drive_snapshots import load_drive_snapshot, save_drive_snapshot
 from g5_usb_direct import G5UsbDirectClient
 from i18n import t
 from plc_usb_direct import PlcUsbDirectClient, probe_usb_device
@@ -93,7 +93,9 @@ class UsbDirectDialog(QDialog):
         cn1_row = QHBoxLayout()
         self.chk_widen_fe = QCheckBox(t("dlg.usb_direct.widen_fe"))
         self.btn_disable_cn1 = QPushButton(t("dlg.usb_direct.disable_cn1"))
+        self.btn_restore_snapshot = QPushButton(t("dlg.usb_direct.restore_snapshot"))
         cn1_row.addWidget(self.btn_disable_cn1)
+        cn1_row.addWidget(self.btn_restore_snapshot)
         cn1_row.addWidget(self.chk_widen_fe)
         cn1_row.addStretch(1)
         root.addLayout(cn1_row)
@@ -108,6 +110,7 @@ class UsbDirectDialog(QDialog):
         self.btn_g5_dump.clicked.connect(self._on_g5_dump_clicked)
         self.btn_plc_status.clicked.connect(self._on_plc_status_clicked)
         self.btn_disable_cn1.clicked.connect(self._on_disable_cn1_clicked)
+        self.btn_restore_snapshot.clicked.connect(self._on_restore_snapshot_clicked)
         self.btn_close.clicked.connect(self.close)
 
         self.refresh_devices()
@@ -255,6 +258,47 @@ class UsbDirectDialog(QDialog):
             self.txt_output.setPlainText("\n".join(lines))
         except Exception as exc:
             self.txt_output.setPlainText(f"CN1 disable failed: {exc}")
+        finally:
+            if tr is not None:
+                tr.close()
+
+    @Slot()
+    def _on_restore_snapshot_clicked(self) -> None:
+        dev = self._selected_device()
+        if dev is None:
+            self.txt_output.setPlainText("No Omron USB device selected.")
+            return
+        in_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select G5 Snapshot JSON",
+            "",
+            "JSON Files (*.json)",
+        )
+        if not in_path:
+            return
+        snap_path = Path(in_path)
+        snap = load_drive_snapshot(snap_path)
+        reply = QMessageBox.warning(
+            self,
+            t("dlg.usb_direct.restore_confirm_title"),
+            t("dlg.usb_direct.restore_confirm_body", count=len(snap.parameters), name=snap_path.name),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        tr: UsbDirectTransport | None = None
+        try:
+            tr = self._open_device_transport(dev)
+            client = G5UsbDirectClient(tr, allow_hardware_writes=self._allow_hardware_writes)
+            restored = client.restore_snapshot(snap, save_eeprom=True)
+            lines = [
+                f"Restored {len(restored)} G5 parameters from {snap_path.name}.",
+                t("dlg.usb_direct.cn1_power_cycle"),
+            ]
+            self.txt_output.setPlainText("\n".join(lines))
+        except Exception as exc:
+            self.txt_output.setPlainText(f"G5 snapshot restore failed: {exc}")
         finally:
             if tr is not None:
                 tr.close()

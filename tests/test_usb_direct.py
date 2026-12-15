@@ -385,9 +385,42 @@ def test_g5_usb_disable_cn1_preset_backup_guards_restore_and_cli(tmp_path: Path,
     )
     assert cli_backup.is_file()
 
+    # 5b. CLI g5-restore dry-run + --apply-writes + --unlock-hardware-writes
+    assert (
+        run_cli(
+            [
+                "g5-restore",
+                "--backend",
+                "mock",
+                "--input",
+                str(cli_backup),
+            ],
+            enumerator=lambda: [g5_dev],
+            transport_factory=lambda _b: MockUsbTransport(on_transact=_on_tx),
+        )
+        == 0
+    )
+    assert (
+        run_cli(
+            [
+                "g5-restore",
+                "--backend",
+                "mock",
+                "--input",
+                str(cli_backup),
+                "--apply-writes",
+                "--unlock-hardware-writes",
+            ],
+            enumerator=lambda: [g5_dev],
+            transport_factory=lambda _b: MockUsbTransport(on_transact=_on_tx),
+        )
+        == 0
+    )
+
     # 6. Dialog widgets + release workflow presence
     dlg = UsbDirectDialog(enumerator=lambda: [g5_dev], transport_factory=lambda _b: MockUsbTransport(on_transact=_on_tx))
     assert dlg.btn_disable_cn1 is not None
+    assert dlg.btn_restore_snapshot is not None
     assert dlg.chk_widen_fe is not None
     dlg.close()
     assert (ROOT_DIR / ".github" / "workflows" / "release.yml").is_file()

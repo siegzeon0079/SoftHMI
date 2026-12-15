@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QFileDialog, QTableWidgetItem
 
 from alarm_manager import AlarmRecord
 from app_paths import writable_app_dir
+from fins_diag_dialog import FinsDiagDialog
 from ui_constants import MAX_ALARM_ROWS
 from usb_direct_dialog import UsbDirectDialog
 from user_roles import get_permissions
@@ -100,6 +101,23 @@ class DiagnosticsMixin:
             return
         dlg = UsbDirectDialog(parent=self.window)
         self._usb_direct_dialog = dlg
+        dlg.show()
+
+    @Slot()
+    def _on_fins_diag_clicked(self) -> None:
+        import shiboken6
+
+        ip_addr = self.line_plc_ip.text().strip() or "192.168.250.1"
+        sim = self.chk_sim_mode.isChecked()
+        if self._fins_diag_dialog is not None and shiboken6.isValid(self._fins_diag_dialog):
+            self._fins_diag_dialog.set_connection_context(ip_addr, sim)
+            self._fins_diag_dialog.run_query(read_memory=False)
+            self._fins_diag_dialog.show()
+            self._fins_diag_dialog.raise_()
+            self._fins_diag_dialog.activateWindow()
+            return
+        dlg = FinsDiagDialog(ip_address=ip_addr, sim_mode=sim, parent=self.window)
+        self._fins_diag_dialog = dlg
         dlg.show()
 
     def _populate_alarm_row(self, row: int, rec: AlarmRecord) -> None:

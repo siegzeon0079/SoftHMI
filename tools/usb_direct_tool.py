@@ -19,7 +19,7 @@ for _p in (ROOT_DIR / "src", ROOT_DIR):
     if _p.is_dir() and str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from drive_snapshots import save_drive_snapshot
+from drive_snapshots import load_drive_snapshot, save_drive_snapshot
 from g5_usb_direct import G5UsbDirectClient
 from plc_usb_direct import PlcUsbDirectClient, probe_usb_device
 from usb_discovery import OmronUsbDevice, enumerate_omron_usb_devices
@@ -61,6 +61,18 @@ def run_cli(
     p_cn1.add_argument("--backup", default="", help="Optional pre-change DriveSnapshot JSON backup path")
     p_cn1.add_argument("--apply-writes", action="store_true", help="Execute writes (otherwise dry-run preview)")
     p_cn1.add_argument(
+        "--unlock-hardware-writes",
+        action="store_true",
+        help="Explicitly unlock USB writes (only after Phase 13.6 trace verification)",
+    )
+
+    p_restore = sub.add_parser("g5-restore")
+    p_restore.add_argument("--input", required=True, help="Input DriveSnapshot JSON path")
+    p_restore.add_argument("--backend", default="win32", choices=["win32", "pyusb", "mock"])
+    p_restore.add_argument("--target", default="")
+    p_restore.add_argument("--no-save-eeprom", action="store_true", help="Skip EEPROM save (1010:01) & Config (4100h)")
+    p_restore.add_argument("--apply-writes", action="store_true", help="Execute writes (otherwise dry-run preview)")
+    p_restore.add_argument(
         "--unlock-hardware-writes",
         action="store_true",
         help="Explicitly unlock USB writes (only after Phase 13.6 trace verification)",
@@ -109,7 +121,7 @@ def run_cli(
 
     target = args.target
     if not target:
-        if args.cmd in ("g5-info", "g5-dump", "g5-disable-cn1"):
+        if args.cmd in ("g5-info", "g5-dump", "g5-disable-cn1", "g5-restore"):
             dev = next((d for d in devices if d.device_kind == "g5_servo"), None)
         else:
             dev = next((d for d in devices if d.device_kind == "sysmac_plc"), None)
@@ -159,6 +171,18 @@ def run_cli(
                     print(f"  [PLAN]  {code} = {val} (0x{val & 0xFFFFFFFF:X}) — {desc}")
             for note in res["safety_reminders"]:
                 print(f"  [SAFETY] {note}")
+            return 0
+        if args.cmd == "g5-restore":
+            snap = load_drive_snapshot(Path(args.input))
+            if not args.apply_writes:
+                print(f"[DRY-RUN] Restore {len(snap.parameters)} parameters from {args.input}")
+                for k, v in snap.parameters.items():
+                    print(f"  [PLAN]  {k} = {v}")
+                return 0
+            client = G5UsbDirectClient(tr, allow_hardware_writes=bool(args.unlock_hardware_writes))
+            restored = client.restore_snapshot(snap, save_eeprom=not bool(args.no_save_eeprom))
+            print(f"[RESTORED] {len(restored)} parameters from {args.input}")
+            print("  [SAFETY] Cycle drive control power for Attribute C changes to take effect.")
             return 0
     except Exception as exc:
         print(f"[ERROR] {exc}", file=sys.stderr)

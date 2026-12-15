@@ -164,6 +164,8 @@ class SoftHMIController(
         self._profile_dialog: MotionProfileDialog | None = None
         self._multi_axis_dialog: Any = None
         self._usb_direct_dialog: Any = None
+        self._fins_diag_dialog: Any = None
+        self._stage_visualizer_dialog: Any = None
         self._lab_tracker = LabSessionTracker()
         self._lab_dialog: LabExercisesDialog | None = None
         self._last_maint_ts: float | None = None
@@ -490,6 +492,8 @@ class SoftHMIController(
         self.btn_scan_drives = self._get(QPushButton, "btn_scan_drives")
         self.btn_usb_direct = QPushButton(t("btn.usb_direct"), self.btn_scan_drives.parentWidget())
         self.btn_usb_direct.setObjectName("btn_usb_direct")
+        self.btn_fins_diag = QPushButton(t("btn.fins_diag"), self.btn_scan_drives.parentWidget())
+        self.btn_fins_diag.setObjectName("btn_fins_diag")
         diag_bar_lay = (
             self.btn_scan_drives.parentWidget().layout()
             if self.btn_scan_drives.parentWidget() is not None
@@ -499,8 +503,10 @@ class SoftHMIController(
             idx_scan = diag_bar_lay.indexOf(self.btn_scan_drives)
             if idx_scan >= 0:
                 diag_bar_lay.insertWidget(idx_scan + 1, self.btn_usb_direct)
+                diag_bar_lay.insertWidget(idx_scan + 2, self.btn_fins_diag)
             else:
                 diag_bar_lay.addWidget(self.btn_usb_direct)
+                diag_bar_lay.addWidget(self.btn_fins_diag)
         self.lbl_g5_state_pill = self._get(QLabel, "lbl_g5_state_pill")
         self.lbl_g5_sto_pill = self._get(QLabel, "lbl_g5_sto_pill")
         self.lbl_g5_warn_banner = self._get(QLabel, "lbl_g5_warn_banner")
@@ -790,6 +796,7 @@ class SoftHMIController(
         self.btn_tag_watch.clicked.connect(self._on_tag_watch_clicked)
         self.btn_scan_drives.clicked.connect(self._on_scan_drives_clicked)
         self.btn_usb_direct.clicked.connect(self._on_usb_direct_clicked)
+        self.btn_fins_diag.clicked.connect(self._on_fins_diag_clicked)
         self.btn_refresh_drive_io.clicked.connect(self._on_refresh_drive_io_clicked)
         self.btn_drive_history.clicked.connect(self._on_drive_history_clicked)
         self.btn_commissioning_wizard.clicked.connect(self._on_open_commissioning_wizard)
@@ -1269,6 +1276,8 @@ class SoftHMIController(
         self._update_maintenance_counters(snap)
         if self._multi_axis_dialog is not None and shiboken6.isValid(self._multi_axis_dialog):
             self._multi_axis_dialog.update_snapshot(snap)
+        if self._stage_visualizer_dialog is not None and shiboken6.isValid(self._stage_visualizer_dialog):
+            self._stage_visualizer_dialog.update_snapshot(snap)
         if self._commissioning_dialog is not None and shiboken6.isValid(self._commissioning_dialog):
             self._commissioning_dialog.update_telemetry(snap, self._scaler.pulses_per_rev)
         if self._lab_tracker.process_telemetry(snap, self._scaler.pulses_per_rev):

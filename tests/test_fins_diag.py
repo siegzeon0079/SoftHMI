@@ -8,6 +8,7 @@ import socketserver
 import struct
 import sys
 import threading
+import time
 from typing import Any
 
 import pytest
@@ -180,6 +181,61 @@ def test_fins_diag_cli_and_packaging_hooks(capsys: pytest.CaptureFixture[str]) -
 
     spec_text = (ROOT_DIR / "scripts" / "SoftHMI.spec").read_text(encoding="utf-8")
     assert '"fins_diag"' in spec_text
+    assert '"fins_diag_dialog"' in spec_text
     ps1_text = (ROOT_DIR / "scripts" / "package_release.ps1").read_text(encoding="utf-8")
     assert '"fins_diag.py"' in ps1_text
     assert '"fins_diag_tool.py"' in ps1_text
+
+
+def test_fins_diag_dialog_sim_live_and_1024x720(qapp: Any, tmp_path: Path) -> None:
+    from fins_diag_dialog import FinsDiagDialog
+    from main import SoftHMIController
+
+    # 1. Simulation Mode
+    dlg_sim = FinsDiagDialog("192.168.250.1", sim_mode=True)
+    assert "RUN" in dlg_sim.lbl_mode_pill.text()
+    dlg_sim.run_query(read_memory=True)
+    assert dlg_sim.tbl_memory.rowCount() == 8
+    dlg_sim.close()
+
+    # 2. Live loopback FINS server via QThread
+    with MockOmronFinsUdpServer() as srv:
+        dlg_live = FinsDiagDialog("127.0.0.1", sim_mode=False, port=srv.port)
+        deadline = time.monotonic() + 4.0
+        while time.monotonic() < deadline and "RUN | RUN" not in dlg_live.lbl_mode_pill.text():
+            qapp.processEvents()
+            time.sleep(0.02)
+        assert "RUN | RUN" in dlg_live.lbl_mode_pill.text()
+        assert dlg_live.tbl_errors.rowCount() >= 1
+        dlg_live.spin_addr.setValue(100)
+        dlg_live.spin_count.setValue(3)
+        dlg_live.run_query(read_memory=True)
+        deadline = time.monotonic() + 4.0
+        while time.monotonic() < deadline and dlg_live.tbl_memory.rowCount() < 3:
+            qapp.processEvents()
+            time.sleep(0.02)
+        assert dlg_live.tbl_memory.rowCount() == 3
+        assert dlg_live.tbl_memory.item(0, 1).text() == "0x1234"
+        dlg_live.close()
+
+    # 3. Tab 3 launcher visibility at 1024x720 EN & ES
+    ctrl = SoftHMIController(
+        save_on_exit=False,
+        config_path=tmp_path / "cfg.json",
+        alarm_history_path=tmp_path / "alarms.json",
+    )
+    try:
+        ctrl.window.resize(1024, 720)
+        ctrl.show()
+        tab_main = ctrl.window.findChild(type(ctrl.window.tab_main), "tab_main")
+        if tab_main is not None:
+            tab_main.setCurrentIndex(2)
+        for lang in ("en", "es"):
+            ctrl.apply_language(lang, persist=False)
+            qapp.processEvents()
+            assert ctrl.btn_fins_diag.isVisible() is True
+            assert ctrl.btn_fins_diag.geometry().width() > 0
+    finally:
+        ctrl.apply_language("en", persist=False)
+        ctrl.shutdown()
+        ctrl.window.close()

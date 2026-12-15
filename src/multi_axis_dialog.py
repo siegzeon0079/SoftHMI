@@ -31,6 +31,7 @@ class MultiAxisOverviewDialog(QDialog):
     axis_home_requested = Signal(str)
     axis_stop_requested = Signal(str)
     axis_select_requested = Signal(str)
+    stage_view_requested = Signal()
 
     def __init__(
         self,
@@ -62,8 +63,11 @@ class MultiAxisOverviewDialog(QDialog):
         self.btn_servo_off_all.setStyleSheet(
             "background-color: #92400e; color: #fef3c7; font-weight: 700; padding: 6px 12px;"
         )
+        self.btn_stage_view = QPushButton(t("btn.stage_view"))
+        self.btn_stage_view.setVisible(len(axes) >= 2)
         top_bar.addWidget(self.lbl_count)
         top_bar.addStretch(1)
+        top_bar.addWidget(self.btn_stage_view)
         top_bar.addWidget(self.btn_servo_off_all)
         top_bar.addWidget(self.btn_stop_all)
         root.addLayout(top_bar)
@@ -85,6 +89,7 @@ class MultiAxisOverviewDialog(QDialog):
 
         self.btn_stop_all.clicked.connect(self.stop_all_requested.emit)
         self.btn_servo_off_all.clicked.connect(self.servo_off_all_requested.emit)
+        self.btn_stage_view.clicked.connect(self.stage_view_requested.emit)
 
         self.set_axes(axes, active_axis_id)
         self.set_controls_enabled(connected)
@@ -103,6 +108,8 @@ class MultiAxisOverviewDialog(QDialog):
 
         cols = 3 if len(self._axes) >= 3 else max(1, len(self._axes))
         self.lbl_count.setText(f"Configured Servo Axes: {len(self._axes)}")
+        if hasattr(self, "btn_stage_view"):
+            self.btn_stage_view.setVisible(len(self._axes) >= 2)
 
         for idx, ax in enumerate(self._axes):
             aid = str(ax.get("axis_id", f"MC_Axis{idx:03d}"))
