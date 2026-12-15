@@ -133,14 +133,18 @@ class SequenceTabMixin:
 
     @Slot()
     def _on_seq_stop_clicked(self) -> None:
-        self._abort_sequence("Stopped by operator")
+        self._abort_sequence("Stopped by operator", send_stop=True)
 
-    def _abort_sequence(self, reason: str) -> None:
+    def _abort_sequence(self, reason: str, *, send_stop: bool = False) -> None:
         if self._seq_runner.is_running:
             self._seq_runner.stop(reason)
             self.lbl_seq_status.setText(self._seq_runner.status_message)
             self._refresh_sequence_table()
             self._append_alarm("WARN", "SEQ", self._seq_runner.status_message)
+        if send_stop and self.worker is not None:
+            self.worker.enqueue_write("cmd_jog_fwd", False)
+            self.worker.enqueue_write("cmd_jog_rev", False)
+            self.worker.enqueue_pulse("cmd_stop")
 
     def _tick_sequence_runner(self, snap: TelemetrySnapshot) -> None:
         prev_idx = self._seq_runner.current_index

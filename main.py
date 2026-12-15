@@ -675,6 +675,8 @@ class SoftHMIController(
         self.btn_jog_fwd.released.connect(self._on_jog_fwd_released)
         self.btn_jog_rev.pressed.connect(self._on_jog_rev_pressed)
         self.btn_jog_rev.released.connect(self._on_jog_rev_released)
+        self.btn_jog_fwd.installEventFilter(self)
+        self.btn_jog_rev.installEventFilter(self)
 
         self.cbo_preset.currentTextChanged.connect(self._on_preset_changed)
         self.btn_save_preset.clicked.connect(self._on_save_preset_clicked)
@@ -1932,6 +1934,10 @@ class SoftHMIController(
         summary: Smc2Summary,
         apply_options: dict[str, bool] | None = None,
     ) -> None:
+        if not get_permissions(self._active_role).can_load_smc2:
+            self._append_alarm("WARN", "ROLE", "Blocked .smc2 apply: Engineer role required.")
+            self.statusbar.showMessage("Permission denied: Engineer role required to load .smc2 projects.")
+            return
         opts = {
             "apply_ip": True,
             "apply_profile": True,
@@ -2066,6 +2072,10 @@ class SoftHMIController(
 
     @Slot()
     def _on_load_smc2_clicked(self) -> None:
+        if not get_permissions(self._active_role).can_load_smc2:
+            self._append_alarm("WARN", "ROLE", "Blocked .smc2 load: Engineer role required.")
+            self.statusbar.showMessage("Permission denied: Engineer role required to load .smc2 projects.")
+            return
         dlg = Smc2ImportDialog(
             summary=self._smc2_summary,
             on_apply=self._apply_smc2_summary,
@@ -2122,8 +2132,12 @@ class SoftHMIController(
     def _sync_drive_params_permissions(self) -> None:
         if self._drive_params_dialog is not None and shiboken6.isValid(self._drive_params_dialog):
             is_online = self.worker is not None and self._conn_state in ("connected", "sim")
-            can_write = get_permissions(self._active_role).can_write_drive_sdo
-            self._drive_params_dialog.set_write_permission(can_write, is_online)
+            perms = get_permissions(self._active_role)
+            self._drive_params_dialog.set_write_permission(
+                perms.can_write_drive_sdo,
+                is_online,
+                can_load_smc2=perms.can_load_smc2,
+            )
 
     @Slot()
     def _on_drive_params_clicked(self) -> None:
@@ -2465,13 +2479,17 @@ class SoftHMIController(
             self._drive_scanner_dialog.on_scan_finished(results)
 
     def _on_bind_scanned_drive(self, result: DriveScanResult) -> None:
+        if not get_permissions(self._active_role).can_edit_tag_profile:
+            self._append_alarm("WARN", "ROLE", "Blocked drive bind: Engineer role required.")
+            self.statusbar.showMessage("Permission denied: Engineer role required to bind drives.")
+            return
         ax = self._get_active_axis_dict()
         ax["ecat_node"] = int(result.node_adr)
         ax["drive_model"] = str(result.device_name or "R88D-KN02H-ECT")
         self._load_active_axis_into_ui()
         if self.worker is not None:
             self.worker.update_axes(self._get_axes_list(), self._active_axis_id)
-        self._save_config()
+        self._save_ui_to_config()
         self._append_alarm(
             "INFO",
             "ECAT",
@@ -2607,6 +2625,9 @@ class SoftHMIController(
             self._on_stop_clicked()
 
     def _set_motion_controls_enabled(self, enabled: bool) -> None:
+        if not enabled and self.worker is not None:
+            self.worker.enqueue_write("cmd_jog_fwd", False)
+            self.worker.enqueue_write("cmd_jog_rev", False)
         for widget in (
             self.btn_mc_enable,
             self.btn_start_pg,
@@ -2691,14 +2712,24 @@ class SoftHMIController(
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         if not shiboken6.isValid(watched) or not shiboken6.isValid(self.window):
             return False
+        etype = event.type()
         if watched is self.window:
-            etype = event.type()
             if etype == QEvent.Type.WindowDeactivate and self.worker is not None:
                 # Fail-safe: release momentary jog commands if window loses focus
                 self.worker.enqueue_write("cmd_jog_fwd", False)
                 self.worker.enqueue_write("cmd_jog_rev", False)
             elif etype == QEvent.Type.Close:
                 self.shutdown()
+        elif watched is self.btn_jog_fwd and self.worker is not None:
+            if etype in (QEvent.Type.Hide, QEvent.Type.FocusOut) or (
+                etype == QEvent.Type.EnabledChange and not self.btn_jog_fwd.isEnabled()
+            ):
+                self.worker.enqueue_write("cmd_jog_fwd", False)
+        elif watched is self.btn_jog_rev and self.worker is not None:
+            if etype in (QEvent.Type.Hide, QEvent.Type.FocusOut) or (
+                etype == QEvent.Type.EnabledChange and not self.btn_jog_rev.isEnabled()
+            ):
+                self.worker.enqueue_write("cmd_jog_rev", False)
         return super().eventFilter(watched, event)
 
     def show(self) -> None:

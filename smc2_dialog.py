@@ -720,9 +720,17 @@ class DriveParamsDialog(QDialog):
             return "RO"
         return spec.attribute or "A"
 
-    def set_write_permission(self, can_write: bool, is_online: bool) -> None:
+    def set_write_permission(
+        self,
+        can_write: bool,
+        is_online: bool,
+        can_load_smc2: bool | None = None,
+    ) -> None:
         self._can_write = bool(can_write)
         self._is_online = bool(is_online)
+        if hasattr(self, "btn_load_smc2"):
+            allow_load = self._can_write if can_load_smc2 is None else bool(can_load_smc2)
+            self.btn_load_smc2.setEnabled(allow_load and self._on_load_smc2 is not None)
         if hasattr(self, "btn_tuning_assistant"):
             self.btn_tuning_assistant.setEnabled(self._can_write)
         allow = self._can_write and self._is_online and self._on_write_live is not None

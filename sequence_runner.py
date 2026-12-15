@@ -187,6 +187,8 @@ class SequenceRunner:
         self._step_started_at: float = 0.0
         self._dispatched: bool = False
         self._saw_busy: bool = False
+        self._step_initial_pos: float | None = None
+        self._step_initial_done: bool = False
 
     @property
     def is_running(self) -> bool:
@@ -213,6 +215,8 @@ class SequenceRunner:
         self._step_started_at = now
         self._dispatched = False
         self._saw_busy = False
+        self._step_initial_pos = None
+        self._step_initial_done = False
         step = self.steps[self.current_index]
         self.status_message = (
             f"RUNNING Step {self.current_index + 1}/{len(self.steps)}: "
@@ -252,11 +256,6 @@ class SequenceRunner:
         step = self.steps[self.current_index]
         elapsed = t_now - self._step_started_at
 
-        if elapsed > STEP_TIMEOUT_S:
-            self.state = "FAULTED"
-            self.status_message = f"Sequence: FAULTED — Step {self.current_index + 1} timed out"
-            return None
-
         if snap.busy:
             self._saw_busy = True
 
@@ -285,12 +284,18 @@ class SequenceRunner:
                 self._advance(t_now)
             return None
 
+        if elapsed > STEP_TIMEOUT_S:
+            self.state = "FAULTED"
+            self.status_message = f"Sequence: FAULTED — Step {self.current_index + 1} timed out"
+            return None
+
         if step.step_type == "Home":
             if not self._dispatched:
                 self._dispatched = True
+                self._step_initial_done = bool(snap.homed or snap.home_done)
                 return {"action": "home"}
             if (self._saw_busy and not snap.busy) or (
-                elapsed >= 0.5 and not snap.busy and (snap.homed or snap.home_done)
+                elapsed >= 0.5 and not snap.busy and (snap.homed or snap.home_done) and not self._step_initial_done
             ):
                 self._advance(t_now)
             return None
@@ -298,6 +303,8 @@ class SequenceRunner:
         if step.step_type == "MoveRelative":
             if not self._dispatched:
                 self._dispatched = True
+                self._step_initial_pos = float(snap.actual_pos)
+                self._step_initial_done = bool(snap.move_done)
                 return {
                     "action": "move_rel",
                     "distance_pls": step.distance_pls,
@@ -305,10 +312,18 @@ class SequenceRunner:
                     "accel_pls": step.accel_pls,
                     "decel_pls": step.decel_pls,
                 }
-            if (self._saw_busy and not snap.busy) or (
-                elapsed >= 0.5
-                and not snap.busy
-                and (snap.move_done or abs(step.distance_pls) < 1e-6)
+            pos_moved = (
+                self._step_initial_pos is not None
+                and abs(float(snap.actual_pos) - self._step_initial_pos) >= 1.0
+            )
+            if (
+                (self._saw_busy and not snap.busy)
+                or abs(step.distance_pls) < 1e-6
+                or (
+                    elapsed >= 0.5
+                    and not snap.busy
+                    and ((snap.move_done and not self._step_initial_done) or pos_moved)
+                )
             ):
                 self._advance(t_now)
             return None
