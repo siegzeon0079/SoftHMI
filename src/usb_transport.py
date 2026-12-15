@@ -10,7 +10,10 @@ Provides :class:`UsbDirectTransport` with:
 from __future__ import annotations
 
 from collections import deque
+from datetime import datetime
+import struct
 import sys
+import threading
 from typing import Any, Callable, Protocol, runtime_checkable
 
 
@@ -463,3 +466,173 @@ def create_usb_transport(backend: str = "win32", **kwargs: Any) -> UsbDirectTran
     if key == "mock":
         return MockUsbTransport(**kwargs)
     raise ValueError(f"Unknown USB transport backend '{backend}'. Valid: win32, pyusb, mock")
+
+
+def _g5_checksum(payload: bytes) -> int:
+    return (-sum(payload)) & 0xFF
+
+
+def _pack_g5_reply(node: int, mode: int, cmd: int, data: bytes = b"") -> bytes:
+    body = bytes((len(data) & 0xFF, node & 0xFF, mode & 0xFF, cmd & 0xFF)) + data
+    return body + bytes((_g5_checksum(body),))
+
+
+def _to_bcd(val: int) -> int:
+    v = int(val) % 100
+    return ((v // 10) << 4) | (v % 10)
+
+
+class MockUsbBench:
+    """Thread-safe offline classroom bench simulating NJ301 (NSX_CUSB) + G5 (PTUsbDrvS7)."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.statusword: int = 0x0250  # CiA 402 Switch-On Disabled (Servo OFF)
+        self.active_alarm: int = 0
+        self.alarm_history: tuple[int, ...] = (0x2707, 0x1600)
+        self.g5_params: dict[tuple[int, int], int] = {
+            (0x3000, 0): 1,
+            (0x3001, 0): 0,
+            (0x3002, 0): 2,
+            (0x3003, 0): 12,
+            (0x3004, 0): 250,
+            (0x3013, 0): 300,
+            (0x3014, 0): 0,
+            (0x3100, 0): 480,
+            (0x3101, 0): 270,
+            (0x3102, 0): 180,
+            (0x3110, 0): 50,
+            (0x3312, 0): 0,
+            (0x3504, 0): 0,
+            (0x3400, 0): 0x94,
+            (0x3401, 0): 0x81,
+            (0x3402, 0): 0x82,
+            (0x3403, 0): 0x22,
+            (0x3404, 0): 0x28,
+            (0x3405, 0): 0x21,
+            (0x3406, 0): 0x20,
+            (0x3407, 0): 0x2E,
+            (0x3410, 0): 0x03,
+            (0x6065, 0): 100_000,
+            (0x60E0, 0): 1000,
+            (0x60E1, 0): 1000,
+        }
+
+    def devices(self) -> list[Any]:
+        """Return synthetic ready-state Accurax G5 and NJ301-1100 USB device records."""
+        from usb_discovery import build_omron_device_from_record
+
+        devs: list[Any] = []
+        g5 = build_omron_device_from_record(
+            r"USB\VID_0590&PID_0085\MOCK_G5_01",
+            friendly_name="OMRON Servo (Mock Bench)",
+            driver_service="PTUDS7",
+            driver_version="1.6.0-mock",
+            problem_code=0,
+            interface_path="mock://usb/g5_kn02h",
+        )
+        plc = build_omron_device_from_record(
+            r"USB\VID_0590&PID_005B\MOCK_PLC_01",
+            friendly_name="OMRON SYSMAC NJ301-1100 (Mock Bench)",
+            driver_service="NSX_CUSB",
+            driver_version="1.6.0-mock",
+            problem_code=0,
+            interface_path="mock://usb/nj301_plc",
+        )
+        for item in (g5, plc):
+            if item is not None:
+                devs.append(item)
+        return devs
+
+    def _handle_g5(self, req: bytes) -> bytes:
+        if len(req) < 5:
+            raise UsbTransportError("Truncated mock G5 USB frame.")
+        data_len = req[0]
+        frame = req[: 5 + data_len]
+        if len(frame) < 5 + data_len or _g5_checksum(frame[:-1]) != frame[-1]:
+            raise UsbTransportError("Mock G5 USB frame checksum mismatch.")
+        node, mode, cmd, data = frame[1], frame[2], frame[3], frame[4:-1]
+
+        with self._lock:
+            if cmd == 0x01:  # G5_USB_CMD_DRIVE_INFO
+                payload = (
+                    struct.pack(
+                        "<IIIHH",
+                        0x00000006,
+                        0x00020001,
+                        0x20260001,
+                        self.statusword,
+                        self.active_alarm,
+                    )
+                    + b"V2.10\x00"
+                )
+                return _pack_g5_reply(node, mode, cmd, payload)
+            if cmd == 0x10:  # G5_USB_CMD_READ_PARAM
+                idx, sub = struct.unpack_from("<HB", data, 0)
+                val = self.g5_params.get((idx, sub), 0)
+                return _pack_g5_reply(node, mode, cmd, struct.pack("<i", int(val)))
+            if cmd == 0x11:  # G5_USB_CMD_WRITE_PARAM
+                idx, sub, raw_u32 = struct.unpack_from("<HBI", data, 0)
+                if idx not in (0x1010, 0x1011, 0x4100):
+                    signed_val = struct.unpack("<i", struct.pack("<I", raw_u32))[0]
+                    self.g5_params[(idx, sub)] = int(signed_val)
+                return _pack_g5_reply(node, mode, cmd, b"\x00")
+            if cmd == 0x20:  # G5_USB_CMD_ALARM_HISTORY
+                payload = bytes((len(self.alarm_history),)) + b"".join(
+                    struct.pack("<H", code) for code in self.alarm_history
+                )
+                return _pack_g5_reply(node, mode, cmd, payload)
+        raise UsbTransportError(f"Unsupported mock G5 USB command 0x{cmd:02X}.")
+
+    def _handle_plc(self, req: bytes) -> bytes:
+        if len(req) < 12:
+            raise UsbTransportError("Truncated mock FINS/USB request.")
+        _icf, _rsv, _gct, dna, da1, da2, sna, sa1, sa2, sid = struct.unpack_from(
+            "BBBBBBBBBB", req, 0
+        )
+        mrc, src = req[10], req[11]
+        rep_hdr = struct.pack("BBBBBBBBBB", 0xC0, 0x00, 0x02, sna, sa1, sa2, dna, da1, da2, sid)
+        if (mrc, src) == (0x06, 0x01):
+            return rep_hdr + bytes((mrc, src, 0, 0)) + struct.pack(">BBHHBBH", 0x01, 0x04, 0, 0, 0, 0, 0)
+        if (mrc, src) == (0x07, 0x01):
+            now = datetime.now()
+            clk = bytes(
+                (
+                    _to_bcd(now.year % 100),
+                    _to_bcd(now.month),
+                    _to_bcd(now.day),
+                    _to_bcd(now.hour),
+                    _to_bcd(now.minute),
+                    _to_bcd(now.second),
+                    _to_bcd((now.weekday() + 1) % 7),
+                )
+            )
+            return rep_hdr + bytes((mrc, src, 0, 0)) + clk
+        if (mrc, src) == (0x21, 0x02):
+            return rep_hdr + bytes((mrc, src, 0, 0)) + struct.pack(">HHH", 0, 0, 0)
+        if (mrc, src) == (0x01, 0x01):
+            _area, addr, _bit, count = struct.unpack_from(">BHBH", req, 12)
+            words = b"".join(
+                struct.pack(">H", ((addr + i) * 10 + 100) & 0xFFFF) for i in range(count)
+            )
+            return rep_hdr + bytes((mrc, src, 0, 0)) + words
+        return rep_hdr + bytes((mrc, src, 0x04, 0x01))
+
+    def create_transport(self, backend: str = "mock") -> MockUsbTransport:
+        """Create a :class:`MockUsbTransport` bound to this synthetic bench state."""
+        del backend
+        tr = MockUsbTransport()
+
+        def _dispatch(req: bytes) -> bytes:
+            target = tr.target.lower()
+            if "plc" in target or "005b" in target:
+                return self._handle_plc(req)
+            return self._handle_g5(req)
+
+        tr.on_transact = _dispatch
+        return tr
+
+
+def create_mock_usb_bench() -> MockUsbBench:
+    """Instantiate an offline :class:`MockUsbBench` for classroom USB practice."""
+    return MockUsbBench()

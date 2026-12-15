@@ -33,7 +33,13 @@ from g5_usb_direct import G5UsbDirectClient
 from i18n import t
 from plc_usb_direct import PlcUsbDirectClient, probe_usb_device
 from usb_discovery import OmronUsbDevice, enumerate_omron_usb_devices
-from usb_transport import UsbDirectTransport, UsbOperationCancelledError, create_usb_transport
+from usb_transport import (
+    MockUsbBench,
+    MockUsbTransport,
+    UsbDirectTransport,
+    UsbOperationCancelledError,
+    create_usb_transport,
+)
 
 
 class _UsbOperationThread(QThread):
@@ -95,6 +101,7 @@ class UsbDirectDialog(QDialog):
         transport_factory: Callable[[str], UsbDirectTransport] = create_usb_transport,
         allow_hardware_writes: bool = False,
         hotplug_interval_ms: int = 2000,
+        mock_bench: bool = False,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -107,6 +114,7 @@ class UsbDirectDialog(QDialog):
         self._last_device_sig: list[tuple[Any, ...]] | None = None
         self._worker: _UsbOperationThread | None = None
         self._on_op_success: Callable[[Any], None] | None = None
+        self._mock_bench = MockUsbBench()
 
         root = QVBoxLayout(self)
         root.setSpacing(10)
@@ -122,7 +130,10 @@ class UsbDirectDialog(QDialog):
         options_row = QHBoxLayout()
         self.chk_auto_refresh = QCheckBox(t("dlg.usb_direct.auto_refresh"))
         self.chk_auto_refresh.setChecked(True)
+        self.chk_mock_bench = QCheckBox(t("dlg.usb_direct.mock_bench"))
+        self.chk_mock_bench.setChecked(bool(mock_bench))
         options_row.addWidget(self.chk_auto_refresh)
+        options_row.addWidget(self.chk_mock_bench)
         options_row.addStretch(1)
         root.addLayout(options_row)
 
@@ -193,9 +204,12 @@ class UsbDirectDialog(QDialog):
         self.btn_restore_snapshot.clicked.connect(self._on_restore_snapshot_clicked)
         self.btn_cancel_op.clicked.connect(self._on_cancel_op_clicked)
         self.chk_auto_refresh.toggled.connect(self._on_auto_refresh_toggled)
+        self.chk_mock_bench.toggled.connect(self._on_mock_bench_toggled)
         self.btn_close.clicked.connect(self.close)
 
         self.refresh_devices()
+        if self.chk_mock_bench.isChecked():
+            self.lbl_op_status.setText(t("dlg.usb_direct.mock_bench_hint"))
 
     def _selected_device(self) -> OmronUsbDevice | None:
         row = self.tbl_devices.currentRow()
@@ -212,6 +226,7 @@ class UsbDirectDialog(QDialog):
             self.btn_disable_cn1,
             self.btn_restore_snapshot,
             self.chk_widen_fe,
+            self.chk_mock_bench,
         ):
             w.setEnabled(not busy)
         self.btn_cancel_op.setEnabled(busy)
@@ -295,7 +310,11 @@ class UsbDirectDialog(QDialog):
     @Slot()
     def refresh_devices(self, *, silent: bool = False) -> None:
         """Re-enumerate connected Omron ``VID_0590`` USB devices."""
-        devices = list(self._enumerator())
+        devices = (
+            list(self._mock_bench.devices())
+            if self.chk_mock_bench.isChecked()
+            else list(self._enumerator())
+        )
         sig = self._device_signature(devices)
         if silent and self._last_device_sig == sig:
             return
@@ -340,11 +359,21 @@ class UsbDirectDialog(QDialog):
 
     @Slot()
     def _on_hotplug_tick(self) -> None:
-        if not self.isVisible() or not self.chk_auto_refresh.isChecked():
+        if (
+            not self.isVisible()
+            or not self.chk_auto_refresh.isChecked()
+            or self.chk_mock_bench.isChecked()
+        ):
             return
         if self._worker is not None and self._worker.isRunning():
             return
         self.refresh_devices(silent=True)
+
+    @Slot(bool)
+    def _on_mock_bench_toggled(self, checked: bool) -> None:
+        self._last_device_sig = None
+        self.refresh_devices()
+        self.lbl_op_status.setText(t("dlg.usb_direct.mock_bench_hint") if checked else "")
 
     @Slot(bool)
     def _on_auto_refresh_toggled(self, checked: bool) -> None:
@@ -382,9 +411,14 @@ class UsbDirectDialog(QDialog):
                 pass
         return super().nativeEvent(eventType, message)
 
-    def _open_device_transport(self, dev: OmronUsbDevice) -> UsbDirectTransport:
+    def _create_device_transport(self, dev: OmronUsbDevice) -> UsbDirectTransport:
+        if self.chk_mock_bench.isChecked():
+            return self._mock_bench.create_transport("mock")
         backend = "pyusb" if dev.driver_service.upper() in ("WINUSB", "LIBUSBK", "LIBUSB0") else "win32"
-        tr = self._transport_factory(backend)
+        return self._transport_factory(backend)
+
+    def _open_device_transport(self, dev: OmronUsbDevice) -> UsbDirectTransport:
+        tr = self._create_device_transport(dev)
         target = dev.interface_path or f"{dev.vid:04x}:{dev.pid:04x}"
         tr.open(target, timeout=2.0)
         return tr
@@ -395,13 +429,12 @@ class UsbDirectDialog(QDialog):
         if dev is None:
             self.txt_output.setPlainText("No Omron USB device selected.")
             return
-        backend = "pyusb" if dev.driver_service.upper() in ("WINUSB", "LIBUSBK", "LIBUSB0") else "win32"
 
         def _work(progress_cb: Callable[[int, int, str], None], cancel_check: Callable[[], bool]) -> dict[str, Any]:
             if cancel_check():
                 raise UsbOperationCancelledError("USB probe cancelled.")
             progress_cb(1, 1, dev.friendly_name)
-            tr = self._transport_factory(backend)
+            tr = self._create_device_transport(dev)
             return probe_usb_device(dev, tr)
 
         def _done(info: dict[str, Any]) -> None:
@@ -499,6 +532,7 @@ class UsbDirectDialog(QDialog):
         if reply != QMessageBox.StandardButton.Yes:
             return
         widen_fe = self.chk_widen_fe.isChecked()
+        use_mock_dry_run = self.chk_mock_bench.isChecked() and not self._allow_hardware_writes
         backup_path = writable_app_dir() / "logs" / "g5_cn1_pre_backup.json"
 
         def _work(progress_cb: Callable[[int, int, str], None], cancel_check: Callable[[], bool]) -> dict[str, Any]:
@@ -509,7 +543,7 @@ class UsbDirectDialog(QDialog):
                 return client.apply_no_cn1_preset(
                     widen_following_error=widen_fe,
                     backup_path=backup_path,
-                    dry_run=False,
+                    dry_run=use_mock_dry_run,
                     progress_cb=progress_cb,
                     cancel_check=cancel_check,
                 )
@@ -519,11 +553,20 @@ class UsbDirectDialog(QDialog):
 
         def _done(res: dict[str, Any]) -> None:
             self.g5_snapshot_captured.emit(res["backup_snapshot"])
-            lines = [
-                f"CN1 I/O disabled on {res['drive_model']} ({len(res['written'])} writes).",
-                f"Backup saved: {res['backup_path']}",
-                t("dlg.usb_direct.cn1_power_cycle"),
-            ]
+            if res.get("dry_run"):
+                planned = res.get("planned_writes", [])
+                lines = [
+                    f"[MOCK BENCH DRY-RUN] {res['drive_model']} — {len(planned)} planned writes:",
+                    *(f"  {code} <- {val} ({desc})" for code, val, desc in planned),
+                    f"Backup saved: {res['backup_path']}",
+                    *res.get("safety_reminders", []),
+                ]
+            else:
+                lines = [
+                    f"CN1 I/O disabled on {res['drive_model']} ({len(res['written'])} writes).",
+                    f"Backup saved: {res['backup_path']}",
+                    t("dlg.usb_direct.cn1_power_cycle"),
+                ]
             self.txt_output.setPlainText("\n".join(lines))
 
         self._start_async_op("CN1 disable", _work, _done)
@@ -554,11 +597,16 @@ class UsbDirectDialog(QDialog):
         if reply != QMessageBox.StandardButton.Yes:
             return
 
+        use_mock_bench = self.chk_mock_bench.isChecked()
+
         def _work(progress_cb: Callable[[int, int, str], None], cancel_check: Callable[[], bool]) -> list[str]:
             tr: UsbDirectTransport | None = None
             try:
                 tr = self._open_device_transport(dev)
-                client = G5UsbDirectClient(tr, allow_hardware_writes=self._allow_hardware_writes)
+                allow_writes = self._allow_hardware_writes or (
+                    use_mock_bench and isinstance(tr, MockUsbTransport)
+                )
+                client = G5UsbDirectClient(tr, allow_hardware_writes=allow_writes)
                 return client.restore_snapshot(
                     snap,
                     save_eeprom=True,

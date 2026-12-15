@@ -547,3 +547,72 @@ def test_usb_direct_dialog_hotplug_auto_refresh(qapp: Any, wait_until: Any) -> N
         assert dlg.tbl_devices.rowCount() == 0
     finally:
         dlg.close()
+
+
+def test_usb_direct_mock_bench_toggle_and_safety(
+    qapp: Any, wait_until: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+    from drive_snapshots import DriveSnapshot, save_drive_snapshot
+    from g5_usb_direct import G5UsbDirectClient
+    from usb_direct_dialog import UsbDirectDialog
+
+    # Real enumerator returns empty, real transport stays write-locked
+    dlg = UsbDirectDialog(
+        enumerator=lambda: [],
+        transport_factory=lambda _b: MockUsbTransport(),
+        allow_hardware_writes=False,
+    )
+    try:
+        assert dlg.tbl_devices.rowCount() == 0
+
+        # Toggling Mock USB Bench loads synthetic G5 + NJ301 devices
+        dlg.chk_mock_bench.setChecked(True)
+        assert dlg.tbl_devices.rowCount() == 2
+        assert "Mock USB Bench active" in dlg.lbl_op_status.text()
+
+        # Probe G5 (row 0)
+        dlg.tbl_devices.selectRow(0)
+        dlg._on_probe_clicked()
+        assert wait_until(lambda: "handle_opened: True" in dlg.txt_output.toPlainText() and dlg._worker is None)
+
+        # G5 Dump on Mock Bench
+        dump_file = tmp_path / "mock_bench_dump.json"
+        monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_args, **_kwargs: (str(dump_file), "JSON"))
+        dlg._on_g5_dump_clicked()
+        assert wait_until(lambda: dump_file.is_file() and dlg._worker is None)
+        assert "Captured" in dlg.txt_output.toPlainText()
+
+        # PLC Status on Mock Bench (row 1)
+        dlg.tbl_devices.selectRow(1)
+        dlg._on_plc_status_clicked()
+        assert wait_until(lambda: "PLC Status: RUN" in dlg.txt_output.toPlainText() and dlg._worker is None)
+
+        # CN1 disable on Mock Bench runs dry-run + creates backup JSON without hardware writes
+        monkeypatch.setattr("usb_direct_dialog.writable_app_dir", lambda: tmp_path)
+        monkeypatch.setattr(QMessageBox, "warning", lambda *_args, **_kwargs: QMessageBox.StandardButton.Yes)
+        dlg.tbl_devices.selectRow(0)
+        dlg._on_disable_cn1_clicked()
+        assert wait_until(lambda: "[MOCK BENCH DRY-RUN]" in dlg.txt_output.toPlainText() and dlg._worker is None)
+        assert (tmp_path / "logs" / "g5_cn1_pre_backup.json").is_file()
+        assert dlg._mock_bench.g5_params[(0x3504, 0)] == 0  # unchanged by dry-run
+
+        # Snapshot restore on Mock Bench updates synthetic G5 params in memory
+        restore_file = tmp_path / "restore_target.json"
+        save_drive_snapshot(DriveSnapshot(parameters={"Pn003": "18"}), restore_file)
+        monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_args, **_kwargs: (str(restore_file), "JSON"))
+        dlg._on_restore_snapshot_clicked()
+        assert wait_until(lambda: "Restored 1 G5 parameters" in dlg.txt_output.toPlainText() and dlg._worker is None)
+        assert dlg._mock_bench.g5_params[(0x3003, 0)] == 18
+
+        # Turning Mock USB Bench OFF restores real enumerator & preserves allow_hardware_writes=False
+        dlg.chk_mock_bench.setChecked(False)
+        assert dlg.tbl_devices.rowCount() == 0
+        non_mock_tr = dlg._transport_factory("mock")
+        non_mock_tr.open("real://g5")
+        with pytest.raises(UsbTransportError, match="Phase 13.6"):
+            G5UsbDirectClient(non_mock_tr, allow_hardware_writes=dlg._allow_hardware_writes).write_parameter(
+                "Pn003", 10, servo_on=False
+            )
+    finally:
+        dlg.close()
