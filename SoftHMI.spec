@@ -6,7 +6,6 @@ from pathlib import Path
 
 import PySide6
 from PySide6.QtCore import QFileSystemWatcher
-from PyInstaller.utils.hooks import collect_submodules
 
 lite_build = os.environ.get("SOFTHMI_LITE", "").strip().lower() in ("1", "true", "yes")
 pyside6_dir = Path(PySide6.__file__).resolve().parent
@@ -23,7 +22,7 @@ if not lite_build:
         if candidate.exists():
             designer_binaries.append((str(candidate), "PySide6"))
 
-hidden_imports = collect_submodules("aphyt") + [
+hidden_imports = [
     "PySide6.QtUiTools",
     "PySide6.QtXml",
     "PySide6.QtSvg",
@@ -96,6 +95,7 @@ hidden_imports = collect_submodules("aphyt") + [
 ]
 
 excluded_modules = [
+    "aphyt",
     "PySide6.QtWebEngineCore",
     "PySide6.QtWebEngineWidgets",
     "PySide6.QtWebEngineQuick",

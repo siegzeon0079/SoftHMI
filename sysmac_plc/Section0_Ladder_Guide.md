@@ -3,7 +3,7 @@
 **Target Hardware:** Omron NJ301-1100 · Sysmac Studio v1.30 · Accurax G5 EtherCAT (`R88D-KN02H-ECT`) · `R88M-K20030H-BS2` Motor (**3,000 RPM max**)  
 **SoftHMI Tag Profile:** `Test Ladder (Section0)` (default)
 
-Use this guide to update your existing `Section0` Ladder POU **offline** in Sysmac Studio so it works seamlessly with SoftHMI over EtherNet/IP CIP (`aphyt`).
+Use this guide to update your existing `Section0` Ladder POU **offline** in Sysmac Studio so it works seamlessly with SoftHMI over EtherNet/IP CIP (`NativeCipTransport` or optional `aphyt`).
 
 > **HMI-First Note:** SoftHMI connects to the NJ301-1100 as-is for live tag monitoring, `Tag Audit`, and `MC ENABLE`. Only apply the ladder rungs below for the motion/feedback functions you want to drive from the HMI.
 
@@ -14,9 +14,9 @@ Use this guide to update your existing `Section0` Ladder POU **offline** in Sysm
 
 ## Step 1 — Promote Variables to Global Variables (`Publish Only`)
 
-> **Using `pruebaplc_synced.smc2`?** All **63** `Publish Only` globals (49 Section0 + `HMI_Sts_EStop` + `HMI_Act_FollowErr` + 13 CoE SDO Mailbox tags) are pre-staged. **Skip Step 1** and go straight to **Step 2 (Rungs 1–5)** and **Step 3 (Rungs 6–9)**.
+> **Using a pre-synced `.smc2` project?** All **63** `Publish Only` globals (49 Section0 + `HMI_Sts_EStop` + `HMI_Act_FollowErr` + 13 CoE SDO Mailbox tags) are pre-staged. **Skip Step 1** and go straight to **Step 2 (Rungs 1–5)** and **Step 3 (Rungs 6–9)**.
 
-In your current `Section0` POU, `mc_en`, `startpg`, `Lock1`, `pwr_Status`, `Hm_D`, `mv_D`, etc. are declared in **Internals**. `aphyt` (EtherNet/IP CIP) can **only** read/write **Global Variables** whose **Network Publish** is set to **`Publish Only`**.
+In your current `Section0` POU, `mc_en`, `startpg`, `Lock1`, `pwr_Status`, `Hm_D`, `mv_D`, etc. are declared in **Internals**. EtherNet/IP CIP (`NativeCipTransport` / optional `aphyt`) can **only** read/write **Global Variables** whose **Network Publish** is set to **`Publish Only`**.
 
 1. Open **Programming → Data → Global Variables** in Sysmac Studio.
 2. Import or paste all **50 variables** from [TestLadder_GlobalVariables.tsv](TestLadder_GlobalVariables.tsv) (tab-separated, ready to paste into the Global Variables grid).
@@ -65,7 +65,7 @@ In your current `Section0` POU, `mc_en`, `startpg`, `Lock1`, `pwr_Status`, `Hm_D
    ```text
    |---[ HMI_Cmd_MoveRel ]---[ pwr_Status ]---[/ HMI_Cmd_Stop ]---[/ wd_trip ]---[ mvr (MC_MoveRelative) ]---|
    ```
-   > **Do not use `Hm_D` as the trigger.** `Hm_D` (MC_Home `Done`) stays TRUE after homing, so `mvr.Execute := Hm_D` starts a relative move by itself as soon as homing finishes. Your `pruebaplc.smc2` ladder currently does this (`Hm_D` -> `mvr.Execute`), with hard-coded `Distance = 100000000.0` and `Velocity = 10000000.0`. Replace it as described here before powering the servo.
+   > **Do not use `Hm_D` as the trigger.** `Hm_D` (MC_Home `Done`) stays TRUE after homing, so `mvr.Execute := Hm_D` starts a relative move by itself as soon as homing finishes. Your starter `Section0` ladder may do this (`Hm_D` -> `mvr.Execute`) with large hard-coded `Distance` / `Velocity` literals. Replace it as described here before powering the servo.
 2. **Replace hardcoded literals with plain `HMI_Param_*` variable names:**
    - `Distance` → `HMI_Param_TargetPos` *(replaces `LREAL#500000.0`)*
    - `Velocity` → `HMI_Param_TargetVel` *(replaces `LREAL#1000000.0`)*

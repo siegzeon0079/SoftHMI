@@ -244,7 +244,7 @@ def test_plc_worker_mocked_live_dint_only_drive_scan(monkeypatch: pytest.MonkeyP
     monkeypatch.setitem(sys.modules, "aphyt.omron", fake_omron_mod)
     monkeypatch.setattr("plc_worker.PlcWorker._connect_live", lambda self: setattr(self, "_eip", fake_eip) or True)
 
-    worker = PlcWorker("192.168.250.1", sim_mode=False)
+    worker = PlcWorker("192.168.250.1", sim_mode=False, connection_backend="aphyt")
     finished_results: list[list] = []
     worker.drive_scan_finished.connect(lambda res: finished_results.append(res))
 

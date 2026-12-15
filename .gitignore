@@ -14,3 +14,6 @@ softhmi_config.json
 Drivers/
 *.sys
 *.cat
+*.inf
+.env
+project_audit_report.md

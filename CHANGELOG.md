@@ -2,6 +2,12 @@
 
 All notable changes to **SoftHMI** are documented in this file.
 
+## Unreleased (v1.6.0-dev)
+
+### Features & Public Release Preparation
+- **USB Direct Tool (Phase 13.1–13.5)** ([usb_discovery.py](usb_discovery.py), [usb_transport.py](usb_transport.py), [g5_usb_direct.py](g5_usb_direct.py), [plc_usb_direct.py](plc_usb_direct.py), [usb_direct_dialog.py](usb_direct_dialog.py), [tools/usb_direct_tool.py](tools/usb_direct_tool.py)): Added Windows SetupAPI/CfgMgr32 Omron USB discovery (`VID_0590`), pluggable Win32/PyUSB/Mock transports, read-only bench probe, standalone G5 CN7 `Pn*` parameter dump into `DriveSnapshot`, FINS-over-USB PLC diagnostics, and Engineer-gated `UsbDirectDialog` (`1024×720` EN/ES). Hardware USB writes remain locked OFF until Phase 13.6 live bench trace verification.
+- **MIT Licensing & Zero-Dependency Default CIP Backend** ([LICENSE](LICENSE), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), [SECURITY.md](SECURITY.md), [plc_transport.py](plc_transport.py)): Switched default PLC backend to `NativeCipTransport`, moved GPLv2 `aphyt` to optional [requirements-aphyt.txt](requirements-aphyt.txt) and excluded it from [SoftHMI.spec](SoftHMI.spec), added industrial safety/warranty notices, and fixed public documentation links.
+
 ## v1.5.0 — 2026-12-15
 
 ### Features (Phase 11 — Native Pure-Python Sync CIP Transport)

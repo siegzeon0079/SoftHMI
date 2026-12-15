@@ -203,7 +203,7 @@ def test_plc_worker_mocked_live_sdo_write_and_verify(monkeypatch: pytest.MonkeyP
     monkeypatch.setitem(sys.modules, "aphyt.omron", fake_omron)
     monkeypatch.setattr("plc_worker.PlcWorker._connect_live", lambda self: setattr(self, "_eip", fake_eip) or True)
 
-    worker = PlcWorker("192.168.250.1", sim_mode=False)
+    worker = PlcWorker("192.168.250.1", sim_mode=False, connection_backend="aphyt")
     results: list[dict] = []
     worker.sdo_write_result.connect(results.append)
     worker.start()

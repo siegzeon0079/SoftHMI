@@ -185,7 +185,12 @@ def test_param_write_readback_mismatch_sim_and_mocked_live(tmp_path: Path) -> No
     sys.modules["aphyt"], sys.modules["aphyt.omron"] = fake_aphyt, fake_omron
 
     mismatches: list[tuple] = []
-    worker = PlcWorker(ip_address="192.168.250.1", sim_mode=False, tag_profile="Test Ladder (Section0)")
+    worker = PlcWorker(
+        ip_address="192.168.250.1",
+        sim_mode=False,
+        tag_profile="Test Ladder (Section0)",
+        connection_backend="aphyt",
+    )
     worker.param_write_mismatch.connect(lambda t, e, a: mismatches.append((t, e, a)))
     try:
         worker.start()

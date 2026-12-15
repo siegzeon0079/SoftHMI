@@ -1,6 +1,6 @@
 # Hardware Research: Omron Accurax G5 (`R88D-KN02H-ECT` + `R88M-K20030H-BS2`)
 
-Reference: [i576 Accurax G5 EtherCAT User's Manual](i576_accurax_g5_servomotors_drives_with_ethercat_control_users_manual_en.pdf)  
+Reference: Omron *i576 Accurax G5 EtherCAT User's Manual* (Omron Cat. No. I576, not redistributed in this repository)  
 Target PLC: **Omron NJ301-1100** (Sysmac Studio v1.30)
 
 ---
@@ -33,10 +33,12 @@ Target PLC: **Omron NJ301-1100** (Sysmac Studio v1.30)
 
 Per **Section 3-1-6 (p. 3-18)**, unused CN1 input pins do not need to be wired. When running without a CN1 cable, configure the **default Normally-Closed (NC) inputs** so the drive does not fault or inhibit motion (Section 7-1-1, p. 7-2 & Section 9-6, p. 9-41):
 
-1. **`3504 hex` (Drive Prohibition Input Selection) = `1`:** Disables `POT` (`IN2`) and `NOT` (`IN3`) so leaving them open does not trip **Error `38.0`** (*Drive Prohibition Input Error*).
-2. **`3400 hex` (Input Signal Selection 1 / `IN1`, default `0094 9494 hex` = `STOP` NC):** Set to `0x00000000` (Disabled) if `STOP` is active when unwired.
-3. **Apply Attribute C changes:** `3400`–`3402` and `3504` have **Attribute C** — save to EEPROM (`1010:01` = `0x65766173`) and cycle control power (or execute `4100 hex` Config = `0x666E6F63`) for changes to take effect.
-4. **`CN8` (STO Safety) is separate from CN1:** Keep the factory **CN8 jumper plug** installed (or wire a 24 VDC safety relay to `SF1`/`SF2`), otherwise Safe Torque Off remains active.
+1. **`3504.00` (`Pn504` — Drive Prohibition Input Selection, INT16, Attr `C`) = `1`:** Disables `POT` (`IN2`) and `NOT` (`IN3`) so leaving them open does not trip **Error `38.0`** (*Drive Prohibition Input Error*).
+2. **`3400.00`–`3407.00` (`Pn400.0`–`Pn407.2` — Input Signal Selection 1–8, U32, Attr `C`) = `0x00000000`:** Sets all 8 CN1 inputs (`SI1`–`SI8`, Position/Speed/Torque modes) to `0: Disabled - Contact NO` (defaults: `3400=94h` `STOP`, `3401=81h`, `3402=82h`, `3403=22h`, `3404=28h`, `3405=21h`, `3406=20h`, `3407=2Eh`).
+3. **`3410.00` (`Pn410.0`–`Pn410.2` — Output Signal Selection 1, U32, Attr `C`, default `03h` = `BKIR`) = `0x00000000`:** Sets CN1 Output 1 to `0: Disabled - Contact NO` when no CN1 brake relay is wired (leave `3411.00` / `Pn411` `READY` intact).
+4. **Optional Bench Setting — `6065.00` (`Pn739` — Following Error Window, U32, Attr `A`, default `100000`) = `2097152`:** Widens following error threshold to `8 × 262,144 pls` (8 motor revolutions on the 20-bit incremental encoder) to avoid nuisance Error `24.0` trips during bench testing.
+5. **Apply Attribute C changes:** `3400`–`3410` and `3504` have **Attribute C** — save to EEPROM (`1010:01` = `0x65766173`) and cycle control power (or execute `4100 hex` Config = `0x666E6F63` then power-cycle) for changes to take effect.
+6. **`CN8` (STO Safety) is separate from CN1:** Keep the factory **CN8 jumper plug** installed (or wire a 24 VDC safety relay to `SF1`/`SF2`), otherwise Safe Torque Off remains active.
 
 ---
 

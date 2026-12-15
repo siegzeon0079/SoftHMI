@@ -13,6 +13,8 @@ import time
 import types
 from pathlib import Path
 
+import pytest
+
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -170,6 +172,7 @@ def test_mocked_live_plc_worker() -> None:
         ip_address="192.168.250.10",
         sim_mode=False,
         tag_profile="Test Ladder (Section0)",
+        connection_backend="aphyt",
     )
     worker.telemetry_updated.connect(snapshots.append)
     worker.connection_changed.connect(lambda k, t: statuses.append((k, t)))
@@ -272,7 +275,12 @@ def test_worker_reconnects_after_link_loss() -> None:
 
     app = QApplication.instance() or QApplication(sys.argv)
     statuses: list[str] = []
-    worker = PlcWorker(ip_address="192.168.250.10", sim_mode=False, tag_profile="Test Ladder (Section0)")
+    worker = PlcWorker(
+        ip_address="192.168.250.10",
+        sim_mode=False,
+        tag_profile="Test Ladder (Section0)",
+        connection_backend="aphyt",
+    )
     worker.RECONNECT_INITIAL_S = 0.05
     worker.connection_changed.connect(lambda k, t: statuses.append(k))
     try:
@@ -377,7 +385,12 @@ def test_worker_writes_heartbeat_and_clears_commands_on_connect() -> None:
     orig = (sys.modules.get("aphyt"), sys.modules.get("aphyt.omron"))
     sys.modules["aphyt"], sys.modules["aphyt.omron"] = fake_aphyt, fake_omron
     app = QApplication.instance() or QApplication(sys.argv)
-    worker = PlcWorker(ip_address="192.168.250.10", sim_mode=False, tag_profile="Test Ladder (Section0)")
+    worker = PlcWorker(
+        ip_address="192.168.250.10",
+        sim_mode=False,
+        tag_profile="Test Ladder (Section0)",
+        connection_backend="aphyt",
+    )
     try:
         worker.start()
         deadline = time.monotonic() + 2.5
@@ -660,7 +673,12 @@ def test_cip_word_bytes_and_case_insensitive_tag_resolution() -> None:
 
     app = QApplication.instance() or QApplication(sys.argv)
     snaps: list[TelemetrySnapshot] = []
-    worker = PlcWorker(ip_address="192.168.250.1", sim_mode=False, tag_profile="Test Ladder (Section0)")
+    worker = PlcWorker(
+        ip_address="192.168.250.1",
+        sim_mode=False,
+        tag_profile="Test Ladder (Section0)",
+        connection_backend="aphyt",
+    )
     worker.telemetry_updated.connect(snaps.append)
     try:
         worker.start()
@@ -685,6 +703,7 @@ def test_cip_word_bytes_and_case_insensitive_tag_resolution() -> None:
 
 def test_aphyt_patch_per_loop_lock_and_reply_timeout() -> None:
     import asyncio
+    pytest.importorskip("aphyt")
     from aphyt.eip import eip as eip_mod
     from aphyt_patch import patch_aphyt_eip
 
@@ -850,7 +869,12 @@ def test_toggle_write_readback_warning() -> None:
     app = QApplication.instance() or QApplication(sys.argv)
     logs: list[str] = []
     snaps: list[TelemetrySnapshot] = []
-    worker = PlcWorker(ip_address="192.168.250.1", sim_mode=False, tag_profile="Test Ladder (Section0)")
+    worker = PlcWorker(
+        ip_address="192.168.250.1",
+        sim_mode=False,
+        tag_profile="Test Ladder (Section0)",
+        connection_backend="aphyt",
+    )
     worker.log_message.connect(logs.append)
     worker.telemetry_updated.connect(snaps.append)
     try:

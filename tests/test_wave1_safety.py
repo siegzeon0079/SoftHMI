@@ -8,6 +8,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
@@ -133,6 +135,7 @@ def test_known_published_estop_tag_not_blacklisted_on_transient_error() -> None:
 
 def test_aphyt_patch_closes_stream_on_timeout_and_limits_busy_retries() -> None:
     """Timeout closes stream_writer; CIP 0x02 busy replies stop after 3 retries without RecursionError."""
+    pytest.importorskip("aphyt")
     from aphyt.eip import eip as eip_mod
 
     assert patch_aphyt_eip(connect_timeout=0.5, reply_timeout=0.1) is True

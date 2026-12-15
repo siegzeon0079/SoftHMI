@@ -54,7 +54,7 @@ from hmi_designer import generate_theme_qss
 from hmi_widgets import AxisTravelBarWidget, HardwareTopologyWidget, ServoMotorGaugeWidget
 from i18n import t
 from lab_exercises import LabSessionTracker
-from plc_transport import BACKEND_APHYT
+from plc_transport import DEFAULT_BACKEND
 from plc_worker import DEFAULT_TAG_PROFILE, MotionSimulator, PlcWorker, TelemetrySnapshot
 from sequence_runner import (
     DEFAULT_SEQUENCE,
@@ -832,7 +832,7 @@ class SoftHMIController(
             extra_read_tags=self._collect_extra_read_tags(),
             axes=self._get_axes_list(),
             active_axis_id=self._active_axis_id,
-            connection_backend=str(self._config.get("connection_backend", BACKEND_APHYT)),
+            connection_backend=str(self._config.get("connection_backend", DEFAULT_BACKEND)),
             parent=self,
         )
         self.worker.telemetry_updated.connect(self._on_telemetry_updated)
@@ -1488,9 +1488,9 @@ def main() -> int:
 
     if smoke_test:
         try:
-            from aphyt import omron
+            from plc_transport import DEFAULT_BACKEND, create_transport
 
-            assert hasattr(omron, "NSeries"), "aphyt.omron.NSeries missing from bundle"
+            assert create_transport(DEFAULT_BACKEND).backend_name == DEFAULT_BACKEND
             skip_designer = "--no-designer-check" in sys.argv[1:] or "lite" in Path(sys.executable).stem.lower()
             if not skip_designer:
                 designer_exe = find_designer_executable()

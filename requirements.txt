@@ -1,4 +1,3 @@
 PySide6==6.12.1
 pyqtgraph==0.14.0
 numpy==2.5.5
-aphyt==0.1.30

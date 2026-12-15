@@ -101,7 +101,12 @@ def test_worker_symbol_discovery_sim_and_mocked_live(monkeypatch) -> None:
     monkeypatch.setitem(sys.modules, "aphyt", fake_aphyt)
     monkeypatch.setitem(sys.modules, "aphyt.omron", fake_omron)
 
-    live_worker = PlcWorker("192.168.250.1", sim_mode=False, tag_profile="Test Ladder (Section0)")
+    live_worker = PlcWorker(
+        "192.168.250.1",
+        sim_mode=False,
+        tag_profile="Test Ladder (Section0)",
+        connection_backend="aphyt",
+    )
     live_syms: list[list[dict]] = []
     live_worker.symbols_discovered.connect(live_syms.append)
     live_worker.start()

@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
 
 from axis_manager import resolve_axis_tags
 from i18n import t
-from plc_transport import BACKEND_APHYT, create_transport
+from plc_transport import DEFAULT_BACKEND, create_transport
 from plc_worker import DEFAULT_TAG_PROFILE, TAG_PROFILES, MotionSimulator
 
 
@@ -33,7 +33,7 @@ def run_tag_audit(
     sim_mode: bool = False,
     sim_tags: dict[str, Any] | None = None,
     tag_prefix: str = "",
-    connection_backend: str = BACKEND_APHYT,
+    connection_backend: str = DEFAULT_BACKEND,
 ) -> dict[str, Any]:
     """Audit published PLC variables against SoftHMI's expected tag profile.
 
@@ -147,7 +147,7 @@ class _TagAuditThread(QThread):
         ip: str,
         profile: str,
         tag_prefix: str,
-        connection_backend: str = BACKEND_APHYT,
+        connection_backend: str = DEFAULT_BACKEND,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -179,7 +179,7 @@ class TagAuditDialog(QDialog):
         sim_tags: dict[str, Any] | None = None,
         tag_prefix: str = "",
         axis_label: str = "",
-        connection_backend: str = BACKEND_APHYT,
+        connection_backend: str = DEFAULT_BACKEND,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)

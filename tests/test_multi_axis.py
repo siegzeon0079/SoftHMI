@@ -269,6 +269,7 @@ def test_plc_worker_mocked_aphyt_axis_switch_fifo_and_tag_audit(monkeypatch) -> 
         tag_profile="Test Ladder (Section0)",
         axes=[ax0, ax1],
         active_axis_id="MC_Axis000",
+        connection_backend="aphyt",
     )
     snaps = []
     worker.telemetry_updated.connect(snaps.append)
@@ -295,7 +296,13 @@ def test_plc_worker_mocked_aphyt_axis_switch_fifo_and_tag_audit(monkeypatch) -> 
     ax1_snaps = [s for s in snaps if s.axis_id == "MC_Axis001"]
     assert ax1_snaps and ax1_snaps[-1].actual_pos == 222.0
 
-    audit = run_tag_audit("192.168.250.1", "Test Ladder (Section0)", sim_mode=False, tag_prefix="Ax1_")
+    audit = run_tag_audit(
+        "192.168.250.1",
+        "Test Ladder (Section0)",
+        sim_mode=False,
+        tag_prefix="Ax1_",
+        connection_backend="aphyt",
+    )
     assert audit["ok"] is True
     assert len(audit["present"]) == 48
 

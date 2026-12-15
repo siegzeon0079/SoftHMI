@@ -60,9 +60,9 @@ def test_commissioning_wizard_sdo_builders_and_auto_progress(tmp_path: Path) -> 
     done1, total1, pct1 = completion_stats(state)
     assert done1 == 4 and total1 == 9 and pct1 > 40.0
 
-    md_path = export_commissioning_report(state, tmp_path / "signoff.md", operator="David")
+    md_path = export_commissioning_report(state, tmp_path / "signoff.md", operator="Operator A")
     txt = md_path.read_text(encoding="utf-8")
-    assert "David" in txt
+    assert "Operator A" in txt
     assert "R88D-KN02H-ECT" in txt
     assert "No (3504=1, 3400=0 mode)" in txt
 

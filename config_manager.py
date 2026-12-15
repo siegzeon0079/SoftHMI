@@ -13,7 +13,7 @@ from typing import Any
 from axis_manager import default_axis_config, normalize_axes_list
 from i18n import SUPPORTED_LANGUAGES, normalize_language
 from maintenance_tracker import DriveMaintenanceRecord
-from plc_transport import BACKEND_APHYT, VALID_BACKENDS
+from plc_transport import DEFAULT_BACKEND, VALID_BACKENDS
 from unit_scaler import DEFAULT_PULSES_PER_REV, DEFAULT_SCALES_BY_UNIT, SUPPORTED_UNITS
 from user_roles import (
     DEFAULT_ENGINEER_PIN,
@@ -80,7 +80,7 @@ DEFAULT_UI_CUSTOMIZATION: dict[str, Any] = {
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "plc_ip": "192.168.250.1",
-    "connection_backend": BACKEND_APHYT,
+    "connection_backend": DEFAULT_BACKEND,
     "sim_mode": True,
     "tag_profile": "Test Ladder (Section0)",
     "distance": 500_000.0,
@@ -166,7 +166,7 @@ def _merge_config_dict(raw: dict[str, Any]) -> dict[str, Any]:
             merged[key] = raw[key]
     if "sim_mode" in raw:
         merged["sim_mode"] = bool(raw["sim_mode"])
-    backend = str(raw.get("connection_backend", BACKEND_APHYT)).strip().lower()
+    backend = str(raw.get("connection_backend", DEFAULT_BACKEND)).strip().lower()
     if backend in VALID_BACKENDS:
         merged["connection_backend"] = backend
     for key in ("distance", "velocity", "accel", "decel", "jerk"):

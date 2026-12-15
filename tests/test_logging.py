@@ -149,7 +149,12 @@ def test_ui_alarm_mirrored_and_plc_worker_live_logging(tmp_path: Path, caplog: A
     sys.modules["aphyt"], sys.modules["aphyt.omron"] = fake_aphyt, fake_omron
 
     snaps: list[TelemetrySnapshot] = []
-    worker = PlcWorker(ip_address="192.168.250.1", sim_mode=False, tag_profile="Test Ladder (Section0)")
+    worker = PlcWorker(
+        ip_address="192.168.250.1",
+        sim_mode=False,
+        tag_profile="Test Ladder (Section0)",
+        connection_backend="aphyt",
+    )
     worker.telemetry_updated.connect(snaps.append)
     try:
         worker.start()

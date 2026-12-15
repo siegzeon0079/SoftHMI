@@ -29,7 +29,7 @@ from config_manager import DEFAULT_CARD_ORDER, DEFAULT_UI_CUSTOMIZATION
 from designer_launcher import ensure_editable_ui_files, launch_designer
 from hmi_designer import CUSTOMIZABLE_LABELS, HmiDesignerDialog
 from i18n import get_language, normalize_language, set_language, t
-from plc_transport import BACKEND_APHYT, VALID_BACKENDS
+from plc_transport import DEFAULT_BACKEND, VALID_BACKENDS
 from sequence_runner import BUILTIN_SNAPSHOT_ALIASES
 from user_roles import (
     DEFAULT_ENGINEER_PIN,
@@ -64,7 +64,7 @@ class CustomizationMixin:
             lock_pin=pin,
             engineer_pin=eng_pin,
             language=str(self._config.get("language", "en")),
-            connection_backend=str(self._config.get("connection_backend", BACKEND_APHYT)),
+            connection_backend=str(self._config.get("connection_backend", DEFAULT_BACKEND)),
             is_connected=bool(self.worker is not None and self.worker.isRunning()),
             parent=self.window,
         )

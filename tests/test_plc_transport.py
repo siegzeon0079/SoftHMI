@@ -291,24 +291,24 @@ def test_plc_worker_end_to_end_with_native_cip_mock_server() -> None:
 def test_config_connection_backend_persistence_and_validation(tmp_path: Path) -> None:
     from config_manager import DEFAULT_CONFIG, ConfigManager, _merge_config_dict
 
-    assert DEFAULT_CONFIG["connection_backend"] == BACKEND_APHYT
-    assert _merge_config_dict({"connection_backend": "invalid"})["connection_backend"] == BACKEND_APHYT
-    assert _merge_config_dict({"connection_backend": "native_cip"})["connection_backend"] == BACKEND_NATIVE_CIP
+    assert DEFAULT_CONFIG["connection_backend"] == BACKEND_NATIVE_CIP
+    assert _merge_config_dict({"connection_backend": "invalid"})["connection_backend"] == BACKEND_NATIVE_CIP
+    assert _merge_config_dict({"connection_backend": "aphyt"})["connection_backend"] == BACKEND_APHYT
 
     cfg_path = tmp_path / "softhmi_config.json"
     cm = ConfigManager(cfg_path)
     cfg = cm.load()
-    assert cfg["connection_backend"] == BACKEND_APHYT
-    cfg["connection_backend"] = BACKEND_NATIVE_CIP
+    assert cfg["connection_backend"] == BACKEND_NATIVE_CIP
+    cfg["connection_backend"] = BACKEND_APHYT
     cm.save(cfg)
 
     reloaded = cm.load()
-    assert reloaded["connection_backend"] == BACKEND_NATIVE_CIP
+    assert reloaded["connection_backend"] == BACKEND_APHYT
 
     bundle_path = tmp_path / "setup_bundle.json"
     cm.export_bundle(bundle_path, reloaded)
     imported = cm.import_bundle(bundle_path)
-    assert imported["connection_backend"] == BACKEND_NATIVE_CIP
+    assert imported["connection_backend"] == BACKEND_APHYT
 
 
 def test_tag_audit_and_cli_checker_with_native_cip_mock_server() -> None:
@@ -374,7 +374,16 @@ def test_spec_and_release_script_include_native_cip() -> None:
     spec_text = (ROOT_DIR / "SoftHMI.spec").read_text(encoding="utf-8")
     assert '"plc_transport"' in spec_text
     assert '"native_cip"' in spec_text
+    assert 'collect_submodules("aphyt")' not in spec_text
+    assert '"aphyt"' in spec_text
 
     ps1_text = (ROOT_DIR / "package_release.ps1").read_text(encoding="utf-8")
     assert '"plc_transport.py"' in ps1_text
     assert '"native_cip.py"' in ps1_text
+
+    assert (ROOT_DIR / "LICENSE").exists()
+    assert (ROOT_DIR / "THIRD_PARTY_NOTICES.md").exists()
+    assert (ROOT_DIR / "SECURITY.md").exists()
+    assert (ROOT_DIR / "requirements-aphyt.txt").exists()
+    req_text = (ROOT_DIR / "requirements.txt").read_text(encoding="utf-8")
+    assert "aphyt" not in req_text.lower()

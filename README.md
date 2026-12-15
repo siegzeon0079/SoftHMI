@@ -1,9 +1,27 @@
 # SoftHMI — Omron NJ301-1100 & Accurax G5 Desktop HMI
 
+[![CI](https://github.com/siegzeon0079/SoftHMI/actions/workflows/ci.yml/badge.svg)](https://github.com/siegzeon0079/SoftHMI/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 Standalone PySide6 + PyQtGraph desktop HMI replacing Omron NA-Soft for an educational motion-control training station. **SoftHMI is primarily an HMI application**: it connects to any Omron NJ301-1100 exposing published global CIP variables (`Publish Only`), so PLC-side ladder/ST additions are minimal and optional depending on which bench functions you want to drive from the HMI.
 - **PLC:** Omron NJ301-1100 (Sysmac Studio v1.30 / v1.60)
 - **Servo Drive & Motor:** Omron Accurax G5 EtherCAT (`R88D-KN02H-ECT`) + `R88M-K20030H-BS2`
-- **Protocol:** EtherNet/IP CIP symbolic tag read/write via `aphyt` (default) or zero-dependency `NativeCipTransport` (`0x0A` UCMM batching, selectable in **HMI Designer** or `--backend native_cip`)
+- **Protocol:** EtherNet/IP CIP symbolic tag read/write via zero-dependency `NativeCipTransport` (default, `0x0A` UCMM batching) or optional `aphyt` ([requirements-aphyt.txt](requirements-aphyt.txt), GPLv2), selectable in **HMI Designer** or `--backend aphyt`
+
+> **Safety & Warranty Disclaimer:** SoftHMI is an educational and bench commissioning desktop HMI — it is **not** a safety-rated controller (SIL/PL). Always maintain hardwired safety circuits (CN8 STO `SF1`/`SF2`, physical E-Stop, hardware limits) and safe torque limits (`60E0h`/`60E1h`) when operating live servo hardware. See [SECURITY.md](SECURITY.md).
+
+---
+
+## Screenshots (Simulation Mode)
+
+### Motion Control & Live Hardware Mimic
+![SoftHMI Motion Control](assets/screenshots/motion_control.png)
+
+### Real-Time Telemetry & Multi-Axis Trend
+![SoftHMI Telemetry & Trends](assets/screenshots/telemetry_trends.png)
+
+### Dynamic Multi-Axis Overview
+![SoftHMI Multi-Axis Overview](assets/screenshots/multi_axis_overview.png)
 
 ---
 
@@ -52,6 +70,7 @@ Edit the layout visually in Qt Designer:
   - **Classroom Lab Exercises & Auto-Grader (`lab_exercises_dialog.py`):** 5 structured labs with live objective grading (`PASS` / `PENDING`) and EN/ES Markdown/HTML export.
   - **Pre-Transfer `.smc2` Safety Audit (`smc2_dialog.py` / `tools/smc2_tool.py audit`):** Checks archive XML integrity (including Sysmac v1.60 `[SLWD` entries), published globals, unsafe `100000000.0` literals, `Hm_D` / `HMI_Cmd_*` rung hazards, swapped `mv_Actv`/`mv_Bsy` pins, and motor-drive pairing.
 - **Dynamic Multi-Axis Support (`MC_Axis000..N`):** Switch active axis via `cbo_active_axis`, open **All Axes...** (`MultiAxisOverviewDialog`) for simultaneous multi-axis live cards + **STOP ALL** / **SERVO OFF ALL**, and run multi-axis `SequenceStep(axis_id=...)` recipes.
+- **USB Direct Bench Tool (`UsbDirectDialog` / `tools/usb_direct_tool.py`):** Engineer-gated Windows SetupAPI/CfgMgr32 discovery (`VID_0590`), driver health check (`PTUDS7`, `NSX_CUSB`, `WinUSB`), read-only bench probe, G5 CN7 `Pn*` snapshot export, and FINS-over-USB PLC diagnostics. Proprietary Omron USB drivers are installed separately from Omron and never bundled.
 - **Persistent Alarm History & Acknowledge Workflow:** Persists alarms to `logs/alarm_history.json` (`alarm_manager.py`), exports CSV/JSON, and enforces **`Require Ack`** before `MC_Reset` when enabled.
 - **User Roles & Release Packaging:** Switch between **`Operator`**, **`Instructor`**, and **`Engineer`** roles via the toolbar role button (`user_roles.py`, Instructor/Engineer PINs configurable in **HMI Designer**). Use **Export Setup...** / **Import Setup...** in **HMI Designer** to copy configs between lab PCs, or run `.\package_release.ps1` to generate `release\SoftHMI_Release_<date>.zip`.
 - **Safety Fail-Safes:**
@@ -76,13 +95,15 @@ Edit the layout visually in Qt Designer:
 `.smc2` projects are ZIP archives of XML. The tool edits only the **variable tables** and never touches the source file:
 
 ```powershell
-.venv\Scripts\python.exe tools\smc2_tool.py info   pruebaplc.smc2
-.venv\Scripts\python.exe tools\smc2_tool.py list   pruebaplc.smc2 --scope local
-.venv\Scripts\python.exe tools\smc2_tool.py sync   pruebaplc.smc2 --tsv sysmac_plc\TestLadder_GlobalVariables.tsv -o pruebaplc_synced.smc2
-.venv\Scripts\python.exe tools\smc2_tool.py verify pruebaplc.smc2 pruebaplc_synced.smc2
-.venv\Scripts\python.exe tools\smc2_tool.py audit  pruebaplc_synced.smc2
+.venv\Scripts\python.exe tools\smc2_tool.py info   project.smc2
+.venv\Scripts\python.exe tools\smc2_tool.py list   project.smc2 --scope local
+.venv\Scripts\python.exe tools\smc2_tool.py sync   project.smc2 --tsv sysmac_plc\TestLadder_GlobalVariables.tsv -o project_synced.smc2
+.venv\Scripts\python.exe tools\smc2_tool.py verify project.smc2 project_synced.smc2
+.venv\Scripts\python.exe tools\smc2_tool.py audit  project_synced.smc2
 .venv\Scripts\python.exe tools\smc2_tool.py gen-multiaxis --axes 3 -o sysmac_plc\MultiAxis_3Axes_GlobalVariables.tsv
 .venv\Scripts\python.exe tools\fins_diag_tool.py --ip 192.168.250.1 --status --clock --errors
+.venv\Scripts\python.exe tools\usb_direct_tool.py scan
+.venv\Scripts\python.exe tools\usb_direct_tool.py driver-check
 ```
 
 `sync` publishes every TSV variable as a global (`Publish Only`): existing globals are re-published, POU locals are promoted (the POU keeps a `VAR_EXTERNAL` reference) and missing ones are created. Add `--dry-run` to preview. Ladder/ST bodies are **not** edited (do rung changes in Sysmac Studio per the Section0 guide). Always open the result in Sysmac Studio, press `F7`, and keep the original; the XML value used for `Publish Only` is `PublicationOnly` (verified in Sysmac Studio v1.30; overridable with `--publish-value`).
@@ -100,3 +121,10 @@ $env:QT_QPA_PLATFORM='offscreen'
 .\build_exe.ps1
 .\build_exe.ps1 -Lite
 ```
+
+---
+
+## 5. License & Notices
+- **License:** [MIT License](LICENSE)
+- **Third-Party Notices:** [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) (`PySide6` LGPLv3, `pyqtgraph` MIT, `numpy` BSD-3-Clause; optional `aphyt` GPLv2 is unbundled via [requirements-aphyt.txt](requirements-aphyt.txt))
+- **Security & Safety Policy:** [SECURITY.md](SECURITY.md)

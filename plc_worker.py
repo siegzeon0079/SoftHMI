@@ -23,7 +23,7 @@ from axis_manager import default_axis_config, resolve_axis_optional_tag, resolve
 from error_codes import format_fault_banner
 from i18n import t
 from motion_simulator import MotionSimulator, MultiAxisSimulator  # noqa: F401
-from plc_transport import AphytCipTransport, BACKEND_APHYT, PlcTransport, create_transport
+from plc_transport import AphytCipTransport, DEFAULT_BACKEND, PlcTransport, create_transport
 from sdo_mailbox import SdoMailboxMixin
 from tag_profiles import (  # noqa: F401
     CIA402_MODE_TAG,
@@ -89,13 +89,13 @@ class PlcWorker(SdoMailboxMixin, QThread):
         extra_read_tags: list[str] | None = None,
         axes: list[dict[str, Any]] | None = None,
         active_axis_id: str = "MC_Axis000",
-        connection_backend: str = BACKEND_APHYT,
+        connection_backend: str = DEFAULT_BACKEND,
         parent: Any = None,
     ) -> None:
         super().__init__(parent)
         self.ip_address = ip_address.strip()
         self.sim_mode = sim_mode
-        self.connection_backend = str(connection_backend or BACKEND_APHYT).strip().lower()
+        self.connection_backend = str(connection_backend or DEFAULT_BACKEND).strip().lower()
         self.tag_profile = tag_profile if tag_profile in TAG_PROFILES else DEFAULT_TAG_PROFILE
         self._base_tags = TAG_PROFILES[self.tag_profile]
         self._axis_tags: dict[str, dict[str, str]] = self._build_axis_tag_maps(axes)
@@ -1145,7 +1145,9 @@ class PlcWorker(SdoMailboxMixin, QThread):
             self._clear_motion_commands()
             return True
         except ImportError as exc:
-            self.log_message.emit(f"aphyt library not installed: {exc}")
+            self.log_message.emit(
+                f"Optional aphyt library not installed (install requirements-aphyt.txt or switch to Native Sync CIP): {exc}"
+            )
             return False
         except Exception as exc:
             log.error("PLC connection error (%s): %s", self.ip_address, exc)

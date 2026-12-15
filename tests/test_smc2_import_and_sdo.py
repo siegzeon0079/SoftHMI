@@ -242,7 +242,12 @@ def test_live_sdo_mailbox_with_mocked_aphyt() -> None:
 
     app = QApplication.instance() or QApplication(sys.argv)
     results: list[dict] = []
-    worker = PlcWorker(ip_address="192.168.250.1", sim_mode=False, tag_profile="Test Ladder (Section0)")
+    worker = PlcWorker(
+        ip_address="192.168.250.1",
+        sim_mode=False,
+        tag_profile="Test Ladder (Section0)",
+        connection_backend="aphyt",
+    )
     worker.sdo_read_completed.connect(results.append)
     try:
         worker.start()

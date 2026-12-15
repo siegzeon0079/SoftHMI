@@ -1,0 +1,4 @@
+# Optional legacy EtherNet/IP CIP backend (GNU GPLv2).
+# Not required for SoftHMI (NativeCipTransport is the built-in zero-dependency default)
+# and intentionally excluded from distributed SoftHMI.exe builds.
+aphyt==0.1.30

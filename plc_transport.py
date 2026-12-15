@@ -11,10 +11,11 @@ from typing import Any, Protocol, runtime_checkable
 
 BACKEND_APHYT = "aphyt"
 BACKEND_NATIVE_CIP = "native_cip"
-VALID_BACKENDS: tuple[str, ...] = (BACKEND_APHYT, BACKEND_NATIVE_CIP)
+DEFAULT_BACKEND = BACKEND_NATIVE_CIP
+VALID_BACKENDS: tuple[str, ...] = (BACKEND_NATIVE_CIP, BACKEND_APHYT)
 BACKEND_LABELS: dict[str, str] = {
-    BACKEND_APHYT: "aphyt (Default)",
-    BACKEND_NATIVE_CIP: "Native Sync CIP (0x0A Batch)",
+    BACKEND_NATIVE_CIP: "Native Sync CIP (Default, 0x0A Batch)",
+    BACKEND_APHYT: "aphyt (Optional GPLv2 Extra)",
 }
 
 
@@ -62,7 +63,7 @@ class PlcTransport(Protocol):
 
 
 class AphytCipTransport:
-    """Default ``PlcTransport`` implementation wrapping ``aphyt.omron.NSeries``."""
+    """Optional ``PlcTransport`` implementation wrapping ``aphyt.omron.NSeries``."""
 
     backend_name: str = BACKEND_APHYT
     supports_batch_read: bool = False
@@ -183,9 +184,9 @@ class AphytCipTransport:
         self._eip.write_variable(name, value)
 
 
-def create_transport(backend: str = BACKEND_APHYT) -> PlcTransport:
+def create_transport(backend: str = DEFAULT_BACKEND) -> PlcTransport:
     """Instantiate a ``PlcTransport`` for the requested connection backend."""
-    key = str(backend or BACKEND_APHYT).strip().lower()
+    key = str(backend or DEFAULT_BACKEND).strip().lower()
     if key == BACKEND_APHYT:
         return AphytCipTransport()
     if key == BACKEND_NATIVE_CIP:

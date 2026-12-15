@@ -467,6 +467,15 @@ See **Phase 11** below for the atomic, dependency-ordered tasks, target files, a
   - [ ] Verify `tools/usb_direct_tool.py g5-dump` matches `.smc2` / live CoE SDO parameter values 100% on `R88D-KN02H-ECT` `[Model: Manual / Hardware]`
   - [ ] Verify `tools/usb_direct_tool.py plc-status` against physical NJ301-1100 USB port before unlocking any USB write command `[Model: Manual / Hardware]`
 
+### 13.7 Accurax G5 USB "Disable CN1 I/O" Bench Helper (`g5_usb_direct.py`, `g5_catalog.py`, `tools/usb_direct_tool.py`, `usb_direct_dialog.py`)
+- [ ] **CN1 I/O Disable Preset & Safe Restore Flow (`g5_usb_direct.py`, `g5_catalog.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
+  - [ ] Register `3401h`–`3407h`, `3410h`, and `6065h` in `g5_catalog.py` and define the bench-verified CN1-disable preset: `3504.00`/`Pn504 = 1` (disable POT/NOT Error `38.0`, Attr `C`), `3400.00`–`3407.00`/`Pn400.0–Pn407.2 = 0x00000000` (all 8 CN1 inputs `0: Disabled - Contact NO` across Pos/Speed/Torque; defaults `94h/81h/82h/22h/28h/21h/20h/2Eh`, Attr `C`), `3410.00`/`Pn410.0–Pn410.2 = 0x00000000` (disable CN1 Output 1 `BKIR` default `03h`, Attr `C`; keep `3411.00`/`Pn411` `READY` intact), optional `6065.00`/`Pn739 = 2097152` (`8 × 262,144 pls` Following Error Window, Attr `A`, default `100000`), EEPROM save (`1010:01` = `0x65766173`), and Config (`4100h` = `0x666E6F63`) `[Model: Gemini Neon]`
+  - [ ] Implement `apply_no_cn1_preset(widen_following_error=False, backup_path=...)` and `restore_snapshot()` on `G5UsbDirectClient` with automatic pre-write `DriveSnapshot` backup, Servo-OFF interlock (`validate_sdo_write`), and `allow_hardware_writes` gate (unlocked after Phase 13.6 trace verification) `[Model: Gemini Neon → Gemini Hydrogen]`
+- [ ] **CLI Command, Engineer-Gated UI Action & Tests (`tools/usb_direct_tool.py`, `usb_direct_dialog.py`, `i18n.py`, `tests/test_usb_direct.py`) `[Model: Gemini Hydrogen]`:**
+  - [ ] Add `g5-disable-cn1 [--widen-following-error] [--backup <snapshot.json>] [--apply-writes]` CLI subcommand in `tools/usb_direct_tool.py` with dry-run preview by default and explicit CN8 STO jumper + 24 VDC holding brake safety reminders `[Model: Gemini Hydrogen]`
+  - [ ] Add Engineer-gated **"Disable CN1 I/O (Bench Setup)"** action, optional Following Error Window checkbox, & double-confirmation dialog in `UsbDirectDialog` with EN/ES translations in `i18n.py`, auto-backup notice, and post-write power-cycle prompt `[Model: Gemini Hydrogen]`
+  - [ ] Add offline tests in `tests/test_usb_direct.py` covering auto-backup, Servo-ON refusal, `allow_hardware_writes=False` guard, `3400`–`3407`/`3410`/`3504`/`6065` writes, and snapshot restore (`ruff check .` + `pytest -q`) `[Model: Gemini Hydrogen]`
+
 ---
 
 ## Qt `objectName` ↔ Sysmac Studio 1.30 Global Variable Mapping Table

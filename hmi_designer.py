@@ -37,7 +37,7 @@ from PySide6.QtWidgets import (
 
 from config_manager import DEFAULT_CARD_ORDER, DEFAULT_UI_CUSTOMIZATION
 from i18n import LANGUAGE_NAMES, normalize_language, t
-from plc_transport import BACKEND_APHYT, BACKEND_LABELS, VALID_BACKENDS
+from plc_transport import BACKEND_LABELS, DEFAULT_BACKEND, VALID_BACKENDS
 from user_roles import is_pin_hashed
 
 HMI_THEMES: dict[str, dict[str, str]] = {
@@ -241,7 +241,7 @@ class HmiDesignerDialog(QDialog):
         lock_pin: str = "1234",
         engineer_pin: str = "0000",
         language: str = "en",
-        connection_backend: str = BACKEND_APHYT,
+        connection_backend: str = DEFAULT_BACKEND,
         is_connected: bool = False,
         parent: QWidget | None = None,
     ) -> None:
@@ -253,8 +253,8 @@ class HmiDesignerDialog(QDialog):
         self._lock_pin = str(lock_pin or "1234")
         self._engineer_pin = str(engineer_pin or "0000")
         self._language = normalize_language(language)
-        clean_backend = str(connection_backend or BACKEND_APHYT).strip().lower()
-        self._connection_backend = clean_backend if clean_backend in VALID_BACKENDS else BACKEND_APHYT
+        clean_backend = str(connection_backend or DEFAULT_BACKEND).strip().lower()
+        self._connection_backend = clean_backend if clean_backend in VALID_BACKENDS else DEFAULT_BACKEND
         self._is_connected = bool(is_connected)
 
         self._build_ui()
@@ -541,8 +541,8 @@ class HmiDesignerDialog(QDialog):
 
     def get_connection_backend(self) -> str:
         """Return selected PLC transport backend key."""
-        val = str(self.cbo_connection_backend.currentData() or BACKEND_APHYT).strip().lower()
-        return val if val in VALID_BACKENDS else BACKEND_APHYT
+        val = str(self.cbo_connection_backend.currentData() or DEFAULT_BACKEND).strip().lower()
+        return val if val in VALID_BACKENDS else DEFAULT_BACKEND
 
     def collect_config(self) -> dict[str, Any]:
         """Collect current dialog selections as a ``ui_customization`` dictionary."""

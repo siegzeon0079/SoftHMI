@@ -15,7 +15,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from plc_transport import BACKEND_APHYT, VALID_BACKENDS, create_transport
+from plc_transport import DEFAULT_BACKEND, VALID_BACKENDS, create_transport
 from tag_profiles import DEFAULT_TAG_PROFILE, TAG_PROFILES
 
 
@@ -39,7 +39,7 @@ def audit_tag_dictionary(
     return present, missing
 
 
-def run_live_check(ip: str, profile: str, backend: str = BACKEND_APHYT) -> int:
+def run_live_check(ip: str, profile: str, backend: str = DEFAULT_BACKEND) -> int:
     """Connect read-only to Omron NJ301 and audit published CIP tags."""
     if profile not in TAG_PROFILES:
         print(f"[ERROR] Unknown profile '{profile}'. Valid: {list(TAG_PROFILES)}")
@@ -100,7 +100,7 @@ def main() -> int:
     parser.add_argument("--profile", default=DEFAULT_TAG_PROFILE, help="SoftHMI tag profile name")
     parser.add_argument(
         "--backend",
-        default=BACKEND_APHYT,
+        default=DEFAULT_BACKEND,
         choices=list(VALID_BACKENDS),
         help="PLC transport backend",
     )
