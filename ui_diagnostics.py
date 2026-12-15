@@ -12,6 +12,8 @@ from PySide6.QtWidgets import QFileDialog, QTableWidgetItem
 from alarm_manager import AlarmRecord
 from app_paths import writable_app_dir
 from ui_constants import MAX_ALARM_ROWS
+from usb_direct_dialog import UsbDirectDialog
+from user_roles import get_permissions
 
 _ui_log = logging.getLogger("softhmi.ui")
 
@@ -83,6 +85,22 @@ class DiagnosticsMixin:
         if target_path.suffix.lower() == ".json":
             return self._alarm_mgr.export_json(target_path)
         return self._alarm_mgr.export_csv(target_path)
+
+    @Slot()
+    def _on_usb_direct_clicked(self) -> None:
+        if not get_permissions(self._active_role).can_use_designer:
+            return
+        import shiboken6
+
+        if self._usb_direct_dialog is not None and shiboken6.isValid(self._usb_direct_dialog):
+            self._usb_direct_dialog.refresh_devices()
+            self._usb_direct_dialog.show()
+            self._usb_direct_dialog.raise_()
+            self._usb_direct_dialog.activateWindow()
+            return
+        dlg = UsbDirectDialog(parent=self.window)
+        self._usb_direct_dialog = dlg
+        dlg.show()
 
     def _populate_alarm_row(self, row: int, rec: AlarmRecord) -> None:
         color_map = {

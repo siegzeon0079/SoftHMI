@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import sys
+from typing import Any
 
 import pytest
 
@@ -214,3 +215,58 @@ def test_plc_usb_direct_fins_over_usb_and_cli(tmp_path: Path, capsys: pytest.Cap
         == 0
     )
     assert "Mode: RUN" in capsys.readouterr().out
+
+
+def test_usb_direct_dialog_role_gating_1024x720_and_packaging(qapp: Any, tmp_path: Path) -> None:
+    from PySide6.QtWidgets import QTabWidget
+    from main import SoftHMIController
+    from usb_direct_dialog import UsbDirectDialog
+    from user_roles import ROLE_ENGINEER, ROLE_OPERATOR
+
+    dev_g5 = build_omron_device_from_record(
+        r"USB\VID_0590&PID_0085\001", driver_service="PTUDS7", interface_path=r"\\?\usb#g5"
+    )
+    assert dev_g5 is not None
+    dlg = UsbDirectDialog(
+        enumerator=lambda: [dev_g5],
+        transport_factory=lambda _b: MockUsbTransport(),
+    )
+    assert dlg.tbl_devices.rowCount() == 1
+    dlg._on_probe_clicked()
+    assert "handle_opened: True" in dlg.txt_output.toPlainText()
+    dlg.close()
+
+    # Role gating & 1024x720 Tab 3 toolbar clearance in EN & ES
+    ctrl = SoftHMIController(config_path=tmp_path / "cfg.json", save_on_exit=False)
+    try:
+        ctrl.window.resize(1024, 720)
+        ctrl.window.show()
+        tab_main = ctrl.window.findChild(QTabWidget, "tab_main")
+        if tab_main is not None:
+            tab_main.setCurrentIndex(2)
+        qapp.processEvents()
+
+        ctrl.set_user_role(ROLE_OPERATOR, persist=False)
+        assert ctrl.btn_usb_direct.isEnabled() is False
+
+        ctrl.set_user_role(ROLE_ENGINEER, persist=False)
+        assert ctrl.btn_usb_direct.isEnabled() is True
+
+        for lang in ("en", "es"):
+            ctrl.apply_language(lang, persist=False)
+            qapp.processEvents()
+            assert ctrl.btn_usb_direct.isVisible() is True
+            assert ctrl.btn_usb_direct.geometry().width() > 0
+    finally:
+        ctrl.apply_language("en", persist=False)
+        ctrl.shutdown()
+        ctrl.window.close()
+
+    spec_text = (ROOT_DIR / "SoftHMI.spec").read_text(encoding="utf-8")
+    for mod in ("usb_discovery", "usb_transport", "g5_usb_direct", "plc_usb_direct", "usb_direct_dialog"):
+        assert f'"{mod}"' in spec_text
+
+    ps1_text = (ROOT_DIR / "package_release.ps1").read_text(encoding="utf-8")
+    assert '"usb_direct_tool.py"' in ps1_text
+    assert '"usb_discovery.py"' in ps1_text
+    assert "Drivers" not in ps1_text

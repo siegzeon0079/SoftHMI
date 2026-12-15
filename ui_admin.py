@@ -200,6 +200,8 @@ class AdminMixin:
             self._sync_commissioning_permissions()
         self.btn_open_designer.setEnabled(perms.can_use_designer)
         self.btn_reload_ui.setEnabled(perms.can_use_designer)
+        if hasattr(self, "btn_usb_direct"):
+            self.btn_usb_direct.setEnabled(perms.can_use_designer)
 
         self.cbo_tag_profile.setEnabled(perms.can_edit_tag_profile and is_idle)
         self.chk_sim_mode.setEnabled(perms.can_edit_connection and is_idle)

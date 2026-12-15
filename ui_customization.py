@@ -190,6 +190,7 @@ class CustomizationMixin:
             (self.btn_save_preset, "btn.save_preset", ""),
             (self.chk_show_follow_err, "chk.follow_err", ""),
             (self.chk_show_all_axes_trend, "chk.all_axes_trend", ""),
+            (self.btn_usb_direct, "btn.usb_direct", ""),
             (self.btn_export_chart, "btn.export_chart", ""),
             (self.btn_load_csv, "btn.load_csv", ""),
             (self.btn_export_report, "btn.export_report", ""),
@@ -495,6 +496,7 @@ class CustomizationMixin:
             "_commissioning_dialog",
             "_profile_dialog",
             "_multi_axis_dialog",
+            "_usb_direct_dialog",
             "_lab_dialog",
         ):
             dlg = getattr(self, attr, None)

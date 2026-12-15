@@ -416,48 +416,48 @@ See **Phase 11** below for the atomic, dependency-ordered tasks, target files, a
 - **Omron SYSMAC PLC / NS HMI:** `Drivers/PLC_NS/64bit/Omrcomusb.inf` → **`VID_0590&PID_005B`** (`"OMRON SYSMAC PLC Device"`, `PortName="OMR"`, `\Device\NSX_CUSB`) and **`VID_0590&PID_004E`** (`"OMRON NS Device"`, `PortName="NS"`), WDM driver `NSX_CUSB.sys` using `IoRegisterDeviceInterface` + symbolic link `\DosDevices\OMR*` (*not* a Virtual COM port).
 - **Architecture Decision:** Build USB Direct with pluggable Win32 `SetupAPI`/`CreateFile` (coexists with official Omron drivers and Sysmac Studio / CX-Drive) plus optional `WinUSB`/`pyusb` bulk backends and a `MockUsbTransport` for offline CI testing.
 
-### 13.1 Windows USB Discovery & Driver Health Inspector (`usb_discovery.py`)
-- [ ] **Define Omron USB Hardware Catalog & Device Model (`usb_discovery.py`) `[Model: Gemini Hydrogen]`:**
-  - [ ] Define `OmronUsbDevice` dataclass (`vid`, `pid`, `device_kind`, `friendly_name`, `instance_id`, `driver_service`, `driver_version`, `problem_code`, `interface_path`, `ready`) and known `VID_0590` catalog (`PID_0085` Accurax G5 Servo, `PID_005B` SYSMAC PLC, `PID_004E` NS HMI, plus generic `VID_0590` NJ301 fallback) `[Model: Gemini Hydrogen]`
-  - [ ] Implement driver health evaluator (`check_driver_health()`) flagging `PTUDS7`, `NSX_CUSB`, `WinUSB`, or `Missing/Error` with local `Drivers/` install guidance (never bundling `Drivers/`) `[Model: Gemini Hydrogen]`
-- [ ] **Implement Win32 SetupAPI / CfgMgr32 Enumerator (`usb_discovery.py`) `[Model: Gemini Neon]`:**
-  - [ ] Implement zero-dependency `ctypes` bindings for `setupapi.dll` (`SetupDiGetClassDevsW`, `SetupDiEnumDeviceInfo`, `SetupDiGetDeviceRegistryPropertyW`, `SetupDiEnumDeviceInterfaces`, `SetupDiGetDeviceInterfaceDetailW`) and `cfgmgr32.dll` (`CM_Get_DevNode_Status`) `[Model: Gemini Neon]`
-  - [ ] Filter present USB devices by `VID_0590`, resolve Device Interface symbolic paths for `PTUDS7` (`{1EB03B55-83D1-43ff-952B-8997FD50E0C1}`) and `NSX_CUSB` (`\DosDevices\OMR*`), and degrade gracefully on non-Windows hosts `[Model: Gemini Neon]`
-- [ ] **Add Offline Discovery Tests (`tests/test_usb_direct.py`) `[Model: Gemini Hydrogen]`:**
-  - [ ] Test `VID_0590` parsing, `PID_0085` / `PID_005B` / `PID_004E` / unknown-NJ301 classification, and healthy vs. missing-driver status using mocked SetupAPI records `[Model: Gemini Hydrogen]`
+### 13.1 Windows USB Discovery & Driver Health Inspector (`usb_discovery.py`) (Completed)
+- [x] **Define Omron USB Hardware Catalog & Device Model (`usb_discovery.py`) `[Model: Gemini Hydrogen]`:**
+  - [x] Define `OmronUsbDevice` dataclass (`vid`, `pid`, `device_kind`, `friendly_name`, `instance_id`, `driver_service`, `driver_version`, `problem_code`, `interface_path`, `ready`) and known `VID_0590` catalog (`PID_0085` Accurax G5 Servo, `PID_005B` SYSMAC PLC, `PID_004E` NS HMI, plus generic `VID_0590` NJ301 fallback) `[Model: Gemini Hydrogen]`
+  - [x] Implement driver health evaluator (`check_driver_health()`) flagging `PTUDS7`, `NSX_CUSB`, `WinUSB`, or `Missing/Error` with local `Drivers/` install guidance (never bundling `Drivers/`) `[Model: Gemini Hydrogen]`
+- [x] **Implement Win32 SetupAPI / CfgMgr32 Enumerator (`usb_discovery.py`) `[Model: Gemini Neon]`:**
+  - [x] Implement zero-dependency `ctypes` bindings for `setupapi.dll` (`SetupDiGetClassDevsW`, `SetupDiEnumDeviceInfo`, `SetupDiGetDeviceRegistryPropertyW`, `SetupDiEnumDeviceInterfaces`, `SetupDiGetDeviceInterfaceDetailW`) and `cfgmgr32.dll` (`CM_Get_DevNode_Status`) `[Model: Gemini Neon]`
+  - [x] Filter present USB devices by `VID_0590`, resolve Device Interface symbolic paths for `PTUDS7` (`{1EB03B55-83D1-43ff-952B-8997FD50E0C1}`) and `NSX_CUSB` (`\DosDevices\OMR*`), and degrade gracefully on non-Windows hosts `[Model: Gemini Neon]`
+- [x] **Add Offline Discovery Tests (`tests/test_usb_direct.py`) `[Model: Gemini Hydrogen]`:**
+  - [x] Test `VID_0590` parsing, `PID_0085` / `PID_005B` / `PID_004E` / unknown-NJ301 classification, and healthy vs. missing-driver status using mocked SetupAPI records `[Model: Gemini Hydrogen]`
 
-### 13.2 Pluggable USB Direct Transport Layer (`usb_transport.py`)
-- [ ] **Define `UsbDirectTransport` Protocol & Errors (`usb_transport.py`) `[Model: Gemini Neon]`:**
-  - [ ] Specify `UsbDirectTransport` protocol (`open`, `close`, `is_open`, `write`, `read`, `transact`, `ioctl`, `reset_pipes`) and `UsbTransportError` / `UsbTimeoutError` / `UsbDriverNotReadyError` exceptions `[Model: Gemini Neon]`
-  - [ ] Implement `create_usb_transport(backend)` factory supporting `"win32"`, `"pyusb"`, and `"mock"` `[Model: Gemini Hydrogen]`
-- [ ] **Implement Win32 Overlapped Handle, Optional PyUSB & Mock Transports (`usb_transport.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
-  - [ ] Implement `Win32DeviceHandleTransport` using `ctypes` `CreateFileW` (`FILE_FLAG_OVERLAPPED`), `ReadFile`, `WriteFile`, `DeviceIoControl`, and `CancelIoEx` with deterministic timeouts for native `PTUsbDrvS7.sys` / `NSX_CUSB.sys` handles `[Model: Gemini Neon]`
-  - [ ] Implement optional lazy-imported `PyUsbBulkTransport` (`pyusb` / `libusb` bulk OUT/IN endpoints when WinUSB is bound via Zadig) `[Model: Gemini Neon]`
-  - [ ] Implement `MockUsbTransport` with scripted request/response hooks and timeout/error injection for offline CI tests `[Model: Gemini Hydrogen]`
+### 13.2 Pluggable USB Direct Transport Layer (`usb_transport.py`) (Completed)
+- [x] **Define `UsbDirectTransport` Protocol & Errors (`usb_transport.py`) `[Model: Gemini Neon]`:**
+  - [x] Specify `UsbDirectTransport` protocol (`open`, `close`, `is_open`, `write`, `read`, `transact`, `ioctl`, `reset_pipes`) and `UsbTransportError` / `UsbTimeoutError` / `UsbDriverNotReadyError` exceptions `[Model: Gemini Neon]`
+  - [x] Implement `create_usb_transport(backend)` factory supporting `"win32"`, `"pyusb"`, and `"mock"` `[Model: Gemini Hydrogen]`
+- [x] **Implement Win32 Overlapped Handle, Optional PyUSB & Mock Transports (`usb_transport.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
+  - [x] Implement `Win32DeviceHandleTransport` using `ctypes` `CreateFileW` (`FILE_FLAG_OVERLAPPED`), `ReadFile`, `WriteFile`, `DeviceIoControl`, and `CancelIoEx` with deterministic timeouts for native `PTUsbDrvS7.sys` / `NSX_CUSB.sys` handles `[Model: Gemini Neon]`
+  - [x] Implement optional lazy-imported `PyUsbBulkTransport` (`pyusb` / `libusb` bulk OUT/IN endpoints when WinUSB is bound via Zadig) `[Model: Gemini Neon]`
+  - [x] Implement `MockUsbTransport` with scripted request/response hooks and timeout/error injection for offline CI tests `[Model: Gemini Hydrogen]`
 
-### 13.3 Accurax G5 Direct USB Protocol (`g5_usb_direct.py`)
-- [ ] **Implement G5 CN7 USB Framing & Checksum Codec (`g5_usb_direct.py`) `[Model: Gemini Neon]`:**
-  - [ ] Implement G5 / MINAS A5 CN7 packet framing, checksum verification, retry/timeout handling, and transport IOCTL/bulk dispatch hooks (wire trace verified in 13.6) `[Model: Gemini Neon]`
-  - [ ] Reuse [g5_catalog.py](g5_catalog.py), [g5_decoders.py](g5_decoders.py), and [error_codes.py](error_codes.py) to decode model identity, Unit Version, statuswords (`6041h`/`4000h`/`60FDh`), and `Main.Sub` alarms `[Model: Gemini Hydrogen]`
-- [ ] **Implement Standalone Bench Drive Operations (`g5_usb_direct.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
-  - [ ] Implement read-only drive identity read, full `Pn*` parameter dump, alarm/history read, and export directly into [drive_snapshots.py](drive_snapshots.py) format without needing an NJ301 PLC `[Model: Gemini Hydrogen]`
-  - [ ] Implement Servo-OFF-interlocked parameter write & EEPROM save gated behind an explicit `allow_hardware_writes` safety flag (locked OFF until Phase 13.6 bench trace passes) `[Model: Gemini Neon]`
+### 13.3 Accurax G5 Direct USB Protocol (`g5_usb_direct.py`) (Completed)
+- [x] **Implement G5 CN7 USB Framing & Checksum Codec (`g5_usb_direct.py`) `[Model: Gemini Neon]`:**
+  - [x] Implement G5 / MINAS A5 CN7 packet framing, checksum verification, retry/timeout handling, and transport IOCTL/bulk dispatch hooks (wire trace verified in 13.6) `[Model: Gemini Neon]`
+  - [x] Reuse [g5_catalog.py](g5_catalog.py), [g5_decoders.py](g5_decoders.py), and [error_codes.py](error_codes.py) to decode model identity, Unit Version, statuswords (`6041h`/`4000h`/`60FDh`), and `Main.Sub` alarms `[Model: Gemini Hydrogen]`
+- [x] **Implement Standalone Bench Drive Operations (`g5_usb_direct.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
+  - [x] Implement read-only drive identity read, full `Pn*` parameter dump, alarm/history read, and export directly into [drive_snapshots.py](drive_snapshots.py) format without needing an NJ301 PLC `[Model: Gemini Hydrogen]`
+  - [x] Implement Servo-OFF-interlocked parameter write & EEPROM save gated behind an explicit `allow_hardware_writes` safety flag (locked OFF until Phase 13.6 bench trace passes) `[Model: Gemini Neon]`
 
-### 13.4 Omron PLC Direct USB Diagnostics & Bench Probe (`plc_usb_direct.py`, `tools/usb_direct_tool.py`)
-- [ ] **Implement FINS-over-USB Framing for `NSX_CUSB` (`plc_usb_direct.py`) `[Model: Gemini Neon]`:**
-  - [ ] Wrap [fins_diag.py](fins_diag.py) commands (`0601` CPU status, `0701` clock, `2102` error log, `0101` `DM`/`CIO`/`WR`/`HR` reads) over `UsbDirectTransport` for `PID_005B` (`NSX_CUSB.sys`) `[Model: Gemini Neon]`
-  - [ ] Add safe read-only **USB Bench Probe** (`probe_usb_device()`) inspecting device descriptors, interface paths, and driver readiness without issuing unsafe writes `[Model: Gemini Neon]`
-- [ ] **Build Standalone USB Direct CLI (`tools/usb_direct_tool.py`) `[Model: Gemini Hydrogen]`:**
-  - [ ] Implement subcommands `scan`, `driver-check`, `probe`, `g5-info`, `g5-dump --output <snapshot.json>`, and `plc-status` with clear exit codes (`0`/`1`/`2`) `[Model: Gemini Hydrogen]`
-  - [ ] Add unit tests for CLI subcommands and `MockUsbTransport` protocol round-trips in `tests/test_usb_direct.py` `[Model: Gemini Hydrogen]`
+### 13.4 Omron PLC Direct USB Diagnostics & Bench Probe (`plc_usb_direct.py`, `tools/usb_direct_tool.py`) (Completed)
+- [x] **Implement FINS-over-USB Framing for `NSX_CUSB` (`plc_usb_direct.py`) `[Model: Gemini Neon]`:**
+  - [x] Wrap [fins_diag.py](fins_diag.py) commands (`0601` CPU status, `0701` clock, `2102` error log, `0101` `DM`/`CIO`/`WR`/`HR` reads) over `UsbDirectTransport` for `PID_005B` (`NSX_CUSB.sys`) `[Model: Gemini Neon]`
+  - [x] Add safe read-only **USB Bench Probe** (`probe_usb_device()`) inspecting device descriptors, interface paths, and driver readiness without issuing unsafe writes `[Model: Gemini Neon]`
+- [x] **Build Standalone USB Direct CLI (`tools/usb_direct_tool.py`) `[Model: Gemini Hydrogen]`:**
+  - [x] Implement subcommands `scan`, `driver-check`, `probe`, `g5-info`, `g5-dump --output <snapshot.json>`, and `plc-status` with clear exit codes (`0`/`1`/`2`) `[Model: Gemini Hydrogen]`
+  - [x] Add unit tests for CLI subcommands and `MockUsbTransport` protocol round-trips in `tests/test_usb_direct.py` `[Model: Gemini Hydrogen]`
 
-### 13.5 In-App USB Direct Dialog, i18n, Packaging & Offline Tests (`usb_direct_dialog.py`, `ui_diagnostics.py`, `i18n.py`, `SoftHMI.spec`, `package_release.ps1`)
-- [ ] **Build Engineer-Gated USB Direct Dialog (`usb_direct_dialog.py`, `ui_diagnostics.py`, `i18n.py`) `[Model: Gemini Hydrogen]`:**
-  - [ ] Create non-modal `UsbDirectDialog` listing live Omron USB devices (`VID_0590`), driver status badges, **Refresh**, **Probe**, **Dump G5 Snapshot → Drive Params**, and **Read PLC USB Status** `[Model: Gemini Hydrogen]`
-  - [ ] Wire Engineer-gated launcher in Tab 3 Diagnostics + EN/ES translations in [i18n.py](i18n.py) while verifying zero regression on `1024×720` clearance (EN & ES, normal & `touch_mode=True`) `[Model: Gemini Hydrogen]`
-- [ ] **Update Packaging & Verify Offline Suite (`SoftHMI.spec`, `package_release.ps1`, `tests/test_usb_direct.py`) `[Model: Gemini Hydrogen]`:**
-  - [ ] Add `usb_discovery`, `usb_transport`, `g5_usb_direct`, `plc_usb_direct`, and `usb_direct_dialog` to [SoftHMI.spec](SoftHMI.spec) and standalone CLI deps to [package_release.ps1](package_release.ps1) (verifying `Drivers/` is never packaged or committed) `[Model: Gemini Hydrogen]`
-  - [ ] Add GUI/dialog & packaging tests in `tests/test_usb_direct.py` and verify `ruff check .` + full `pytest -q` pass `[Model: Gemini Hydrogen]`
+### 13.5 In-App USB Direct Dialog, i18n, Packaging & Offline Tests (`usb_direct_dialog.py`, `ui_diagnostics.py`, `i18n.py`, `SoftHMI.spec`, `package_release.ps1`) (Completed)
+- [x] **Build Engineer-Gated USB Direct Dialog (`usb_direct_dialog.py`, `ui_diagnostics.py`, `i18n.py`) `[Model: Gemini Hydrogen]`:**
+  - [x] Create non-modal `UsbDirectDialog` listing live Omron USB devices (`VID_0590`), driver status badges, **Refresh**, **Probe**, **Dump G5 Snapshot → Drive Params**, and **Read PLC USB Status** `[Model: Gemini Hydrogen]`
+  - [x] Wire Engineer-gated launcher in Tab 3 Diagnostics + EN/ES translations in [i18n.py](i18n.py) while verifying zero regression on `1024×720` clearance (EN & ES, normal & `touch_mode=True`) `[Model: Gemini Hydrogen]`
+- [x] **Update Packaging & Verify Offline Suite (`SoftHMI.spec`, `package_release.ps1`, `tests/test_usb_direct.py`) `[Model: Gemini Hydrogen]`:**
+  - [x] Add `usb_discovery`, `usb_transport`, `g5_usb_direct`, `plc_usb_direct`, and `usb_direct_dialog` to [SoftHMI.spec](SoftHMI.spec) and standalone CLI deps to [package_release.ps1](package_release.ps1) (verifying `Drivers/` is never packaged or committed) `[Model: Gemini Hydrogen]`
+  - [x] Add GUI/dialog & packaging tests in `tests/test_usb_direct.py` and verify `ruff check .` + full `pytest -q` pass `[Model: Gemini Hydrogen]`
 
 ### 13.6 Live Hardware Bench Capture & Verification
 - [ ] **Capture Physical USB Descriptors & Wire Traces `[Model: Manual / Hardware]`:**

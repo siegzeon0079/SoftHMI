@@ -57,6 +57,7 @@ CATALOGS: dict[str, dict[str, str]] = {
         "btn.manage_axes": "Axes...",
         "btn.axis_overview": "All Axes...",
         "btn.stop_all_axes": "STOP ALL",
+        "btn.usb_direct": "USB Direct",
         # Motion Tab
         "grp.axis_power": "Axis Power & Safety Interlocks",
         "grp.jog_control": "Manual Jog (MC_MoveJog)",
@@ -249,6 +250,9 @@ CATALOGS: dict[str, dict[str, str]] = {
         "dlg.designer.import_setup": "Import Setup...",
         "dlg.designer.conn_backend": "PLC Transport Backend:",
         "dlg.designer.conn_backend_tip": "Select EtherNet/IP CIP driver (disconnect before changing).",
+        "dlg.usb_direct.title": "Omron USB Direct Tool (PLC & G5)",
+        "dlg.usb_direct.refresh": "Refresh USB",
+        "dlg.usb_direct.probe": "Bench Probe",
     },
     "es": {
         # Tabs
@@ -269,6 +273,7 @@ CATALOGS: dict[str, dict[str, str]] = {
         "btn.manage_axes": "Ejes...",
         "btn.axis_overview": "Todos Ejes...",
         "btn.stop_all_axes": "PARAR TODOS",
+        "btn.usb_direct": "USB Directo",
         # Motion Tab
         "grp.axis_power": "Potencia del Eje e Interlocks",
         "grp.jog_control": "Jog Manual (MC_MoveJog)",
@@ -461,6 +466,9 @@ CATALOGS: dict[str, dict[str, str]] = {
         "dlg.designer.import_setup": "Importar Config...",
         "dlg.designer.conn_backend": "Transporte PLC:",
         "dlg.designer.conn_backend_tip": "Seleccione el controlador EtherNet/IP CIP (desconecte antes de cambiar).",
+        "dlg.usb_direct.title": "Herramienta USB Directo Omron (PLC y G5)",
+        "dlg.usb_direct.refresh": "Refrescar USB",
+        "dlg.usb_direct.probe": "Sondeo Banco",
     },
 }
 
