@@ -404,6 +404,41 @@ See **Phase 11** below for the atomic, dependency-ordered tasks, target files, a
 
 ---
 
+## Phase 13: v1.6.0 — USB Direct Tool (Omron PLC & Accurax G5 Servo Drive)
+*Dedicated bench commissioning, drive-backup, and PLC-recovery tool over direct USB, keeping EtherNet/IP CIP (`NativeCipTransport` / `aphyt`) as the primary 100 ms cyclic motion transport. Reference drivers in local `Drivers/` are **gitignored** (`Drivers/`, `*.sys`, `*.cat`) and never uploaded to GitHub.*
+
+### Reference Driver Analysis (`Drivers/`, Local Only)
+- **Accurax G5 Servo Drive (`R88D-KN02H-ECT`, CN7 mini-USB):** `Drivers/G5-Series/PTUsbDrvS7.Inf` → **`VID_0590&PID_0085`** (`"OMRON Servo"`, Class `PTUDS7`, ClassGUID `{1EB03B55-83D1-43ff-952B-8997FD50E0C1}`, WDM driver `PTUsbDrvS7.sys` using `IoRegisterDeviceInterface` + bulk pipes — *not* a Virtual COM port). Shares hardware/protocol lineage with Panasonic MINAS A5 (`PTUsbDrv*`).
+- **Omron SYSMAC PLC / NS HMI:** `Drivers/PLC_NS/64bit/Omrcomusb.inf` → **`VID_0590&PID_005B`** (`"OMRON SYSMAC PLC Device"`, `PortName="OMR"`, `\Device\NSX_CUSB`) and **`VID_0590&PID_004E`** (`"OMRON NS Device"`, `PortName="NS"`), WDM driver `NSX_CUSB.sys` using `IoRegisterDeviceInterface` + symbolic link `\DosDevices\OMR*` (*not* a Virtual COM port).
+- **Architecture Decision:** Build USB Direct with pluggable Win32 `SetupAPI`/`CreateFile` (coexists with official Omron drivers and Sysmac Studio / CX-Drive) plus optional `WinUSB`/`pyusb` bulk backends and a `MockUsbTransport` for offline CI testing.
+
+### 13.1 Windows USB Discovery & Driver Health Inspector (`usb_discovery.py`) `[Model: Gemini Neon → Gemini Hydrogen]`
+- [ ] Pure-Python `ctypes` (`setupapi.dll` + `cfgmgr32.dll`) enumerator detecting all connected Omron `VID_0590` USB devices (`PID_0085` G5 Servo, `PID_005B` SYSMAC PLC, `PID_004E` NS HMI, plus any NJ301 `VID_0590` PID)
+- [ ] Report Device Instance ID, driver service (`PTUDS7`, `NSX_CUSB`, `WinUSB`, or `Missing`), driver version, PnP status/problem code, and SetupDi Device Interface path
+- [ ] Add cross-platform/offline unit tests using mocked SetupAPI/PnP device records (`tests/test_usb_direct.py`)
+
+### 13.2 Pluggable USB Direct Transport Layer (`usb_transport.py`) `[Model: Gemini Neon]`
+- [ ] Define `UsbDirectTransport` protocol (`open`, `close`, `is_open`, `write`, `read`, `ioctl`, `reset_pipes`) and `UsbTransportError`
+- [ ] Implement `Win32DeviceHandleTransport` (`ctypes` `CreateFileW` / `ReadFile` / `WriteFile` / `DeviceIoControl` with overlapped timeouts) for native `PTUsbDrvS7.sys` / `NSX_CUSB.sys` handles, optional `PyUsbBulkTransport` (`pyusb`/`libusb` when WinUSB is bound), and `MockUsbTransport` for offline testing
+
+### 13.3 Accurax G5 Direct USB Protocol (`g5_usb_direct.py`) `[Model: Gemini Neon]`
+- [ ] Implement G5 CN7 USB framing & parameter/status commands reusing [g5_catalog.py](g5_catalog.py), [g5_decoders.py](g5_decoders.py), [error_codes.py](error_codes.py), and [drive_snapshots.py](drive_snapshots.py)
+- [ ] Support standalone bench drive ID read, `Pn*` parameter dump/compare/backup, active alarm & history read, and Servo-OFF-interlocked parameter write without requiring an NJ301 PLC (write path gated behind Phase 13.6 hardware trace verification)
+
+### 13.4 Omron PLC Direct USB Diagnostics & Bench Probe (`plc_usb_direct.py`, `tools/usb_direct_tool.py`) `[Model: Gemini Neon → Gemini Hydrogen]`
+- [ ] Implement FINS-over-USB framing for `NSX_CUSB` (`PID_005B`) reusing [fins_diag.py](fins_diag.py) (`0601` CPU status, `0701` clock, `2102` error log, `0101` memory read)
+- [ ] Add safe read-only **USB Endpoint/IOCTL Bench Probe** (`tools/usb_direct_tool.py probe`) to capture exact NJ301 USB PID, descriptors, and handshake bytes on the bench
+- [ ] Build standalone CLI [tools/usb_direct_tool.py](tools/usb_direct_tool.py) (`scan`, `driver-check`, `probe`, `g5-info`, `g5-dump`, `plc-status`)
+
+### 13.5 In-App USB Direct Dialog, Packaging & Offline Tests (`usb_direct_dialog.py`, `ui_diagnostics.py`, `i18n.py`, `SoftHMI.spec`, `package_release.ps1`, `tests/test_usb_direct.py`) `[Model: Gemini Hydrogen]`
+- [ ] Add non-modal Engineer-gated **USB Direct** dialog (`usb_direct_dialog.py`) launchable from Tab 3 Diagnostics (preserving `1024×720` clearance in EN & ES) showing live Omron USB devices, driver status badges, one-click G5 snapshot import into `DriveParamsDialog`, and PLC USB status readout
+- [ ] Add USB Direct modules to [SoftHMI.spec](SoftHMI.spec) and [package_release.ps1](package_release.ps1) (excluding `Drivers/`), and verify `ruff check .` + full `pytest -q`
+
+### 13.6 Live Hardware Bench Capture & Verification `[Model: Manual / Hardware]`
+- [ ] Plug physical NJ301-1100 and `R88D-KN02H-ECT` (CN7) into Windows PC, run `tools/usb_direct_tool.py scan` & `probe`, record exact NJ301 PID / `PTUsbDrvS7` & `NSX_CUSB` IOCTL/frame trace (via Wireshark/USBPcap if needed), and verify read-only dump before enabling any USB writes
+
+---
+
 ## Qt `objectName` ↔ Sysmac Studio 1.30 Global Variable Mapping Table
 
 | Qt `objectName` | Qt Widget Class | Direction | Sysmac Studio Global Variable | IEC Data Type | Network Publish | Sysmac / PLCopen Mapping |

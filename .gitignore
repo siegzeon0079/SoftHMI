@@ -11,3 +11,6 @@ logs/
 softhmi_config.json
 .pytest_cache/
 .ruff_cache/
+Drivers/
+*.sys
+*.cat
