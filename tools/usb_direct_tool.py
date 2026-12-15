@@ -1,0 +1,142 @@
+"""Standalone Omron USB Direct CLI for Accurax G5 (CN7) & SYSMAC PLC diagnostics.
+
+Usage:
+    .venv/Scripts/python.exe tools/usb_direct_tool.py scan
+    .venv/Scripts/python.exe tools/usb_direct_tool.py driver-check
+    .venv/Scripts/python.exe tools/usb_direct_tool.py probe --backend win32
+    .venv/Scripts/python.exe tools/usb_direct_tool.py g5-dump -o g5_usb_backup.json
+"""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+import sys
+from typing import Callable
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+from drive_snapshots import save_drive_snapshot
+from g5_usb_direct import G5UsbDirectClient
+from plc_usb_direct import PlcUsbDirectClient, probe_usb_device
+from usb_discovery import OmronUsbDevice, enumerate_omron_usb_devices
+from usb_transport import UsbDirectTransport, create_usb_transport
+
+
+def run_cli(
+    argv: list[str] | None = None,
+    *,
+    enumerator: Callable[[], list[OmronUsbDevice]] = enumerate_omron_usb_devices,
+    transport_factory: Callable[[str], UsbDirectTransport] = create_usb_transport,
+) -> int:
+    parser = argparse.ArgumentParser(description="Omron USB Direct bench tool (PLC & Accurax G5).")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    for name in ("scan", "driver-check"):
+        sub.add_parser(name)
+
+    p_probe = sub.add_parser("probe")
+    p_probe.add_argument("--backend", default="win32", choices=["win32", "pyusb", "mock"])
+
+    p_g5_info = sub.add_parser("g5-info")
+    p_g5_info.add_argument("--backend", default="win32", choices=["win32", "pyusb", "mock"])
+    p_g5_info.add_argument("--target", default="")
+
+    p_g5_dump = sub.add_parser("g5-dump")
+    p_g5_dump.add_argument("--backend", default="win32", choices=["win32", "pyusb", "mock"])
+    p_g5_dump.add_argument("--target", default="")
+    p_g5_dump.add_argument("-o", "--output", required=True, help="Output DriveSnapshot JSON path")
+
+    p_plc = sub.add_parser("plc-status")
+    p_plc.add_argument("--backend", default="win32", choices=["win32", "pyusb", "mock"])
+    p_plc.add_argument("--target", default="")
+
+    args = parser.parse_args(argv)
+    devices = enumerator()
+
+    if args.cmd == "scan":
+        if not devices:
+            print("No Omron (VID_0590) USB devices detected.")
+            return 0
+        for d in devices:
+            print(
+                f"[{d.device_kind}] VID=0x{d.vid:04X} PID=0x{d.pid:04X} "
+                f"Name='{d.friendly_name}' Driver='{d.driver_service or 'NONE'}' "
+                f"Ready={d.ready}"
+            )
+        return 0
+
+    if args.cmd == "driver-check":
+        if not devices:
+            print("No Omron (VID_0590) USB devices detected.")
+            return 1
+        all_ok = True
+        for d in devices:
+            tag = "OK" if d.ready else "ISSUE"
+            print(f"[{tag}] {d.friendly_name} (0x{d.vid:04X}:0x{d.pid:04X}): {d.health_note}")
+            if not d.ready:
+                all_ok = False
+        return 0 if all_ok else 1
+
+    if args.cmd == "probe":
+        if not devices:
+            print("No Omron (VID_0590) USB devices detected.")
+            return 1
+        tr = transport_factory(args.backend)
+        for d in devices:
+            info = probe_usb_device(d, tr)
+            print(
+                f"{info['device_kind']} ({info['vid']}:{info['pid']}) "
+                f"driver={info['driver_service']} ready={info['ready']} "
+                f"handle_opened={info['handle_opened']} err={info['probe_error'] or 'none'}"
+            )
+        return 0
+
+    target = args.target
+    if not target:
+        if args.cmd in ("g5-info", "g5-dump"):
+            dev = next((d for d in devices if d.device_kind == "g5_servo"), None)
+        else:
+            dev = next((d for d in devices if d.device_kind == "sysmac_plc"), None)
+        if dev is None:
+            print(f"No matching Omron USB device found for '{args.cmd}'.", file=sys.stderr)
+            return 1
+        target = dev.interface_path or f"{dev.vid:04x}:{dev.pid:04x}"
+
+    tr = transport_factory(args.backend)
+    try:
+        tr.open(target, timeout=2.0)
+        if args.cmd == "g5-info":
+            info = G5UsbDirectClient(tr).read_drive_info()
+            print(
+                f"Model: {info.model} | FW: {info.firmware} | {info.unit_version} | "
+                f"Serial: {info.serial_number} | Alarm: {info.alarm_text}"
+            )
+            return 0
+        if args.cmd == "g5-dump":
+            snap = G5UsbDirectClient(tr).dump_parameters()
+            out_path = save_drive_snapshot(snap, Path(args.output))
+            print(f"Saved {len(snap.parameters)} G5 parameters to {out_path}")
+            return 0
+        if args.cmd == "plc-status":
+            plc = PlcUsbDirectClient(tr)
+            st = plc.read_cpu_status()
+            clk = plc.read_clock()
+            print(f"PLC Status: {st.status_name} | Mode: {st.mode_name} | Clock: {clk.iso_string()}")
+            return 0
+    except Exception as exc:
+        print(f"[ERROR] {exc}", file=sys.stderr)
+        return 1
+    finally:
+        tr.close()
+    return 0
+
+
+def main() -> int:
+    return run_cli()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

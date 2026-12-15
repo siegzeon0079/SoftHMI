@@ -91,3 +91,126 @@ def test_usb_transport_factory_and_mock_operations() -> None:
 
     with pytest.raises(ValueError, match="Unknown USB transport backend"):
         create_usb_transport("bad_backend")
+
+
+def test_g5_usb_direct_protocol_snapshot_and_safety_locks(tmp_path: Path) -> None:
+    import struct
+    from drive_snapshots import load_drive_snapshot
+    from g5_usb_direct import (
+        G5_USB_CMD_ALARM_HISTORY,
+        G5_USB_CMD_DRIVE_INFO,
+        G5_USB_CMD_READ_PARAM,
+        G5UsbDirectClient,
+        pack_g5_frame,
+        unpack_g5_frame,
+    )
+
+    frame = pack_g5_frame(0, 0, G5_USB_CMD_DRIVE_INFO, b"\x01\x02")
+    assert unpack_g5_frame(frame) == (0, 0, G5_USB_CMD_DRIVE_INFO, b"\x01\x02")
+    corrupt = frame[:-1] + bytes((frame[-1] ^ 0xFF,))
+    with pytest.raises(UsbTransportError, match="checksum"):
+        unpack_g5_frame(corrupt)
+
+    param_store = {
+        0x3000: 1,
+        0x3002: 2,
+        0x3003: 12,
+        0x3004: 250,
+    }
+
+    def _on_g5_transact(req: bytes) -> bytes:
+        node, mode, cmd, data = unpack_g5_frame(req)
+        if cmd == G5_USB_CMD_DRIVE_INFO:
+            payload = struct.pack("<IIIHH", 0x00000006, 0x00020001, 0x20260001, 0x0237, 0x2707) + b"V2.10\x00"
+            return pack_g5_frame(node, mode, cmd, payload)
+        if cmd == G5_USB_CMD_READ_PARAM:
+            idx, _sub = struct.unpack_from("<HB", data, 0)
+            val = param_store.get(idx, 100)
+            return pack_g5_frame(node, mode, cmd, struct.pack("<i", val))
+        if cmd == G5_USB_CMD_ALARM_HISTORY:
+            return pack_g5_frame(node, mode, cmd, struct.pack("<BHH", 2, 0x2707, 0x1600))
+        raise AssertionError(f"Unexpected cmd 0x{cmd:02X}")
+
+    tr = MockUsbTransport(on_transact=_on_g5_transact)
+    tr.open("mock://g5")
+    client = G5UsbDirectClient(tr)
+
+    info = client.read_drive_info()
+    assert info.model == "R88D-KN02H-ECT"
+    assert info.unit_version == "2.1"
+    assert info.active_alarm_code == 0x2707
+
+    snap = client.dump_parameters(["Pn000", "Pn002", "Pn003", "Pn004"])
+    assert snap.source == "usb_direct"
+    assert snap.parameters["Pn003"] == "12"
+    snap_file = tmp_path / "g5_usb.json"
+    from drive_snapshots import save_drive_snapshot
+    save_drive_snapshot(snap, snap_file)
+    reloaded = load_drive_snapshot(snap_file)
+    assert reloaded.parameters["Pn004"] == "250"
+
+    hist = client.read_alarm_history()
+    assert len(hist) == 2 and hist[0]["code"] == 0x2707
+
+    # Hardware write lock active by default
+    with pytest.raises(UsbTransportError, match="Phase 13.6"):
+        client.write_parameter("Pn003", 15, servo_on=False)
+
+    # Even when unlocked, Servo-ON attribute B/C/D interlock still blocks
+    client_unlocked = G5UsbDirectClient(tr, allow_hardware_writes=True)
+    with pytest.raises(UsbTransportError, match="Servo OFF"):
+        client_unlocked.write_parameter("Pn000", 1, servo_on=True)
+
+
+def test_plc_usb_direct_fins_over_usb_and_cli(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    import struct
+    from fins_diag import pack_fins_header, unpack_fins_header
+    from plc_usb_direct import PlcUsbDirectClient, probe_usb_device
+    from tools.usb_direct_tool import run_cli
+
+    def _on_plc_transact(req: bytes) -> bytes:
+        hdr = unpack_fins_header(req[:10])
+        mrc, src = req[10], req[11]
+        rep_hdr = pack_fins_header(hdr["src_node"], hdr["dest_node"], hdr["sid"], icf=0xC0)
+        if (mrc, src) == (0x06, 0x01):
+            return rep_hdr + bytes((mrc, src, 0, 0)) + struct.pack(">BBHHBBH", 0x01, 0x04, 0, 0, 0, 0, 0)
+        if (mrc, src) == (0x07, 0x01):
+            return rep_hdr + bytes((mrc, src, 0, 0)) + bytes((0x26, 0x12, 0x15, 0x11, 0x50, 0x00, 0x02))
+        if (mrc, src) == (0x01, 0x01):
+            return rep_hdr + bytes((mrc, src, 0, 0)) + struct.pack(">HH", 0x1234, 0x5678)
+        return rep_hdr + bytes((mrc, src, 0x04, 0x01))
+
+    tr = MockUsbTransport(on_transact=_on_plc_transact)
+    tr.open("mock://plc")
+    plc = PlcUsbDirectClient(tr)
+    st = plc.read_cpu_status()
+    assert st.status_name == "RUN" and st.mode_name == "RUN"
+    clk = plc.read_clock()
+    assert clk.iso_string() == "2026-12-15 11:50:00"
+    assert plc.read_memory_words("DM", 100, 2) == [0x1234, 0x5678]
+
+    dev_g5 = build_omron_device_from_record(
+        r"USB\VID_0590&PID_0085\001", driver_service="PTUDS7", interface_path=r"\\?\usb#g5"
+    )
+    dev_plc = build_omron_device_from_record(
+        r"USB\VID_0590&PID_005B\002", driver_service="NSX_CUSB", interface_path=r"\\?\usb#plc"
+    )
+    assert dev_g5 is not None and dev_plc is not None
+
+    probe_res = probe_usb_device(dev_plc, MockUsbTransport())
+    assert probe_res["handle_opened"] is True
+
+    fake_devs = [dev_g5, dev_plc]
+    assert run_cli(["scan"], enumerator=lambda: fake_devs) == 0
+    assert "g5_servo" in capsys.readouterr().out
+    assert run_cli(["driver-check"], enumerator=lambda: fake_devs) == 0
+    assert run_cli(["probe", "--backend", "mock"], enumerator=lambda: fake_devs) == 0
+    assert (
+        run_cli(
+            ["plc-status", "--backend", "mock"],
+            enumerator=lambda: fake_devs,
+            transport_factory=lambda _b: MockUsbTransport(on_transact=_on_plc_transact),
+        )
+        == 0
+    )
+    assert "Mode: RUN" in capsys.readouterr().out
