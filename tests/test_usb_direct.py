@@ -217,7 +217,9 @@ def test_plc_usb_direct_fins_over_usb_and_cli(tmp_path: Path, capsys: pytest.Cap
     assert "Mode: RUN" in capsys.readouterr().out
 
 
-def test_usb_direct_dialog_role_gating_1024x720_and_packaging(qapp: Any, tmp_path: Path) -> None:
+def test_usb_direct_dialog_role_gating_1024x720_and_packaging(
+    qapp: Any, wait_until: Any, tmp_path: Path
+) -> None:
     from PySide6.QtWidgets import QTabWidget
     from main import SoftHMIController
     from usb_direct_dialog import UsbDirectDialog
@@ -233,7 +235,7 @@ def test_usb_direct_dialog_role_gating_1024x720_and_packaging(qapp: Any, tmp_pat
     )
     assert dlg.tbl_devices.rowCount() == 1
     dlg._on_probe_clicked()
-    assert "handle_opened: True" in dlg.txt_output.toPlainText()
+    assert wait_until(lambda: "handle_opened: True" in dlg.txt_output.toPlainText())
     dlg.close()
 
     # Role gating & 1024x720 Tab 3 toolbar clearance in EN & ES
@@ -424,3 +426,74 @@ def test_g5_usb_disable_cn1_preset_backup_guards_restore_and_cli(tmp_path: Path,
     assert dlg.chk_widen_fe is not None
     dlg.close()
     assert (ROOT_DIR / ".github" / "workflows" / "release.yml").is_file()
+
+
+def test_usb_direct_dialog_async_progress_and_cancel(
+    qapp: Any, wait_until: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import struct
+    import threading
+    from PySide6.QtWidgets import QFileDialog
+    from g5_usb_direct import (
+        G5_USB_CMD_DRIVE_INFO,
+        G5_USB_CMD_READ_PARAM,
+        pack_g5_frame,
+        unpack_g5_frame,
+    )
+    from i18n import t
+    from usb_direct_dialog import UsbDirectDialog
+
+    dev_g5 = build_omron_device_from_record(
+        r"USB\VID_0590&PID_0085\001", driver_service="PTUDS7", interface_path=r"\\?\usb#g5"
+    )
+    assert dev_g5 is not None
+
+    first_read_started = threading.Event()
+    release_reads = threading.Event()
+
+    def _fast_tx(req: bytes) -> bytes:
+        node, mode, cmd, data = unpack_g5_frame(req)
+        if cmd == G5_USB_CMD_DRIVE_INFO:
+            payload = struct.pack("<IIIHH", 0x00000006, 0x00020001, 0x20260001, 0x0250, 0) + b"V2.10\x00"
+            return pack_g5_frame(node, mode, cmd, payload)
+        if cmd == G5_USB_CMD_READ_PARAM:
+            idx, _sub = struct.unpack_from("<HB", data, 0)
+            return pack_g5_frame(node, mode, cmd, struct.pack("<i", idx & 0xFF))
+        return pack_g5_frame(node, mode, cmd, b"\x00")
+
+    def _slow_tx(req: bytes) -> bytes:
+        node, mode, cmd, data = unpack_g5_frame(req)
+        if cmd == G5_USB_CMD_READ_PARAM:
+            first_read_started.set()
+            release_reads.wait(timeout=1.5)
+        return _fast_tx(req)
+
+    # 1. Async G5 dump emits g5_snapshot_captured and updates txt_output
+    saved_file = tmp_path / "async_dump.json"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_args, **_kwargs: (str(saved_file), "JSON"))
+    dlg = UsbDirectDialog(
+        enumerator=lambda: [dev_g5],
+        transport_factory=lambda _b: MockUsbTransport(on_transact=_fast_tx),
+    )
+    captured: list[Any] = []
+    dlg.g5_snapshot_captured.connect(captured.append)
+    dlg._on_g5_dump_clicked()
+    assert wait_until(lambda: len(captured) == 1 and dlg._worker is None)
+    assert saved_file.is_file()
+    assert "Captured" in dlg.txt_output.toPlainText()
+    assert dlg.btn_cancel_op.isEnabled() is False
+    dlg.close()
+
+    # 2. Slow G5 dump can be cancelled cleanly via btn_cancel_op
+    dlg2 = UsbDirectDialog(
+        enumerator=lambda: [dev_g5],
+        transport_factory=lambda _b: MockUsbTransport(on_transact=_slow_tx),
+    )
+    dlg2._on_g5_dump_clicked()
+    assert dlg2.btn_cancel_op.isEnabled() is True
+    assert wait_until(first_read_started.is_set)
+    dlg2.btn_cancel_op.click()
+    release_reads.set()
+    assert wait_until(lambda: dlg2._worker is None)
+    assert t("dlg.usb_direct.op_cancelled") in dlg2.txt_output.toPlainText()
+    dlg2.close()

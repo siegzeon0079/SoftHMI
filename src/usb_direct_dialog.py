@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Callable
+import threading
+from typing import Any, Callable
 
-from PySide6.QtCore import Signal, Slot
-from PySide6.QtGui import QColor
+from PySide6.QtCore import QThread, Signal, Slot
+from PySide6.QtGui import QCloseEvent, QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -17,6 +18,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QMessageBox,
     QPlainTextEdit,
+    QProgressBar,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -30,7 +32,54 @@ from g5_usb_direct import G5UsbDirectClient
 from i18n import t
 from plc_usb_direct import PlcUsbDirectClient, probe_usb_device
 from usb_discovery import OmronUsbDevice, enumerate_omron_usb_devices
-from usb_transport import UsbDirectTransport, create_usb_transport
+from usb_transport import UsbDirectTransport, UsbOperationCancelledError, create_usb_transport
+
+
+class _UsbOperationThread(QThread):
+    """Background worker executing USB Direct operations without blocking the HMI GUI."""
+
+    progress = Signal(int, int, str)
+    finished_result = Signal(dict)
+
+    def __init__(
+        self,
+        op_name: str,
+        work_fn: Callable[[Callable[[int, int, str], None], Callable[[], bool]], Any],
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._op_name = op_name
+        self._work_fn = work_fn
+        self._cancel_event = threading.Event()
+
+    def request_cancel(self) -> None:
+        self._cancel_event.set()
+
+    def is_cancelled(self) -> bool:
+        return self._cancel_event.is_set()
+
+    def _emit_progress(self, current: int, total: int, label: str) -> None:
+        self.progress.emit(int(current), int(total), str(label))
+
+    def run(self) -> None:
+        try:
+            payload = self._work_fn(self._emit_progress, self.is_cancelled)
+            if self._cancel_event.is_set():
+                self.finished_result.emit(
+                    {"ok": False, "cancelled": True, "op": self._op_name, "error": ""}
+                )
+            else:
+                self.finished_result.emit(
+                    {"ok": True, "cancelled": False, "op": self._op_name, "payload": payload}
+                )
+        except UsbOperationCancelledError:
+            self.finished_result.emit(
+                {"ok": False, "cancelled": True, "op": self._op_name, "error": ""}
+            )
+        except Exception as exc:
+            self.finished_result.emit(
+                {"ok": False, "cancelled": False, "op": self._op_name, "error": str(exc)}
+            )
 
 
 class UsbDirectDialog(QDialog):
@@ -48,11 +97,13 @@ class UsbDirectDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle(t("dlg.usb_direct.title"))
-        self.setMinimumSize(780, 500)
+        self.setMinimumSize(820, 540)
         self._enumerator = enumerator
         self._transport_factory = transport_factory
         self._allow_hardware_writes = bool(allow_hardware_writes)
         self._devices: list[OmronUsbDevice] = []
+        self._worker: _UsbOperationThread | None = None
+        self._on_op_success: Callable[[Any], None] | None = None
 
         root = QVBoxLayout(self)
         root.setSpacing(10)
@@ -100,6 +151,21 @@ class UsbDirectDialog(QDialog):
         cn1_row.addStretch(1)
         root.addLayout(cn1_row)
 
+        progress_row = QHBoxLayout()
+        self.lbl_op_status = QLabel("")
+        self.lbl_op_status.setStyleSheet("color: #cbd5e1;")
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(0)
+        self.progress_bar.setVisible(False)
+        self.progress_bar.setMinimumWidth(180)
+        self.btn_cancel_op = QPushButton(t("dlg.usb_direct.cancel"))
+        self.btn_cancel_op.setEnabled(False)
+        progress_row.addWidget(self.lbl_op_status, 1)
+        progress_row.addWidget(self.progress_bar)
+        progress_row.addWidget(self.btn_cancel_op)
+        root.addLayout(progress_row)
+
         self.txt_output = QPlainTextEdit()
         self.txt_output.setReadOnly(True)
         self.txt_output.setMaximumHeight(150)
@@ -111,6 +177,7 @@ class UsbDirectDialog(QDialog):
         self.btn_plc_status.clicked.connect(self._on_plc_status_clicked)
         self.btn_disable_cn1.clicked.connect(self._on_disable_cn1_clicked)
         self.btn_restore_snapshot.clicked.connect(self._on_restore_snapshot_clicked)
+        self.btn_cancel_op.clicked.connect(self._on_cancel_op_clicked)
         self.btn_close.clicked.connect(self.close)
 
         self.refresh_devices()
@@ -120,6 +187,80 @@ class UsbDirectDialog(QDialog):
         if 0 <= row < len(self._devices):
             return self._devices[row]
         return self._devices[0] if self._devices else None
+
+    def _set_busy(self, busy: bool) -> None:
+        for w in (
+            self.btn_refresh,
+            self.btn_probe,
+            self.btn_g5_dump,
+            self.btn_plc_status,
+            self.btn_disable_cn1,
+            self.btn_restore_snapshot,
+            self.chk_widen_fe,
+        ):
+            w.setEnabled(not busy)
+        self.btn_cancel_op.setEnabled(busy)
+        self.progress_bar.setVisible(busy)
+        if not busy:
+            self.progress_bar.setRange(0, 100)
+            self.progress_bar.setValue(0)
+
+    def _start_async_op(
+        self,
+        op_name: str,
+        work_fn: Callable[[Callable[[int, int, str], None], Callable[[], bool]], Any],
+        on_success: Callable[[Any], None],
+    ) -> bool:
+        if self._worker is not None and self._worker.isRunning():
+            return False
+        self._on_op_success = on_success
+        self._set_busy(True)
+        self.progress_bar.setRange(0, 0)
+        self.lbl_op_status.setText(t("dlg.usb_direct.op_running", op=op_name))
+
+        worker = _UsbOperationThread(op_name, work_fn, parent=self)
+        worker.progress.connect(self._on_worker_progress)
+        worker.finished_result.connect(self._on_worker_finished)
+        self._worker = worker
+        worker.start()
+        return True
+
+    @Slot(int, int, str)
+    def _on_worker_progress(self, current: int, total: int, label: str) -> None:
+        if total > 0:
+            self.progress_bar.setRange(0, total)
+            self.progress_bar.setValue(min(current, total))
+            self.lbl_op_status.setText(f"{label} ({current}/{total})")
+        elif label:
+            self.lbl_op_status.setText(label)
+
+    @Slot(dict)
+    def _on_worker_finished(self, res: dict[str, Any]) -> None:
+        on_success = self._on_op_success
+        self._on_op_success = None
+        self._worker = None
+        self._set_busy(False)
+        if res.get("cancelled"):
+            msg = t("dlg.usb_direct.op_cancelled")
+            self.lbl_op_status.setText(msg)
+            self.txt_output.setPlainText(msg)
+            return
+        if not res.get("ok"):
+            err = str(res.get("error", "USB operation failed."))
+            op_name = str(res.get("op", "USB operation"))
+            self.lbl_op_status.setText(f"{op_name}: {err}")
+            self.txt_output.setPlainText(f"{op_name} failed: {err}")
+            return
+        self.lbl_op_status.setText("")
+        if on_success is not None:
+            on_success(res.get("payload"))
+
+    @Slot()
+    def _on_cancel_op_clicked(self) -> None:
+        if self._worker is not None and self._worker.isRunning():
+            self._worker.request_cancel()
+            self.btn_cancel_op.setEnabled(False)
+            self.lbl_op_status.setText("Cancelling...")
 
     @Slot()
     def refresh_devices(self) -> None:
@@ -163,11 +304,18 @@ class UsbDirectDialog(QDialog):
             self.txt_output.setPlainText("No Omron USB device selected.")
             return
         backend = "pyusb" if dev.driver_service.upper() in ("WINUSB", "LIBUSBK", "LIBUSB0") else "win32"
-        tr = self._transport_factory(backend)
-        info = probe_usb_device(dev, tr)
-        self.txt_output.setPlainText(
-            "\n".join(f"{k}: {v}" for k, v in info.items())
-        )
+
+        def _work(progress_cb: Callable[[int, int, str], None], cancel_check: Callable[[], bool]) -> dict[str, Any]:
+            if cancel_check():
+                raise UsbOperationCancelledError("USB probe cancelled.")
+            progress_cb(1, 1, dev.friendly_name)
+            tr = self._transport_factory(backend)
+            return probe_usb_device(dev, tr)
+
+        def _done(info: dict[str, Any]) -> None:
+            self.txt_output.setPlainText("\n".join(f"{k}: {v}" for k, v in info.items()))
+
+        self._start_async_op("Bench Probe", _work, _done)
 
     @Slot()
     def _on_g5_dump_clicked(self) -> None:
@@ -175,10 +323,20 @@ class UsbDirectDialog(QDialog):
         if dev is None:
             self.txt_output.setPlainText("No Omron USB device selected.")
             return
-        tr: UsbDirectTransport | None = None
-        try:
-            tr = self._open_device_transport(dev)
-            snap = G5UsbDirectClient(tr).dump_parameters()
+
+        def _work(progress_cb: Callable[[int, int, str], None], cancel_check: Callable[[], bool]) -> Any:
+            tr: UsbDirectTransport | None = None
+            try:
+                tr = self._open_device_transport(dev)
+                return G5UsbDirectClient(tr).dump_parameters(
+                    progress_cb=progress_cb,
+                    cancel_check=cancel_check,
+                )
+            finally:
+                if tr is not None:
+                    tr.close()
+
+        def _done(snap: Any) -> None:
             self.g5_snapshot_captured.emit(snap)
             out_path, _ = QFileDialog.getSaveFileName(
                 self,
@@ -195,11 +353,8 @@ class UsbDirectDialog(QDialog):
                 self.txt_output.setPlainText(
                     f"Captured {len(snap.parameters)} G5 parameters from {snap.drive_model}."
                 )
-        except Exception as exc:
-            self.txt_output.setPlainText(f"G5 USB dump failed: {exc}")
-        finally:
-            if tr is not None:
-                tr.close()
+
+        self._start_async_op("G5 USB dump", _work, _done)
 
     @Slot()
     def _on_plc_status_clicked(self) -> None:
@@ -207,22 +362,34 @@ class UsbDirectDialog(QDialog):
         if dev is None:
             self.txt_output.setPlainText("No Omron USB device selected.")
             return
-        tr: UsbDirectTransport | None = None
-        try:
-            tr = self._open_device_transport(dev)
-            plc = PlcUsbDirectClient(tr)
-            st = plc.read_cpu_status()
-            clk = plc.read_clock()
+
+        def _work(progress_cb: Callable[[int, int, str], None], cancel_check: Callable[[], bool]) -> tuple[Any, Any]:
+            tr: UsbDirectTransport | None = None
+            try:
+                if cancel_check():
+                    raise UsbOperationCancelledError("PLC USB status cancelled.")
+                tr = self._open_device_transport(dev)
+                plc = PlcUsbDirectClient(tr)
+                progress_cb(1, 2, "FINS 0601")
+                st = plc.read_cpu_status()
+                if cancel_check():
+                    raise UsbOperationCancelledError("PLC USB status cancelled.")
+                progress_cb(2, 2, "FINS 0701")
+                clk = plc.read_clock()
+                return st, clk
+            finally:
+                if tr is not None:
+                    tr.close()
+
+        def _done(payload: tuple[Any, Any]) -> None:
+            st, clk = payload
             self.txt_output.setPlainText(
                 f"PLC Status: {st.status_name} | Mode: {st.mode_name}\n"
                 f"Fatal Flags: 0x{st.fatal_error_flags:04X} | Non-Fatal: 0x{st.non_fatal_error_flags:04X}\n"
                 f"PLC Clock: {clk.iso_string()}"
             )
-        except Exception as exc:
-            self.txt_output.setPlainText(f"PLC USB status failed: {exc}")
-        finally:
-            if tr is not None:
-                tr.close()
+
+        self._start_async_op("PLC USB status", _work, _done)
 
     @Slot()
     def _on_disable_cn1_clicked(self) -> None:
@@ -239,16 +406,26 @@ class UsbDirectDialog(QDialog):
         )
         if reply != QMessageBox.StandardButton.Yes:
             return
-        tr: UsbDirectTransport | None = None
-        try:
-            tr = self._open_device_transport(dev)
-            backup_path = writable_app_dir() / "logs" / "g5_cn1_pre_backup.json"
-            client = G5UsbDirectClient(tr, allow_hardware_writes=self._allow_hardware_writes)
-            res = client.apply_no_cn1_preset(
-                widen_following_error=self.chk_widen_fe.isChecked(),
-                backup_path=backup_path,
-                dry_run=False,
-            )
+        widen_fe = self.chk_widen_fe.isChecked()
+        backup_path = writable_app_dir() / "logs" / "g5_cn1_pre_backup.json"
+
+        def _work(progress_cb: Callable[[int, int, str], None], cancel_check: Callable[[], bool]) -> dict[str, Any]:
+            tr: UsbDirectTransport | None = None
+            try:
+                tr = self._open_device_transport(dev)
+                client = G5UsbDirectClient(tr, allow_hardware_writes=self._allow_hardware_writes)
+                return client.apply_no_cn1_preset(
+                    widen_following_error=widen_fe,
+                    backup_path=backup_path,
+                    dry_run=False,
+                    progress_cb=progress_cb,
+                    cancel_check=cancel_check,
+                )
+            finally:
+                if tr is not None:
+                    tr.close()
+
+        def _done(res: dict[str, Any]) -> None:
             self.g5_snapshot_captured.emit(res["backup_snapshot"])
             lines = [
                 f"CN1 I/O disabled on {res['drive_model']} ({len(res['written'])} writes).",
@@ -256,11 +433,8 @@ class UsbDirectDialog(QDialog):
                 t("dlg.usb_direct.cn1_power_cycle"),
             ]
             self.txt_output.setPlainText("\n".join(lines))
-        except Exception as exc:
-            self.txt_output.setPlainText(f"CN1 disable failed: {exc}")
-        finally:
-            if tr is not None:
-                tr.close()
+
+        self._start_async_op("CN1 disable", _work, _done)
 
     @Slot()
     def _on_restore_snapshot_clicked(self) -> None:
@@ -287,18 +461,33 @@ class UsbDirectDialog(QDialog):
         )
         if reply != QMessageBox.StandardButton.Yes:
             return
-        tr: UsbDirectTransport | None = None
-        try:
-            tr = self._open_device_transport(dev)
-            client = G5UsbDirectClient(tr, allow_hardware_writes=self._allow_hardware_writes)
-            restored = client.restore_snapshot(snap, save_eeprom=True)
+
+        def _work(progress_cb: Callable[[int, int, str], None], cancel_check: Callable[[], bool]) -> list[str]:
+            tr: UsbDirectTransport | None = None
+            try:
+                tr = self._open_device_transport(dev)
+                client = G5UsbDirectClient(tr, allow_hardware_writes=self._allow_hardware_writes)
+                return client.restore_snapshot(
+                    snap,
+                    save_eeprom=True,
+                    progress_cb=progress_cb,
+                    cancel_check=cancel_check,
+                )
+            finally:
+                if tr is not None:
+                    tr.close()
+
+        def _done(restored: list[str]) -> None:
             lines = [
                 f"Restored {len(restored)} G5 parameters from {snap_path.name}.",
                 t("dlg.usb_direct.cn1_power_cycle"),
             ]
             self.txt_output.setPlainText("\n".join(lines))
-        except Exception as exc:
-            self.txt_output.setPlainText(f"G5 snapshot restore failed: {exc}")
-        finally:
-            if tr is not None:
-                tr.close()
+
+        self._start_async_op("G5 snapshot restore", _work, _done)
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        if self._worker is not None and self._worker.isRunning():
+            self._worker.request_cancel()
+            self._worker.wait(2500)
+        super().closeEvent(event)

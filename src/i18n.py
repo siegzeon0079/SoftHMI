@@ -278,6 +278,9 @@ CATALOGS: dict[str, dict[str, str]] = {
             "Restore {count} parameters from '{name}' to the G5 drive and save to EEPROM?\n\n"
             "Ensure Servo is OFF before continuing."
         ),
+        "dlg.usb_direct.cancel": "Cancel",
+        "dlg.usb_direct.op_running": "Running: {op}...",
+        "dlg.usb_direct.op_cancelled": "USB operation cancelled.",
         "btn.fins_diag": "FINS Info",
         "dlg.fins_diag.title": "Omron FINS/UDP PLC Diagnostics",
         "dlg.fins_diag.refresh": "Read CPU Status && Log",
@@ -526,6 +529,9 @@ CATALOGS: dict[str, dict[str, str]] = {
             "¿Restaurar {count} parámetros desde '{name}' al drive G5 y guardar en EEPROM?\n\n"
             "Asegúrese de que el Servo esté en OFF antes de continuar."
         ),
+        "dlg.usb_direct.cancel": "Cancelar",
+        "dlg.usb_direct.op_running": "Ejecutando: {op}...",
+        "dlg.usb_direct.op_cancelled": "Operación USB cancelada.",
         "btn.fins_diag": "FINS PLC",
         "dlg.fins_diag.title": "Diagnóstico PLC FINS/UDP Omron",
         "dlg.fins_diag.refresh": "Leer Estado CPU y Registro",

@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 import struct
-from typing import Any
+from typing import Any, Callable
 
 from drive_snapshots import DriveSnapshot, save_drive_snapshot
 from error_codes import decode_g5_sub_error
@@ -23,7 +23,7 @@ from g5_catalog import (
     validate_sdo_write,
 )
 from smc2_reader import pn_to_coe
-from usb_transport import UsbDirectTransport, UsbTransportError
+from usb_transport import UsbDirectTransport, UsbOperationCancelledError, UsbTransportError
 
 # G5 / MINAS A5 CN7 USB command codes (verified against Phase 13.6 hardware trace)
 G5_USB_CMD_DRIVE_INFO = 0x01
@@ -182,14 +182,27 @@ class G5UsbDirectClient:
             raise UsbTransportError(f"Truncated G5 parameter reply for {param_code}.")
         return struct.unpack_from("<i", rep, 0)[0]
 
-    def dump_parameters(self, param_codes: list[str] | None = None) -> DriveSnapshot:
+    def dump_parameters(
+        self,
+        param_codes: list[str] | None = None,
+        *,
+        progress_cb: Callable[[int, int, str], None] | None = None,
+        cancel_check: Callable[[], bool] | None = None,
+    ) -> DriveSnapshot:
         """Dump G5 ``Pn*`` parameters over USB into a :class:`DriveSnapshot`."""
+        if cancel_check is not None and cancel_check():
+            raise UsbOperationCancelledError("G5 USB dump cancelled.")
         info = self.read_drive_info()
         codes = list(param_codes) if param_codes else list(DEFAULT_G5_BENCH_PARAMS)
+        total = len(codes)
         params: dict[str, str] = {}
-        for code in codes:
+        for idx, code in enumerate(codes, start=1):
+            if cancel_check is not None and cancel_check():
+                raise UsbOperationCancelledError("G5 USB dump cancelled.")
             val = self.read_parameter(code)
             params[code] = str(val)
+            if progress_cb is not None:
+                progress_cb(idx, total, code)
         return DriveSnapshot(
             source="usb_direct",
             project_name="USB Bench Capture",
@@ -244,12 +257,20 @@ class G5UsbDirectClient:
         backup_path: Path | None = None,
         servo_on: bool | None = None,
         dry_run: bool = False,
+        progress_cb: Callable[[int, int, str], None] | None = None,
+        cancel_check: Callable[[], bool] | None = None,
     ) -> dict[str, Any]:
         """Backup current CN1 parameters and optionally apply the no-CN1 bench preset."""
+        if cancel_check is not None and cancel_check():
+            raise UsbOperationCancelledError("CN1 disable preset cancelled.")
         info = self.read_drive_info()
         plan = build_no_cn1_usb_plan(widen_following_error=widen_following_error)
         param_codes = [code for code, _, _ in plan if code not in ("1010:01", "4100:00")]
-        backup_snap = self.dump_parameters(param_codes=param_codes)
+        backup_snap = self.dump_parameters(
+            param_codes=param_codes,
+            progress_cb=progress_cb if dry_run else None,
+            cancel_check=cancel_check,
+        )
         saved_path = save_drive_snapshot(backup_snap, backup_path) if backup_path is not None else None
         effective_servo_on = bool(info.statusword & 0x0004) if servo_on is None else bool(servo_on)
 
@@ -275,9 +296,14 @@ class G5UsbDirectClient:
             raise UsbTransportError("Turn Servo OFF before applying the CN1 I/O disable preset.")
 
         written: list[tuple[str, int]] = []
-        for code, val, _desc in plan:
+        total = len(plan)
+        for step, (code, val, _desc) in enumerate(plan, start=1):
+            if cancel_check is not None and cancel_check():
+                raise UsbOperationCancelledError("CN1 disable preset cancelled.")
             self.write_parameter(code, val, servo_on=effective_servo_on)
             written.append((code, val))
+            if progress_cb is not None:
+                progress_cb(step, total, code)
 
         return {
             "applied": True,
@@ -297,6 +323,8 @@ class G5UsbDirectClient:
         *,
         save_eeprom: bool = True,
         servo_on: bool | None = None,
+        progress_cb: Callable[[int, int, str], None] | None = None,
+        cancel_check: Callable[[], bool] | None = None,
     ) -> list[str]:
         """Restore G5 parameters from a :class:`DriveSnapshot` over USB (Servo OFF + writes unlocked)."""
         if not self.allow_hardware_writes:
@@ -304,20 +332,35 @@ class G5UsbDirectClient:
                 "G5 USB writes are disabled until Phase 13.6 hardware trace verification "
                 "(set allow_hardware_writes=True only after bench verification)."
             )
+        if cancel_check is not None and cancel_check():
+            raise UsbOperationCancelledError("G5 snapshot restore cancelled.")
         info = self.read_drive_info()
         effective_servo_on = bool(info.statusword & 0x0004) if servo_on is None else bool(servo_on)
         if effective_servo_on:
             raise UsbTransportError("Turn Servo OFF before restoring a G5 USB snapshot.")
 
+        items = list(snapshot.parameters.items())
+        total = len(items) + (2 if save_eeprom else 0)
         restored: list[str] = []
-        for key, raw_val in snapshot.parameters.items():
+        step = 0
+        for key, raw_val in items:
+            if cancel_check is not None and cancel_check():
+                raise UsbOperationCancelledError("G5 snapshot restore cancelled.")
             val = int(str(raw_val).strip(), 0)
             self.write_parameter(key, val, servo_on=effective_servo_on)
             restored.append(key)
+            step += 1
+            if progress_cb is not None:
+                progress_cb(step, total, key)
 
         if save_eeprom:
-            self.write_parameter("1010:01", G5_MAGIC_SAVE_EEPROM, servo_on=effective_servo_on)
-            self.write_parameter("4100:00", G5_MAGIC_CONFIG_APPLY, servo_on=effective_servo_on)
+            for magic_code, magic_val in (("1010:01", G5_MAGIC_SAVE_EEPROM), ("4100:00", G5_MAGIC_CONFIG_APPLY)):
+                if cancel_check is not None and cancel_check():
+                    raise UsbOperationCancelledError("G5 snapshot restore cancelled.")
+                self.write_parameter(magic_code, magic_val, servo_on=effective_servo_on)
+                step += 1
+                if progress_cb is not None:
+                    progress_cb(step, total, magic_code)
         return restored
 
 

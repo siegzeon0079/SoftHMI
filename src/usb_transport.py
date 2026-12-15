@@ -26,6 +26,10 @@ class UsbDriverNotReadyError(UsbTransportError):
     """Raised when the target USB driver or device handle cannot be opened."""
 
 
+class UsbOperationCancelledError(UsbTransportError):
+    """Raised when an active USB operation is cancelled by the user."""
+
+
 @runtime_checkable
 class UsbDirectTransport(Protocol):
     """Abstract synchronous USB Direct transport protocol."""
