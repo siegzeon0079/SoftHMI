@@ -17,7 +17,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from PySide6.QtWidgets import QMessageBox
+from PySide6.QtWidgets import QMessageBox, QWidget
 
 import aphyt_patch
 import drive_params_dialog
@@ -371,3 +371,43 @@ def test_h20_split_modules_and_backwards_compatible_reexports() -> None:
         "drive_params_dialog",
     ):
         assert f'"{mod}"' in spec_txt, f"Missing {mod} in SoftHMI.spec hidden_imports"
+
+
+def test_live_axis_status_updates_do_not_shift_layout_and_escape_groupbox_ampersands(
+    qapp: Any,
+    tmp_path: Path,
+) -> None:
+    """Changing live status text never shifts neighboring cards or motor gauge; '&' is escaped."""
+    ctrl = SoftHMIController(
+        save_on_exit=False,
+        config_path=tmp_path / "cfg.json",
+        alarm_history_path=tmp_path / "alarms.json",
+    )
+    try:
+        for size in ((1280, 800), (1024, 720)):
+            ctrl.window.resize(*size)
+            ctrl.show()
+            qapp.processEvents()
+
+            assert "&&" in ctrl.grp_axis_power.title()
+            assert "&&" in ctrl.grp_motion_status.title()
+
+            cards = [
+                ctrl.window.findChild(QWidget, name)
+                for name in ("grp_axis_power", "grp_jog_control", "grp_move_relative", "grp_motion_status")
+            ] + [ctrl.frame_motor_visual]
+            assert all(c is not None for c in cards)
+            ctrl.lbl_sts_pos_quick.setText("0.0 pls")
+            ctrl.lbl_sts_vel_quick.setText("0.0 pls/s (0.0 RPM)")
+            qapp.processEvents()
+            before = [c.geometry().getRect() for c in cards]
+
+            ctrl.lbl_sts_pos_quick.setText("-4,447,753.18 mm")
+            ctrl.lbl_sts_vel_quick.setText("-480,000.00 mm/s (-2,880.0 RPM)")
+            qapp.processEvents()
+            after = [c.geometry().getRect() for c in cards]
+
+            assert after == before, f"Layout shifted at {size}: {before} -> {after}"
+    finally:
+        ctrl.shutdown()
+        ctrl.window.close()

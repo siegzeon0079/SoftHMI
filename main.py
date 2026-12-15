@@ -29,9 +29,11 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDoubleSpinBox,
+    QFormLayout,
     QFrame,
     QGridLayout,
     QGroupBox,
+    QHBoxLayout,
     QHeaderView,
     QLCDNumber,
     QLabel,
@@ -39,6 +41,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QPushButton,
+    QSizePolicy,
     QSpinBox,
     QStatusBar,
     QTableWidget,
@@ -390,6 +393,32 @@ class SoftHMIController(
         self.lbl_sts_cia_mode = self._get(QLabel, "lbl_sts_cia_mode")
         self.frame_motor_visual = self._get(QFrame, "frame_motor_visual")
 
+        # Prevent dynamic telemetry text width changes from shifting neighboring cards
+        for _lbl, _min_w in (
+            (self.lbl_sts_pos_quick, 215),
+            (self.lbl_sts_vel_quick, 215),
+            (self.lbl_sts_servo, 140),
+            (self.lbl_sts_homed, 140),
+            (self.lbl_sts_busy, 140),
+            (self.lbl_sts_cia_mode, 140),
+        ):
+            _lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            _lbl.setMinimumWidth(_min_w)
+        self.lbl_axis_summary.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self.lbl_axis_summary.setMinimumWidth(160)
+
+        _form_status = self.grp_motion_status.findChild(QFormLayout, "layout_motion_status")
+        if _form_status is not None:
+            _form_status.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+        _split_status = self.grp_motion_status.layout()
+        if isinstance(_split_status, QHBoxLayout) and _split_status.count() >= 2:
+            _split_status.setStretch(0, 1)
+            _split_status.setStretch(1, 0)
+        if isinstance(self.motion_grid_host.layout(), QGridLayout):
+            _motion_grid = self.motion_grid_host.layout()
+            _motion_grid.setColumnStretch(0, 1)
+            _motion_grid.setColumnStretch(1, 1)
+
         # Tab 2: Telemetry
         self.grp_actual_pos = self._get(QWidget, "grp_actual_pos")
         self.grp_actual_vel = self._get(QWidget, "grp_actual_vel")
@@ -423,6 +452,8 @@ class SoftHMIController(
         self.btn_export_report = self._get(QPushButton, "btn_export_report")
         self.lbl_cursor_readout = self._get(QLabel, "lbl_cursor_readout")
         self.lbl_peak_stats = self._get(QLabel, "lbl_peak_stats")
+        self.lbl_peak_stats.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.lbl_peak_stats.setMinimumWidth(240)
         self.btn_reset_peaks = self._get(QPushButton, "btn_reset_peaks")
         self.frame_trend_chart = self._get(QFrame, "frame_trend_chart")
 

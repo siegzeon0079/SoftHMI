@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import logging
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -38,6 +39,11 @@ from user_roles import (
     get_role_short_label,
     hash_pin,
 )
+
+
+def _escape_groupbox_title(text: str) -> str:
+    """Escape single '&' as '&&' so QGroupBox displays '&' instead of an underline mnemonic."""
+    return re.sub(r"(?<!&)&(?!&)", "&&", str(text))
 
 
 class CustomizationMixin:
@@ -225,7 +231,7 @@ class CustomizationMixin:
                 continue
             txt = t(key, lang=clean_lang)
             if isinstance(w, QGroupBox):
-                w.setTitle(txt)
+                w.setTitle(_escape_groupbox_title(txt))
             elif isinstance(w, (QPushButton, QCheckBox)):
                 w.setText(txt)
 
@@ -332,6 +338,8 @@ class CustomizationMixin:
                 grid.removeWidget(card_map[key])
             for key, (r, c) in zip(order, positions):
                 grid.addWidget(card_map[key], r, c)
+            grid.setColumnStretch(0, 1)
+            grid.setColumnStretch(1, 1)
 
         # 4. Friendly Label Overrides
         overrides = cfg.get("label_overrides", {})
@@ -339,7 +347,7 @@ class CustomizationMixin:
             w = self.window.findChild(QWidget, obj_name)
             text = str(overrides.get(obj_name, "")).strip() or self._default_labels.get(obj_name, "")
             if isinstance(w, QGroupBox):
-                w.setTitle(text)
+                w.setTitle(_escape_groupbox_title(text))
             elif isinstance(w, QPushButton):
                 w.setText(text)
 
