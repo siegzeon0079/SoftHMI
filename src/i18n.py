@@ -253,6 +253,21 @@ CATALOGS: dict[str, dict[str, str]] = {
         "dlg.usb_direct.title": "Omron USB Direct Tool (PLC & G5)",
         "dlg.usb_direct.refresh": "Refresh USB",
         "dlg.usb_direct.probe": "Bench Probe",
+        "dlg.usb_direct.disable_cn1": "Disable CN1 I/O (Bench)",
+        "dlg.usb_direct.widen_fe": "Widen Following Error (6065h = 2097152)",
+        "dlg.usb_direct.cn1_confirm_title": "Confirm CN1 I/O Disable (Bench Setup)",
+        "dlg.usb_direct.cn1_confirm_body": (
+            "This will backup current parameters, then write:\n"
+            "• 3504h = 1 (Disable POT/NOT Error 38.0)\n"
+            "• 3400h–3407h = 0 (Disable CN1 SI1–SI8)\n"
+            "• 3410h = 0 (Disable CN1 Output 1 BKIR)\n"
+            "• 1010:01 EEPROM Save + 4100h Config\n\n"
+            "Safety Reminders:\n"
+            "1. Keep CN8 STO jumper (or 24 VDC safety relay) installed.\n"
+            "2. Release 24 VDC holding brake safely via bench supply.\n\n"
+            "Proceed?"
+        ),
+        "dlg.usb_direct.cn1_power_cycle": "Cycle drive control power now for Attribute C changes to take effect.",
     },
     "es": {
         # Tabs
@@ -469,6 +484,21 @@ CATALOGS: dict[str, dict[str, str]] = {
         "dlg.usb_direct.title": "Herramienta USB Directo Omron (PLC y G5)",
         "dlg.usb_direct.refresh": "Refrescar USB",
         "dlg.usb_direct.probe": "Sondeo Banco",
+        "dlg.usb_direct.disable_cn1": "Deshabilitar E/S CN1 (Banco)",
+        "dlg.usb_direct.widen_fe": "Ampliar Error de Seguimiento (6065h = 2097152)",
+        "dlg.usb_direct.cn1_confirm_title": "Confirmar Deshabilitación E/S CN1 (Banco)",
+        "dlg.usb_direct.cn1_confirm_body": (
+            "Esto respaldará los parámetros actuales y escribirá:\n"
+            "• 3504h = 1 (Deshabilitar POT/NOT Error 38.0)\n"
+            "• 3400h–3407h = 0 (Deshabilitar CN1 SI1–SI8)\n"
+            "• 3410h = 0 (Deshabilitar Salida CN1 1 BKIR)\n"
+            "• 1010:01 Guardar EEPROM + 4100h Config\n\n"
+            "Recordatorios de Seguridad:\n"
+            "1. Mantenga el puente CN8 STO (o relé de seguridad 24 VDC).\n"
+            "2. Libere el freno de 24 VDC de forma segura.\n\n"
+            "¿Continuar?"
+        ),
+        "dlg.usb_direct.cn1_power_cycle": "Reinicie la alimentación de control del drive para aplicar los cambios Atributo C.",
     },
 }
 

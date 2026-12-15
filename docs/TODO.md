@@ -1,7 +1,7 @@
 # SoftHMI Planning & Commissioning TODO
 
 **Target System:** Omron NJ301-1100 (Sysmac Studio v1.30) + Accurax G5 EtherCAT Servo Drive (`R88D-KN02H-ECT`) + `R88M-K20030H-BS2` Motor  
-**Protocol:** EtherNet/IP CIP Symbolic Tag Read/Write (`aphyt` default or pure-Python `NativeCipTransport` `0x0A` batch) + optional read-only FINS/UDP (`9600/UDP`) diagnostics  
+**Protocol:** EtherNet/IP CIP Symbolic Tag Read/Write (zero-dependency `NativeCipTransport` `0x0A` batch default, or optional `aphyt` via `requirements-aphyt.txt`) + optional read-only FINS/UDP (`9600/UDP`) & USB Direct diagnostics  
 **HMI Stack:** PySide6 + Qt Designer (`main_window.ui`) + PyQtGraph + QThread (100 ms poll)  
 **HMI-First Focus:** SoftHMI is primarily a desktop HMI application that connects to any Omron NJ301-1100 exposing published global CIP variables (`Publish Only`). PLC-side ladder/ST additions are kept minimal and optional depending on which bench functions you drive from the HMI.
 
@@ -33,10 +33,10 @@
 ---
 
 ## Phase 2: Sysmac Studio v1.30 PLC Setup
-- [x] *(Optional shortcut)* Pre-stage the 48 globals in your project offline: `python tools/smc2_tool.py sync pruebaplc.smc2 --tsv sysmac_plc/TestLadder_GlobalVariables.tsv -o pruebaplc_synced.smc2`, then open it in Sysmac Studio (verified in Sysmac Studio v1.30)
+- [x] *(Optional shortcut)* Pre-stage the 48 globals in your project offline: `python tools/smc2_tool.py sync project.smc2 --tsv sysmac_plc/TestLadder_GlobalVariables.tsv -o project_synced.smc2`, then open it in Sysmac Studio (verified in Sysmac Studio v1.30)
 - [ ] **Option A (Keep `Section0` Ladder):** Follow [sysmac_plc/Section0_Ladder_Guide.md](../sysmac_plc/Section0_Ladder_Guide.md) and import all 48 Global Variables from [sysmac_plc/TestLadder_GlobalVariables.tsv](../sysmac_plc/TestLadder_GlobalVariables.tsv) (`Network Publish = Publish Only`)
 - [ ] **Option B (Structured Text POU):** Import [sysmac_plc/GlobalVariables_Sysmac.tsv](../sysmac_plc/GlobalVariables_Sysmac.tsv) (or [sysmac_plc/TestLadder_GlobalVariables.tsv](../sysmac_plc/TestLadder_GlobalVariables.tsv)) into **Sysmac Studio v1.30 -> Programming -> Data -> Global Variables**
-- [x] Confirm **Network Publish** = `Publish Only` on every published variable so `aphyt` can discover them via `update_variable_dictionary()` *(verified `61` published globals on live NJ301 `192.168.250.1` and in `pruebaplc_synced_5.smc2`)*
+- [x] Confirm **Network Publish** = `Publish Only` on every published variable so CIP can discover them via `update_variable_dictionary()` *(verified `61` published globals on live NJ301 `192.168.250.1` and in synced `.smc2` bench project)*
 - [ ] Create an `HMI_Interface` Structured Text POU in the Primary Periodic Task using [sysmac_plc/HMI_Interface.st](../sysmac_plc/HMI_Interface.st) (or update `Section0` per [sysmac_plc/Section0_Ladder_Guide.md](../sysmac_plc/Section0_Ladder_Guide.md)):
   - [ ] Wire `MC_Power` (`Enable := HMI_Cmd_ServoOn AND NOT MC_Axis000.MFaultLvl.Active AND NOT MC_Axis000.DrvStatus.DrvAlarm`)
   - [ ] Wire `MC_Reset` (`Execute := HMI_Cmd_Reset`)
@@ -90,7 +90,7 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](../sysmac_p
   - [ ] Verify on hardware (see Commissioning Checklist section 6a)
 - [x] Enforce limits in the PLC too (drafted offline, **unverified on hardware**): velocity clamp (`MAX_VEL`) and `TRAVEL_LIMIT` check on jog / relative / absolute moves in [sysmac_plc/HMI_Interface.st](../sysmac_plc/HMI_Interface.st), `HMI_Sts_TravelBlocked` flag
   - [ ] Set `TRAVEL_LIMIT` / `MAX_VEL` to the real axis limits and verify on hardware
-- [ ] Fix `pruebaplc.smc2` `Section0`: `mvr.Execute` is driven by `Hm_D` (auto-starts a move after homing) with hard-coded `Distance 100000000.0` / `Velocity 10000000.0`; all variables are local and `NoPublication` (see [Section0_Ladder_Guide.md](../sysmac_plc/Section0_Ladder_Guide.md) Step 2 and 3b)
+- [ ] Fix starter `.smc2` `Section0`: `mvr.Execute` is driven by `Hm_D` (auto-starts a move after homing) with hard-coded `Distance 100000000.0` / `Velocity 10000000.0`; all variables are local and `NoPublication` (see [Section0_Ladder_Guide.md](../sysmac_plc/Section0_Ladder_Guide.md) Step 2 and 3b)
   - [x] Offline fix drafted: [HMI_Interface.st](../sysmac_plc/HMI_Interface.st) and the ladder guide now trigger `mvr` from `HMI_Cmd_MoveRel` only
   - [ ] Apply the same edits to `Section0` in Sysmac Studio (variables can be pre-staged with `tools/smc2_tool.py sync`)
 - [x] Keep E-Stop hardwired (not HMI-dependent) and display its state in the HMI ([HMI_Sts_EStop](../src/plc_worker.py): banner, `HardwareTopologyWidget` `ES` mimic, `ESTOP` alarm, sequence abort, `Sim: E-Stop` button; drafted offline)
@@ -105,8 +105,8 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](../sysmac_p
 - [x] Pin exact dependency versions in `requirements.txt`; dev tools in `requirements-dev.txt`
 - [x] Add rotating log files ([app_logging.py](../src/app_logging.py) -> `logs/softhmi.log`) and automatic PLC reconnect with backoff (1 s to 10 s) in [plc_worker.py](../src/plc_worker.py); stale queued writes/pulses are discarded on reconnect
 - [x] Add offline Sysmac project tool [tools/smc2_tool.py](../tools/smc2_tool.py) (`info` / `list` / `publish` / `sync` / `verify`; writes a new `.smc2`, edits variable tables only) with [tests/test_smc2_tool.py](../tests/test_smc2_tool.py)
-  - [x] Opened `pruebaplc_synced.smc2` in Sysmac Studio v1.30 (0 Errors / 0 Warnings on controller & program build); confirmed `NetworkPublication="PublicationOnly"` from `pruebaplc_synced_1.smc2` and regenerated `pruebaplc_synced.smc2` with all 48 globals set to `PublicationOnly`
-    - [x] Reopened regenerated `pruebaplc_synced.smc2` in Sysmac Studio — confirmed all 48 globals show `Publish Only`
+  - [x] Opened `project_synced.smc2` in Sysmac Studio v1.30 (0 Errors / 0 Warnings on controller & program build); confirmed `NetworkPublication="PublicationOnly"` and regenerated with all 48 globals set to `PublicationOnly`
+    - [x] Reopened regenerated `project_synced.smc2` in Sysmac Studio — confirmed all 48 globals show `Publish Only`
   - [ ] Ladder rewiring (`mvr.Execute`, `HMI_Param_*` inputs, watchdog) is still manual in Sysmac Studio
 - [x] Fix malformed rows (extra column) for `HMI_Param_Accel/Decel/Jerk` in [TestLadder_GlobalVariables.tsv](../sysmac_plc/TestLadder_GlobalVariables.tsv); profile and TSV now both list 48 variables
 - [x] Audit & fix [HMI_Interface.st](../sysmac_plc/HMI_Interface.st) and [Section0_Ladder_Guide.md](../sysmac_plc/Section0_Ladder_Guide.md) against Omron W508: removed invalid `Jerk`/`InVelocity` pins on `MC_MoveJog`, removed blank `=> ,` ST outputs, qualified `_eMC_BUFFER_MODE#_mcAborting` and `_eMC_DIRECTION#_mcNoDirection`, fixed `fbCoERead.Execute`, and noted W508 §3-141 `Status.ErrorStop` caveat on `MC_Stop`
@@ -281,7 +281,7 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](../sysmac_p
   - [x] Batch or stagger non-critical CIP tag reads in `plc_worker.py` so normal poll ticks stay within the 100 ms budget (`M3`) `[Model: Gemini Neon]`
   - [x] Split oversized modules along clean boundaries: `plc_worker.py` → `tag_profiles.py`, `motion_simulator.py`, `sdo_mailbox.py`; `main.py` → `ui_customization.py`, `ui_units.py`, `ui_smc2_drives.py`; `smc2_dialog.py` → `drive_params_dialog.py` (`H20`) `[Model: Gemini Neon → Gemini Hydrogen]`
 
-### Physical PLC Bench Updates (`pruebaplc_synced_6.smc2` `Section0` in Sysmac Studio)
+### Physical PLC Bench Updates (`Section0` in Sysmac Studio)
 - [ ] **P0 — Inline ST Watchdog, E-Stop Clear & Parameter Clamp (Before Rung 0) `[Model: Manual / Hardware]`:** Monitor `HMI_Heartbeat` (`1s` TON), clear `HMI_Cmd_ServoOn` + momentary motion commands on `wd_trip OR HMI_Sts_EStop`, compute `cmd_vel := LIMIT(1.0, ABS(HMI_Param_TargetVel), 500000.0)`, and add `R_TRIG` edges (`rtHome`, `rtMoveRel`, `rtMoveAbs`)
 - [ ] **P0 — Rung 7 `fbStop` (`MC_Stop`) `[Model: Manual / Hardware]`:** Wire `Execute := HMI_Cmd_Stop OR wd_trip OR HMI_Sts_EStop` and `Deceleration := MAX(1000.0, cmd_dec * 2.0)` so HMI `STOP` / `Esc` halts motion
 - [ ] **P0 — Update Rungs 1, 2, 4, 5 & Axis Velocity Cap `[Model: Manual / Hardware]`:** OR `HMI_Cmd_ServoOn` on Rung 1, add `/MFaultLvl.Active` + `/DrvAlarm` + `/HMI_Sts_EStop` on Rung 2, gate Rung 4 with `rtHome.Q` & `cmdOk` (stop auto-homing on power-on), gate Rung 5 with `rtMoveRel.Q` & travel clamp, and cap `MC_Axis000` `MaxVelocity`/`MaxJogVelocity` to `500,000`
@@ -467,14 +467,23 @@ See **Phase 11** below for the atomic, dependency-ordered tasks, target files, a
   - [ ] Verify `tools/usb_direct_tool.py g5-dump` matches `.smc2` / live CoE SDO parameter values 100% on `R88D-KN02H-ECT` `[Model: Manual / Hardware]`
   - [ ] Verify `tools/usb_direct_tool.py plc-status` against physical NJ301-1100 USB port before unlocking any USB write command `[Model: Manual / Hardware]`
 
-### 13.7 Accurax G5 USB "Disable CN1 I/O" Bench Helper (`g5_usb_direct.py`, `g5_catalog.py`, `tools/usb_direct_tool.py`, `usb_direct_dialog.py`)
-- [ ] **CN1 I/O Disable Preset & Safe Restore Flow (`g5_usb_direct.py`, `g5_catalog.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
-  - [ ] Register `3401h`–`3407h`, `3410h`, and `6065h` in `g5_catalog.py` and define the bench-verified CN1-disable preset: `3504.00`/`Pn504 = 1` (disable POT/NOT Error `38.0`, Attr `C`), `3400.00`–`3407.00`/`Pn400.0–Pn407.2 = 0x00000000` (all 8 CN1 inputs `0: Disabled - Contact NO` across Pos/Speed/Torque; defaults `94h/81h/82h/22h/28h/21h/20h/2Eh`, Attr `C`), `3410.00`/`Pn410.0–Pn410.2 = 0x00000000` (disable CN1 Output 1 `BKIR` default `03h`, Attr `C`; keep `3411.00`/`Pn411` `READY` intact), optional `6065.00`/`Pn739 = 2097152` (`8 × 262,144 pls` Following Error Window, Attr `A`, default `100000`), EEPROM save (`1010:01` = `0x65766173`), and Config (`4100h` = `0x666E6F63`) `[Model: Gemini Neon]`
-  - [ ] Implement `apply_no_cn1_preset(widen_following_error=False, backup_path=...)` and `restore_snapshot()` on `G5UsbDirectClient` with automatic pre-write `DriveSnapshot` backup, Servo-OFF interlock (`validate_sdo_write`), and `allow_hardware_writes` gate (unlocked after Phase 13.6 trace verification) `[Model: Gemini Neon → Gemini Hydrogen]`
-- [ ] **CLI Command, Engineer-Gated UI Action & Tests (`tools/usb_direct_tool.py`, `usb_direct_dialog.py`, `i18n.py`, `tests/test_usb_direct.py`) `[Model: Gemini Hydrogen]`:**
-  - [ ] Add `g5-disable-cn1 [--widen-following-error] [--backup <snapshot.json>] [--apply-writes]` CLI subcommand in `tools/usb_direct_tool.py` with dry-run preview by default and explicit CN8 STO jumper + 24 VDC holding brake safety reminders `[Model: Gemini Hydrogen]`
-  - [ ] Add Engineer-gated **"Disable CN1 I/O (Bench Setup)"** action, optional Following Error Window checkbox, & double-confirmation dialog in `UsbDirectDialog` with EN/ES translations in `i18n.py`, auto-backup notice, and post-write power-cycle prompt `[Model: Gemini Hydrogen]`
-  - [ ] Add offline tests in `tests/test_usb_direct.py` covering auto-backup, Servo-ON refusal, `allow_hardware_writes=False` guard, `3400`–`3407`/`3410`/`3504`/`6065` writes, and snapshot restore (`ruff check .` + `pytest -q`) `[Model: Gemini Hydrogen]`
+### 13.7 Accurax G5 USB "Disable CN1 I/O" Bench Helper (`g5_usb_direct.py`, `g5_catalog.py`, `tools/usb_direct_tool.py`, `usb_direct_dialog.py`) (Completed)
+- [x] **CN1 I/O Disable Preset & Safe Restore Flow (`g5_usb_direct.py`, `g5_catalog.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
+  - [x] Register `3401h`–`3407h`, `3410h`, and `6065h` in `g5_catalog.py` and define the bench-verified CN1-disable preset: `3504.00`/`Pn504 = 1` (disable POT/NOT Error `38.0`, Attr `C`), `3400.00`–`3407.00`/`Pn400.0–Pn407.2 = 0x00000000` (all 8 CN1 inputs `0: Disabled - Contact NO` across Pos/Speed/Torque; defaults `94h/81h/82h/22h/28h/21h/20h/2Eh`, Attr `C`), `3410.00`/`Pn410.0–Pn410.2 = 0x00000000` (disable CN1 Output 1 `BKIR` default `03h`, Attr `C`; keep `3411.00`/`Pn411` `READY` intact), optional `6065.00`/`Pn739 = 2097152` (`8 × 262,144 pls` Following Error Window, Attr `A`, default `100000`), EEPROM save (`1010:01` = `0x65766173`), and Config (`4100h` = `0x666E6F63`) `[Model: Gemini Neon]`
+  - [x] Implement `apply_no_cn1_preset(widen_following_error=False, backup_path=...)` and `restore_snapshot()` on `G5UsbDirectClient` with automatic pre-write `DriveSnapshot` backup, Servo-OFF interlock (`validate_sdo_write`), and `allow_hardware_writes` gate (unlocked after Phase 13.6 trace verification) `[Model: Gemini Neon → Gemini Hydrogen]`
+- [x] **CLI Command, Engineer-Gated UI Action & Tests (`tools/usb_direct_tool.py`, `usb_direct_dialog.py`, `i18n.py`, `tests/test_usb_direct.py`) `[Model: Gemini Hydrogen]`:**
+  - [x] Add `g5-disable-cn1 [--widen-following-error] [--backup <snapshot.json>] [--apply-writes]` CLI subcommand in `tools/usb_direct_tool.py` with dry-run preview by default and explicit CN8 STO jumper + 24 VDC holding brake safety reminders `[Model: Gemini Hydrogen]`
+  - [x] Add Engineer-gated **"Disable CN1 I/O (Bench Setup)"** action, optional Following Error Window checkbox, & double-confirmation dialog in `UsbDirectDialog` with EN/ES translations in `i18n.py`, auto-backup notice, and post-write power-cycle prompt `[Model: Gemini Hydrogen]`
+  - [x] Add offline tests in `tests/test_usb_direct.py` covering auto-backup, Servo-ON refusal, `allow_hardware_writes=False` guard, `3400`–`3407`/`3410`/`3504`/`6065` writes, and snapshot restore (`ruff check .` + `pytest -q`) `[Model: Gemini Hydrogen]`
+
+---
+
+## Phase 14: v1.6.0-beta.1 — Public MIT Release, Repo Organization & Automation (Completed)
+- [x] **MIT Licensing, Notices & Safety Policy:** Added [LICENSE](../LICENSE), [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md), [SECURITY.md](../SECURITY.md), AI-assisted development notice, reference/project credits, and trademark & non-affiliation notices in EN & ES
+- [x] **Zero-Dependency Default CIP Backend (`NativeCipTransport`):** Switched `DEFAULT_BACKEND` to `native_cip`, moved GPLv2 `aphyt` to optional [requirements-aphyt.txt](../requirements-aphyt.txt), and excluded `aphyt` from [SoftHMI.spec](../scripts/SoftHMI.spec)
+- [x] **Clean Repository Structure:** Organized modules into `src/`, build/release scripts into `scripts/`, docs into `docs/`, added [tools/README.md](../tools/README.md), [sysmac_plc/README.md](../sysmac_plc/README.md), [CONTRIBUTING.md](../CONTRIBUTING.md), and `.github/ISSUE_TEMPLATE/*`
+- [x] **Bilingual Docs & UI Polish:** Added [README.es.md](../README.es.md) with language switcher and Simulation Mode screenshots, fixed Live Axis Status layout jitter (`QSizePolicy.Ignored` + 50/50 grid stretch), and escaped `&` → `&&` in `QGroupBox` titles (`tests/test_wave3_quality.py`)
+- [x] **Public GitHub Launch & CI/CD:** Published clean `v1.6.0-beta.1` release, added tag-triggered [.github/workflows/release.yml](../.github/workflows/release.yml) automation, and enabled `main` branch protection requiring the `test` CI check
 
 ---
 

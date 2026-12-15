@@ -9,12 +9,19 @@ default until Phase 13.6 live hardware trace verification).
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 import struct
 from typing import Any
 
-from drive_snapshots import DriveSnapshot
+from drive_snapshots import DriveSnapshot, save_drive_snapshot
 from error_codes import decode_g5_sub_error
-from g5_catalog import decode_unit_version, lookup_drive_by_product_code, validate_sdo_write
+from g5_catalog import (
+    G5_MAGIC_CONFIG_APPLY,
+    G5_MAGIC_SAVE_EEPROM,
+    decode_unit_version,
+    lookup_drive_by_product_code,
+    validate_sdo_write,
+)
 from smc2_reader import pn_to_coe
 from usb_transport import UsbDirectTransport, UsbTransportError
 
@@ -39,6 +46,41 @@ DEFAULT_G5_BENCH_PARAMS: tuple[str, ...] = (
     "Pn312",
     "Pn504",
 )
+
+G5_NO_CN1_PRESET_PARAMS: tuple[tuple[str, int, str], ...] = (
+    ("3504:00", 1, "Pn504 Drive Prohibition Input Selection (disable POT/NOT Error 38.0)"),
+    ("3400:00", 0, "Pn400 Input Signal Selection 1 (disable NC STOP)"),
+    ("3401:00", 0, "Pn401 Input Signal Selection 2 (disable POT)"),
+    ("3402:00", 0, "Pn402 Input Signal Selection 3 (disable NOT)"),
+    ("3403:00", 0, "Pn403 Input Signal Selection 4 (disable)"),
+    ("3404:00", 0, "Pn404 Input Signal Selection 5 (disable)"),
+    ("3405:00", 0, "Pn405 Input Signal Selection 6 (disable)"),
+    ("3406:00", 0, "Pn406 Input Signal Selection 7 (disable)"),
+    ("3407:00", 0, "Pn407 Input Signal Selection 8 (disable)"),
+    ("3410:00", 0, "Pn410 Output Signal Selection 1 (disable BKIR)"),
+)
+
+G5_BENCH_FOLLOWING_ERROR_WINDOW: tuple[str, int, str] = (
+    "6065:00",
+    2_097_152,
+    "Pn739 Following Error Window (8 rev on 20-bit encoder)",
+)
+
+CN1_SAFETY_REMINDERS: tuple[str, ...] = (
+    "CN8 STO (SF1/SF2) factory jumper plug or 24 VDC safety relay is still required.",
+    "24 VDC holding brake (R88M-K20030H-BS2) must be released safely via an external 24 VDC bench supply (turn off when idle).",
+    "Cycle control power after EEPROM save (1010:01) and Config (4100:00) for Attribute C changes to activate.",
+)
+
+
+def build_no_cn1_usb_plan(*, widen_following_error: bool = False) -> list[tuple[str, int, str]]:
+    """Build the ordered parameter & EEPROM/Config write plan to disable CN1 I/O."""
+    plan = list(G5_NO_CN1_PRESET_PARAMS)
+    if widen_following_error:
+        plan.append(G5_BENCH_FOLLOWING_ERROR_WINDOW)
+    plan.append(("1010:01", G5_MAGIC_SAVE_EEPROM, "Save parameters to EEPROM"))
+    plan.append(("4100:00", G5_MAGIC_CONFIG_APPLY, "Apply Attribute C Config"))
+    return plan
 
 
 def compute_g5_checksum(payload: bytes) -> int:
@@ -192,8 +234,91 @@ class G5UsbDirectClient:
         ok, reason = validate_sdo_write(coe_idx, sub, int(value), servo_on=servo_on, esm_state="OP")
         if not ok:
             raise UsbTransportError(f"G5 USB write blocked for {param_code}: {reason}")
-        req_data = struct.pack("<HBi", coe_idx, sub, int(value))
+        req_data = struct.pack("<HBI", coe_idx, sub, int(value) & 0xFFFFFFFF)
         self._transact_cmd(G5_USB_CMD_WRITE_PARAM, req_data)
+
+    def apply_no_cn1_preset(
+        self,
+        *,
+        widen_following_error: bool = False,
+        backup_path: Path | None = None,
+        servo_on: bool | None = None,
+        dry_run: bool = False,
+    ) -> dict[str, Any]:
+        """Backup current CN1 parameters and optionally apply the no-CN1 bench preset."""
+        info = self.read_drive_info()
+        plan = build_no_cn1_usb_plan(widen_following_error=widen_following_error)
+        param_codes = [code for code, _, _ in plan if code not in ("1010:01", "4100:00")]
+        backup_snap = self.dump_parameters(param_codes=param_codes)
+        saved_path = save_drive_snapshot(backup_snap, backup_path) if backup_path is not None else None
+        effective_servo_on = bool(info.statusword & 0x0004) if servo_on is None else bool(servo_on)
+
+        if dry_run:
+            return {
+                "applied": False,
+                "dry_run": True,
+                "drive_model": info.model,
+                "servo_on": effective_servo_on,
+                "backup_snapshot": backup_snap,
+                "backup_path": str(saved_path) if saved_path else "",
+                "planned_writes": [(c, v, d) for c, v, d in plan],
+                "power_cycle_required": True,
+                "safety_reminders": list(CN1_SAFETY_REMINDERS),
+            }
+
+        if not self.allow_hardware_writes:
+            raise UsbTransportError(
+                "G5 USB writes are disabled until Phase 13.6 hardware trace verification "
+                "(set allow_hardware_writes=True only after bench verification)."
+            )
+        if effective_servo_on:
+            raise UsbTransportError("Turn Servo OFF before applying the CN1 I/O disable preset.")
+
+        written: list[tuple[str, int]] = []
+        for code, val, _desc in plan:
+            self.write_parameter(code, val, servo_on=effective_servo_on)
+            written.append((code, val))
+
+        return {
+            "applied": True,
+            "dry_run": False,
+            "drive_model": info.model,
+            "servo_on": False,
+            "backup_snapshot": backup_snap,
+            "backup_path": str(saved_path) if saved_path else "",
+            "written": written,
+            "power_cycle_required": True,
+            "safety_reminders": list(CN1_SAFETY_REMINDERS),
+        }
+
+    def restore_snapshot(
+        self,
+        snapshot: DriveSnapshot,
+        *,
+        save_eeprom: bool = True,
+        servo_on: bool | None = None,
+    ) -> list[str]:
+        """Restore G5 parameters from a :class:`DriveSnapshot` over USB (Servo OFF + writes unlocked)."""
+        if not self.allow_hardware_writes:
+            raise UsbTransportError(
+                "G5 USB writes are disabled until Phase 13.6 hardware trace verification "
+                "(set allow_hardware_writes=True only after bench verification)."
+            )
+        info = self.read_drive_info()
+        effective_servo_on = bool(info.statusword & 0x0004) if servo_on is None else bool(servo_on)
+        if effective_servo_on:
+            raise UsbTransportError("Turn Servo OFF before restoring a G5 USB snapshot.")
+
+        restored: list[str] = []
+        for key, raw_val in snapshot.parameters.items():
+            val = int(str(raw_val).strip(), 0)
+            self.write_parameter(key, val, servo_on=effective_servo_on)
+            restored.append(key)
+
+        if save_eeprom:
+            self.write_parameter("1010:01", G5_MAGIC_SAVE_EEPROM, servo_on=effective_servo_on)
+            self.write_parameter("4100:00", G5_MAGIC_CONFIG_APPLY, servo_on=effective_servo_on)
+        return restored
 
 
 def _resolve_param_index(param_code: str) -> tuple[int, int]:
@@ -206,5 +331,5 @@ def _resolve_param_index(param_code: str) -> tuple[int, int]:
             return int(coe_res), 0
     if ":" in clean:
         idx_s, sub_s = clean.split(":", 1)
-        return int(idx_s, 16), int(sub_s, 0)
+        return int(idx_s, 16), int(sub_s, 16)
     return int(clean, 16), 0

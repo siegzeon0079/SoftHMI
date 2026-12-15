@@ -9,11 +9,13 @@ from PySide6.QtCore import Signal, Slot
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QCheckBox,
     QDialog,
     QFileDialog,
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QTableWidget,
@@ -22,6 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app_paths import writable_app_dir
 from drive_snapshots import save_drive_snapshot
 from g5_usb_direct import G5UsbDirectClient
 from i18n import t
@@ -40,6 +43,7 @@ class UsbDirectDialog(QDialog):
         *,
         enumerator: Callable[[], list[OmronUsbDevice]] = enumerate_omron_usb_devices,
         transport_factory: Callable[[str], UsbDirectTransport] = create_usb_transport,
+        allow_hardware_writes: bool = False,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -47,6 +51,7 @@ class UsbDirectDialog(QDialog):
         self.setMinimumSize(780, 500)
         self._enumerator = enumerator
         self._transport_factory = transport_factory
+        self._allow_hardware_writes = bool(allow_hardware_writes)
         self._devices: list[OmronUsbDevice] = []
 
         root = QVBoxLayout(self)
@@ -85,6 +90,14 @@ class UsbDirectDialog(QDialog):
         btn_row.addWidget(self.btn_close)
         root.addLayout(btn_row)
 
+        cn1_row = QHBoxLayout()
+        self.chk_widen_fe = QCheckBox(t("dlg.usb_direct.widen_fe"))
+        self.btn_disable_cn1 = QPushButton(t("dlg.usb_direct.disable_cn1"))
+        cn1_row.addWidget(self.btn_disable_cn1)
+        cn1_row.addWidget(self.chk_widen_fe)
+        cn1_row.addStretch(1)
+        root.addLayout(cn1_row)
+
         self.txt_output = QPlainTextEdit()
         self.txt_output.setReadOnly(True)
         self.txt_output.setMaximumHeight(150)
@@ -94,6 +107,7 @@ class UsbDirectDialog(QDialog):
         self.btn_probe.clicked.connect(self._on_probe_clicked)
         self.btn_g5_dump.clicked.connect(self._on_g5_dump_clicked)
         self.btn_plc_status.clicked.connect(self._on_plc_status_clicked)
+        self.btn_disable_cn1.clicked.connect(self._on_disable_cn1_clicked)
         self.btn_close.clicked.connect(self.close)
 
         self.refresh_devices()
@@ -203,6 +217,44 @@ class UsbDirectDialog(QDialog):
             )
         except Exception as exc:
             self.txt_output.setPlainText(f"PLC USB status failed: {exc}")
+        finally:
+            if tr is not None:
+                tr.close()
+
+    @Slot()
+    def _on_disable_cn1_clicked(self) -> None:
+        dev = self._selected_device()
+        if dev is None:
+            self.txt_output.setPlainText("No Omron USB device selected.")
+            return
+        reply = QMessageBox.warning(
+            self,
+            t("dlg.usb_direct.cn1_confirm_title"),
+            t("dlg.usb_direct.cn1_confirm_body"),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        tr: UsbDirectTransport | None = None
+        try:
+            tr = self._open_device_transport(dev)
+            backup_path = writable_app_dir() / "logs" / "g5_cn1_pre_backup.json"
+            client = G5UsbDirectClient(tr, allow_hardware_writes=self._allow_hardware_writes)
+            res = client.apply_no_cn1_preset(
+                widen_following_error=self.chk_widen_fe.isChecked(),
+                backup_path=backup_path,
+                dry_run=False,
+            )
+            self.g5_snapshot_captured.emit(res["backup_snapshot"])
+            lines = [
+                f"CN1 I/O disabled on {res['drive_model']} ({len(res['written'])} writes).",
+                f"Backup saved: {res['backup_path']}",
+                t("dlg.usb_direct.cn1_power_cycle"),
+            ]
+            self.txt_output.setPlainText("\n".join(lines))
+        except Exception as exc:
+            self.txt_output.setPlainText(f"CN1 disable failed: {exc}")
         finally:
             if tr is not None:
                 tr.close()

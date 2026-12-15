@@ -270,3 +270,124 @@ def test_usb_direct_dialog_role_gating_1024x720_and_packaging(qapp: Any, tmp_pat
     assert '"usb_direct_tool.py"' in ps1_text
     assert '"usb_discovery.py"' in ps1_text
     assert "Drivers" not in ps1_text
+
+
+def test_g5_usb_disable_cn1_preset_backup_guards_restore_and_cli(tmp_path: Path, qapp: Any) -> None:
+    import struct
+    from g5_catalog import lookup_coe_object, validate_sdo_write
+    from g5_usb_direct import (
+        G5_USB_CMD_DRIVE_INFO,
+        G5_USB_CMD_READ_PARAM,
+        G5_USB_CMD_WRITE_PARAM,
+        G5UsbDirectClient,
+        pack_g5_frame,
+        unpack_g5_frame,
+    )
+    from tools.usb_direct_tool import run_cli
+    from usb_direct_dialog import UsbDirectDialog
+
+    # 1. Catalog entries 3401h-3407h, 3410h, 6065h & Servo-ON attribute C blocking
+    for idx in (0x3401, 0x3407, 0x3410, 0x6065):
+        assert lookup_coe_object(idx, 0) is not None
+    ok_on, _ = validate_sdo_write(0x3401, 0, 0, servo_on=True)
+    assert ok_on is False
+    ok_off, _ = validate_sdo_write(0x3410, 0, 0, servo_on=False)
+    assert ok_off is True
+
+    mem: dict[tuple[int, int], int] = {
+        (0x3504, 0): 0,
+        (0x3400, 0): 0x94,
+        (0x3401, 0): 0x81,
+        (0x3402, 0): 0x82,
+        (0x3403, 0): 0x22,
+        (0x3404, 0): 0x28,
+        (0x3405, 0): 0x21,
+        (0x3406, 0): 0x20,
+        (0x3407, 0): 0x2E,
+        (0x3410, 0): 0x03,
+        (0x6065, 0): 100_000,
+    }
+    writes_log: list[tuple[int, int, int]] = []
+    sim_statusword = 0x0250  # Servo OFF
+
+    def _on_tx(req: bytes) -> bytes:
+        node_id, mode, cmd, data = unpack_g5_frame(req)
+        if cmd == G5_USB_CMD_DRIVE_INFO:
+            payload = struct.pack("<IIIHH", 0x00000006, 0x00020001, 0x12345678, sim_statusword, 0) + b"V2.10\x00"
+            return pack_g5_frame(node_id, mode, cmd, payload)
+        if cmd == G5_USB_CMD_READ_PARAM:
+            idx, sub = struct.unpack_from("<HB", data, 0)
+            return pack_g5_frame(node_id, mode, cmd, struct.pack("<i", mem.get((idx, sub), 0)))
+        if cmd == G5_USB_CMD_WRITE_PARAM:
+            idx, sub, val = struct.unpack_from("<HBI", data, 0)
+            mem[(idx, sub)] = val
+            writes_log.append((idx, sub, val))
+            return pack_g5_frame(node_id, mode, cmd, b"\x00")
+        return pack_g5_frame(node_id, mode, cmd, b"")
+
+    tr = MockUsbTransport(on_transact=_on_tx)
+    tr.open("mock://g5")
+
+    # 2. Dry-run creates backup JSON without issuing writes
+    backup_file = tmp_path / "cn1_backup.json"
+    locked_client = G5UsbDirectClient(tr, allow_hardware_writes=False)
+    dry_res = locked_client.apply_no_cn1_preset(widen_following_error=True, backup_path=backup_file, dry_run=True)
+    assert dry_res["applied"] is False and dry_res["dry_run"] is True
+    assert backup_file.is_file()
+    assert len(writes_log) == 0
+    assert len(dry_res["planned_writes"]) == 13
+
+    # 3. Refused when allow_hardware_writes=False or Servo ON
+    with pytest.raises(UsbTransportError, match="Phase 13.6"):
+        locked_client.apply_no_cn1_preset(dry_run=False)
+
+    unlocked_client = G5UsbDirectClient(tr, allow_hardware_writes=True)
+    sim_statusword = 0x0237  # bit 2 = Operation Enabled (Servo ON)
+    with pytest.raises(UsbTransportError, match="Servo OFF"):
+        unlocked_client.apply_no_cn1_preset(dry_run=False)
+    sim_statusword = 0x0250
+
+    # 4. Unlocked Servo-OFF write applies all 13 entries and restore_snapshot restores originals
+    res = unlocked_client.apply_no_cn1_preset(widen_following_error=True, backup_path=backup_file, dry_run=False)
+    assert res["applied"] is True and len(res["written"]) == 13
+    assert mem[(0x3504, 0)] == 1
+    assert mem[(0x3400, 0)] == 0 and mem[(0x3407, 0)] == 0 and mem[(0x3410, 0)] == 0
+    assert mem[(0x6065, 0)] == 2_097_152
+
+    restored = unlocked_client.restore_snapshot(res["backup_snapshot"], save_eeprom=True)
+    assert "3400:00" in restored
+    assert mem[(0x3400, 0)] == 0x94 and mem[(0x3410, 0)] == 0x03 and mem[(0x6065, 0)] == 100_000
+
+    # 5. CLI dry-run + --apply-writes + --unlock-hardware-writes
+    g5_dev = build_omron_device_from_record(
+        r"USB\VID_0590&PID_0085\001",
+        driver_service="PTUDS7",
+        interface_path=r"\\?\usb#vid_0590&pid_0085",
+    )
+    assert g5_dev is not None
+    cli_backup = tmp_path / "cli_backup.json"
+    assert (
+        run_cli(
+            [
+                "g5-disable-cn1",
+                "--backend",
+                "mock",
+                "--widen-following-error",
+                "--backup",
+                str(cli_backup),
+                "--apply-writes",
+                "--unlock-hardware-writes",
+            ],
+            enumerator=lambda: [g5_dev],
+            transport_factory=lambda _b: MockUsbTransport(on_transact=_on_tx),
+        )
+        == 0
+    )
+    assert cli_backup.is_file()
+
+    # 6. Dialog widgets + release workflow presence
+    dlg = UsbDirectDialog(enumerator=lambda: [g5_dev], transport_factory=lambda _b: MockUsbTransport(on_transact=_on_tx))
+    assert dlg.btn_disable_cn1 is not None
+    assert dlg.chk_widen_fe is not None
+    dlg.close()
+    assert (ROOT_DIR / ".github" / "workflows" / "release.yml").is_file()

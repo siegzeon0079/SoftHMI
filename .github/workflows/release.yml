@@ -1,0 +1,66 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      - name: Set up .venv and install dependencies
+        shell: pwsh
+        run: |
+          python -m venv .venv
+          .venv\Scripts\python.exe -m pip install --upgrade pip
+          .venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+
+      - name: Lint
+        shell: pwsh
+        run: .venv\Scripts\ruff.exe check .
+
+      - name: Tests
+        shell: pwsh
+        run: .venv\Scripts\python.exe -m pytest -q
+
+      - name: Build SoftHMI-Lite.exe
+        shell: pwsh
+        run: .\scripts\build_exe.ps1 -Lite
+
+      - name: Package release zip
+        shell: pwsh
+        run: .\scripts\package_release.ps1 -Lite -SkipTests
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: SoftHMI-Lite-${{ github.ref_name }}
+          path: |
+            dist/SoftHMI-Lite.exe
+            release/SoftHMI_Lite_Release_*.zip
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          generate_release_notes: true
+          files: |
+            dist/SoftHMI-Lite.exe
+            release/SoftHMI_Lite_Release_*.zip

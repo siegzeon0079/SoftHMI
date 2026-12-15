@@ -54,6 +54,18 @@ def run_cli(
     p_plc.add_argument("--backend", default="win32", choices=["win32", "pyusb", "mock"])
     p_plc.add_argument("--target", default="")
 
+    p_cn1 = sub.add_parser("g5-disable-cn1")
+    p_cn1.add_argument("--backend", default="win32", choices=["win32", "pyusb", "mock"])
+    p_cn1.add_argument("--target", default="")
+    p_cn1.add_argument("--widen-following-error", action="store_true", help="Also set 6065h (Pn739) = 2097152")
+    p_cn1.add_argument("--backup", default="", help="Optional pre-change DriveSnapshot JSON backup path")
+    p_cn1.add_argument("--apply-writes", action="store_true", help="Execute writes (otherwise dry-run preview)")
+    p_cn1.add_argument(
+        "--unlock-hardware-writes",
+        action="store_true",
+        help="Explicitly unlock USB writes (only after Phase 13.6 trace verification)",
+    )
+
     args = parser.parse_args(argv)
     devices = enumerator()
 
@@ -97,7 +109,7 @@ def run_cli(
 
     target = args.target
     if not target:
-        if args.cmd in ("g5-info", "g5-dump"):
+        if args.cmd in ("g5-info", "g5-dump", "g5-disable-cn1"):
             dev = next((d for d in devices if d.device_kind == "g5_servo"), None)
         else:
             dev = next((d for d in devices if d.device_kind == "sysmac_plc"), None)
@@ -126,6 +138,27 @@ def run_cli(
             st = plc.read_cpu_status()
             clk = plc.read_clock()
             print(f"PLC Status: {st.status_name} | Mode: {st.mode_name} | Clock: {clk.iso_string()}")
+            return 0
+        if args.cmd == "g5-disable-cn1":
+            client = G5UsbDirectClient(tr, allow_hardware_writes=bool(args.unlock_hardware_writes))
+            backup_path = Path(args.backup) if args.backup else None
+            res = client.apply_no_cn1_preset(
+                widen_following_error=bool(args.widen_following_error),
+                backup_path=backup_path,
+                dry_run=not bool(args.apply_writes),
+            )
+            mode_lbl = "APPLIED" if res["applied"] else "DRY-RUN"
+            print(f"[{mode_lbl}] Drive: {res['drive_model']} | Servo ON: {res['servo_on']}")
+            if res["backup_path"]:
+                print(f"Pre-change backup saved to: {res['backup_path']}")
+            if res["applied"]:
+                for code, val in res["written"]:
+                    print(f"  [WROTE] {code} = {val} (0x{val & 0xFFFFFFFF:X})")
+            else:
+                for code, val, desc in res["planned_writes"]:
+                    print(f"  [PLAN]  {code} = {val} (0x{val & 0xFFFFFFFF:X}) — {desc}")
+            for note in res["safety_reminders"]:
+                print(f"  [SAFETY] {note}")
             return 0
     except Exception as exc:
         print(f"[ERROR] {exc}", file=sys.stderr)
