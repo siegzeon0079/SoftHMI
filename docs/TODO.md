@@ -19,7 +19,7 @@
   .venv\Scripts\Activate.ps1
   pip install -r requirements.txt
   ```
-- [x] Launch HMI in **Simulation Mode** (verified headlessly via [tests/test_sim_mode.py](tests/test_sim_mode.py)):
+- [x] Launch HMI in **Simulation Mode** (verified headlessly via [tests/test_sim_mode.py](../tests/test_sim_mode.py)):
   - [x] `btn_servo_on` toggles `MC_Power` state and updates `lbl_sts_servo`
   - [x] `btn_jog_fwd` / `btn_jog_rev` move axis while held and stop on release
   - [x] `btn_move_rel` executes `MC_MoveRelative` using `spin_target_pos` & `spin_target_vel`
@@ -28,16 +28,16 @@
   - [x] Overtravel past `±5000 mm` triggers `lbl_fault_banner` (`0x5430`) and `btn_reset` clears it
   - [x] Tab 2 (`lcd_actual_pos`, `lcd_actual_vel`, `lcd_actual_torque`, `frame_trend_chart`) updates smoothly at 100 ms
 - [ ] Open `main_window.ui` in `pyside6-designer` to confirm drag-and-drop editing works cleanly
-  - [x] Verified `main_window.ui` is valid Qt Designer 4.0 XML with zero custom plugins and `designer.exe` present ([tests/test_estop_and_lite.py](tests/test_estop_and_lite.py))
+  - [x] Verified `main_window.ui` is valid Qt Designer 4.0 XML with zero custom plugins and `designer.exe` present ([tests/test_estop_and_lite.py](../tests/test_estop_and_lite.py))
 
 ---
 
 ## Phase 2: Sysmac Studio v1.30 PLC Setup
 - [x] *(Optional shortcut)* Pre-stage the 48 globals in your project offline: `python tools/smc2_tool.py sync pruebaplc.smc2 --tsv sysmac_plc/TestLadder_GlobalVariables.tsv -o pruebaplc_synced.smc2`, then open it in Sysmac Studio (verified in Sysmac Studio v1.30)
-- [ ] **Option A (Keep `Section0` Ladder):** Follow [sysmac_plc/Section0_Ladder_Guide.md](sysmac_plc/Section0_Ladder_Guide.md) and import all 48 Global Variables from [sysmac_plc/TestLadder_GlobalVariables.tsv](sysmac_plc/TestLadder_GlobalVariables.tsv) (`Network Publish = Publish Only`)
-- [ ] **Option B (Structured Text POU):** Import [sysmac_plc/GlobalVariables_Sysmac.tsv](sysmac_plc/GlobalVariables_Sysmac.tsv) (or [sysmac_plc/TestLadder_GlobalVariables.tsv](sysmac_plc/TestLadder_GlobalVariables.tsv)) into **Sysmac Studio v1.30 -> Programming -> Data -> Global Variables**
+- [ ] **Option A (Keep `Section0` Ladder):** Follow [sysmac_plc/Section0_Ladder_Guide.md](../sysmac_plc/Section0_Ladder_Guide.md) and import all 48 Global Variables from [sysmac_plc/TestLadder_GlobalVariables.tsv](../sysmac_plc/TestLadder_GlobalVariables.tsv) (`Network Publish = Publish Only`)
+- [ ] **Option B (Structured Text POU):** Import [sysmac_plc/GlobalVariables_Sysmac.tsv](../sysmac_plc/GlobalVariables_Sysmac.tsv) (or [sysmac_plc/TestLadder_GlobalVariables.tsv](../sysmac_plc/TestLadder_GlobalVariables.tsv)) into **Sysmac Studio v1.30 -> Programming -> Data -> Global Variables**
 - [x] Confirm **Network Publish** = `Publish Only` on every published variable so `aphyt` can discover them via `update_variable_dictionary()` *(verified `61` published globals on live NJ301 `192.168.250.1` and in `pruebaplc_synced_5.smc2`)*
-- [ ] Create an `HMI_Interface` Structured Text POU in the Primary Periodic Task using [sysmac_plc/HMI_Interface.st](sysmac_plc/HMI_Interface.st) (or update `Section0` per [sysmac_plc/Section0_Ladder_Guide.md](sysmac_plc/Section0_Ladder_Guide.md)):
+- [ ] Create an `HMI_Interface` Structured Text POU in the Primary Periodic Task using [sysmac_plc/HMI_Interface.st](../sysmac_plc/HMI_Interface.st) (or update `Section0` per [sysmac_plc/Section0_Ladder_Guide.md](../sysmac_plc/Section0_Ladder_Guide.md)):
   - [ ] Wire `MC_Power` (`Enable := HMI_Cmd_ServoOn AND NOT MC_Axis000.MFaultLvl.Active AND NOT MC_Axis000.DrvStatus.DrvAlarm`)
   - [ ] Wire `MC_Reset` (`Execute := HMI_Cmd_Reset`)
   - [ ] Wire `MC_Home` (`Execute := HMI_Cmd_Home`)
@@ -51,7 +51,7 @@
 ---
 
 ## Phase 3: Hardware Commissioning
-Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](sysmac_plc/Commissioning_Checklist.md):
+Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](../sysmac_plc/Commissioning_Checklist.md):
 - [x] Confirm PC Ethernet NIC is on the same subnet as NJ301-1100 Built-in EtherNet/IP Port (default `192.168.250.1` / `255.255.255.0`) *(verified PC `192.168.250.52` ↔ PLC `192.168.250.1`, 1 ms RTT)*
 - [ ] Verify EtherCAT ring status for `R88D-KN02H-ECT` + `R88M-K20030H-BS2` is `OP` (Operational) in Sysmac Studio
 - [x] Run read-only CIP pre-flight check: `.venv\Scripts\python.exe tools\plc_tag_checker.py --ip 192.168.250.1 --profile "Test Ladder (Section0)"` (verified **`48/48`** live!)
@@ -63,22 +63,22 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](sysmac_plc/
 
 ## Phase 4: Enhancements, Visual Assets & Packaging
 - [x] Add industrial HMI assets (`assets/softhmi.ico`, 12 SVG button icons in `assets/icons/`, glowing pilot lamps, and animated `ServoMotorGaugeWidget`)
-- [x] Add `Test Ladder (Section0)` tag profile matching the Sysmac Studio v1.30 `Section0` ladder (`mc_en`, `startpg`, `Lock1`, `pwr_Status`, `Pwr_Bsy`, `Hm_D`, `mv_D`, etc.) with [sysmac_plc/TestLadder_GlobalVariables.tsv](sysmac_plc/TestLadder_GlobalVariables.tsv)
+- [x] Add `Test Ladder (Section0)` tag profile matching the Sysmac Studio v1.30 `Section0` ladder (`mc_en`, `startpg`, `Lock1`, `pwr_Status`, `Pwr_Bsy`, `Hm_D`, `mv_D`, etc.) with [sysmac_plc/TestLadder_GlobalVariables.tsv](../sysmac_plc/TestLadder_GlobalVariables.tsv)
 - [x] Add CSV telemetry recorder button (`btn_record_csv`) on Tab 2 for student lab reports
-- [x] Add Tab 3 Function Block Diagnostics & Alarm History log (`tbl_alarm_log`) with Omron ErrorID decoder ([error_codes.py](error_codes.py)) and Simulation Fault Injection toolbar
-- [x] Add persistent JSON configuration & motion presets ([config_manager.py](config_manager.py)) + safety fail-safes (`Esc` instant stop, focus-loss jog release)
-- [x] Add Engineering Unit Scaling (`pls` / `mm` / `deg` / `rev` via [unit_scaler.py](unit_scaler.py), default `1.0 pls/unit`, persisted per unit)
-- [x] Bundle Qt Designer (`designer.exe`) into `dist/SoftHMI.exe` via [designer_launcher.py](designer_launcher.py) and add user-friendly in-app **HMI Designer Studio** ([hmi_designer.py](hmi_designer.py)) for no-code themes, touch mode, panel visibility, card order, labels, and custom PLC-bound widgets
-- [x] Add live NJ301 PLC + EtherCAT + Accurax G5 Servo Drive hardware status mimic (`HardwareTopologyWidget` in [hmi_widgets.py](hmi_widgets.py))
-- [x] Add offline unit & mocked-`aphyt` PLC test suite ([tests/test_offline_suite.py](tests/test_offline_suite.py)), read-only CIP tag pre-flight CLI ([tools/plc_tag_checker.py](tools/plc_tag_checker.py)), and [README.md](README.md)
+- [x] Add Tab 3 Function Block Diagnostics & Alarm History log (`tbl_alarm_log`) with Omron ErrorID decoder ([error_codes.py](../src/error_codes.py)) and Simulation Fault Injection toolbar
+- [x] Add persistent JSON configuration & motion presets ([config_manager.py](../src/config_manager.py)) + safety fail-safes (`Esc` instant stop, focus-loss jog release)
+- [x] Add Engineering Unit Scaling (`pls` / `mm` / `deg` / `rev` via [unit_scaler.py](../src/unit_scaler.py), default `1.0 pls/unit`, persisted per unit)
+- [x] Bundle Qt Designer (`designer.exe`) into `dist/SoftHMI.exe` via [designer_launcher.py](../src/designer_launcher.py) and add user-friendly in-app **HMI Designer Studio** ([hmi_designer.py](../src/hmi_designer.py)) for no-code themes, touch mode, panel visibility, card order, labels, and custom PLC-bound widgets
+- [x] Add live NJ301 PLC + EtherCAT + Accurax G5 Servo Drive hardware status mimic (`HardwareTopologyWidget` in [hmi_widgets.py](../src/hmi_widgets.py))
+- [x] Add offline unit & mocked-`aphyt` PLC test suite ([tests/test_offline_suite.py](../tests/test_offline_suite.py)), read-only CIP tag pre-flight CLI ([tools/plc_tag_checker.py](../tools/plc_tag_checker.py)), and [README.md](../README.md)
 - [x] Add live equivalent RPM readouts (`lbl_target_vel_rpm`, `lbl_actual_vel_rpm`), configurable `Motor pls/rev` (`spin_pulses_per_rev`, default `10,000`), and hard **3,000 RPM** safety cap for `R88M-K20030H-BS2`
 - [x] Add non-fullscreen responsive scroll layout (`scroll_motion`) with zero-overlap geometry verification at 1024×720
-- [x] Add offline Sysmac Studio `Section0` Ladder Edit Guide ([sysmac_plc/Section0_Ladder_Guide.md](sysmac_plc/Section0_Ladder_Guide.md)) and First-Connection Commissioning Checklist ([sysmac_plc/Commissioning_Checklist.md](sysmac_plc/Commissioning_Checklist.md))
+- [x] Add offline Sysmac Studio `Section0` Ladder Edit Guide ([sysmac_plc/Section0_Ladder_Guide.md](../sysmac_plc/Section0_Ladder_Guide.md)) and First-Connection Commissioning Checklist ([sysmac_plc/Commissioning_Checklist.md](../sysmac_plc/Commissioning_Checklist.md))
 - [x] Add Tab 2 Lab Telemetry Tools (`btn_pause_trend`, Peak Velocity/RPM/Torque hold + `btn_reset_peaks`, and `btn_export_chart` PNG snapshot)
-- [x] Add Tab 4 Motion Sequence & Teach (`tab_sequence`, [sequence_runner.py](sequence_runner.py), `Teach Pos`, single-cycle / `Loop`, JSON recipe save/load)
-- [x] Add Classroom Operator Lock (`btn_operator_lock` with Instructor PIN) and Setup Bundle Export/Import in [hmi_designer.py](hmi_designer.py) / [config_manager.py](config_manager.py)
-- [x] Add In-App **Verify PLC Tags** CIP pre-flight dialog ([tag_audit_dialog.py](tag_audit_dialog.py)), Linear `AxisTravelBarWidget` + `MC_MoveAbsolute` mode, Tab 2 **Load CSV** replay + crosshair cursor, and [package_release.ps1](package_release.ps1)
-- [x] Package standalone Windows executable (`dist/SoftHMI.exe`) via [SoftHMI.spec](SoftHMI.spec) and [build_exe.ps1](build_exe.ps1) (verified via `--smoke-test`)
+- [x] Add Tab 4 Motion Sequence & Teach (`tab_sequence`, [sequence_runner.py](../src/sequence_runner.py), `Teach Pos`, single-cycle / `Loop`, JSON recipe save/load)
+- [x] Add Classroom Operator Lock (`btn_operator_lock` with Instructor PIN) and Setup Bundle Export/Import in [hmi_designer.py](../src/hmi_designer.py) / [config_manager.py](../src/config_manager.py)
+- [x] Add In-App **Verify PLC Tags** CIP pre-flight dialog ([tag_audit_dialog.py](../src/tag_audit_dialog.py)), Linear `AxisTravelBarWidget` + `MC_MoveAbsolute` mode, Tab 2 **Load CSV** replay + crosshair cursor, and [package_release.ps1](../scripts/package_release.ps1)
+- [x] Package standalone Windows executable (`dist/SoftHMI.exe`) via [SoftHMI.spec](../scripts/SoftHMI.spec) and [build_exe.ps1](../scripts/build_exe.ps1) (verified via `--smoke-test`)
   - Note: Placing an edited `main_window.ui` or `styles.qss` in the same folder as `SoftHMI.exe` overrides the bundled files at runtime without rebuilding.
 
 ---
@@ -86,56 +86,56 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](sysmac_plc/
 ## Phase 5: Suggested Improvements
 
 ### Safety
-- [x] Add PLC-side watchdog (drafted offline, **unverified on hardware**): HMI writes `HMI_Heartbeat` every 100 ms; PLC logic in [HMI_Interface.st](sysmac_plc/HMI_Interface.st) section 0 stops the axis and clears jog/move commands after 1 s of stale heartbeat; simulator + pytest cover trip and safe recovery; HMI forces commands FALSE on every (re)connect
+- [x] Add PLC-side watchdog (drafted offline, **unverified on hardware**): HMI writes `HMI_Heartbeat` every 100 ms; PLC logic in [HMI_Interface.st](../sysmac_plc/HMI_Interface.st) section 0 stops the axis and clears jog/move commands after 1 s of stale heartbeat; simulator + pytest cover trip and safe recovery; HMI forces commands FALSE on every (re)connect
   - [ ] Verify on hardware (see Commissioning Checklist section 6a)
-- [x] Enforce limits in the PLC too (drafted offline, **unverified on hardware**): velocity clamp (`MAX_VEL`) and `TRAVEL_LIMIT` check on jog / relative / absolute moves in [sysmac_plc/HMI_Interface.st](sysmac_plc/HMI_Interface.st), `HMI_Sts_TravelBlocked` flag
+- [x] Enforce limits in the PLC too (drafted offline, **unverified on hardware**): velocity clamp (`MAX_VEL`) and `TRAVEL_LIMIT` check on jog / relative / absolute moves in [sysmac_plc/HMI_Interface.st](../sysmac_plc/HMI_Interface.st), `HMI_Sts_TravelBlocked` flag
   - [ ] Set `TRAVEL_LIMIT` / `MAX_VEL` to the real axis limits and verify on hardware
-- [ ] Fix `pruebaplc.smc2` `Section0`: `mvr.Execute` is driven by `Hm_D` (auto-starts a move after homing) with hard-coded `Distance 100000000.0` / `Velocity 10000000.0`; all variables are local and `NoPublication` (see [Section0_Ladder_Guide.md](sysmac_plc/Section0_Ladder_Guide.md) Step 2 and 3b)
-  - [x] Offline fix drafted: [HMI_Interface.st](sysmac_plc/HMI_Interface.st) and the ladder guide now trigger `mvr` from `HMI_Cmd_MoveRel` only
+- [ ] Fix `pruebaplc.smc2` `Section0`: `mvr.Execute` is driven by `Hm_D` (auto-starts a move after homing) with hard-coded `Distance 100000000.0` / `Velocity 10000000.0`; all variables are local and `NoPublication` (see [Section0_Ladder_Guide.md](../sysmac_plc/Section0_Ladder_Guide.md) Step 2 and 3b)
+  - [x] Offline fix drafted: [HMI_Interface.st](../sysmac_plc/HMI_Interface.st) and the ladder guide now trigger `mvr` from `HMI_Cmd_MoveRel` only
   - [ ] Apply the same edits to `Section0` in Sysmac Studio (variables can be pre-staged with `tools/smc2_tool.py sync`)
-- [x] Keep E-Stop hardwired (not HMI-dependent) and display its state in the HMI ([HMI_Sts_EStop](plc_worker.py): banner, `HardwareTopologyWidget` `ES` mimic, `ESTOP` alarm, sequence abort, `Sim: E-Stop` button; drafted offline)
-  - [ ] Map physical safety relay / STO input to `HMI_Sts_EStop` on the real NJ301 (see [HMI_Interface.st](sysmac_plc/HMI_Interface.st) Section 7)
+- [x] Keep E-Stop hardwired (not HMI-dependent) and display its state in the HMI ([HMI_Sts_EStop](../src/plc_worker.py): banner, `HardwareTopologyWidget` `ES` mimic, `ESTOP` alarm, sequence abort, `Sim: E-Stop` button; drafted offline)
+  - [ ] Map physical safety relay / STO input to `HMI_Sts_EStop` on the real NJ301 (see [HMI_Interface.st](../sysmac_plc/HMI_Interface.st) Section 7)
 
 ### Engineering
 - [x] Put project under git (repo exists with `origin`; `.gitignore` covers `build/`, `dist/`, `.venv/`, `__pycache__/`, `*.smc2`, `*.pdf`, `logs/`, `softhmi_config.json`, `.pytest_cache/`, `.ruff_cache/`; changes committed)
-- [x] Split `main.py` into mixins: [ui_telemetry.py](ui_telemetry.py), [ui_sequence.py](ui_sequence.py), [ui_admin.py](ui_admin.py), plus [app_paths.py](app_paths.py) / [ui_constants.py](ui_constants.py)
-  - [x] Extracted motion-control and diagnostics handlers into [ui_motion.py](ui_motion.py) and [ui_diagnostics.py](ui_diagnostics.py)
-  - [x] Verified GitHub Actions CI green on `windows-latest` (`49191552273`) and verified [HMI_Interface.st](sysmac_plc/HMI_Interface.st) `HMI_*` tag parity against TSVs (`36/36`)
-- [x] Add CI ([.github/workflows/ci.yml](.github/workflows/ci.yml): Windows, offscreen Qt, `ruff check .` + `pytest`); run locally with `pip install -r requirements-dev.txt` then `python -m pytest -q`
+- [x] Split `main.py` into mixins: [ui_telemetry.py](../src/ui_telemetry.py), [ui_sequence.py](../src/ui_sequence.py), [ui_admin.py](../src/ui_admin.py), plus [app_paths.py](../src/app_paths.py) / [ui_constants.py](../src/ui_constants.py)
+  - [x] Extracted motion-control and diagnostics handlers into [ui_motion.py](../src/ui_motion.py) and [ui_diagnostics.py](../src/ui_diagnostics.py)
+  - [x] Verified GitHub Actions CI green on `windows-latest` (`49191552273`) and verified [HMI_Interface.st](../sysmac_plc/HMI_Interface.st) `HMI_*` tag parity against TSVs (`36/36`)
+- [x] Add CI ([.github/workflows/ci.yml](../.github/workflows/ci.yml): Windows, offscreen Qt, `ruff check .` + `pytest`); run locally with `pip install -r requirements-dev.txt` then `python -m pytest -q`
 - [x] Pin exact dependency versions in `requirements.txt`; dev tools in `requirements-dev.txt`
-- [x] Add rotating log files ([app_logging.py](app_logging.py) -> `logs/softhmi.log`) and automatic PLC reconnect with backoff (1 s to 10 s) in [plc_worker.py](plc_worker.py); stale queued writes/pulses are discarded on reconnect
-- [x] Add offline Sysmac project tool [tools/smc2_tool.py](tools/smc2_tool.py) (`info` / `list` / `publish` / `sync` / `verify`; writes a new `.smc2`, edits variable tables only) with [tests/test_smc2_tool.py](tests/test_smc2_tool.py)
+- [x] Add rotating log files ([app_logging.py](../src/app_logging.py) -> `logs/softhmi.log`) and automatic PLC reconnect with backoff (1 s to 10 s) in [plc_worker.py](../src/plc_worker.py); stale queued writes/pulses are discarded on reconnect
+- [x] Add offline Sysmac project tool [tools/smc2_tool.py](../tools/smc2_tool.py) (`info` / `list` / `publish` / `sync` / `verify`; writes a new `.smc2`, edits variable tables only) with [tests/test_smc2_tool.py](../tests/test_smc2_tool.py)
   - [x] Opened `pruebaplc_synced.smc2` in Sysmac Studio v1.30 (0 Errors / 0 Warnings on controller & program build); confirmed `NetworkPublication="PublicationOnly"` from `pruebaplc_synced_1.smc2` and regenerated `pruebaplc_synced.smc2` with all 48 globals set to `PublicationOnly`
     - [x] Reopened regenerated `pruebaplc_synced.smc2` in Sysmac Studio — confirmed all 48 globals show `Publish Only`
   - [ ] Ladder rewiring (`mvr.Execute`, `HMI_Param_*` inputs, watchdog) is still manual in Sysmac Studio
-- [x] Fix malformed rows (extra column) for `HMI_Param_Accel/Decel/Jerk` in [TestLadder_GlobalVariables.tsv](sysmac_plc/TestLadder_GlobalVariables.tsv); profile and TSV now both list 48 variables
-- [x] Audit & fix [HMI_Interface.st](sysmac_plc/HMI_Interface.st) and [Section0_Ladder_Guide.md](sysmac_plc/Section0_Ladder_Guide.md) against Omron W508: removed invalid `Jerk`/`InVelocity` pins on `MC_MoveJog`, removed blank `=> ,` ST outputs, qualified `_eMC_BUFFER_MODE#_mcAborting` and `_eMC_DIRECTION#_mcNoDirection`, fixed `fbCoERead.Execute`, and noted W508 §3-141 `Status.ErrorStop` caveat on `MC_Stop`
-- [x] Push local commits on `main` to `origin/main` to trigger GitHub Actions CI ([.github/workflows/ci.yml](.github/workflows/ci.yml))
+- [x] Fix malformed rows (extra column) for `HMI_Param_Accel/Decel/Jerk` in [TestLadder_GlobalVariables.tsv](../sysmac_plc/TestLadder_GlobalVariables.tsv); profile and TSV now both list 48 variables
+- [x] Audit & fix [HMI_Interface.st](../sysmac_plc/HMI_Interface.st) and [Section0_Ladder_Guide.md](../sysmac_plc/Section0_Ladder_Guide.md) against Omron W508: removed invalid `Jerk`/`InVelocity` pins on `MC_MoveJog`, removed blank `=> ,` ST outputs, qualified `_eMC_BUFFER_MODE#_mcAborting` and `_eMC_DIRECTION#_mcNoDirection`, fixed `fbCoERead.Execute`, and noted W508 §3-141 `Status.ErrorStop` caveat on `MC_Stop`
+- [x] Push local commits on `main` to `origin/main` to trigger GitHub Actions CI ([.github/workflows/ci.yml](../.github/workflows/ci.yml))
 
 ### Features
-- [x] Persist alarm history to disk, add export, and an acknowledge-required workflow ([alarm_manager.py](alarm_manager.py): `logs/alarm_history.json`, CSV/JSON export, `Require Ack` reset interlock, `Ack Selected` / `Ack All`)
-- [x] Add user roles (operator / instructor / engineer) extending the operator lock ([user_roles.py](user_roles.py), `RoleSwitchDialog` in [ui_admin.py](ui_admin.py), Instructor/Engineer PINs in [hmi_designer.py](hmi_designer.py))
-- [x] Extend sequence editor: conditional steps, dwell steps, digital I/O waits ([sequence_runner.py](sequence_runner.py) / [ui_sequence.py](ui_sequence.py): `Dwell`, `WaitTag` with timeout, `JumpIf` conditional branching)
-- [x] Verify parameter writes by reading back and flagging mismatches ([plc_worker.py](plc_worker.py): `VERIFIED_PARAM_KEYS` readback + `param_write_mismatch` signal -> `PARAM` alarm & statusbar warning)
-- [x] **Sysmac Project (`.smc2`) Auto-Import (offline):** shared [smc2_reader.py](smc2_reader.py) parses controller model/IP, EtherCAT drive metadata (`R88D-KN02H-ECT`, node address), `MC_Axis000` unit conversion (`pls/rev`, `pls/unit`, limits, homing), tag-profile readiness, and saved `Pn*` servo parameters; added **"Load .smc2"** (`Smc2ImportDialog`) and **"Drive Params"** (`DriveParamsDialog`) in [smc2_dialog.py](smc2_dialog.py) with Omron G5 `Pn` code descriptions and CSV export
-- [x] **Live Accurax G5 Drive Parameter Readback (offline/simulated complete; unverified on hardware):** added read-only CoE SDO mailbox (`HMI_SDO_*` tags in [SDO_Mailbox_GlobalVariables.tsv](sysmac_plc/SDO_Mailbox_GlobalVariables.tsv) + Section 9 `EC_CoESDORead` in [HMI_Interface.st](sysmac_plc/HMI_Interface.st)), simulated SDO responder in `MotionSimulator`, and **"Read Live from Drive"** with **Project (`.smc2`) vs. Live Drive** mismatch highlighting
+- [x] Persist alarm history to disk, add export, and an acknowledge-required workflow ([alarm_manager.py](../src/alarm_manager.py): `logs/alarm_history.json`, CSV/JSON export, `Require Ack` reset interlock, `Ack Selected` / `Ack All`)
+- [x] Add user roles (operator / instructor / engineer) extending the operator lock ([user_roles.py](../src/user_roles.py), `RoleSwitchDialog` in [ui_admin.py](../src/ui_admin.py), Instructor/Engineer PINs in [hmi_designer.py](../src/hmi_designer.py))
+- [x] Extend sequence editor: conditional steps, dwell steps, digital I/O waits ([sequence_runner.py](../src/sequence_runner.py) / [ui_sequence.py](../src/ui_sequence.py): `Dwell`, `WaitTag` with timeout, `JumpIf` conditional branching)
+- [x] Verify parameter writes by reading back and flagging mismatches ([plc_worker.py](../src/plc_worker.py): `VERIFIED_PARAM_KEYS` readback + `param_write_mismatch` signal -> `PARAM` alarm & statusbar warning)
+- [x] **Sysmac Project (`.smc2`) Auto-Import (offline):** shared [smc2_reader.py](../src/smc2_reader.py) parses controller model/IP, EtherCAT drive metadata (`R88D-KN02H-ECT`, node address), `MC_Axis000` unit conversion (`pls/rev`, `pls/unit`, limits, homing), tag-profile readiness, and saved `Pn*` servo parameters; added **"Load .smc2"** (`Smc2ImportDialog`) and **"Drive Params"** (`DriveParamsDialog`) in [smc2_dialog.py](../src/smc2_dialog.py) with Omron G5 `Pn` code descriptions and CSV export
+- [x] **Live Accurax G5 Drive Parameter Readback (offline/simulated complete; unverified on hardware):** added read-only CoE SDO mailbox (`HMI_SDO_*` tags in [SDO_Mailbox_GlobalVariables.tsv](../sysmac_plc/SDO_Mailbox_GlobalVariables.tsv) + Section 9 `EC_CoESDORead` in [HMI_Interface.st](../sysmac_plc/HMI_Interface.st)), simulated SDO responder in `MotionSimulator`, and **"Read Live from Drive"** with **Project (`.smc2`) vs. Live Drive** mismatch highlighting
   - [ ] Verify `EC_CoESDORead` and `SDO_Mailbox_GlobalVariables.tsv` on the real NJ301 + Accurax G5 drive
 
 ### Packaging
-- [x] Rebuild `dist/SoftHMI.exe` via [build_exe.ps1](build_exe.ps1) (rebuilt `66.47 MB`, smoke test `ExitCode: 0`) and packaged `release/SoftHMI_Release_20261213.zip` (`66.09 MB`) via [package_release.ps1](package_release.ps1)
+- [x] Rebuild `dist/SoftHMI.exe` via [build_exe.ps1](../scripts/build_exe.ps1) (rebuilt `66.47 MB`, smoke test `ExitCode: 0`) and packaged `release/SoftHMI_Release_20261213.zip` (`66.09 MB`) via [package_release.ps1](../scripts/package_release.ps1)
 - [x] Add `-Lite` build option (`build_exe.ps1 -Lite` -> `dist/SoftHMI-Lite.exe` without bundled Qt Designer)
 - [x] Tagged `v1.0.0` (`5562d8f`) and published GitHub Release (`SoftHMI_Release_20261213.zip` + `SoftHMI-Lite.exe`)
-- [ ] Code-sign the exe to reduce SmartScreen warnings (`-CertThumbprint` signing hook wired into [package_release.ps1](package_release.ps1); needs a trusted code-signing certificate)
+- [ ] Code-sign the exe to reduce SmartScreen warnings (`-CertThumbprint` signing hook wired into [package_release.ps1](../scripts/package_release.ps1); needs a trusted code-signing certificate)
 
 ---
 
 ## Phase 6: v1.1.0 Roadmap
-- [x] **Multi-Axis Support (`MC_Axis000..N`):** Added [axis_manager.py](axis_manager.py), [axis_dialog.py](axis_dialog.py), [ui_axis.py](ui_axis.py), `MultiAxisSimulator` + `PlcWorker.select_axis()` in [plc_worker.py](plc_worker.py), `frame_axis_bar` (`cbo_active_axis`, `lbl_axis_summary`, `btn_manage_axes`), `.smc2` multi-axis auto-import, and [tests/test_multi_axis.py](tests/test_multi_axis.py) (`ruff` clean, `40/40` pytest passed)
+- [x] **Multi-Axis Support (`MC_Axis000..N`):** Added [axis_manager.py](../src/axis_manager.py), [axis_dialog.py](../src/axis_dialog.py), [ui_axis.py](../src/ui_axis.py), `MultiAxisSimulator` + `PlcWorker.select_axis()` in [plc_worker.py](../src/plc_worker.py), `frame_axis_bar` (`cbo_active_axis`, `lbl_axis_summary`, `btn_manage_axes`), `.smc2` multi-axis auto-import, and [tests/test_multi_axis.py](../tests/test_multi_axis.py) (`ruff` clean, `40/40` pytest passed)
   - [ ] Verify multi-axis prefixed tags (`HMI_Ax1_*` / `Ax1_*`) on live NJ301 PLC
-- [x] **Live PLC Tag Watch & Symbol Browser:** Discover published CIP tags (`update_variable_dictionary()`), live watch table with filtering, and Engineer-gated test writes/toggles ([tag_watch_dialog.py](tag_watch_dialog.py), `PlcWorker.request_symbol_list()`, `btn_tag_watch`, [tests/test_tag_watch.py](tests/test_tag_watch.py))
+- [x] **Live PLC Tag Watch & Symbol Browser:** Discover published CIP tags (`update_variable_dictionary()`), live watch table with filtering, and Engineer-gated test writes/toggles ([tag_watch_dialog.py](../src/tag_watch_dialog.py), `PlcWorker.request_symbol_list()`, `btn_tag_watch`, [tests/test_tag_watch.py](../tests/test_tag_watch.py))
   - [ ] Verify CIP symbol discovery (`update_variable_dictionary()`) and Engineer writes on live NJ301 PLC
-- [x] **Drive Parameter Snapshots & Diff:** Save/compare G5 `Pn*` snapshots across `.smc2` files and live reads, filter by group/changes, and export a commissioning diff report ([drive_snapshots.py](drive_snapshots.py), `DriveParamsDialog` in [smc2_dialog.py](smc2_dialog.py), [tests/test_drive_snapshots.py](tests/test_drive_snapshots.py))
-- [x] **One-Click Lab Report Generator:** Export an HTML/Markdown lab report combining `.smc2` hardware info, trend chart snapshot, peak metrics, sequence steps, and alarm history ([lab_report.py](lab_report.py), `btn_export_report` in [ui_telemetry.py](ui_telemetry.py), [tests/test_lab_report.py](tests/test_lab_report.py))
+- [x] **Drive Parameter Snapshots & Diff:** Save/compare G5 `Pn*` snapshots across `.smc2` files and live reads, filter by group/changes, and export a commissioning diff report ([drive_snapshots.py](../src/drive_snapshots.py), `DriveParamsDialog` in [smc2_dialog.py](../src/smc2_dialog.py), [tests/test_drive_snapshots.py](../tests/test_drive_snapshots.py))
+- [x] **One-Click Lab Report Generator:** Export an HTML/Markdown lab report combining `.smc2` hardware info, trend chart snapshot, peak metrics, sequence steps, and alarm history ([lab_report.py](../src/lab_report.py), `btn_export_report` in [ui_telemetry.py](../src/ui_telemetry.py), [tests/test_lab_report.py](../tests/test_lab_report.py))
 - [x] **v1.1.0 Release Packaging:** Tagged `v1.1.0` (`cdd7c2a`), Windows CI green (`49296937396`, `47/47` pytest, `ruff` clean), built & smoke-tested `SoftHMI.exe` (`66.53 MB`), `SoftHMI-Lite.exe` (`62.41 MB`), and `SoftHMI_Release_20261214.zip` (`66.16 MB`), and published GitHub Release `v1.1.0`
 
 ---
@@ -307,11 +307,11 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](sysmac_plc/
 | **7. Built-in USB Port** | Proprietary Omron WDM USB (`PTUsbDrvS7.sys` / `NSX_CUSB.sys`) | None (direct USB cable) | N/A | N/A | Local Omron drivers (gitignored) | **Not for cyclic 100 ms CIP motion**; planned in **Phase 13** as a dedicated bench commissioning / recovery USB Direct tool |
 
 ### 2. Recommended Seamless Integration Architecture (`plc_transport.py`)
-Keep `PlcWorker` ([plc_worker.py](plc_worker.py)) unchanged at the signal/queue/simulator boundary by extracting a thin transport abstraction:
+Keep `PlcWorker` ([plc_worker.py](../src/plc_worker.py)) unchanged at the signal/queue/simulator boundary by extracting a thin transport abstraction:
 - **`PlcTransport` protocol (`plc_transport.py`):** `connect(ip, timeout_s)`, `close()`, `is_connected()`, `list_variables() -> dict[str, str]`, `read_tag(name)`, `read_tags(names) -> dict[str, Any]` (supports single or `0x0A` Multiple Service Packet batching), `write_tag(name, value)`.
-- **`AphytCipTransport` (Default):** Wraps existing `aphyt` + [aphyt_patch.py](aphyt_patch.py) so current behavior remains 100% unchanged.
+- **`AphytCipTransport` (Default):** Wraps existing `aphyt` + [aphyt_patch.py](../src/aphyt_patch.py) so current behavior remains 100% unchanged.
 - **`NativeCipTransport` (Second Method):** Pure-Python synchronous TCP CIP client implementing `RegisterSession` (`0x65`), `ForwardOpen` / `UnconnectedSend`, `0x4C` Read Tag, `0x4D` Write Tag, `0x0A` Multiple Service Packet batch reads, and Omron `0x6B`/`0x6C` variable dictionary discovery with deterministic `socket.settimeout(...)` (no `asyncio` event-loop locks).
-- **`create_transport(backend)` factory + UI/Config:** Persist `"connection_backend": "aphyt" | "native_cip"` in [config_manager.py](config_manager.py), expose selector in [hmi_designer.py](hmi_designer.py) / header (preserving `1024×720` clearance), and reuse the same factory in [tag_audit_dialog.py](tag_audit_dialog.py) and [tools/plc_tag_checker.py](tools/plc_tag_checker.py).
+- **`create_transport(backend)` factory + UI/Config:** Persist `"connection_backend": "aphyt" | "native_cip"` in [config_manager.py](../src/config_manager.py), expose selector in [hmi_designer.py](../src/hmi_designer.py) / header (preserving `1024×720` clearance), and reuse the same factory in [tag_audit_dialog.py](../src/tag_audit_dialog.py) and [tools/plc_tag_checker.py](../tools/plc_tag_checker.py).
 
 ### 3. Implementation Roadmap
 See **Phase 11** below for the atomic, dependency-ordered tasks, target files, and model assignments for `PlcTransport` and `NativeCipTransport`.
@@ -327,7 +327,7 @@ See **Phase 11** below for the atomic, dependency-ordered tasks, target files, a
 | **CPU Error Log & PLC Clock** | Not exposed via symbolic CIP | Native FINS `2102` (Error Log Read) & `0701` (Clock Read) | **FINS complement candidate** |
 | **CoE SDO / Drive Params (`EC_CoESDORead`)** | Handled via `HMI_SDO_*` symbolic mailbox | Indirect via `DM` mapping only | Keep on **CIP** |
 
-**Conclusion:** Keep CIP (`aphyt` + `NativeCipTransport`) as the sole motion/tag/SDO transport. Added optional read-only [fins_diag.py](fins_diag.py) (`FinsDiagnosticClient`, `9600/UDP`) and [tools/fins_diag_tool.py](tools/fins_diag_tool.py) for tagless NJ301 CPU status (`0601`), PLC clock (`0701`), CPU error log (`2102`), and direct `DM`/`CIO`/`WR`/`HR` word reads (verified offline via [tests/test_fins_diag.py](tests/test_fins_diag.py)).
+**Conclusion:** Keep CIP (`aphyt` + `NativeCipTransport`) as the sole motion/tag/SDO transport. Added optional read-only [fins_diag.py](../src/fins_diag.py) (`FinsDiagnosticClient`, `9600/UDP`) and [tools/fins_diag_tool.py](../tools/fins_diag_tool.py) for tagless NJ301 CPU status (`0601`), PLC clock (`0701`), CPU error log (`2102`), and direct `DM`/`CIO`/`WR`/`HR` word reads (verified offline via [tests/test_fins_diag.py](../tests/test_fins_diag.py)).
 
 ---
 
@@ -339,7 +339,7 @@ See **Phase 11** below for the atomic, dependency-ordered tasks, target files, a
   - [x] Specify `PlcTransport` interface (`connect(ip, connect_timeout=3.0, reply_timeout=5.0)`, `close()`, `is_connected()`, `refresh_variables()`, `list_user_variables()`, `get_variable_types()`, `read_tag(name)`, `read_tags(names) -> dict[str, Any]`, `write_tag(name, value)`) and `TransportError` / `TagNotFoundError` exceptions
   - [x] Implement `create_transport(backend: str = "aphyt") -> PlcTransport` supporting `"aphyt"` and `"native_cip"` (with clean `ValueError` on unknown backend)
 - [x] **Implement `AphytCipTransport` Wrapper (`plc_transport.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
-  - [x] Wrap `aphyt.omron.NSeries` + [aphyt_patch.py](aphyt_patch.py) inside `AphytCipTransport`, preserving `connect_explicit`, `register_session`, `update_variable_dictionary`, `unregister_session`, `close_explicit`, and single-tag `read_tags()` fallback
+  - [x] Wrap `aphyt.omron.NSeries` + [aphyt_patch.py](../src/aphyt_patch.py) inside `AphytCipTransport`, preserving `connect_explicit`, `register_session`, `update_variable_dictionary`, `unregister_session`, `close_explicit`, and single-tag `read_tags()` fallback
 - [x] **Refactor `PlcWorker` to Use `PlcTransport` (`plc_worker.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
   - [x] Accept `connection_backend: str = "aphyt"` on `PlcWorker.__init__` and route `_connect_live()`, `_disconnect_live()`, `_read_live_tags()`, `_write_single()`, `_write_heartbeat()`, `_emit_discovered_symbols()`, `_step_sdo_queue()`, `_step_sdo_write_queue()`, `_step_drive_scan()`, and `_step_diag_requests()` through `self._transport`
   - [x] Use `self._transport.read_tags(...)` in `_read_live_tags()` so `NativeCipTransport` automatically batches core/optional reads via `0x0A` while `AphytCipTransport` remains 100% unchanged
@@ -349,7 +349,7 @@ See **Phase 11** below for the atomic, dependency-ordered tasks, target files, a
 - [x] **EtherNet/IP Encapsulation & TCP Framing (`native_cip.py`) `[Model: Gemini Neon]`:**
   - [x] Implement 24-byte EtherNet/IP encapsulation header pack/unpack (`command`, `length`, `session_handle`, `status`, `sender_context`, `options`) and deterministic `socket.create_connection` + `recv_exact()` with `SO_TCP_NODELAY` and socket close on timeout/partial frame
   - [x] Implement `RegisterSession` (`0x65`), `UnregisterSession` (`0x66`), and `SendRRData` (`0x6F`) UCMM Common Packet Format (Null Address Item `0x0000` + Unconnected Data Item `0x00B2`)
-  - [x] Enforce bounded retry loop (max 3 retries, 30–90 ms backoff) on CIP General Status `0x02` (Resource Unavailable), mirroring [aphyt_patch.py](aphyt_patch.py)
+  - [x] Enforce bounded retry loop (max 3 retries, 30–90 ms backoff) on CIP General Status `0x02` (Resource Unavailable), mirroring [aphyt_patch.py](../src/aphyt_patch.py)
 - [x] **CIP Path & Omron Data Type Codec (`native_cip.py`) `[Model: Gemini Neon]`:**
   - [x] Implement ANSI Extended Symbolic Segment (`0x91` + length + ASCII tag + even-byte pad) and Logical Class/Instance (`0x20`/`0x24`) path builders
   - [x] Implement little-endian encode/decode for all SoftHMI & NJ301 IEC types: `BOOL` (`0xC1`), `SINT` (`0xC2`), `INT` (`0xC3`), `DINT` (`0xC4`), `LINT` (`0xC5`), `USINT` (`0xC6`), `UINT` (`0xC7`), `UDINT` (`0xC8`), `ULINT` (`0xC9`), `REAL` (`0xCA`), `LREAL` (`0xCB`), `STRING` (`0xD0` 2-byte length prefix), `BYTE` (`0xD1`), `WORD` (`0xD2`), `DWORD` (`0xD3`), `LWORD` (`0xD4`)
@@ -404,7 +404,7 @@ See **Phase 11** below for the atomic, dependency-ordered tasks, target files, a
   - [x] Add `gen-multiaxis` CLI subcommand to `tools/smc2_tool.py` generating deduplicated N-axis Sysmac Global Variable TSVs verified with `sync` & `verify_archive()` `[Model: Gemini Hydrogen]`
 - [x] **Read-Only Omron FINS/UDP Diagnostic Client & CLI (`fins_diag.py`, `tools/fins_diag_tool.py`, `tests/test_fins_diag.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
   - [x] Implement zero-dependency `FinsDiagnosticClient` (`9600/UDP`) for tagless `0601` CPU status/mode, `0701` BCD PLC clock, `2102` error log, and `0101` `DM`/`CIO`/`WR`/`HR`/`AR` word reads `[Model: Gemini Neon]`
-  - [x] Add standalone CLI [tools/fins_diag_tool.py](tools/fins_diag_tool.py), packaging hooks, and `MockOmronFinsUdpServer` loopback tests `[Model: Gemini Hydrogen]`
+  - [x] Add standalone CLI [tools/fins_diag_tool.py](../tools/fins_diag_tool.py), packaging hooks, and `MockOmronFinsUdpServer` loopback tests `[Model: Gemini Hydrogen]`
 
 ---
 
@@ -438,14 +438,14 @@ See **Phase 11** below for the atomic, dependency-ordered tasks, target files, a
 ### 13.3 Accurax G5 Direct USB Protocol (`g5_usb_direct.py`) (Completed)
 - [x] **Implement G5 CN7 USB Framing & Checksum Codec (`g5_usb_direct.py`) `[Model: Gemini Neon]`:**
   - [x] Implement G5 / MINAS A5 CN7 packet framing, checksum verification, retry/timeout handling, and transport IOCTL/bulk dispatch hooks (wire trace verified in 13.6) `[Model: Gemini Neon]`
-  - [x] Reuse [g5_catalog.py](g5_catalog.py), [g5_decoders.py](g5_decoders.py), and [error_codes.py](error_codes.py) to decode model identity, Unit Version, statuswords (`6041h`/`4000h`/`60FDh`), and `Main.Sub` alarms `[Model: Gemini Hydrogen]`
+  - [x] Reuse [g5_catalog.py](../src/g5_catalog.py), [g5_decoders.py](../src/g5_decoders.py), and [error_codes.py](../src/error_codes.py) to decode model identity, Unit Version, statuswords (`6041h`/`4000h`/`60FDh`), and `Main.Sub` alarms `[Model: Gemini Hydrogen]`
 - [x] **Implement Standalone Bench Drive Operations (`g5_usb_direct.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
-  - [x] Implement read-only drive identity read, full `Pn*` parameter dump, alarm/history read, and export directly into [drive_snapshots.py](drive_snapshots.py) format without needing an NJ301 PLC `[Model: Gemini Hydrogen]`
+  - [x] Implement read-only drive identity read, full `Pn*` parameter dump, alarm/history read, and export directly into [drive_snapshots.py](../src/drive_snapshots.py) format without needing an NJ301 PLC `[Model: Gemini Hydrogen]`
   - [x] Implement Servo-OFF-interlocked parameter write & EEPROM save gated behind an explicit `allow_hardware_writes` safety flag (locked OFF until Phase 13.6 bench trace passes) `[Model: Gemini Neon]`
 
 ### 13.4 Omron PLC Direct USB Diagnostics & Bench Probe (`plc_usb_direct.py`, `tools/usb_direct_tool.py`) (Completed)
 - [x] **Implement FINS-over-USB Framing for `NSX_CUSB` (`plc_usb_direct.py`) `[Model: Gemini Neon]`:**
-  - [x] Wrap [fins_diag.py](fins_diag.py) commands (`0601` CPU status, `0701` clock, `2102` error log, `0101` `DM`/`CIO`/`WR`/`HR` reads) over `UsbDirectTransport` for `PID_005B` (`NSX_CUSB.sys`) `[Model: Gemini Neon]`
+  - [x] Wrap [fins_diag.py](../src/fins_diag.py) commands (`0601` CPU status, `0701` clock, `2102` error log, `0101` `DM`/`CIO`/`WR`/`HR` reads) over `UsbDirectTransport` for `PID_005B` (`NSX_CUSB.sys`) `[Model: Gemini Neon]`
   - [x] Add safe read-only **USB Bench Probe** (`probe_usb_device()`) inspecting device descriptors, interface paths, and driver readiness without issuing unsafe writes `[Model: Gemini Neon]`
 - [x] **Build Standalone USB Direct CLI (`tools/usb_direct_tool.py`) `[Model: Gemini Hydrogen]`:**
   - [x] Implement subcommands `scan`, `driver-check`, `probe`, `g5-info`, `g5-dump --output <snapshot.json>`, and `plc-status` with clear exit codes (`0`/`1`/`2`) `[Model: Gemini Hydrogen]`
@@ -454,9 +454,9 @@ See **Phase 11** below for the atomic, dependency-ordered tasks, target files, a
 ### 13.5 In-App USB Direct Dialog, i18n, Packaging & Offline Tests (`usb_direct_dialog.py`, `ui_diagnostics.py`, `i18n.py`, `SoftHMI.spec`, `package_release.ps1`) (Completed)
 - [x] **Build Engineer-Gated USB Direct Dialog (`usb_direct_dialog.py`, `ui_diagnostics.py`, `i18n.py`) `[Model: Gemini Hydrogen]`:**
   - [x] Create non-modal `UsbDirectDialog` listing live Omron USB devices (`VID_0590`), driver status badges, **Refresh**, **Probe**, **Dump G5 Snapshot → Drive Params**, and **Read PLC USB Status** `[Model: Gemini Hydrogen]`
-  - [x] Wire Engineer-gated launcher in Tab 3 Diagnostics + EN/ES translations in [i18n.py](i18n.py) while verifying zero regression on `1024×720` clearance (EN & ES, normal & `touch_mode=True`) `[Model: Gemini Hydrogen]`
+  - [x] Wire Engineer-gated launcher in Tab 3 Diagnostics + EN/ES translations in [i18n.py](../src/i18n.py) while verifying zero regression on `1024×720` clearance (EN & ES, normal & `touch_mode=True`) `[Model: Gemini Hydrogen]`
 - [x] **Update Packaging & Verify Offline Suite (`SoftHMI.spec`, `package_release.ps1`, `tests/test_usb_direct.py`) `[Model: Gemini Hydrogen]`:**
-  - [x] Add `usb_discovery`, `usb_transport`, `g5_usb_direct`, `plc_usb_direct`, and `usb_direct_dialog` to [SoftHMI.spec](SoftHMI.spec) and standalone CLI deps to [package_release.ps1](package_release.ps1) (verifying `Drivers/` is never packaged or committed) `[Model: Gemini Hydrogen]`
+  - [x] Add `usb_discovery`, `usb_transport`, `g5_usb_direct`, `plc_usb_direct`, and `usb_direct_dialog` to [SoftHMI.spec](../scripts/SoftHMI.spec) and standalone CLI deps to [package_release.ps1](../scripts/package_release.ps1) (verifying `Drivers/` is never packaged or committed) `[Model: Gemini Hydrogen]`
   - [x] Add GUI/dialog & packaging tests in `tests/test_usb_direct.py` and verify `ruff check .` + full `pytest -q` pass `[Model: Gemini Hydrogen]`
 
 ### 13.6 Live Hardware Bench Capture & Verification
@@ -516,19 +516,19 @@ See **Phase 11** below for the atomic, dependency-ordered tasks, target files, a
 | `spin_decel` | `QDoubleSpinBox` | HMI → PLC | `HMI_Param_Decel` | `LREAL` | `Publish Only` | `MC_MoveRelative.Deceleration` / `MC_MoveJog.Deceleration` (`pls/s²`) |
 | `spin_jerk` | `QDoubleSpinBox` | HMI → PLC | `HMI_Param_Jerk` | `LREAL` | `Publish Only` | `MC_MoveRelative.Jerk` / `MC_MoveAbsolute.Jerk` |
 | `frame_trend_chart` | `QFrame` | PLC → HMI | `HMI_Act_Vel`, `HMI_Act_Torque` | `LREAL`, `LREAL` | `Publish Only` | PyQtGraph dual-Y live trend (30 s rolling window) |
-| `btn_load_smc2` | `QPushButton` | HMI Local | *(N/A — Offline `.smc2` Reader)* | — | — | Parses Sysmac `.smc2` archive via [smc2_reader.py](smc2_reader.py) |
-| `btn_drive_params` | `QPushButton` | HMI ↔ PLC | `HMI_SDO_NodeAdr`, `HMI_SDO_Index`, `HMI_SDO_SubIndex`, `HMI_SDO_ReadReq`, `HMI_SDO_Done`, `HMI_SDO_Err`, `HMI_SDO_Data` | `UINT`, `UINT`, `USINT`, `BOOL`, `BOOL`, `BOOL`, `DINT` | `Publish Only` | Optional `EC_CoESDORead` mailbox ([SDO_Mailbox_GlobalVariables.tsv](sysmac_plc/SDO_Mailbox_GlobalVariables.tsv)) |
-| `btn_operator_lock` | `QPushButton` | HMI Local | *(N/A — Role Switch)* | — | — | Switches `Operator` / `Instructor` / `Engineer` roles via [user_roles.py](user_roles.py) |
-| `chk_require_ack`, `btn_ack_selected`, `btn_ack_all`, `btn_export_alarms` | `QCheckBox` / `QPushButton` | HMI Local | *(N/A — Alarm Workflow)* | — | — | Persistent alarm history & ack-before-reset interlock via [alarm_manager.py](alarm_manager.py) |
+| `btn_load_smc2` | `QPushButton` | HMI Local | *(N/A — Offline `.smc2` Reader)* | — | — | Parses Sysmac `.smc2` archive via [smc2_reader.py](../src/smc2_reader.py) |
+| `btn_drive_params` | `QPushButton` | HMI ↔ PLC | `HMI_SDO_NodeAdr`, `HMI_SDO_Index`, `HMI_SDO_SubIndex`, `HMI_SDO_ReadReq`, `HMI_SDO_Done`, `HMI_SDO_Err`, `HMI_SDO_Data` | `UINT`, `UINT`, `USINT`, `BOOL`, `BOOL`, `BOOL`, `DINT` | `Publish Only` | Optional `EC_CoESDORead` mailbox ([SDO_Mailbox_GlobalVariables.tsv](../sysmac_plc/SDO_Mailbox_GlobalVariables.tsv)) |
+| `btn_operator_lock` | `QPushButton` | HMI Local | *(N/A — Role Switch)* | — | — | Switches `Operator` / `Instructor` / `Engineer` roles via [user_roles.py](../src/user_roles.py) |
+| `chk_require_ack`, `btn_ack_selected`, `btn_ack_all`, `btn_export_alarms` | `QCheckBox` / `QPushButton` | HMI Local | *(N/A — Alarm Workflow)* | — | — | Persistent alarm history & ack-before-reset interlock via [alarm_manager.py](../src/alarm_manager.py) |
 | `line_seq_tag`, `cbo_seq_op`, `line_seq_val`, `spin_seq_jump` | `QLineEdit` / `QComboBox` / `QSpinBox` | PLC → HMI | *(Dynamic `io_tag` or alias)* | `BOOL` / numeric | `Publish Only` | `WaitTag` / `JumpIf` sequence steps polled via `_collect_extra_read_tags()` |
 | `btn_sim_toggle_estop` / `lbl_fault_banner` | `QPushButton` / `QLabel` | PLC → HMI | `HMI_Sts_EStop` *(optional)* | `BOOL` | `Publish Only` | Hardwired E-Stop status display (`TRUE` = E-Stop open/active) |
 | `cbo_active_axis` / `btn_manage_axes` | `QComboBox` / `QPushButton` | HMI Local | *(Axis Selector & Prefix Router)* | — | — | Switches active `MC_Axis000..N` and routes per-axis tag prefixes (`Ax1_*`) |
 | `btn_axis_overview` / `btn_stop_all_axes` | `QPushButton` | HMI ↔ PLC | *(All-Axes Overview & Global Stop)* | `BOOL` | `Publish Only` | Opens `MultiAxisOverviewDialog` and issues `MC_Stop` across all configured axes |
 | `btn_tag_watch` | `QPushButton` | HMI ↔ PLC | *(Dynamic Symbol Browser & Watch)* | Any | `Publish Only` | Discovers published CIP tags, polls watched tags at 100 ms, Engineer-gated writes |
 | `btn_export_report` | `QPushButton` | HMI Local | *(HTML / Markdown Lab Report)* | — | — | Exports trend PNG, peaks, hardware info, sequence, and alarm history |
-| `btn_scan_drives` | `QPushButton` | HMI ↔ PLC | `HMI_SDO_*` (optional `HMI_SDO_StrData`) | `UINT`/`USINT`/`BOOL`/`DINT` | `Publish Only` | Opens `DriveScannerDialog` ([drive_scanner_dialog.py](drive_scanner_dialog.py)) to discover G5 drives (`1018:01–04`), Unit Version, and bind active axis |
+| `btn_scan_drives` | `QPushButton` | HMI ↔ PLC | `HMI_SDO_*` (optional `HMI_SDO_StrData`) | `UINT`/`USINT`/`BOOL`/`DINT` | `Publish Only` | Opens `DriveScannerDialog` ([drive_scanner_dialog.py](../src/drive_scanner_dialog.py)) to discover G5 drives (`1018:01–04`), Unit Version, and bind active axis |
 | `chk_show_follow_err` | `QCheckBox` | PLC → HMI | `HMI_Act_FollowErr` *(optional / `60F4 hex`)* | `LREAL` | `Publish Only` | Toggles Following Error overlay on Tab 2 trend chart and displays Peak Following Error |
 | `chk_show_all_axes_trend` | `QCheckBox` | PLC → HMI | `HMI_Ax*_Act_Vel` | `LREAL` | `Publish Only` | Overlays velocity curves for all inactive configured axes on Tab 2 trend chart |
-| `btn_profile_preview` | `QPushButton` | HMI Local | *(Motion Profile Preview)* | — | — | Opens [profile_dialog.py](profile_dialog.py) to preview Trapezoidal/S-Curve RPM & torque |
-| `btn_commissioning_wizard` | `QPushButton` | HMI ↔ PLC | `HMI_SDO_*` *(optional)* | — | — | Opens [commissioning_dialog.py](commissioning_dialog.py) 9-step bench commissioning checklist |
-| `btn_lab_exercises` | `QPushButton` | HMI Local | *(Classroom Auto-Grader)* | — | — | Opens [lab_exercises_dialog.py](lab_exercises_dialog.py) 5-lab live objective tracker & export |
+| `btn_profile_preview` | `QPushButton` | HMI Local | *(Motion Profile Preview)* | — | — | Opens [profile_dialog.py](../src/profile_dialog.py) to preview Trapezoidal/S-Curve RPM & torque |
+| `btn_commissioning_wizard` | `QPushButton` | HMI ↔ PLC | `HMI_SDO_*` *(optional)* | — | — | Opens [commissioning_dialog.py](../src/commissioning_dialog.py) 9-step bench commissioning checklist |
+| `btn_lab_exercises` | `QPushButton` | HMI Local | *(Classroom Auto-Grader)* | — | — | Opens [lab_exercises_dialog.py](../src/lab_exercises_dialog.py) 5-lab live objective tracker & export |

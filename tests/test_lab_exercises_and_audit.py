@@ -121,8 +121,9 @@ def test_smc2_pretransfer_audit_on_synthetic_and_real_archives(tmp_path: Path) -
     assert by_chk["SoftHMI Published Globals"]["status"] == "FAIL"
     assert by_chk["Section0 Ladder Safety Scan"]["status"] == "WARN"
 
-    real_synced = ROOT_DIR / "pruebaplc_synced.smc2"
-    if real_synced.is_file():
+    real_synced_env = os.environ.get("SOFTHMI_REAL_SYNCED_SMC2", "").strip()
+    if real_synced_env and Path(real_synced_env).is_file():
+        real_synced = Path(real_synced_env)
         real_rows = {r["check"]: r for r in audit_project(real_synced)}
         assert real_rows["Archive & XML Integrity"]["status"] == "PASS"
         assert real_rows["SoftHMI Published Globals"]["status"] == "PASS"

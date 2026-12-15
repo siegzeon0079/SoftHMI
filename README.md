@@ -64,7 +64,7 @@ Edit the layout visually in Qt Designer:
 - **Industrial Visuals & Lab Telemetry Tools:** Animated `ServoMotorGaugeWidget`, glowing circular pilot lamps, dual-Y-axis PyQtGraph trend with **Pause Trend**, **Peak Hold** (Velocity / RPM / Torque + Reset), **Export PNG**, **Load CSV** offline replay + interactive crosshair cursor, **Record CSV**, Tab 3 Function Block diagnostics, **Verify PLC Tags** in-app CIP audit (`tag_audit_dialog.py`), and Omron ErrorID decoder (`error_codes.py`).
 - **Motion Sequence & Teach Tab (`Sequence & Teach`):** Build multi-step routines (`Home`, `MoveRelative`, `Dwell`, `WaitTag` with timeout, `JumpIf` conditional branch), **Teach Pos** from live axis position, run Single Cycle or **Loop**, and save/load JSON recipes (`sequence_runner.py`).
 - **Sysmac `.smc2` Auto-Import & G5 Drive Parameters (`Load .smc2` / `Drive Params`):** Parse controller IP, EtherCAT node, `MC_Axis000` scaling/limits, and `Pn*` parameters directly from `.smc2` archives (`smc2_reader.py`), and compare against live drive values via the optional `EC_CoESDORead` CoE SDO mailbox (`HMI_SDO_*`).
-- **Accurax G5 EtherCAT Commissioning Suite (`R88D-KN02H-ECT`):** Includes EtherCAT Drive Network Scanner (`drive_scanner_dialog.py`), Engineer-gated live CoE SDO Write / Config (`4100h`) / EEPROM Save (`1010:01`) / Factory Restore (`1011:01`), CiA 402/STO monitor & `10F3` Diagnosis History (`drive_diag_dialog.py`), Operating Modes / Dynamic Torque Limits / Backlash / Touch Probe, Servo Tuning & Vibration Suppression Assistant with live `60F4h` Following Error trend overlay (`tuning_dialog.py`), and Motor-Drive Pairing + `4102h` Abs Encoder & Preventive Maintenance Tracker (`maintenance_dialog.py`). Hardware & cable reference: [Research.md](Research.md).
+- **Accurax G5 EtherCAT Commissioning Suite (`R88D-KN02H-ECT`):** Includes EtherCAT Drive Network Scanner (`drive_scanner_dialog.py`), Engineer-gated live CoE SDO Write / Config (`4100h`) / EEPROM Save (`1010:01`) / Factory Restore (`1011:01`), CiA 402/STO monitor & `10F3` Diagnosis History (`drive_diag_dialog.py`), Operating Modes / Dynamic Torque Limits / Backlash / Touch Probe, Servo Tuning & Vibration Suppression Assistant with live `60F4h` Following Error trend overlay (`tuning_dialog.py`), and Motor-Drive Pairing + `4102h` Abs Encoder & Preventive Maintenance Tracker (`maintenance_dialog.py`). Hardware & cable reference: [docs/HARDWARE_RESEARCH.md](docs/HARDWARE_RESEARCH.md).
 - **English / Spanish (EN / ES) Localization:** Switch live between English and Español in **HMI Designer** (`i18n.py`), translating tabs, controls, custom widgets, Omron/G5 fault decoders, and exported HTML/Markdown reports.
 - **Offline Commissioning, Profile Preview & Classroom Tools (Phase 9):**
   - **Bench Commissioning Wizard (`commissioning_dialog.py`):** 9-step checklist (CN8 STO, 24 VDC brake, one-click no-CN1 `3504=1` / `3400=0` disable, 30% safe torque limits `60E0`/`60E1`, live telemetry checks, and Markdown sign-off export).
@@ -74,7 +74,7 @@ Edit the layout visually in Qt Designer:
 - **Dynamic Multi-Axis Support (`MC_Axis000..N`):** Switch active axis via `cbo_active_axis`, open **All Axes...** (`MultiAxisOverviewDialog`) for simultaneous multi-axis live cards + **STOP ALL** / **SERVO OFF ALL**, and run multi-axis `SequenceStep(axis_id=...)` recipes.
 - **USB Direct Bench Tool (`UsbDirectDialog` / `tools/usb_direct_tool.py`):** Engineer-gated Windows SetupAPI/CfgMgr32 discovery (`VID_0590`), driver health check (`PTUDS7`, `NSX_CUSB`, `WinUSB`), read-only bench probe, G5 CN7 `Pn*` snapshot export, and FINS-over-USB PLC diagnostics. Proprietary Omron USB drivers are installed separately from Omron and never bundled.
 - **Persistent Alarm History & Acknowledge Workflow:** Persists alarms to `logs/alarm_history.json` (`alarm_manager.py`), exports CSV/JSON, and enforces **`Require Ack`** before `MC_Reset` when enabled.
-- **User Roles & Release Packaging:** Switch between **`Operator`**, **`Instructor`**, and **`Engineer`** roles via the toolbar role button (`user_roles.py`, Instructor/Engineer PINs configurable in **HMI Designer**). Use **Export Setup...** / **Import Setup...** in **HMI Designer** to copy configs between lab PCs, or run `.\package_release.ps1` to generate `release\SoftHMI_Release_<date>.zip`.
+- **User Roles & Release Packaging:** Switch between **`Operator`**, **`Instructor`**, and **`Engineer`** roles via the toolbar role button (`user_roles.py`, Instructor/Engineer PINs configurable in **HMI Designer**). Use **Export Setup...** / **Import Setup...** in **HMI Designer** to copy configs between lab PCs, or run `.\scripts\package_release.ps1` to generate `release\SoftHMI_Release_<date>.zip`.
 - **Safety Fail-Safes:**
   - Press **`Esc`** anytime while connected for instant `MC_Stop`.
   - Window focus loss (`WindowDeactivate`) automatically releases `HMI_Cmd_JogFwd` and `HMI_Cmd_JogRev`.
@@ -119,10 +119,22 @@ $env:QT_QPA_PLATFORM='offscreen'
 # Override watchdogs if needed: --test-timeout=60 --suite-timeout=300 (or 0 to disable)
 
 # Rebuild full dist\SoftHMI.exe (close any running SoftHMI.exe first!)
-# Timers: -BuildTimeoutSec 300 (5 min), -SmokeTimeoutSec 45 (45 s), plus -TestTimeoutSec 180 in package_release.ps1
-.\build_exe.ps1
-.\build_exe.ps1 -Lite
+# Timers: -BuildTimeoutSec 300 (5 min), -SmokeTimeoutSec 45 (45 s), plus -TestTimeoutSec 180 in scripts\package_release.ps1
+.\scripts\build_exe.ps1
+.\scripts\build_exe.ps1 -Lite
 ```
+
+---
+
+## 4b. Repository Layout
+- `main.py`, `main_window.ui`, `styles.qss` — application entrypoint and Qt Designer UI/stylesheet
+- [`src/`](src/) — core Python modules (CIP/FINS/USB transports, motion simulator, PySide6 dialogs, i18n, safety/role policy)
+- [`tools/`](tools/README.md) — standalone CLI tools (`plc_tag_checker.py`, `smc2_tool.py`, `fins_diag_tool.py`, `usb_direct_tool.py`)
+- [`sysmac_plc/`](sysmac_plc/README.md) — Sysmac Studio Ladder/ST guides and `Publish Only` Global Variable TSVs
+- [`scripts/`](scripts/build_exe.ps1) — Windows PyInstaller build (`SoftHMI.spec`, `build_exe.ps1`) and release packager (`package_release.ps1`)
+- [`docs/`](docs/HARDWARE_RESEARCH.md) — hardware notes (`HARDWARE_RESEARCH.md`) and roadmap (`TODO.md`)
+- `tests/` — offline `pytest` suite (Simulation Mode + loopback CIP/FINS/USB mocks)
+- [CONTRIBUTING.md](CONTRIBUTING.md) — contributor setup and PR checklist
 
 ---
 

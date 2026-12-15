@@ -29,7 +29,7 @@ This document summarizes the licenses of third-party dependencies and excluded v
 |---|---|---|
 | `ruff` | **MIT** | Linting and static checks. |
 | `pytest` | **MIT** | Automated offline test suite. |
-| `PyInstaller` | **GPLv2 with Bootloader Exception** | Build-time packager only (`build_exe.ps1` / `SoftHMI.spec`). |
+| `PyInstaller` | **GPLv2 with Bootloader Exception** | Build-time packager only (`scripts/build_exe.ps1` / `scripts/SoftHMI.spec`). |
 
 ## Reference Projects & Standards Acknowledgements
 

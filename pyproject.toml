@@ -8,9 +8,11 @@ ignore = ["E501"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["src", "."]
 python_files = ["test_*.py"]
 addopts = ["--durations=5"]
 
 [tool.ruff.lint.per-file-ignores]
+"main.py" = ["E402"]
 "tests/*" = ["E402"]
 "tools/*" = ["E402"]

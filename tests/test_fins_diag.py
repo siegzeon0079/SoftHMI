@@ -178,8 +178,8 @@ def test_fins_diag_cli_and_packaging_hooks(capsys: pytest.CaptureFixture[str]) -
 
     assert fins_cli_main(["--read", "INVALID_SPEC"]) == 2
 
-    spec_text = (ROOT_DIR / "SoftHMI.spec").read_text(encoding="utf-8")
+    spec_text = (ROOT_DIR / "scripts" / "SoftHMI.spec").read_text(encoding="utf-8")
     assert '"fins_diag"' in spec_text
-    ps1_text = (ROOT_DIR / "package_release.ps1").read_text(encoding="utf-8")
+    ps1_text = (ROOT_DIR / "scripts" / "package_release.ps1").read_text(encoding="utf-8")
     assert '"fins_diag.py"' in ps1_text
     assert '"fins_diag_tool.py"' in ps1_text

@@ -92,9 +92,13 @@ def test_pn_to_coe_and_catalog() -> None:
     assert "sub 2" in desc_sub
 
 
-@pytest.mark.skipif(not (ROOT_DIR / "pruebaplc.smc2").exists(), reason="pruebaplc.smc2 not present")
+_REAL_SMC2 = os.environ.get("SOFTHMI_REAL_SMC2", "").strip()
+_REAL_SYNCED_SMC2 = os.environ.get("SOFTHMI_REAL_SYNCED_SMC2", "").strip()
+
+
+@pytest.mark.skipif(not _REAL_SMC2 or not Path(_REAL_SMC2).is_file(), reason="SOFTHMI_REAL_SMC2 not set")
 def test_read_real_smc2_if_present() -> None:
-    s = read_smc2(ROOT_DIR / "pruebaplc.smc2")
+    s = read_smc2(Path(_REAL_SMC2))
     assert s.controller.model == "NJ301-1100"
     assert s.controller.ip_address == "192.168.250.1"
     assert len(s.drives) == 1
@@ -106,9 +110,8 @@ def test_read_real_smc2_if_present() -> None:
     assert s.axes[0].pulses_per_unit == 1.0
     assert s.profile_matches["Test Ladder (Section0)"].published_matched == 0
 
-    synced = ROOT_DIR / "pruebaplc_synced.smc2"
-    if synced.exists():
-        s2 = read_smc2(synced)
+    if _REAL_SYNCED_SMC2 and Path(_REAL_SYNCED_SMC2).is_file():
+        s2 = read_smc2(Path(_REAL_SYNCED_SMC2))
         m = s2.profile_matches["Test Ladder (Section0)"]
         assert m.published_matched == m.total == 48
 

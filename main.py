@@ -15,6 +15,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TextIO, TypeVar
 
+_SRC_DIR = Path(__file__).resolve().parent / "src"
+if _SRC_DIR.is_dir() and str(_SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(_SRC_DIR))
+
 import pyqtgraph as pg
 import shiboken6
 from PySide6.QtCore import QEvent, QFile, QFileSystemWatcher, QIODevice, QObject, QSize, Qt, Slot

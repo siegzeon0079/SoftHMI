@@ -15,8 +15,9 @@ import sys
 from typing import Callable
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
-if str(ROOT_DIR) not in sys.path:
-    sys.path.insert(0, str(ROOT_DIR))
+for _p in (ROOT_DIR / "src", ROOT_DIR):
+    if _p.is_dir() and str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
 
 from drive_snapshots import save_drive_snapshot
 from g5_usb_direct import G5UsbDirectClient

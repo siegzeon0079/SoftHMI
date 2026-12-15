@@ -1,0 +1,34 @@
+# SoftHMI CLI Tools
+
+Standalone command-line utilities for offline Sysmac `.smc2` editing, EtherNet/IP CIP pre-flight verification, FINS/UDP PLC diagnostics, and Windows USB Direct bench inspection.
+
+Run any tool from the repository root with `.venv\Scripts\python.exe` (or `python` in an activated environment):
+
+| Tool | Purpose | Safety / Mode |
+|---|---|---|
+| [`plc_tag_checker.py`](plc_tag_checker.py) | Audit published NJ301 EtherNet/IP CIP tags against SoftHMI tag profiles | **Read-only** (`NativeCipTransport` default or `--backend aphyt`) |
+| [`smc2_tool.py`](smc2_tool.py) | Inspect, sync globals (`Publish Only`), verify, audit, and generate multi-axis `.smc2`/TSV tables | **Offline**, non-destructive (`-o` required for writes) |
+| [`fins_diag_tool.py`](fins_diag_tool.py) | Query NJ301 CPU mode (`0601`), clock (`0701`), error log (`2102`), and `DM`/`CIO`/`WR`/`HR` memory over FINS/UDP (`9600/UDP`) | **Read-only** |
+| [`usb_direct_tool.py`](usb_direct_tool.py) | Discover Omron `VID_0590` USB devices, check driver health, probe descriptors, dump G5 `Pn*` snapshots, and read PLC USB status | **Read-only** (USB writes remain locked OFF until Phase 13.6) |
+
+## Quick Examples
+
+```powershell
+# 1. Verify published CIP tags on live NJ301-1100 (exit 0=all present, 1=missing/error, 2=config error)
+.venv\Scripts\python.exe tools\plc_tag_checker.py --ip 192.168.250.1 --profile "Test Ladder (Section0)" --backend native_cip
+
+# 2. Offline Sysmac .smc2 inspection, sync, audit, and 3-axis TSV generation
+.venv\Scripts\python.exe tools\smc2_tool.py info   project.smc2
+.venv\Scripts\python.exe tools\smc2_tool.py sync   project.smc2 --tsv sysmac_plc\TestLadder_GlobalVariables.tsv -o project_synced.smc2
+.venv\Scripts\python.exe tools\smc2_tool.py audit  project_synced.smc2
+.venv\Scripts\python.exe tools\smc2_tool.py gen-multiaxis --axes 3 -o MultiAxis_3Axes_GlobalVariables.tsv
+
+# 3. Read-only Omron FINS/UDP PLC diagnostics
+.venv\Scripts\python.exe tools\fins_diag_tool.py --ip 192.168.250.1 --status --clock --errors
+.venv\Scripts\python.exe tools\fins_diag_tool.py --ip 192.168.250.1 --read DM:100:4
+
+# 4. Direct USB discovery, driver health, and G5 snapshot backup
+.venv\Scripts\python.exe tools\usb_direct_tool.py scan
+.venv\Scripts\python.exe tools\usb_direct_tool.py driver-check
+.venv\Scripts\python.exe tools\usb_direct_tool.py g5-dump -o g5_usb_backup.json
+```

@@ -24,8 +24,8 @@ def test_conftest_timeout_defaults_and_options(request: Any) -> None:
 
 def test_build_and_release_scripts_have_timeout_guards() -> None:
     """Verify build_exe.ps1 and package_release.ps1 declare timeout parameters and WaitForExit."""
-    build_ps1 = (ROOT_DIR / "build_exe.ps1").read_text(encoding="utf-8")
-    pkg_ps1 = (ROOT_DIR / "package_release.ps1").read_text(encoding="utf-8")
+    build_ps1 = (ROOT_DIR / "scripts" / "build_exe.ps1").read_text(encoding="utf-8")
+    pkg_ps1 = (ROOT_DIR / "scripts" / "package_release.ps1").read_text(encoding="utf-8")
 
     assert "BuildTimeoutSec" in build_ps1
     assert "SmokeTimeoutSec" in build_ps1

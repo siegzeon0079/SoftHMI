@@ -64,17 +64,17 @@ def evaluate_driver_health(
     svc_upper = svc.upper()
     if problem_code != 0:
         hint = (
-            "Omron CX-Drive G5 USB driver (or local Drivers/G5-Series)"
+            "Omron CX-Drive G5 USB driver"
             if pid == PID_G5_SERVO
-            else "Omron Sysmac Studio / NS PLC USB driver (or local Drivers/PLC_NS)"
+            else "Omron Sysmac Studio / NS PLC USB driver"
         )
         return False, f"PnP problem code {problem_code} (reinstall {hint})."
 
     if not svc:
         hint = (
-            "Omron CX-Drive G5 USB driver (or local Drivers/G5-Series)"
+            "Omron CX-Drive G5 USB driver"
             if pid == PID_G5_SERVO
-            else "Omron Sysmac Studio / NS PLC USB driver (or local Drivers/PLC_NS)"
+            else "Omron Sysmac Studio / NS PLC USB driver"
         )
         return False, f"No driver bound (install {hint} or bind WinUSB)."
 

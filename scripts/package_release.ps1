@@ -8,7 +8,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
-$RepoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
+$RepoRoot = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 Set-Location $RepoRoot
 
 function Invoke-ProcessWithTimeout {
@@ -79,7 +79,7 @@ if ($Lite) {
 
 $ExePath = Join-Path $RepoRoot "dist\$ExeName"
 if (-not (Test-Path $ExePath)) {
-    throw "dist\$ExeName not found. Run .\build_exe.ps1$(if ($Lite) { ' -Lite' }) first."
+    throw "dist\$ExeName not found. Run .\scripts\build_exe.ps1$(if ($Lite) { ' -Lite' }) first."
 }
 
 if ($CertThumbprint) {
@@ -113,24 +113,32 @@ if (Test-Path $StagingDir) {
 New-Item -ItemType Directory -Path $StagingDir -Force | Out-Null
 
 Copy-Item $ExePath (Join-Path $StagingDir $ExeName)
-foreach ($Doc in @("README.md", "CHANGELOG.md", "TODO.md")) {
+foreach ($Doc in @("README.md", "README.es.md", "CHANGELOG.md", "LICENSE", "SECURITY.md", "THIRD_PARTY_NOTICES.md")) {
     $DocPath = Join-Path $RepoRoot $Doc
     if (Test-Path $DocPath) {
         Copy-Item $DocPath (Join-Path $StagingDir $Doc)
+    }
+}
+$DocsDest = Join-Path $StagingDir "docs"
+New-Item -ItemType Directory -Path $DocsDest -Force | Out-Null
+foreach ($SubDoc in @("TODO.md", "HARDWARE_RESEARCH.md")) {
+    $SubDocPath = Join-Path $RepoRoot "docs\$SubDoc"
+    if (Test-Path $SubDocPath) {
+        Copy-Item $SubDocPath (Join-Path $DocsDest $SubDoc)
     }
 }
 Copy-Item -Recurse (Join-Path $RepoRoot "sysmac_plc") (Join-Path $StagingDir "sysmac_plc")
 
 $ToolsDest = Join-Path $StagingDir "tools"
 New-Item -ItemType Directory -Path $ToolsDest -Force | Out-Null
-foreach ($ToolName in @("plc_tag_checker.py", "smc2_tool.py", "fins_diag_tool.py", "usb_direct_tool.py")) {
+foreach ($ToolName in @("README.md", "plc_tag_checker.py", "smc2_tool.py", "fins_diag_tool.py", "usb_direct_tool.py")) {
     $ToolPath = Join-Path $RepoRoot "tools\$ToolName"
     if (Test-Path $ToolPath) {
         Copy-Item $ToolPath (Join-Path $ToolsDest $ToolName)
     }
 }
-foreach ($ToolDep in @("tag_profiles.py", "aphyt_patch.py", "plc_transport.py", "native_cip.py", "fins_diag.py", "usb_discovery.py", "usb_transport.py", "g5_usb_direct.py", "plc_usb_direct.py", "smc2_reader.py", "g5_catalog.py")) {
-    $DepPath = Join-Path $RepoRoot $ToolDep
+foreach ($ToolDep in @("tag_profiles.py", "aphyt_patch.py", "plc_transport.py", "native_cip.py", "fins_diag.py", "usb_discovery.py", "usb_transport.py", "g5_usb_direct.py", "plc_usb_direct.py", "smc2_reader.py", "g5_catalog.py", "drive_snapshots.py", "error_codes.py", "g5_decoders.py", "i18n.py")) {
+    $DepPath = Join-Path $RepoRoot "src\$ToolDep"
     if (Test-Path $DepPath) {
         Copy-Item $DepPath (Join-Path $StagingDir $ToolDep)
     }

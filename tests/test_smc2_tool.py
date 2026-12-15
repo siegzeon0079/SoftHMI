@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 import zipfile
 from pathlib import Path
@@ -132,11 +133,14 @@ def test_verify_detects_duplicates(project: Path, tmp_path: Path) -> None:
     assert any("duplicate" in p for p in st.verify_archive(dup))
 
 
-@pytest.mark.skipif(not (ROOT_DIR / "pruebaplc.smc2").exists(), reason="real project not present")
+_REAL_SMC2 = os.environ.get("SOFTHMI_REAL_SMC2", "").strip()
+
+
+@pytest.mark.skipif(not _REAL_SMC2 or not Path(_REAL_SMC2).is_file(), reason="SOFTHMI_REAL_SMC2 not set")
 def test_real_project_sync_roundtrip(tmp_path: Path) -> None:
-    src = ROOT_DIR / "pruebaplc.smc2"
+    src = Path(_REAL_SMC2)
     original = src.read_bytes()
-    out = tmp_path / "pruebaplc_synced.smc2"
+    out = tmp_path / "project_synced.smc2"
     tsv = ROOT_DIR / "sysmac_plc" / "TestLadder_GlobalVariables.tsv"
     assert st.main(["sync", str(src), "--tsv", str(tsv), "-o", str(out)]) == 0
     assert src.read_bytes() == original

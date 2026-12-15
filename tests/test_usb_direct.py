@@ -64,7 +64,7 @@ def test_parse_vid_pid_and_omron_device_classification() -> None:
 
     # Missing or errored driver guidance
     ready_missing, note_missing = evaluate_driver_health(PID_G5_SERVO, "", 0)
-    assert ready_missing is False and "Drivers/G5-Series" in note_missing
+    assert ready_missing is False and "CX-Drive G5 USB driver" in note_missing
     ready_err, note_err = evaluate_driver_health(PID_SYSMAC_PLC, "NSX_CUSB", 28)
     assert ready_err is False and "problem code 28" in note_err
 
@@ -262,11 +262,11 @@ def test_usb_direct_dialog_role_gating_1024x720_and_packaging(qapp: Any, tmp_pat
         ctrl.shutdown()
         ctrl.window.close()
 
-    spec_text = (ROOT_DIR / "SoftHMI.spec").read_text(encoding="utf-8")
+    spec_text = (ROOT_DIR / "scripts" / "SoftHMI.spec").read_text(encoding="utf-8")
     for mod in ("usb_discovery", "usb_transport", "g5_usb_direct", "plc_usb_direct", "usb_direct_dialog"):
         assert f'"{mod}"' in spec_text
 
-    ps1_text = (ROOT_DIR / "package_release.ps1").read_text(encoding="utf-8")
+    ps1_text = (ROOT_DIR / "scripts" / "package_release.ps1").read_text(encoding="utf-8")
     assert '"usb_direct_tool.py"' in ps1_text
     assert '"usb_discovery.py"' in ps1_text
     assert "Drivers" not in ps1_text

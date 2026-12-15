@@ -371,13 +371,13 @@ def test_hmi_designer_connection_backend_selector(qapp: Any) -> None:
 
 
 def test_spec_and_release_script_include_native_cip() -> None:
-    spec_text = (ROOT_DIR / "SoftHMI.spec").read_text(encoding="utf-8")
+    spec_text = (ROOT_DIR / "scripts" / "SoftHMI.spec").read_text(encoding="utf-8")
     assert '"plc_transport"' in spec_text
     assert '"native_cip"' in spec_text
     assert 'collect_submodules("aphyt")' not in spec_text
     assert '"aphyt"' in spec_text
 
-    ps1_text = (ROOT_DIR / "package_release.ps1").read_text(encoding="utf-8")
+    ps1_text = (ROOT_DIR / "scripts" / "package_release.ps1").read_text(encoding="utf-8")
     assert '"plc_transport.py"' in ps1_text
     assert '"native_cip.py"' in ps1_text
 

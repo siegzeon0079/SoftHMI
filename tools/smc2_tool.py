@@ -557,8 +557,9 @@ def diff_archives(a: Project, b: Project) -> list[str]:
 def audit_project(path: Path, motor_model: str = "R88M-K20030H-BS2") -> list[dict[str, str]]:
     """Run an offline pre-transfer safety & readiness audit on an ``.smc2`` archive."""
     root_dir = Path(__file__).resolve().parent.parent
-    if str(root_dir) not in sys.path:
-        sys.path.insert(0, str(root_dir))
+    for _p in (root_dir / "src", root_dir):
+        if _p.is_dir() and str(_p) not in sys.path:
+            sys.path.insert(0, str(_p))
     from g5_catalog import validate_motor_drive_pairing
     from smc2_reader import read_smc2
 

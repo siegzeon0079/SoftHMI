@@ -352,7 +352,7 @@ def test_h20_split_modules_and_backwards_compatible_reexports() -> None:
     assert issubclass(SoftHMIController, ui_customization.CustomizationMixin)
     assert issubclass(SoftHMIController, ui_smc2_drives.Smc2DrivesMixin)
 
-    spec_txt = (ROOT_DIR / "SoftHMI.spec").read_text(encoding="utf-8")
+    spec_txt = (ROOT_DIR / "scripts" / "SoftHMI.spec").read_text(encoding="utf-8")
     for mod in (
         "aphyt_patch",
         "axis_dialog",

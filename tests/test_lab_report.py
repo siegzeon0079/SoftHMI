@@ -33,7 +33,7 @@ def test_render_html_and_markdown_escapes_and_embeds_chart(tmp_path: Path) -> No
         tag_profile="Test Ladder (Section0)",
         active_axis={"axis_id": "MC_Axis000", "ecat_node": 2, "tag_prefix": "", "drive_model": "R88D-KN02H-ECT"},
         axes=[{"axis_id": "MC_Axis000", "label": "Axis 0", "tag_prefix": "", "ecat_node": 2, "drive_model": "R88D-KN02H-ECT", "display_unit": "mm", "pulses_per_rev": 10000.0}],
-        smc2_info={"project_name": "pruebaplc", "drive_model": "R88D-KN02H-ECT"},
+        smc2_info={"project_name": "sample_project", "drive_model": "R88D-KN02H-ECT"},
         display_unit="mm",
         scale_pls_per_unit=100.0,
         pulses_per_rev=10000.0,

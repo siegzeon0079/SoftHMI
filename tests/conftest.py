@@ -4,12 +4,18 @@ from __future__ import annotations
 
 import faulthandler
 import os
+from pathlib import Path
 import sys
 import threading
 import time
 from typing import Any, Callable
 
 import pytest
+
+_ROOT_DIR = Path(__file__).resolve().parent.parent
+for _p in (_ROOT_DIR / "src", _ROOT_DIR):
+    if _p.is_dir() and str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
 
 DEFAULT_TEST_TIMEOUT_SEC = 30.0
 DEFAULT_SUITE_TIMEOUT_SEC = 180.0

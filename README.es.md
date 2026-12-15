@@ -64,7 +64,7 @@ Edite el diseño visualmente en Qt Designer:
 - **Visualización Industrial y Telemetría de Laboratorio:** `ServoMotorGaugeWidget` animado, lámparas piloto circulares, gráfica PyQtGraph de doble eje Y con **Pause Trend**, **Peak Hold** (Velocidad / RPM / Torque + Reset), **Export PNG**, reproducción sin conexión **Load CSV** con cursor interactivo, **Record CSV**, diagnósticos de Bloques de Función en la Pestaña 3, auditoría CIP **Verify PLC Tags** (`tag_audit_dialog.py`) y decodificador de `ErrorID` Omron (`error_codes.py`).
 - **Pestaña Secuencia y Enseñanza (`Sequence & Teach`):** Cree rutinas multipaso (`Home`, `MoveRelative`, `Dwell`, `WaitTag` con timeout, `JumpIf` condicional), **Teach Pos** desde la posición actual, ciclo único o **Loop**, y guardar/cargar recetas JSON (`sequence_runner.py`).
 - **Auto-Importación `.smc2` y Parámetros G5 (`Load .smc2` / `Drive Params`):** Extrae IP del controlador, nodo EtherCAT, escalamiento/límites de `MC_Axis000` y parámetros `Pn*` directamente desde archivos `.smc2` (`smc2_reader.py`), y compara contra el drive en vivo mediante el buzón CoE SDO opcional `EC_CoESDORead` (`HMI_SDO_*`).
-- **Suite de Puesta en Marcha Accurax G5 EtherCAT (`R88D-KN02H-ECT`):** Incluye Escáner de Red EtherCAT (`drive_scanner_dialog.py`), escritura CoE SDO protegida para Ingeniero / Config (`4100h`) / Guardar en EEPROM (`1010:01`) / Restaurar Valores de Fábrica (`1011:01`), monitor CiA 402/STO e historial `10F3` (`drive_diag_dialog.py`), Modos de Operación / Límites Dinámicos de Torque / Backlash / Touch Probe, Asistente de Sintonización y Supresión de Vibración con tendencia `60F4h` de Error de Seguimiento (`tuning_dialog.py`), validación Motor-Drive + Encóder Absoluto `4102h` y Seguimiento de Mantenimiento Preventivo (`maintenance_dialog.py`). Referencia de hardware y cableado: [Research.md](Research.md).
+- **Suite de Puesta en Marcha Accurax G5 EtherCAT (`R88D-KN02H-ECT`):** Incluye Escáner de Red EtherCAT (`drive_scanner_dialog.py`), escritura CoE SDO protegida para Ingeniero / Config (`4100h`) / Guardar en EEPROM (`1010:01`) / Restaurar Valores de Fábrica (`1011:01`), monitor CiA 402/STO e historial `10F3` (`drive_diag_dialog.py`), Modos de Operación / Límites Dinámicos de Torque / Backlash / Touch Probe, Asistente de Sintonización y Supresión de Vibración con tendencia `60F4h` de Error de Seguimiento (`tuning_dialog.py`), validación Motor-Drive + Encóder Absoluto `4102h` y Seguimiento de Mantenimiento Preventivo (`maintenance_dialog.py`). Referencia de hardware y cableado: [docs/HARDWARE_RESEARCH.md](docs/HARDWARE_RESEARCH.md).
 - **Localización Inglés / Español (EN / ES):** Cambie en vivo entre English y Español en **HMI Designer** (`i18n.py`), traduciendo pestañas, controles, widgets personalizados, códigos de falla Omron/G5 y reportes HTML/Markdown exportados.
 - **Herramientas Offline de Puesta en Marcha, Perfil y Laboratorio (Fase 9):**
   - **Asistente de Puesta en Marcha en Banco (`commissioning_dialog.py`):** Lista de 9 pasos (CN8 STO, freno 24 VDC, deshabilitación CN1 sin cable `3504=1` / `3400=0`, límites seguros de torque al 30% `60E0`/`60E1`, verificación en vivo y exportación Markdown).
@@ -74,7 +74,7 @@ Edite el diseño visualmente en Qt Designer:
 - **Soporte Multi-Eje Dinámico (`MC_Axis000..N`):** Cambie de eje mediante `cbo_active_axis`, abra **All Axes...** (`MultiAxisOverviewDialog`) para ver tarjetas simultáneas de todos los ejes + **STOP ALL** / **SERVO OFF ALL**, y ejecute recetas multi-eje `SequenceStep(axis_id=...)`.
 - **Herramienta USB Directa (`UsbDirectDialog` / `tools/usb_direct_tool.py`):** Descubrimiento en Windows vía SetupAPI/CfgMgr32 (`VID_0590`), verificación de salud de drivers (`PTUDS7`, `NSX_CUSB`, `WinUSB`), sonda de solo lectura, respaldo de `Pn*` en G5 CN7 hacia `DriveSnapshot` y diagnóstico FINS-over-USB en PLC. Los drivers propietarios de Omron se instalan por separado desde Omron y nunca se incluyen en el repositorio.
 - **Historial Persistente de Alarmas y Reconocimiento:** Guarda alarmas en `logs/alarm_history.json` (`alarm_manager.py`), exporta CSV/JSON y exige **`Require Ack`** antes de `MC_Reset` cuando está habilitado.
-- **Roles de Usuario y Empaquetado:** Alterne entre **`Operator`**, **`Instructor`** y **`Engineer`** desde la barra de herramientas (`user_roles.py`, con PINs configurables en **HMI Designer**). Use **Export Setup...** / **Import Setup...** para copiar configuraciones entre PCs de laboratorio, o ejecute `.\package_release.ps1` para generar `release\SoftHMI_Release_<fecha>.zip`.
+- **Roles de Usuario y Empaquetado:** Alterne entre **`Operator`**, **`Instructor`** y **`Engineer`** desde la barra de herramientas (`user_roles.py`, con PINs configurables en **HMI Designer**). Use **Export Setup...** / **Import Setup...** para copiar configuraciones entre PCs de laboratorio, o ejecute `.\scripts\package_release.ps1` para generar `release\SoftHMI_Release_<fecha>.zip`.
 - **Protecciones de Seguridad:**
   - Presione **`Esc`** en cualquier momento mientras esté conectado para `MC_Stop` inmediato.
   - La pérdida de foco de ventana (`WindowDeactivate`) libera automáticamente `HMI_Cmd_JogFwd` y `HMI_Cmd_JogRev`.
@@ -119,9 +119,21 @@ $env:QT_QPA_PLATFORM='offscreen'
 # Ajuste los watchdogs si es necesario: --test-timeout=60 --suite-timeout=300 (o 0 para desactivar)
 
 # Recompilar dist\SoftHMI.exe (¡cierre cualquier SoftHMI.exe abierto antes!)
-.\build_exe.ps1
-.\build_exe.ps1 -Lite
+.\scripts\build_exe.ps1
+.\scripts\build_exe.ps1 -Lite
 ```
+
+---
+
+## 4b. Estructura del Repositorio
+- `main.py`, `main_window.ui`, `styles.qss` — punto de entrada y diseño visual/hoja de estilos Qt Designer
+- [`src/`](src/) — módulos internos en Python (transportes CIP/FINS/USB, simulador de movimiento, diálogos PySide6, i18n, roles)
+- [`tools/`](tools/README.md) — utilidades CLI independientes (`plc_tag_checker.py`, `smc2_tool.py`, `fins_diag_tool.py`, `usb_direct_tool.py`)
+- [`sysmac_plc/`](sysmac_plc/README.md) — guías Ladder/ST de Sysmac Studio y tablas TSV `Publish Only`
+- [`scripts/`](scripts/build_exe.ps1) — scripts de compilación PyInstaller (`SoftHMI.spec`, `build_exe.ps1`) y empaquetado (`package_release.ps1`)
+- [`docs/`](docs/HARDWARE_RESEARCH.md) — notas de hardware (`HARDWARE_RESEARCH.md`) y hoja de ruta (`TODO.md`)
+- `tests/` — suite `pytest` sin conexión (Modo Simulación + servidores locales simulados CIP/FINS/USB)
+- [CONTRIBUTING.md](CONTRIBUTING.md) — guía de contribución y verificación PR
 
 ---
 

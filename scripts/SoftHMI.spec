@@ -114,14 +114,16 @@ excluded_modules = [
     "scipy",
 ]
 
+repo_root = Path(SPECPATH).resolve().parent  # noqa: F821
+
 a = Analysis(
-    ["main.py"],
-    pathex=[],
+    [str(repo_root / "main.py")],
+    pathex=[str(repo_root / "src"), str(repo_root)],
     binaries=designer_binaries,
     datas=[
-        ("main_window.ui", "."),
-        ("styles.qss", "."),
-        ("assets", "assets"),
+        (str(repo_root / "main_window.ui"), "."),
+        (str(repo_root / "styles.qss"), "."),
+        (str(repo_root / "assets"), "assets"),
     ],
     hiddenimports=hidden_imports,
     hookspath=[],
@@ -140,7 +142,7 @@ exe = EXE(
     a.datas,
     [],
     name="SoftHMI-Lite" if lite_build else "SoftHMI",
-    icon="assets/softhmi.ico",
+    icon=str(repo_root / "assets" / "softhmi.ico"),
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

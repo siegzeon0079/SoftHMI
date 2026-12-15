@@ -5,6 +5,8 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+$RepoRoot = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
+Set-Location $RepoRoot
 
 function Invoke-ProcessWithTimeout {
     param(
@@ -71,13 +73,13 @@ if (Test-Path $exeTarget) {
         )
         $fs.Dispose()
     } catch {
-        Write-Error "$exeTarget is currently running or locked. Close SoftHMI first, then re-run .\build_exe.ps1."
+        Write-Error "$exeTarget is currently running or locked. Close SoftHMI first, then re-run .\scripts\build_exe.ps1."
         exit 1
     }
 }
 
 $buildRes = Invoke-ProcessWithTimeout -FilePath ".venv\Scripts\pyinstaller.exe" `
-    -ArgumentList @("--noconfirm", "--clean", "SoftHMI.spec") `
+    -ArgumentList @("--noconfirm", "--clean", "--workpath", "build", "--distpath", "dist", "scripts\SoftHMI.spec") `
     -TimeoutSec $BuildTimeoutSec `
     -Label "PyInstaller build ($exeName)" `
     -NoNewWindow
