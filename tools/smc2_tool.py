@@ -807,6 +807,117 @@ def _cmd_audit(args: argparse.Namespace) -> int:
     return 1 if has_fail else 0
 
 
+SHARED_STATION_GLOBAL_NAMES: frozenset[str] = frozenset(
+    {
+        "HMI_Heartbeat",
+        "HMI_Sts_PLCRun",
+        "HMI_Sts_ECATOk",
+        "HMI_Sts_WdTrip",
+        "HMI_Sts_EStop",
+        "HMI_Cmd_MCEnable",
+        "HMI_Cmd_StartPg",
+        "HMI_Sts_Lock1",
+        "mc_en",
+        "startpg",
+        "Lock1",
+    }
+)
+
+
+def _prefix_axis_tag(name: str, axis_idx: int) -> str:
+    if axis_idx <= 0 or name in SHARED_STATION_GLOBAL_NAMES:
+        return name
+    pfx = f"Ax{axis_idx}_"
+    if name.startswith("HMI_"):
+        return f"HMI_{pfx}{name[4:]}"
+    return f"{pfx}{name}"
+
+
+def generate_multiaxis_tsv(
+    num_axes: int = 3,
+    profile: str = "Standard (HMI_*)",
+    *,
+    include_sdo: bool = True,
+) -> str:
+    """Generate a deduplicated Sysmac Global Variable TSV for ``num_axes`` servo axes."""
+    if num_axes < 1:
+        raise Smc2Error(f"num_axes must be >= 1 (got {num_axes}).")
+
+    sysmac_dir = Path(__file__).resolve().parent.parent / "sysmac_plc"
+    if profile == "Standard (HMI_*)":
+        base_path = sysmac_dir / "GlobalVariables_Sysmac.tsv"
+    elif profile == "Test Ladder (Section0)":
+        base_path = sysmac_dir / "TestLadder_GlobalVariables.tsv"
+    else:
+        raise Smc2Error(f"Unknown profile '{profile}'. Expected 'Standard (HMI_*)' or 'Test Ladder (Section0)'.")
+
+    lines = [ln for ln in base_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    if not lines:
+        raise Smc2Error(f"Base TSV is empty: {base_path}")
+    header = lines[0]
+    base_rows = [ln.split("\t") for ln in lines[1:]]
+
+    out_lines: list[str] = [header]
+    seen_lower: set[str] = set()
+
+    for cols in base_rows:
+        name = cols[0].strip()
+        if not name or name.lower() in seen_lower:
+            continue
+        seen_lower.add(name.lower())
+        out_lines.append("\t".join(cols))
+
+    for axis_idx in range(1, num_axes):
+        axis_tag = f"MC_Axis{axis_idx:03d}"
+        for cols in base_rows:
+            name = cols[0].strip()
+            if not name or name in SHARED_STATION_GLOBAL_NAMES:
+                continue
+            new_name = _prefix_axis_tag(name, axis_idx)
+            if new_name.lower() in seen_lower:
+                continue
+            seen_lower.add(new_name.lower())
+            row_copy = list(cols)
+            row_copy[0] = new_name
+            if len(row_copy) >= 8 and "MC_Axis000" in row_copy[7]:
+                row_copy[7] = row_copy[7].replace("MC_Axis000", axis_tag)
+            elif len(row_copy) >= 8:
+                row_copy[7] = f"{row_copy[7]} ({axis_tag})".strip()
+            out_lines.append("\t".join(row_copy))
+
+    if include_sdo:
+        sdo_path = sysmac_dir / "SDO_Mailbox_GlobalVariables.tsv"
+        if sdo_path.exists():
+            for ln in sdo_path.read_text(encoding="utf-8").splitlines()[1:]:
+                if not ln.strip():
+                    continue
+                cols = ln.split("\t")
+                name = cols[0].strip()
+                if name and name.lower() not in seen_lower:
+                    seen_lower.add(name.lower())
+                    out_lines.append(ln)
+
+    return "\n".join(out_lines) + "\n"
+
+
+def _cmd_gen_multiaxis(args: argparse.Namespace) -> int:
+    tsv_text = generate_multiaxis_tsv(
+        num_axes=int(args.axes),
+        profile=args.profile,
+        include_sdo=not args.no_sdo,
+    )
+    if args.output:
+        out_path = Path(args.output)
+        if out_path.exists() and not args.force:
+            raise Smc2Error(f"Output already exists: {out_path} (pass --force to overwrite)")
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(tsv_text, encoding="utf-8")
+        print(f"Wrote multi-axis Sysmac TSV ({args.axes} axes) to {out_path}")
+    else:
+        print(tsv_text, end="")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -855,6 +966,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("project")
     add_edit_args(p)
     p.set_defaults(fn=_cmd_fix_section0)
+
+    p = sub.add_parser("gen-multiaxis")
+    p.add_argument("--axes", type=int, default=3, help="Number of servo axes (default: 3)")
+    p.add_argument(
+        "--profile",
+        choices=["Standard (HMI_*)", "Test Ladder (Section0)"],
+        default="Standard (HMI_*)",
+    )
+    p.add_argument("--no-sdo", action="store_true", help="Omit shared HMI_SDO_* mailbox tags")
+    p.add_argument("-o", "--output", help="Write TSV to file (default: stdout)")
+    p.add_argument("--force", action="store_true", help="Overwrite existing output file")
+    p.set_defaults(fn=_cmd_gen_multiaxis)
     return ap
 
 

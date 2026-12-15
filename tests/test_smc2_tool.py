@@ -145,3 +145,32 @@ def test_real_project_sync_roundtrip(tmp_path: Path) -> None:
     assert len(published) == len(st.read_tsv(tsv))
     changed = st.diff_archives(st.Project(src), st.Project(out))
     assert len(changed) == 2, changed  # only the globals table and the POU table
+
+
+
+def test_gen_multiaxis_tsv_and_sync_into_smc2(project: Path, tmp_path: Path) -> None:
+    out_tsv = tmp_path / "multiaxis_3.tsv"
+    assert st.main(["gen-multiaxis", "--axes", "3", "-o", str(out_tsv)]) == 0
+    rows = st.read_tsv(out_tsv)
+    names = [r["Name"] for r in rows]
+    assert len(names) == len({n.lower() for n in names})
+
+    for expected in (
+        "HMI_Act_Pos",
+        "HMI_Ax1_Act_Pos",
+        "HMI_Ax2_Act_Pos",
+        "HMI_Ax2_Act_FollowErr",
+        "HMI_SDO_NodeAdr",
+    ):
+        assert expected in names
+
+    # Shared station globals appear once
+    assert names.count("HMI_Heartbeat") == 1
+    assert names.count("HMI_Sts_EStop") == 1
+
+    # Sync generated 3-axis TSV into a synthetic .smc2 archive cleanly
+    synced = tmp_path / "synced_3axis.smc2"
+    assert st.main(["sync", str(project), "--tsv", str(out_tsv), "-o", str(synced)]) == 0
+    assert st.verify_archive(synced) == []
+    published = [v for v in st.Project(synced).global_table().vars if v.publication != "NoPublication"]
+    assert len(published) >= len(names)
