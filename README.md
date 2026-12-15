@@ -3,7 +3,9 @@
 [![CI](https://github.com/siegzeon0079/SoftHMI/actions/workflows/ci.yml/badge.svg)](https://github.com/siegzeon0079/SoftHMI/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-Standalone PySide6 + PyQtGraph desktop HMI replacing Omron NA-Soft for an educational motion-control training station. **SoftHMI is primarily an HMI application**: it connects to any Omron NJ301-1100 exposing published global CIP variables (`Publish Only`), so PLC-side ladder/ST additions are minimal and optional depending on which bench functions you want to drive from the HMI.
+**English** | [Español](README.es.md)
+
+Standalone PySide6 + PyQtGraph desktop HMI designed as an open-source alternative to Omron NA-Soft for an educational motion-control training station. **SoftHMI is primarily an HMI application**: it connects to any Omron NJ301-1100 exposing published global CIP variables (`Publish Only`), so PLC-side ladder/ST additions are minimal and optional depending on which bench functions you want to drive from the HMI.
 - **PLC:** Omron NJ301-1100 (Sysmac Studio v1.30 / v1.60)
 - **Servo Drive & Motor:** Omron Accurax G5 EtherCAT (`R88D-KN02H-ECT`) + `R88M-K20030H-BS2`
 - **Protocol:** EtherNet/IP CIP symbolic tag read/write via zero-dependency `NativeCipTransport` (default, `0x0A` UCMM batching) or optional `aphyt` ([requirements-aphyt.txt](requirements-aphyt.txt), GPLv2), selectable in **HMI Designer** or `--backend aphyt`
@@ -124,7 +126,18 @@ $env:QT_QPA_PLATFORM='offscreen'
 
 ---
 
-## 5. License & Notices
+## 5. License, Credits, AI Notice & Trademarks
 - **License:** [MIT License](LICENSE)
 - **Third-Party Notices:** [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) (`PySide6` LGPLv3, `pyqtgraph` MIT, `numpy` BSD-3-Clause; optional `aphyt` GPLv2 is unbundled via [requirements-aphyt.txt](requirements-aphyt.txt))
 - **Security & Safety Policy:** [SECURITY.md](SECURITY.md)
+
+### AI-Assisted Development
+SoftHMI was developed, tested, and documented with the assistance of AI coding tools under human direction, review, and physical bench validation. Always review the code and validate behavior in Simulation Mode before operating live hardware.
+
+### Credits & Reference Projects
+- **Core Stack:** [PySide6](https://doc.qt.io/qtforpython-6/) (LGPLv3), [PyQtGraph](https://www.pyqtgraph.org/) (MIT), [NumPy](https://numpy.org/) (BSD-3-Clause), and [PyInstaller](https://pyinstaller.org/) (build tool).
+- **EtherNet/IP CIP Reference:** [`aphyt`](https://github.com/aphyt/aphytcomm) by Joseph Ryan (GNU GPLv2, kept optional and unbundled in [requirements-aphyt.txt](requirements-aphyt.txt)), referenced for Omron NJ/NX CIP compatibility analysis. SoftHMI's default `NativeCipTransport` (`native_cip.py`) is an independent pure-Python implementation using only `socket` and `struct`.
+- **Standards & Documentation Referenced:** ODVA EtherNet/IP™ / CIP™, CiA 402 (CANopen over EtherCAT®), PLCopen Motion Control, Omron FINS, and Omron *W508* / *I576* manuals (referenced for interoperability only; no vendor manuals or drivers are redistributed).
+
+### Trademarks & Non-Affiliation
+SoftHMI is an independent open-source educational project and is **not** affiliated with, endorsed by, or sponsored by OMRON Corporation, Beckhoff Automation GmbH, Panasonic Corporation, ODVA, Inc., The Qt Company Ltd., or Microsoft Corporation. **OMRON**, **SYSMAC**, **Sysmac Studio**, **NA-Soft**, **CX-Drive**, **Accurax G5**, and **FINS** are trademarks of OMRON Corporation; **EtherCAT®** is a registered trademark licensed by Beckhoff Automation GmbH; **EtherNet/IP™** and **CIP™** are trademarks of ODVA, Inc.; **MINAS** is a trademark of Panasonic Corporation; **Qt®** and **PySide** are trademarks of The Qt Company Ltd.; **Windows®** is a trademark of Microsoft Corporation. Model numbers (e.g., `NJ301-1100`, `R88D-KN02H-ECT`, `R88M-K20030H-BS2`) are cited strictly for technical identification. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

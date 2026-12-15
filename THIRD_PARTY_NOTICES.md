@@ -22,3 +22,34 @@ This document summarizes the licenses of third-party dependencies and excluded v
 - **Omron USB Drivers (`Drivers/`, `*.sys`, `*.cat`, `*.inf`):** Proprietary Omron / Panasonic USB driver packages are excluded via `.gitignore` and never redistributed in this repository or in `SoftHMI.exe` releases. Install official drivers directly from Omron (CX-Drive / Sysmac Studio) when using live hardware over USB.
 - **Omron User Manuals (`*.pdf`):** Proprietary Omron documentation (e.g., *i576*, *w508*) is excluded via `.gitignore` and not redistributed.
 - **Sysmac Studio Project Archives (`*.smc2`):** Site-specific `.smc2` project archives are excluded via `.gitignore`.
+
+## Development & Packaging Tools (`requirements-dev.txt`)
+
+| Package | License | Notes |
+|---|---|---|
+| `ruff` | **MIT** | Linting and static checks. |
+| `pytest` | **MIT** | Automated offline test suite. |
+| `PyInstaller` | **GPLv2 with Bootloader Exception** | Build-time packager only (`build_exe.ps1` / `SoftHMI.spec`). |
+
+## Reference Projects & Standards Acknowledgements
+
+- **`aphyt` (`aphytcomm`, Joseph Ryan):** Optional legacy EtherNet/IP CIP library for Omron NJ/NX controllers (`requirements-aphyt.txt`, GNU GPLv2), also referenced for Omron CIP compatibility analysis. SoftHMI's default `NativeCipTransport` (`native_cip.py`) is an independent, clean-room pure-Python implementation built on Python's standard-library `socket` and `struct` modules.
+- **Open Industrial Protocols & Standards:** ODVA EtherNet/IP™ and Common Industrial Protocol (CIP™), CiA 402 (CANopen over EtherCAT® drives and motion control profile), PLCopen Motion Control function blocks, and Omron FINS protocol (referenced for read-only diagnostics in `fins_diag.py` and `plc_usb_direct.py`).
+- **Vendor Technical Documentation (Reference Only, Not Redistributed):** Omron *W508 NJ/NX-series Motion Control Instructions Reference Manual* and Omron *I576 Accurax G5 Servomotors/Drives with EtherCAT® Control User's Manual*, cited strictly for technical interoperability, object dictionary metadata, and fault code lookup.
+
+## AI-Assisted Development Notice
+
+SoftHMI was designed, implemented, tested, and documented with the assistance of AI coding tools under human direction, code review, and bench hardware validation. Users and engineers are responsible for reviewing the source code, validating behavior in Simulation Mode, and performing full safety checks before connecting to physical machinery.
+
+## Trademarks & Non-Affiliation Notice
+
+**SoftHMI is an independent open-source educational project.** It is **not** affiliated with, endorsed by, sponsored by, or officially supported by OMRON Corporation, Beckhoff Automation GmbH, Panasonic Corporation, ODVA, Inc., The Qt Company Ltd., or Microsoft Corporation.
+
+All product names, logos, and brands are property of their respective owners and are used strictly for technical identification and interoperability:
+
+- **OMRON**, **SYSMAC**, **Sysmac Studio**, **NA-Soft**, **CX-Drive**, **Accurax G5**, **NJ-series**, and **FINS** are trademarks or registered trademarks of OMRON Corporation.
+- **EtherCAT®** is a registered trademark and patented technology, licensed by Beckhoff Automation GmbH, Germany.
+- **EtherNet/IP™** and **CIP™** are trademarks of ODVA, Inc.
+- **MINAS** is a trademark of Panasonic Corporation.
+- **Qt®** and **PySide** are trademarks of The Qt Company Ltd.
+- **Windows®** and **PowerShell** are trademarks of Microsoft Corporation.
