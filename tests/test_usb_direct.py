@@ -497,3 +497,53 @@ def test_usb_direct_dialog_async_progress_and_cancel(
     assert wait_until(lambda: dlg2._worker is None)
     assert t("dlg.usb_direct.op_cancelled") in dlg2.txt_output.toPlainText()
     dlg2.close()
+
+
+def test_usb_direct_dialog_hotplug_auto_refresh(qapp: Any, wait_until: Any) -> None:
+    from usb_direct_dialog import UsbDirectDialog
+
+    dev_g5 = build_omron_device_from_record(
+        r"USB\VID_0590&PID_0085\001", driver_service="PTUDS7", interface_path=r"\\?\usb#g5"
+    )
+    dev_plc = build_omron_device_from_record(
+        r"USB\VID_0590&PID_005B\002", driver_service="NSX_CUSB", interface_path=r"\\?\usb#plc"
+    )
+    assert dev_g5 is not None and dev_plc is not None
+
+    attached: list[Any] = []
+    dlg = UsbDirectDialog(
+        enumerator=lambda: list(attached),
+        transport_factory=lambda _b: MockUsbTransport(),
+        hotplug_interval_ms=30,
+    )
+    try:
+        dlg.show()
+        assert dlg.tbl_devices.rowCount() == 0
+
+        # Plugging G5 device updates table automatically
+        attached.append(dev_g5)
+        assert wait_until(lambda: dlg.tbl_devices.rowCount() == 1)
+        assert "1 detected" in dlg.lbl_op_status.text()
+
+        # Plugging second device & selecting row 1 preserves selection and custom txt_output on unchanged ticks
+        attached.append(dev_plc)
+        assert wait_until(lambda: dlg.tbl_devices.rowCount() == 2)
+        dlg.tbl_devices.selectRow(1)
+        dlg.txt_output.setPlainText("keep-existing-probe-output")
+        qapp.processEvents()
+        dlg._on_hotplug_tick()
+        assert dlg.tbl_devices.currentRow() == 1
+        assert dlg.txt_output.toPlainText() == "keep-existing-probe-output"
+
+        # Disabling auto-refresh stops hot-plug updates
+        dlg.chk_auto_refresh.setChecked(False)
+        attached.clear()
+        for _ in range(4):
+            qapp.processEvents()
+        assert dlg.tbl_devices.rowCount() == 2
+
+        # Manual refresh still picks up unplugged state
+        dlg.refresh_devices()
+        assert dlg.tbl_devices.rowCount() == 0
+    finally:
+        dlg.close()

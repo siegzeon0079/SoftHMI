@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from pathlib import Path
+import sys
 import threading
 from typing import Any, Callable
 
-from PySide6.QtCore import QThread, Signal, Slot
-from PySide6.QtGui import QCloseEvent, QColor
+from PySide6.QtCore import QThread, QTimer, Signal, Slot
+from PySide6.QtGui import QCloseEvent, QColor, QHideEvent, QShowEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -93,6 +94,7 @@ class UsbDirectDialog(QDialog):
         enumerator: Callable[[], list[OmronUsbDevice]] = enumerate_omron_usb_devices,
         transport_factory: Callable[[str], UsbDirectTransport] = create_usb_transport,
         allow_hardware_writes: bool = False,
+        hotplug_interval_ms: int = 2000,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -102,6 +104,7 @@ class UsbDirectDialog(QDialog):
         self._transport_factory = transport_factory
         self._allow_hardware_writes = bool(allow_hardware_writes)
         self._devices: list[OmronUsbDevice] = []
+        self._last_device_sig: list[tuple[Any, ...]] | None = None
         self._worker: _UsbOperationThread | None = None
         self._on_op_success: Callable[[Any], None] | None = None
 
@@ -115,6 +118,17 @@ class UsbDirectDialog(QDialog):
         lbl_info.setWordWrap(True)
         lbl_info.setStyleSheet("color: #93c5fd; font-weight: 600;")
         root.addWidget(lbl_info)
+
+        options_row = QHBoxLayout()
+        self.chk_auto_refresh = QCheckBox(t("dlg.usb_direct.auto_refresh"))
+        self.chk_auto_refresh.setChecked(True)
+        options_row.addWidget(self.chk_auto_refresh)
+        options_row.addStretch(1)
+        root.addLayout(options_row)
+
+        self._hotplug_timer = QTimer(self)
+        self._hotplug_timer.setInterval(max(20, int(hotplug_interval_ms)))
+        self._hotplug_timer.timeout.connect(self._on_hotplug_tick)
 
         self.tbl_devices = QTableWidget(0, 6)
         self.tbl_devices.setHorizontalHeaderLabels(
@@ -171,13 +185,14 @@ class UsbDirectDialog(QDialog):
         self.txt_output.setMaximumHeight(150)
         root.addWidget(self.txt_output)
 
-        self.btn_refresh.clicked.connect(self.refresh_devices)
+        self.btn_refresh.clicked.connect(lambda _checked=False: self.refresh_devices())
         self.btn_probe.clicked.connect(self._on_probe_clicked)
         self.btn_g5_dump.clicked.connect(self._on_g5_dump_clicked)
         self.btn_plc_status.clicked.connect(self._on_plc_status_clicked)
         self.btn_disable_cn1.clicked.connect(self._on_disable_cn1_clicked)
         self.btn_restore_snapshot.clicked.connect(self._on_restore_snapshot_clicked)
         self.btn_cancel_op.clicked.connect(self._on_cancel_op_clicked)
+        self.chk_auto_refresh.toggled.connect(self._on_auto_refresh_toggled)
         self.btn_close.clicked.connect(self.close)
 
         self.refresh_devices()
@@ -262,12 +277,39 @@ class UsbDirectDialog(QDialog):
             self.btn_cancel_op.setEnabled(False)
             self.lbl_op_status.setText("Cancelling...")
 
+    @staticmethod
+    def _device_signature(devices: list[OmronUsbDevice]) -> list[tuple[Any, ...]]:
+        return [
+            (
+                d.vid,
+                d.pid,
+                d.instance_id,
+                d.driver_service,
+                d.problem_code,
+                d.interface_path,
+                d.ready,
+            )
+            for d in devices
+        ]
+
     @Slot()
-    def refresh_devices(self) -> None:
+    def refresh_devices(self, *, silent: bool = False) -> None:
         """Re-enumerate connected Omron ``VID_0590`` USB devices."""
-        self._devices = list(self._enumerator())
+        devices = list(self._enumerator())
+        sig = self._device_signature(devices)
+        if silent and self._last_device_sig == sig:
+            return
+        self._last_device_sig = sig
+
+        prev_selected = self._selected_device()
+        prev_instance_id = prev_selected.instance_id if prev_selected is not None else ""
+
+        self._devices = devices
         self.tbl_devices.setRowCount(len(self._devices))
+        restored_row = 0
         for row, dev in enumerate(self._devices):
+            if prev_instance_id and dev.instance_id == prev_instance_id:
+                restored_row = row
             health_txt = "READY" if dev.ready else "ISSUE"
             vals = (
                 dev.device_kind,
@@ -283,12 +325,62 @@ class UsbDirectDialog(QDialog):
                     item.setForeground(QColor("#6ee7b7" if dev.ready else "#fca5a5"))
                 self.tbl_devices.setItem(row, col, item)
         if not self._devices:
-            self.txt_output.setPlainText("No Omron (VID_0590) USB devices detected.")
+            if not silent or not self.txt_output.toPlainText().strip():
+                self.txt_output.setPlainText("No Omron (VID_0590) USB devices detected.")
         else:
-            self.tbl_devices.selectRow(0)
-            self.txt_output.setPlainText(
-                "\n".join(f"{d.friendly_name}: {d.health_note}" for d in self._devices)
+            self.tbl_devices.selectRow(restored_row)
+            if not silent or not self.txt_output.toPlainText().strip():
+                self.txt_output.setPlainText(
+                    "\n".join(f"{d.friendly_name}: {d.health_note}" for d in self._devices)
+                )
+        if silent:
+            self.lbl_op_status.setText(
+                t("dlg.usb_direct.hotplug_detected", count=len(self._devices))
             )
+
+    @Slot()
+    def _on_hotplug_tick(self) -> None:
+        if not self.isVisible() or not self.chk_auto_refresh.isChecked():
+            return
+        if self._worker is not None and self._worker.isRunning():
+            return
+        self.refresh_devices(silent=True)
+
+    @Slot(bool)
+    def _on_auto_refresh_toggled(self, checked: bool) -> None:
+        if checked and self.isVisible():
+            self._hotplug_timer.start()
+        else:
+            self._hotplug_timer.stop()
+
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        if self.chk_auto_refresh.isChecked():
+            self._hotplug_timer.start()
+
+    def hideEvent(self, event: QHideEvent) -> None:
+        self._hotplug_timer.stop()
+        super().hideEvent(event)
+
+    def nativeEvent(self, eventType: Any, message: Any) -> tuple[bool, int]:
+        if sys.platform == "win32" and self.chk_auto_refresh.isChecked():
+            try:
+                import ctypes.wintypes
+
+                msg = ctypes.wintypes.MSG.from_address(int(message))
+                WM_DEVICECHANGE = 0x0219
+                DBT_DEVNODES_CHANGED = 0x0007
+                DBT_DEVICEARRIVAL = 0x8000
+                DBT_DEVICEREMOVECOMPLETE = 0x8004
+                if msg.message == WM_DEVICECHANGE and msg.wParam in (
+                    DBT_DEVNODES_CHANGED,
+                    DBT_DEVICEARRIVAL,
+                    DBT_DEVICEREMOVECOMPLETE,
+                ):
+                    QTimer.singleShot(150, lambda: self.refresh_devices(silent=True))
+            except Exception:
+                pass
+        return super().nativeEvent(eventType, message)
 
     def _open_device_transport(self, dev: OmronUsbDevice) -> UsbDirectTransport:
         backend = "pyusb" if dev.driver_service.upper() in ("WINUSB", "LIBUSBK", "LIBUSB0") else "win32"
@@ -487,6 +579,7 @@ class UsbDirectDialog(QDialog):
         self._start_async_op("G5 snapshot restore", _work, _done)
 
     def closeEvent(self, event: QCloseEvent) -> None:
+        self._hotplug_timer.stop()
         if self._worker is not None and self._worker.isRunning():
             self._worker.request_cancel()
             self._worker.wait(2500)
