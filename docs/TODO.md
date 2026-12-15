@@ -512,6 +512,14 @@ See **Phase 11** below for the atomic, dependency-ordered tasks, target files, a
   - [x] Render live toolhead marker, trail history, travel-limit bounding box, view-mode selector (`Top X-Y` / `Side X-Z` / `Isometric 3D`), **Clear Trail** button, and axis legend `[Model: Gemini Hydrogen]`
   - [x] Wire **Stage View...** launcher in `MultiAxisOverviewDialog` / axis bar (`len(axes) >= 2`), add EN/ES keys in [src/i18n.py](../src/i18n.py), register in [scripts/SoftHMI.spec](../scripts/SoftHMI.spec), and add unit + GUI tests in `tests/test_stage_visualizer.py` (`1024×720` verified) `[Model: Gemini Hydrogen]`
 
+### 15.4 Classroom Demo Recipes, Cross-Platform Linux CI & Stage Screenshot (`v1.7.0-beta.1`) (Completed)
+- [x] **Built-in Classroom Sequence Demo Recipes & Waypoint Sync (`src/sequence_runner.py`, `src/ui_sequence.py`, `src/ui_axis.py`, `src/i18n.py`) `[Model: Gemini Hydrogen]`:** Added `get_builtin_demo_recipes()` (`Single-Axis Indexing`, `3-Axis Pick & Place`, `Endurance Back-and-Forth`), Tab 4 `Demo Recipes` menu (`btn_seq_demo`, EN/ES, role-gated), and live `StageVisualizerDialog` planned-waypoint sync (`1024×720` verified)
+- [x] **Cross-Platform Linux CI Job (`.github/workflows/ci.yml`, `src/designer_launcher.py`, `tests/test_estop_and_lite.py`) `[Model: Gemini Hydrogen]`:** Added `test-linux` (`ubuntu-latest`) running `ruff check .` + `pytest -q` under offscreen Qt6 while preserving Windows `test` branch-protection status check
+- [x] **3-Axis Stage Visualizer Screenshot (`assets/screenshots/stage_visualizer.png`, `README.md`, `README.es.md`) `[Model: Gemini Hydrogen]`:** Captured live Simulation Mode 3D isometric trajectory screenshot and embedded it in bilingual READMEs
+
+### 15.5 Automated `v1.7.0-beta.1` Release Verification (`.github/workflows/release.yml`)
+- [ ] Tag and push `v1.7.0-beta.1` after Windows + Linux CI pass on `main`, and verify `.github/workflows/release.yml` publishes `SoftHMI-Lite.exe` + `SoftHMI_Lite_Release_*.zip`
+
 ---
 
 ## Investigation: GitHub Pages Interactive Web Demo

@@ -171,7 +171,7 @@ class AdminMixin:
             self.btn_seq_load,
         ):
             w.setEnabled(perms.can_edit_recipes)
-        for opt_name in ("line_seq_tag", "cbo_seq_op", "line_seq_val", "spin_seq_jump"):
+        for opt_name in ("line_seq_tag", "cbo_seq_op", "line_seq_val", "spin_seq_jump", "btn_seq_demo"):
             if hasattr(self, opt_name):
                 getattr(self, opt_name).setEnabled(perms.can_edit_recipes)
         is_online = self.worker is not None and self._conn_state in ("connected", "sim")

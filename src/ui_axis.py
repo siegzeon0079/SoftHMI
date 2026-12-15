@@ -324,15 +324,21 @@ class AxisControlMixin:
 
     @Slot()
     def _on_stage_view_clicked(self) -> None:
+        seq_dicts = [s.to_dict() for s in getattr(self, "_seq_steps", [])]
         if self._stage_visualizer_dialog is not None and shiboken6.isValid(self._stage_visualizer_dialog):
             self._stage_visualizer_dialog.set_axes(self._get_axes_list())
+            self._stage_visualizer_dialog.set_sequence_steps(seq_dicts)
             if self._last_snapshot is not None:
                 self._stage_visualizer_dialog.update_snapshot(self._last_snapshot)
             self._stage_visualizer_dialog.show()
             self._stage_visualizer_dialog.raise_()
             self._stage_visualizer_dialog.activateWindow()
             return
-        dlg = StageVisualizerDialog(self._get_axes_list(), parent=self.window)
+        dlg = StageVisualizerDialog(
+            self._get_axes_list(),
+            sequence_steps=seq_dicts,
+            parent=self.window,
+        )
         if self._last_snapshot is not None:
             dlg.update_snapshot(self._last_snapshot)
         self._stage_visualizer_dialog = dlg

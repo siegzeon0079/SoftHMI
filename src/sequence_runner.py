@@ -177,6 +177,55 @@ DEFAULT_SEQUENCE: list[SequenceStep] = [
     SequenceStep("Dwell", dwell_s=0.5, note="Cycle end"),
 ]
 
+DEMO_RECIPE_KEYS: tuple[str, ...] = (
+    "indexing_1axis",
+    "pick_place_3axis",
+    "endurance_cycle",
+)
+
+
+def get_builtin_demo_recipes(axis_ids: list[str] | None = None) -> dict[str, list[SequenceStep]]:
+    """Return built-in classroom demonstration sequence recipes keyed by recipe ID."""
+    resolved = [str(aid).strip() for aid in (axis_ids or []) if str(aid).strip()]
+    ax0 = resolved[0] if len(resolved) >= 1 else "MC_Axis000"
+    ax1 = resolved[1] if len(resolved) >= 2 else "MC_Axis001"
+    ax2 = resolved[2] if len(resolved) >= 3 else "MC_Axis002"
+
+    return {
+        "indexing_1axis": [
+            SequenceStep("Home", note="Reference zero"),
+            SequenceStep("MoveRelative", distance_pls=100_000.0, velocity_pls=120_000.0, accel_pls=200_000.0, decel_pls=200_000.0, note="Station 1 (+100k)"),
+            SequenceStep("Dwell", dwell_s=0.5, note="Inspect 0.5 s"),
+            SequenceStep("MoveRelative", distance_pls=100_000.0, velocity_pls=120_000.0, accel_pls=200_000.0, decel_pls=200_000.0, note="Station 2 (+200k)"),
+            SequenceStep("Dwell", dwell_s=0.5, note="Inspect 0.5 s"),
+            SequenceStep("MoveRelative", distance_pls=-200_000.0, velocity_pls=150_000.0, accel_pls=250_000.0, decel_pls=250_000.0, note="Return home"),
+        ],
+        "pick_place_3axis": [
+            SequenceStep("Home", axis_id=ax0, note="Home X"),
+            SequenceStep("Home", axis_id=ax1, note="Home Y"),
+            SequenceStep("Home", axis_id=ax2, note="Home Z"),
+            SequenceStep("MoveRelative", axis_id=ax0, distance_pls=180_000.0, velocity_pls=180_000.0, accel_pls=250_000.0, decel_pls=250_000.0, note="Move X to pick"),
+            SequenceStep("MoveRelative", axis_id=ax1, distance_pls=120_000.0, velocity_pls=150_000.0, accel_pls=250_000.0, decel_pls=250_000.0, note="Move Y to pick"),
+            SequenceStep("MoveRelative", axis_id=ax2, distance_pls=-60_000.0, velocity_pls=100_000.0, accel_pls=200_000.0, decel_pls=200_000.0, note="Lower Z (pick)"),
+            SequenceStep("Dwell", dwell_s=0.4, note="Gripper close 0.4 s"),
+            SequenceStep("MoveRelative", axis_id=ax2, distance_pls=60_000.0, velocity_pls=100_000.0, accel_pls=200_000.0, decel_pls=200_000.0, note="Lift Z"),
+            SequenceStep("MoveRelative", axis_id=ax0, distance_pls=160_000.0, velocity_pls=180_000.0, accel_pls=250_000.0, decel_pls=250_000.0, note="Move X to place"),
+            SequenceStep("MoveRelative", axis_id=ax1, distance_pls=-90_000.0, velocity_pls=150_000.0, accel_pls=250_000.0, decel_pls=250_000.0, note="Move Y to place"),
+            SequenceStep("MoveRelative", axis_id=ax2, distance_pls=-60_000.0, velocity_pls=100_000.0, accel_pls=200_000.0, decel_pls=200_000.0, note="Lower Z (place)"),
+            SequenceStep("Dwell", dwell_s=0.4, note="Gripper release 0.4 s"),
+            SequenceStep("MoveRelative", axis_id=ax2, distance_pls=60_000.0, velocity_pls=100_000.0, accel_pls=200_000.0, decel_pls=200_000.0, note="Retract Z"),
+            SequenceStep("MoveRelative", axis_id=ax0, distance_pls=-340_000.0, velocity_pls=200_000.0, accel_pls=250_000.0, decel_pls=250_000.0, note="Return X origin"),
+            SequenceStep("MoveRelative", axis_id=ax1, distance_pls=-30_000.0, velocity_pls=150_000.0, accel_pls=250_000.0, decel_pls=250_000.0, note="Return Y origin"),
+        ],
+        "endurance_cycle": [
+            SequenceStep("Home", note="Reference zero"),
+            SequenceStep("MoveRelative", distance_pls=250_000.0, velocity_pls=250_000.0, accel_pls=300_000.0, decel_pls=300_000.0, note="Forward stroke"),
+            SequenceStep("Dwell", dwell_s=0.3, note="Pause fwd"),
+            SequenceStep("MoveRelative", distance_pls=-250_000.0, velocity_pls=250_000.0, accel_pls=300_000.0, decel_pls=300_000.0, note="Reverse stroke"),
+            SequenceStep("Dwell", dwell_s=0.3, note="Pause rev"),
+        ],
+    }
+
 
 class SequenceRunner:
     """Deterministic state machine executing ``SequenceStep`` items against telemetry."""

@@ -223,6 +223,7 @@ class CustomizationMixin:
             (self.btn_seq_stop, "btn.seq_stop", ""),
             (self.btn_seq_save, "btn.seq_save", ""),
             (self.btn_seq_load, "btn.seq_load", ""),
+            (self.btn_seq_demo, "btn.seq_demo", ""),
             (self.chk_seq_loop, "chk.seq_loop", ""),
         ]
         for w, key, ov_key in widget_keys:
@@ -279,6 +280,8 @@ class CustomizationMixin:
             if hasattr(self, "lbl_g5_sto_pill"):
                 self.lbl_g5_sto_pill.setText(t("g5.sto_active", lang=clean_lang) if snap.sto_active else t("g5.sto_safe", lang=clean_lang))
 
+        if hasattr(self, "_rebuild_demo_recipe_menu"):
+            self._rebuild_demo_recipe_menu(lang=clean_lang)
         self.hw_topology.update()
         self.motor_gauge.update()
         self.travel_bar.update()

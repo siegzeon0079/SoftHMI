@@ -10,19 +10,20 @@ from pathlib import Path
 
 
 def find_designer_executable() -> Path | None:
-    """Locate bundled Qt Designer (frozen) or PySide6 designer.exe (dev)."""
+    """Locate bundled Qt Designer (frozen) or PySide6 designer executable (dev)."""
+    exe_name = "designer.exe" if sys.platform == "win32" else "designer"
     if getattr(sys, "frozen", False):
         meipass = Path(getattr(sys, "_MEIPASS", Path(sys.executable).resolve().parent))
-        candidate = meipass / "PySide6" / "designer.exe"
+        candidate = meipass / "PySide6" / exe_name
         if candidate.exists():
             return candidate
-        alt = Path(sys.executable).resolve().parent / "PySide6" / "designer.exe"
+        alt = Path(sys.executable).resolve().parent / "PySide6" / exe_name
         return alt if alt.exists() else None
 
     try:
         import PySide6
 
-        candidate = Path(PySide6.__file__).resolve().parent / "designer.exe"
+        candidate = Path(PySide6.__file__).resolve().parent / exe_name
         if candidate.exists():
             return candidate
     except Exception:

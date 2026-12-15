@@ -118,6 +118,10 @@ CATALOGS: dict[str, dict[str, str]] = {
         "btn.seq_stop": "Stop Sequence",
         "btn.seq_save": "Save Recipe...",
         "btn.seq_load": "Load Recipe...",
+        "btn.seq_demo": "Demo Recipes",
+        "seq.demo.indexing_1axis": "Single-Axis Indexing (4-Step)",
+        "seq.demo.pick_place_3axis": "3-Axis Pick & Place (X-Y-Z)",
+        "seq.demo.endurance_cycle": "Endurance Back-and-Forth",
         "chk.seq_loop": "Loop Continuously",
         # Roles
         "role.operator": "Operator",
@@ -362,6 +366,10 @@ CATALOGS: dict[str, dict[str, str]] = {
         "btn.seq_stop": "Detener Secuencia",
         "btn.seq_save": "Guardar Receta...",
         "btn.seq_load": "Cargar Receta...",
+        "btn.seq_demo": "Recetas Demo",
+        "seq.demo.indexing_1axis": "Indexado 1 Eje (4 Pasos)",
+        "seq.demo.pick_place_3axis": "Pick & Place 3 Ejes (X-Y-Z)",
+        "seq.demo.endurance_cycle": "Ciclo de Resistencia Ida y Vuelta",
         "chk.seq_loop": "Ciclo Continuo",
         # Roles
         "role.operator": "Operador",

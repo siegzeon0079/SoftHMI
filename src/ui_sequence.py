@@ -6,14 +6,19 @@ from PySide6.QtCore import Slot
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QFileDialog,
+    QMenu,
     QMessageBox,
     QTableWidgetItem,
 )
+import shiboken6
 
 from app_paths import writable_app_dir
+from i18n import t
 from plc_worker import TelemetrySnapshot
 from sequence_runner import (
+    DEMO_RECIPE_KEYS,
     SequenceStep,
+    get_builtin_demo_recipes,
     load_sequence_json,
     save_sequence_json,
 )
@@ -232,6 +237,38 @@ class SequenceTabMixin:
                 elif status_txt == "DONE":
                     item.setForeground(QColor("#6ee7b7"))
                 self.tbl_sequence.setItem(idx, col, item)
+        stage_dlg = getattr(self, "_stage_visualizer_dialog", None)
+        if stage_dlg is not None and shiboken6.isValid(stage_dlg):
+            stage_dlg.set_sequence_steps([s.to_dict() for s in self._seq_steps])
+
+    def _rebuild_demo_recipe_menu(self, lang: str | None = None) -> None:
+        if not hasattr(self, "btn_seq_demo"):
+            return
+        menu = QMenu(self.btn_seq_demo)
+        for key in DEMO_RECIPE_KEYS:
+            act = menu.addAction(t(f"seq.demo.{key}", lang=lang))
+            act.triggered.connect(lambda _checked=False, rkey=key: self.load_demo_recipe(rkey))
+        self.btn_seq_demo.setMenu(menu)
+
+    def load_demo_recipe(self, recipe_key: str) -> None:
+        """Load one of the built-in classroom demo sequence recipes into Tab 4."""
+        axis_ids = [str(ax.get("axis_id", "")) for ax in self._get_axes_list()]
+        recipes = get_builtin_demo_recipes(axis_ids)
+        steps = recipes.get(recipe_key)
+        if steps is None:
+            return
+        self._seq_steps = steps
+        if self.worker is not None:
+            self.worker.set_extra_read_tags(self._collect_extra_read_tags())
+        self._refresh_sequence_table()
+        label = t(f"seq.demo.{recipe_key}")
+        self._append_alarm("INFO", "SEQ", f"Loaded demo recipe '{label}' ({len(self._seq_steps)} steps).")
+        if recipe_key == "pick_place_3axis" and len(axis_ids) < 3:
+            self._append_alarm(
+                "INFO",
+                "SEQ",
+                "Hint: Configure 3 axes via 'Manage Axes' to run all X/Y/Z axes simultaneously.",
+            )
 
     @Slot()
     def _on_seq_save_clicked(self) -> None:

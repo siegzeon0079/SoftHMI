@@ -15,6 +15,7 @@ if str(ROOT_DIR) not in sys.path:
 
 from axis_manager import default_axis_config
 from multi_axis_dialog import MultiAxisOverviewDialog
+from sequence_runner import DEMO_RECIPE_KEYS, get_builtin_demo_recipes
 from stage_visualizer import (
     VIEW_ISO_3D,
     VIEW_SIDE_XZ,
@@ -112,3 +113,62 @@ def test_stage_visualizer_dialog_multi_axis_hook_and_spec(qapp: Any) -> None:
     spec_text = (ROOT_DIR / "scripts" / "SoftHMI.spec").read_text(encoding="utf-8")
     assert '"stage_visualizer"' in spec_text
     assert '"stage_visualizer_dialog"' in spec_text
+
+
+def test_builtin_demo_recipes_and_stage_waypoint_sync(qapp: Any, tmp_path: Path) -> None:
+    recipes = get_builtin_demo_recipes(["MC_Axis000", "MC_Axis001", "MC_Axis002"])
+    assert set(recipes.keys()) == set(DEMO_RECIPE_KEYS)
+    for key in DEMO_RECIPE_KEYS:
+        steps = recipes[key]
+        assert len(steps) >= 5
+        assert all(s.velocity_pls <= 500_000.0 for s in steps)
+
+    pp_steps = [s.to_dict() for s in recipes["pick_place_3axis"]]
+    used_axes = {s["axis_id"] for s in pp_steps if s["axis_id"]}
+    assert used_axes == {"MC_Axis000", "MC_Axis001", "MC_Axis002"}
+    wps = extract_sequence_waypoints(pp_steps, ["MC_Axis000", "MC_Axis001", "MC_Axis002"])
+    assert any(x != 0.0 and y != 0.0 and z != 0.0 for x, y, z in wps)
+
+    from main import SoftHMIController
+
+    ctrl = SoftHMIController(
+        save_on_exit=False,
+        config_path=tmp_path / "cfg.json",
+        alarm_history_path=tmp_path / "alarms.json",
+    )
+    try:
+        ctrl.window.resize(1024, 720)
+        ctrl.window.tab_main.setCurrentIndex(4)
+        ctrl.show()
+        qapp.processEvents()
+
+        ctrl.load_demo_recipe("pick_place_3axis")
+        assert ctrl.tbl_sequence.rowCount() == len(pp_steps)
+        ctrl._on_stage_view_clicked()
+        assert ctrl._stage_visualizer_dialog is not None
+        assert len(ctrl._stage_visualizer_dialog._waypoints) >= 5
+
+        ctrl.load_demo_recipe("indexing_1axis")
+        assert len(ctrl._stage_visualizer_dialog._waypoints) == 5
+
+        ctrl.set_user_role("operator", persist=False)
+        assert ctrl.btn_seq_demo.isEnabled() is False
+        ctrl.set_user_role("engineer", persist=False)
+        assert ctrl.btn_seq_demo.isEnabled() is True
+
+        for lang in ("es", "en"):
+            ctrl.apply_language(lang, persist=False)
+            qapp.processEvents()
+            assert ctrl.btn_seq_demo.menu() is not None
+            assert len(ctrl.btn_seq_demo.menu().actions()) == 3
+            for w in (
+                ctrl.btn_seq_run,
+                ctrl.btn_seq_stop,
+                ctrl.chk_seq_loop,
+                ctrl.btn_seq_save,
+                ctrl.btn_seq_load,
+                ctrl.btn_seq_demo,
+            ):
+                assert w.width() > 0 and w.x() + w.width() <= ctrl.window.width()
+    finally:
+        ctrl.shutdown()

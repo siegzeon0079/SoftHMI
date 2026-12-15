@@ -541,6 +541,16 @@ class SoftHMIController(
         self.lbl_seq_status = self._get(QLabel, "lbl_seq_status")
         self.btn_seq_save = self._get(QPushButton, "btn_seq_save")
         self.btn_seq_load = self._get(QPushButton, "btn_seq_load")
+        self.btn_seq_demo = QPushButton(t("btn.seq_demo"), self.btn_seq_load.parentWidget())
+        self.btn_seq_demo.setObjectName("btn_seq_demo")
+        seq_ctrl_lay = self.window.findChild(QHBoxLayout, "layout_seq_controls")
+        if seq_ctrl_lay is not None:
+            idx_load = seq_ctrl_lay.indexOf(self.btn_seq_load)
+            if idx_load >= 0:
+                seq_ctrl_lay.insertWidget(idx_load + 1, self.btn_seq_demo)
+            else:
+                seq_ctrl_lay.addWidget(self.btn_seq_demo)
+        self._rebuild_demo_recipe_menu()
 
         self.statusbar = self._get(QStatusBar, "statusbar")
 
