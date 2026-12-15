@@ -47,7 +47,7 @@ from PySide6.QtWidgets import (
 
 from alarm_manager import AlarmHistoryManager
 from axis_manager import axis_configs_from_smc2
-from app_logging import setup_logging
+from app_logging import install_exception_hooks, log_session_banner, setup_logging
 from app_paths import bundled_resource_path, resource_path, writable_app_dir  # noqa: F401
 from commissioning_dialog import CommissioningWizardDialog
 from commissioning_wizard import CommissioningState
@@ -2708,7 +2708,9 @@ class SoftHMIController(
 def main() -> int:
     smoke_test = "--smoke-test" in sys.argv[1:]
     if not smoke_test:
-        setup_logging()
+        log_path = setup_logging()
+        install_exception_hooks()
+        log_session_banner(log_path, frozen=getattr(sys, "frozen", False))
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
     app.setApplicationName("SoftHMI")

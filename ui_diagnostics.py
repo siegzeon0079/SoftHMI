@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Slot
@@ -11,6 +12,8 @@ from PySide6.QtWidgets import QFileDialog, QTableWidgetItem
 from alarm_manager import AlarmRecord
 from app_paths import writable_app_dir
 from ui_constants import MAX_ALARM_ROWS
+
+_ui_log = logging.getLogger("softhmi.ui")
 
 
 class DiagnosticsMixin:
@@ -129,6 +132,13 @@ class DiagnosticsMixin:
 
     def _append_alarm(self, level: str, source: str, message: str) -> None:
         rec = self._alarm_mgr.add(level, source, message)
+        lvl = str(level).upper()
+        if lvl in ("FAULT", "ALARM"):
+            _ui_log.error("[%s] %s", source, message)
+        elif lvl == "WARN":
+            _ui_log.warning("[%s] %s", source, message)
+        else:
+            _ui_log.info("[%s] %s", source, message)
         if self.tbl_alarm_log.rowCount() >= MAX_ALARM_ROWS:
             self.tbl_alarm_log.removeRow(self.tbl_alarm_log.rowCount() - 1)
         self.tbl_alarm_log.insertRow(0)

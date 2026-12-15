@@ -42,6 +42,7 @@ from g5_catalog import (
 from g5_decoders import DiagHistoryEntry, decode_diag_history_entry
 
 log = logging.getLogger("softhmi.plc")
+cmd_log = logging.getLogger("softhmi.cmd")
 
 TAG_PROFILES: dict[str, dict[str, str]] = {
     "Test Ladder (Section0)": {
@@ -1269,6 +1270,10 @@ class PlcWorker(QThread):
         }
         self._live_poll_count: int = 0
         self._cached_slow_tags: dict[str, Any] = {}
+        self._last_logged_state: dict[str, Any] = {}
+        self._poll_ms_total: float = 0.0
+        self._poll_samples: int = 0
+        self._last_slow_poll_warn: float = 0.0
 
     def _build_axis_meta(self, axes: list[dict[str, Any]] | None) -> dict[str, dict[str, Any]]:
         if not axes:
@@ -1478,6 +1483,8 @@ class PlcWorker(QThread):
                 poll_ms = (time.monotonic() - cycle_start) * 1000.0
                 snapshot = self._build_snapshot(raw, poll_ms)
                 self.telemetry_updated.emit(snapshot)
+                if not self.sim_mode:
+                    self._log_live_state_transitions(snapshot)
                 self._step_sdo_queue(time.monotonic())
                 self._step_sdo_write_queue(time.monotonic())
                 self._step_drive_scan(time.monotonic())
@@ -2545,17 +2552,24 @@ class PlcWorker(QThread):
         if self._eip is None:
             return
         resolved = self._resolve_live_tag(tag_name)
+        t0 = time.monotonic()
         try:
             self._eip.write_variable(resolved, value)
+            dt_ms = (time.monotonic() - t0) * 1000.0
+            status_suffix = ""
             if tag_name in self._verified_param_tags:
                 actual = self._eip.read_variable(resolved)
                 if not _param_values_match(value, actual):
+                    status_suffix = f" [MISMATCH: plc={actual!r}]"
                     log.warning("Parameter readback mismatch (%s): wrote %s, read %s", tag_name, value, actual)
                     self.param_write_mismatch.emit(tag_name, value, actual)
                     self.log_message.emit(f"Param mismatch ({tag_name}): wrote {value}, read {actual}")
+                else:
+                    status_suffix = " [confirmed]"
             elif tag_name.lower() in self._toggle_verify_tags:
                 actual = self._eip.read_variable(resolved)
                 if bool(actual) != bool(value):
+                    status_suffix = f" [MISMATCH: plc={actual!r}]"
                     log.warning(
                         "Toggle write did not stick (%s): wrote %s, PLC read back %s",
                         resolved,
@@ -2565,8 +2579,11 @@ class PlcWorker(QThread):
                     self.log_message.emit(
                         f"Toggle write did not stick ({resolved}): wrote {value}, PLC read back {actual}"
                     )
+                else:
+                    status_suffix = " [confirmed]"
+            cmd_log.info("WRITE %s (plc=%s) = %r (%.1f ms)%s", tag_name, resolved, value, dt_ms, status_suffix)
         except Exception as exc:
-            log.error("Write failed (%s): %s", tag_name, exc)
+            cmd_log.error("WRITE FAILED %s (plc=%s) = %r: %s", tag_name, resolved, value, exc)
             self.log_message.emit(f"Write failed ({tag_name}): {exc}")
 
     def _resolve_live_tag(self, tag_name: str) -> str:
@@ -2603,6 +2620,13 @@ class PlcWorker(QThread):
             return False
 
         eip: Any = None
+        t0 = time.monotonic()
+        log.info(
+            "Connecting to NJ301 at %s (profile=%s, axis=%s)...",
+            self.ip_address,
+            self.tag_profile,
+            self._active_axis_id,
+        )
         try:
             eip_cls = getattr(omron, "NSeries", None) or omron.n_series.NSeriesEIP
             eip = eip_cls()
@@ -2614,9 +2638,26 @@ class PlcWorker(QThread):
                 eip.register_session()
             eip.update_variable_dictionary()
             self._populate_canonical_tags(eip)
+            remapped = {
+                t: self._resolve_live_tag(t)
+                for t in self.tags.values()
+                if self._resolve_live_tag(t) != t
+            }
+            log.info(
+                "CIP session ready for %s in %.0f ms (%d published user tags, %d case-remapped: %s)",
+                self.ip_address,
+                (time.monotonic() - t0) * 1000.0,
+                len(self._canonical_tags),
+                len(remapped),
+                remapped or "none",
+            )
             self._eip = eip
             self._live_poll_count = 0
             self._cached_slow_tags.clear()
+            self._last_logged_state.clear()
+            self._poll_ms_total = 0.0
+            self._poll_samples = 0
+            self._last_slow_poll_warn = 0.0
             self._heartbeat_enabled = True
             self._clear_motion_commands()
             return True
@@ -2721,9 +2762,68 @@ class PlcWorker(QThread):
             self._eip.close_explicit()
         except Exception:
             pass
+        if self._poll_samples > 0:
+            avg_ms = self._poll_ms_total / self._poll_samples
+            log.info(
+                "Disconnected from %s (polls=%d, avg_poll=%.1f ms)",
+                self.ip_address,
+                self._poll_samples,
+                avg_ms,
+            )
+        else:
+            log.info("Disconnected from %s", self.ip_address)
         self._eip = None
         self._live_poll_count = 0
         self._cached_slow_tags.clear()
+        self._last_logged_state.clear()
+        self._poll_ms_total = 0.0
+        self._poll_samples = 0
+
+    def _log_live_state_transitions(self, snap: TelemetrySnapshot) -> None:
+        """Record slow-poll warnings and PLC interlock/status edge transitions."""
+        self._poll_ms_total += float(snap.poll_ms)
+        self._poll_samples += 1
+        now = time.monotonic()
+        if snap.poll_ms > 250.0 and (now - self._last_slow_poll_warn) >= 30.0:
+            self._last_slow_poll_warn = now
+            avg_ms = self._poll_ms_total / max(1, self._poll_samples)
+            log.warning(
+                "Slow live CIP poll: %.1f ms (avg %.1f ms over %d polls)",
+                snap.poll_ms,
+                avg_ms,
+                self._poll_samples,
+            )
+
+        state = {
+            "mc_en": bool(snap.mc_en),
+            "startpg": bool(snap.startpg),
+            "lock1": bool(snap.lock1),
+            "servo_on": bool(snap.servo_on),
+            "homed": bool(snap.homed),
+            "drv_ready": bool(snap.drv_ready),
+            "drv_main_pwr": bool(snap.drv_main_pwr),
+            "axis_error": bool(snap.axis_error),
+            "drive_fault": bool(snap.drive_fault),
+            "error_id": int(snap.error_id),
+            "estop_active": bool(snap.estop_active),
+            "wd_trip": bool(snap.wd_trip),
+            "home_done": bool(snap.home_done),
+            "move_done": bool(snap.move_done),
+        }
+        if not self._last_logged_state:
+            self._last_logged_state = state
+            summary = ", ".join(f"{k}={v}" for k, v in state.items())
+            log.info("Initial live PLC state: %s", summary)
+            return
+
+        diffs = [
+            f"{k}: {self._last_logged_state[k]} -> {v}"
+            for k, v in state.items()
+            if self._last_logged_state.get(k) != v
+        ]
+        if diffs:
+            self._last_logged_state = state
+            log.info("PLC state change: %s", ", ".join(diffs))
 
     def _build_snapshot(self, raw: dict[str, Any], poll_ms: float) -> TelemetrySnapshot:
         t = self.tags
