@@ -230,6 +230,9 @@ SDO_WRITE_MAILBOX_TAGS: dict[str, str] = {
 
 ESTOP_STATUS_TAG = "HMI_Sts_EStop"
 FOLLOW_ERR_TAG = "HMI_Act_FollowErr"
+G5_WARNING_TAG = "HMI_Sts_G5Warning"
+CIA402_MODE_TAG = "HMI_Sts_CiA402Mode"
+TORQUE_LIMIT_TAG = "HMI_Sts_TorqueLim"
 
 VERIFIED_PARAM_KEYS: tuple[str, ...] = (
     "param_target_pos",

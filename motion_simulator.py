@@ -806,6 +806,12 @@ class MultiAxisSimulator:
                 sim.write(sim.t[matched_shared_key], value)
             return
 
+        if tag_name not in self.active_sim.tags:
+            for sim in self._sims.values():
+                if tag_name in sim.tags:
+                    sim.write(tag_name, value)
+                    return
+
         self.active_sim.write(tag_name, value)
 
     def step(self, dt: float) -> None:

@@ -103,6 +103,8 @@ class SdoMailboxMixin:
                 self.sdo_read_completed.emit(
                     {"key": item["key"], "index": idx, "subindex": sub, "ok": True, "value": data, "error": ""}
                 )
+                if idx in (0x6060, 0x6061) and data is not None and hasattr(self, "_live_sdo_status_by_node"):
+                    self._live_sdo_status_by_node.setdefault(int(active["node_adr"]), {})["cia402_mode"] = _cip_to_int(data)
             try:
                 self._transport.write_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), False)
             except Exception:
@@ -747,11 +749,16 @@ class SdoMailboxMixin:
             if act["step_idx"] >= len(probes):
                 d = act["data"]
                 if act["kind"] == "io":
+                    sw1_int = self._parse_int_sdo(d.get("statusword1", 0))
+                    if hasattr(self, "_live_sdo_status_by_node"):
+                        self._live_sdo_status_by_node.setdefault(int(act["node_adr"]), {})[
+                            "torque_limit_active"
+                        ] = bool(sw1_int & (1 << 11))
                     self.drive_io_updated.emit(
                         {
                             "node_adr": act["node_adr"],
                             "statusword": self._parse_int_sdo(d.get("statusword", 0)),
-                            "statusword1": self._parse_int_sdo(d.get("statusword1", 0)),
+                            "statusword1": sw1_int,
                             "digital_inputs": self._parse_int_sdo(d.get("digital_inputs", 0)),
                             "sysmac_error": self._parse_int_sdo(d.get("sysmac_error", 0)),
                         }
@@ -774,10 +781,16 @@ class SdoMailboxMixin:
                         raw_e = self._parse_int_sdo(d.get(f"slot_{slot}", 0))
                         if raw_e:
                             entries.append(decode_diag_history_entry(slot, raw_e))
+                    err_603f_int = self._parse_int_sdo(d.get("error_603f", 0))
+                    if hasattr(self, "_live_sdo_status_by_node"):
+                        low_w = err_603f_int & 0xFF
+                        self._live_sdo_status_by_node.setdefault(int(act["node_adr"]), {})["active_warning"] = (
+                            low_w if 0xA0 <= low_w <= 0xB2 else 0
+                        )
                     self.diag_history_loaded.emit(
                         {
                             "node_adr": act["node_adr"],
-                            "error_603f": self._parse_int_sdo(d.get("error_603f", 0)),
+                            "error_603f": err_603f_int,
                             "sub_error_4001": self._parse_int_sdo(d.get("sub_error_4001", 0)),
                             "sysmac_error": self._parse_int_sdo(d.get("sysmac_error", 0)),
                             "newest_sub": self._parse_int_sdo(d.get("newest_sub", 0)),

@@ -19,19 +19,21 @@ from typing import Any
 
 from PySide6.QtCore import QThread, Signal
 
-from axis_manager import default_axis_config, resolve_axis_tags
+from axis_manager import default_axis_config, resolve_axis_optional_tag, resolve_axis_tags
 from error_codes import format_fault_banner
 from i18n import t
 from motion_simulator import MotionSimulator, MultiAxisSimulator  # noqa: F401
 from plc_transport import AphytCipTransport, BACKEND_APHYT, PlcTransport, create_transport
 from sdo_mailbox import SdoMailboxMixin
 from tag_profiles import (  # noqa: F401
+    CIA402_MODE_TAG,
     CORE_READ_KEYS,
     CRITICAL_OPTIONAL_READ_KEYS,
     DEFAULT_TAG_PROFILE,
     ESTOP_STATUS_TAG,
     FAST_OPTIONAL_READ_KEYS,
     FOLLOW_ERR_TAG,
+    G5_WARNING_TAG,
     MAX_HEARTBEAT_FAILS,
     MAX_RESET_RETRIES,
     MOMENTARY_CMD_KEYS,
@@ -46,6 +48,7 @@ from tag_profiles import (  # noqa: F401
     TAG_PROFILES,
     TAGS,
     TOGGLE_VERIFY_KEYS,
+    TORQUE_LIMIT_TAG,
     VERIFIED_PARAM_KEYS,
     TelemetrySnapshot,
     _cip_to_int,
@@ -140,6 +143,9 @@ class PlcWorker(SdoMailboxMixin, QThread):
         self._max_vel_pls_s: float = self._compute_active_max_vel()
         self._heartbeat_fail_count: int = 0
         self._force_reconnect: bool = False
+        self._inactive_axes_live_raw: dict[str, dict[str, Any]] = {}
+        self._inactive_axis_cursor: int = 0
+        self._live_sdo_status_by_node: dict[int, dict[str, Any]] = {}
 
     @property
     def _eip(self) -> Any:
@@ -170,6 +176,7 @@ class PlcWorker(SdoMailboxMixin, QThread):
                     "ecat_node": ax0.ecat_node,
                     "drive_model": ax0.drive_model,
                     "pulses_per_rev": ax0.pulses_per_rev,
+                    "tag_prefix": ax0.tag_prefix,
                 }
             }
         meta: dict[str, dict[str, Any]] = {}
@@ -181,6 +188,7 @@ class PlcWorker(SdoMailboxMixin, QThread):
                 "ecat_node": int(ax.get("ecat_node", idx + 1) or (idx + 1)),
                 "drive_model": str(ax.get("drive_model", "R88D-KN02H-ECT") or "R88D-KN02H-ECT"),
                 "pulses_per_rev": max(1.0, float(ax.get("pulses_per_rev", DEFAULT_PULSES_PER_REV) or DEFAULT_PULSES_PER_REV)),
+                "tag_prefix": str(ax.get("tag_prefix", "")),
             }
         if not meta:
             ax0 = default_axis_config(0)
@@ -188,6 +196,7 @@ class PlcWorker(SdoMailboxMixin, QThread):
                 "ecat_node": ax0.ecat_node,
                 "drive_model": ax0.drive_model,
                 "pulses_per_rev": ax0.pulses_per_rev,
+                "tag_prefix": ax0.tag_prefix,
             }
         return meta
 
@@ -231,6 +240,48 @@ class PlcWorker(SdoMailboxMixin, QThread):
     def enqueue_pulse(self, tag_key_or_name: str, duration_s: float = 0.30) -> None:
         """Set a BOOL tag True immediately and schedule False after ``duration_s``."""
         self._write_queue.put(("__PULSE_KEY__", (tag_key_or_name, float(duration_s))))
+
+    def enqueue_write_for_axis(self, axis_id: str, tag_key_or_name: str, value: Any) -> None:
+        """Thread-safe write targeting a specific configured axis without switching active axis."""
+        self._write_queue.put(("__WRITE_AXIS_KEY__", (str(axis_id), tag_key_or_name, value)))
+
+    def enqueue_pulse_for_axis(self, axis_id: str, tag_key_or_name: str, duration_s: float = 0.30) -> None:
+        """Thread-safe BOOL pulse targeting a specific configured axis."""
+        self._write_queue.put(("__PULSE_AXIS_KEY__", (str(axis_id), tag_key_or_name, float(duration_s))))
+
+    def enqueue_move_relative_for_axis(
+        self,
+        axis_id: str,
+        distance: float,
+        velocity: float,
+        accel: float = 500.0,
+        decel: float = 500.0,
+        jerk: float = 0.0,
+    ) -> None:
+        """Atomically write motion profile parameters and pulse MC_MoveRelative for ``axis_id``."""
+        self._write_queue.put(
+            (
+                "__EXEC_MOVE_AXIS__",
+                {
+                    "axis_id": str(axis_id),
+                    "cmd_key": "cmd_move_rel",
+                    "target": float(distance),
+                    "vel": float(velocity),
+                    "accel": float(accel),
+                    "decel": float(decel),
+                    "jerk": float(jerk),
+                    "duration_s": 0.30,
+                },
+            )
+        )
+
+    def stop_all_axes(self) -> None:
+        """Clear jogs and pulse MC_Stop across all configured axes."""
+        self._write_queue.put(("__STOP_ALL_AXES__", None))
+
+    def servo_off_all_axes(self) -> None:
+        """Disable MC_Power and clear jogs across all configured axes."""
+        self._write_queue.put(("__SERVO_OFF_ALL_AXES__", None))
 
     def enqueue_move_relative(
         self,
@@ -739,6 +790,116 @@ class PlcWorker(SdoMailboxMixin, QThread):
                         except Exception:
                             pass
                     self.drive_scan_finished.emit(results)
+            elif tag_name == "__STOP_ALL_AXES__":
+                if self.sim_mode and self._simulator is not None:
+                    with self._sim_lock:
+                        for sim in self._simulator._sims.values():
+                            for j_key in ("cmd_jog_fwd", "cmd_jog_rev"):
+                                sim.write(sim.t[j_key], False)
+                            sim.write(sim.t["cmd_stop"], True)
+                    for tmap in self._axis_tags.values():
+                        self._schedule_dedup_reset(time.monotonic() + 0.30, tmap["cmd_stop"], False, retries=0)
+                else:
+                    for tmap in self._axis_tags.values():
+                        for j_key in ("cmd_jog_fwd", "cmd_jog_rev"):
+                            j_tag = tmap.get(j_key)
+                            if j_tag and (not self._canonical_tags or j_tag.lower() in self._canonical_tags):
+                                self._write_single(j_tag, False)
+                        s_tag = tmap.get("cmd_stop")
+                        if s_tag and (not self._canonical_tags or s_tag.lower() in self._canonical_tags):
+                            if self._write_single(s_tag, True):
+                                self._schedule_dedup_reset(time.monotonic() + 0.30, s_tag, False, retries=0)
+            elif tag_name == "__SERVO_OFF_ALL_AXES__":
+                if self.sim_mode and self._simulator is not None:
+                    with self._sim_lock:
+                        for sim in self._simulator._sims.values():
+                            for key in ("cmd_jog_fwd", "cmd_jog_rev", "cmd_servo_on"):
+                                sim.write(sim.t[key], False)
+                else:
+                    for tmap in self._axis_tags.values():
+                        for key in ("cmd_jog_fwd", "cmd_jog_rev", "cmd_servo_on"):
+                            tag = tmap.get(key)
+                            if tag and (not self._canonical_tags or tag.lower() in self._canonical_tags):
+                                self._write_single(tag, False)
+            elif tag_name == "__WRITE_AXIS_KEY__":
+                axis_id, key_or_raw, val = payload
+                tmap = self._axis_tags.get(str(axis_id), self.tags)
+                resolved_tag = tmap.get(key_or_raw, key_or_raw)
+                if self.sim_mode and self._simulator is not None:
+                    sim = self._simulator._sims.get(str(axis_id))
+                    if sim is not None:
+                        with self._sim_lock:
+                            sim.write(resolved_tag, val)
+                else:
+                    self._write_single(resolved_tag, val)
+            elif tag_name == "__PULSE_AXIS_KEY__":
+                axis_id, key_or_raw, duration_s = payload
+                tmap = self._axis_tags.get(str(axis_id), self.tags)
+                resolved_tag = tmap.get(key_or_raw, key_or_raw)
+                if self.sim_mode and self._simulator is not None:
+                    sim = self._simulator._sims.get(str(axis_id))
+                    if sim is not None:
+                        with self._sim_lock:
+                            sim.write(resolved_tag, True)
+                        self._schedule_dedup_reset(
+                            time.monotonic() + float(duration_s),
+                            resolved_tag,
+                            False,
+                            retries=0,
+                        )
+                elif self._write_single(resolved_tag, True):
+                    self._schedule_dedup_reset(
+                        time.monotonic() + float(duration_s),
+                        resolved_tag,
+                        False,
+                        retries=0,
+                    )
+            elif tag_name == "__EXEC_MOVE_AXIS__":
+                spec = payload
+                axis_id = str(spec["axis_id"])
+                tmap = self._axis_tags.get(axis_id, self.tags)
+                cmd_tag = tmap[spec["cmd_key"]]
+                if any(r[1] == cmd_tag for r in self._scheduled_resets):
+                    continue
+                if self.sim_mode and self._simulator is not None:
+                    sim = self._simulator._sims.get(axis_id)
+                    if sim is not None:
+                        with self._sim_lock:
+                            for k, sk in (
+                                ("param_target_pos", "target"),
+                                ("param_target_vel", "vel"),
+                                ("param_accel", "accel"),
+                                ("param_decel", "decel"),
+                                ("param_jerk", "jerk"),
+                            ):
+                                sim.write(tmap[k], spec[sk])
+                            sim.write(cmd_tag, True)
+                        self._schedule_dedup_reset(
+                            time.monotonic() + float(spec.get("duration_s", 0.30)),
+                            cmd_tag,
+                            False,
+                            retries=0,
+                        )
+                    continue
+                params_ok = all(
+                    self._write_single(tmap[k], spec[sk])
+                    for k, sk in (
+                        ("param_target_pos", "target"),
+                        ("param_target_vel", "vel"),
+                        ("param_accel", "accel"),
+                        ("param_decel", "decel"),
+                        ("param_jerk", "jerk"),
+                    )
+                )
+                if not params_ok:
+                    continue
+                if self._write_single(cmd_tag, True):
+                    self._schedule_dedup_reset(
+                        time.monotonic() + float(spec.get("duration_s", 0.30)),
+                        cmd_tag,
+                        False,
+                        retries=0,
+                    )
             else:
                 self._write_single(tag_name, payload)
 
@@ -975,6 +1136,8 @@ class PlcWorker(SdoMailboxMixin, QThread):
             self._live_poll_count = 0
             self._stagger_cursor = 0
             self._cached_slow_tags.clear()
+            self._inactive_axes_live_raw.clear()
+            self._inactive_axis_cursor = 0
             self._last_logged_state.clear()
             self._poll_ms_total = 0.0
             self._poll_samples = 0
@@ -1018,6 +1181,54 @@ class PlcWorker(SdoMailboxMixin, QThread):
                 self.log_message.emit(f"Optional PLC tag not published: {tag}")
             return True, None
 
+    def _active_axis_optional_tag(self, base_tag: str) -> str:
+        pfx = str(self._axis_meta.get(self._active_axis_id, {}).get("tag_prefix", ""))
+        return resolve_axis_optional_tag(base_tag, pfx)
+
+    def _read_inactive_axes_live(self) -> None:
+        """Poll summary telemetry for inactive configured axes in live mode."""
+        if self._transport is None or len(self._axis_tags) <= 1 or not self._canonical_tags:
+            return
+        inactive_ids = [
+            aid
+            for aid, tmap in self._axis_tags.items()
+            if aid != self._active_axis_id and tmap["act_pos"].lower() in self._canonical_tags
+        ]
+        if not inactive_ids:
+            return
+
+        if getattr(self._transport, "supports_batch_read", False):
+            tag_pairs: list[tuple[str, str, str]] = []
+            for aid in inactive_ids:
+                tmap = self._axis_tags[aid]
+                for key in CORE_READ_KEYS:
+                    logical = tmap[key]
+                    if logical.lower() in self._canonical_tags:
+                        tag_pairs.append((aid, logical, self._resolve_live_tag(logical)))
+            if not tag_pairs:
+                return
+            try:
+                batch_vals = self._transport.read_tags([res for _, _, res in tag_pairs])
+            except Exception:
+                return
+            for aid, logical, resolved in tag_pairs:
+                if resolved in batch_vals:
+                    self._inactive_axes_live_raw.setdefault(aid, {})[logical] = batch_vals[resolved]
+            return
+
+        aid = inactive_ids[self._inactive_axis_cursor % len(inactive_ids)]
+        self._inactive_axis_cursor = (self._inactive_axis_cursor + 1) % len(inactive_ids)
+        tmap = self._axis_tags[aid]
+        ax_data = self._inactive_axes_live_raw.setdefault(aid, {})
+        for key in CORE_READ_KEYS:
+            logical = tmap[key]
+            if logical.lower() not in self._canonical_tags:
+                continue
+            try:
+                ax_data[logical] = self._transport.read_tag(self._resolve_live_tag(logical))
+            except Exception:
+                break
+
     def _read_live_tags_batched(self) -> dict[str, Any] | None:
         """Read all active tags via ``PlcTransport.read_tags()`` batching."""
         assert self._transport is not None
@@ -1055,8 +1266,19 @@ class PlcWorker(SdoMailboxMixin, QThread):
             is_estop_safety = bool(self._canonical_tags and ESTOP_STATUS_TAG.lower() in self._canonical_tags)
             opt_pairs.append(("__estop__", ESTOP_STATUS_TAG, self._resolve_live_tag(ESTOP_STATUS_TAG), is_estop_safety))
 
-        if FOLLOW_ERR_TAG not in data and FOLLOW_ERR_TAG not in self._missing_optional_tags:
-            opt_pairs.append((None, FOLLOW_ERR_TAG, self._resolve_live_tag(FOLLOW_ERR_TAG), False))
+        follow_err_tag = self._active_axis_optional_tag(FOLLOW_ERR_TAG)
+        if follow_err_tag not in data and follow_err_tag not in self._missing_optional_tags:
+            opt_pairs.append((None, follow_err_tag, self._resolve_live_tag(follow_err_tag), False))
+
+        for opt_base in (G5_WARNING_TAG, CIA402_MODE_TAG, TORQUE_LIMIT_TAG):
+            opt_tag = self._active_axis_optional_tag(opt_base)
+            if (
+                opt_tag not in data
+                and opt_tag not in self._missing_optional_tags
+                and self._canonical_tags
+                and opt_tag.lower() in self._canonical_tags
+            ):
+                opt_pairs.append((None, opt_tag, self._resolve_live_tag(opt_tag), False))
 
         if opt_pairs:
             try:
@@ -1078,6 +1300,7 @@ class PlcWorker(SdoMailboxMixin, QThread):
                         if key is not None:
                             self.log_message.emit(f"Optional PLC tag not published: {logical_tag}")
 
+        self._read_inactive_axes_live()
         self._live_poll_count += 1
         return data
 
@@ -1115,8 +1338,17 @@ class PlcWorker(SdoMailboxMixin, QThread):
             for key in (*STAGGERED_STATUS_READ_KEYS, *SLOW_DIAG_READ_KEYS)
             if self.tags[key] not in self._missing_optional_tags
         ]
-        if FOLLOW_ERR_TAG not in self._missing_optional_tags:
-            stagger_items.append((None, FOLLOW_ERR_TAG))
+        follow_err_tag = self._active_axis_optional_tag(FOLLOW_ERR_TAG)
+        if follow_err_tag not in self._missing_optional_tags:
+            stagger_items.append((None, follow_err_tag))
+        for opt_base in (G5_WARNING_TAG, CIA402_MODE_TAG, TORQUE_LIMIT_TAG):
+            opt_tag = self._active_axis_optional_tag(opt_base)
+            if (
+                opt_tag not in self._missing_optional_tags
+                and self._canonical_tags
+                and opt_tag.lower() in self._canonical_tags
+            ):
+                stagger_items.append((None, opt_tag))
 
         if stagger_items:
             if self._live_poll_count == 0:
@@ -1156,6 +1388,7 @@ class PlcWorker(SdoMailboxMixin, QThread):
                 self._missing_optional_tags.add(ESTOP_STATUS_TAG)
                 self.log_message.emit(f"Optional PLC tag not published: {ESTOP_STATUS_TAG}")
 
+        self._read_inactive_axes_live()
         self._live_poll_count += 1
         return data
 
@@ -1184,6 +1417,8 @@ class PlcWorker(SdoMailboxMixin, QThread):
         self._live_poll_count = 0
         self._stagger_cursor = 0
         self._cached_slow_tags.clear()
+        self._inactive_axes_live_raw.clear()
+        self._inactive_axis_cursor = 0
         self._last_logged_state.clear()
         self._poll_ms_total = 0.0
         self._poll_samples = 0
@@ -1267,10 +1502,35 @@ class PlcWorker(SdoMailboxMixin, QThread):
                     "error_id": error_id,
                 }
             }
-            active_warning = 0
-            cia402_mode = 8
-            torque_limit_active = False
-            follow_err = float(raw.get(FOLLOW_ERR_TAG, 0.0) or 0.0)
+            for aid, ax_tmap in self._axis_tags.items():
+                if aid == self._active_axis_id:
+                    continue
+                ax_raw = self._inactive_axes_live_raw.get(aid)
+                if not ax_raw:
+                    continue
+                ax_err = bool(ax_raw.get(ax_tmap["sts_axis_error"], False))
+                ax_drv_flt = bool(ax_raw.get(ax_tmap["sts_drive_fault"], False))
+                ax_err_id = _cip_to_int(ax_raw.get(ax_tmap["sts_error_id"], 0))
+                all_axes_status[aid] = {
+                    "pos": float(ax_raw.get(ax_tmap["act_pos"], 0.0) or 0.0),
+                    "vel": float(ax_raw.get(ax_tmap["act_vel"], 0.0) or 0.0),
+                    "torque": float(ax_raw.get(ax_tmap["act_torque"], 0.0) or 0.0),
+                    "servo_on": bool(ax_raw.get(ax_tmap["sts_servo_on"], False)),
+                    "homed": bool(ax_raw.get(ax_tmap["sts_homed"], False)),
+                    "busy": bool(ax_raw.get(ax_tmap["sts_busy"], False)),
+                    "fault": ax_err or ax_drv_flt or ax_err_id != 0 or estop_active,
+                    "error_id": ax_err_id,
+                }
+            active_node = int(self._axis_meta.get(self._active_axis_id, {}).get("ecat_node", 1) or 1)
+            sdo_cached = self._live_sdo_status_by_node.get(active_node, {})
+            warn_tag = self._active_axis_optional_tag(G5_WARNING_TAG)
+            mode_tag = self._active_axis_optional_tag(CIA402_MODE_TAG)
+            tlim_tag = self._active_axis_optional_tag(TORQUE_LIMIT_TAG)
+            follow_tag = self._active_axis_optional_tag(FOLLOW_ERR_TAG)
+            active_warning = _cip_to_int(raw.get(warn_tag, sdo_cached.get("active_warning", 0)))
+            cia402_mode = _cip_to_int(raw.get(mode_tag, sdo_cached.get("cia402_mode", 8))) or 8
+            torque_limit_active = bool(raw.get(tlim_tag, sdo_cached.get("torque_limit_active", False)))
+            follow_err = float(raw.get(follow_tag, raw.get(FOLLOW_ERR_TAG, 0.0)) or 0.0)
 
         servo_on = bool(raw.get(t_map["sts_servo_on"], False))
         self._last_servo_on = servo_on

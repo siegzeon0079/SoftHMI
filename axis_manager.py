@@ -54,6 +54,16 @@ def resolve_axis_tags(base_tags: dict[str, str], tag_prefix: str = "") -> dict[s
     return resolved
 
 
+def resolve_axis_optional_tag(base_tag: str, tag_prefix: str = "") -> str:
+    """Apply ``tag_prefix`` to an optional axis-specific tag (e.g. ``HMI_Act_FollowErr``)."""
+    pfx = normalize_tag_prefix(tag_prefix)
+    if not pfx:
+        return base_tag
+    if base_tag.startswith("HMI_"):
+        return f"HMI_{pfx}{base_tag[4:]}"
+    return f"{pfx}{base_tag}"
+
+
 @dataclass
 class AxisConfig:
     """Per-axis configuration, scaling, and motion defaults."""
