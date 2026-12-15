@@ -1,7 +1,7 @@
 # SoftHMI Planning & Commissioning TODO
 
 **Target System:** Omron NJ301-1100 (Sysmac Studio v1.30) + Accurax G5 EtherCAT Servo Drive (`R88D-KN02H-ECT`) + `R88M-K20030H-BS2` Motor  
-**Protocol:** EtherNet/IP CIP Symbolic Tag Read/Write (`aphyt`)  
+**Protocol:** EtherNet/IP CIP Symbolic Tag Read/Write (`aphyt` default or pure-Python `NativeCipTransport` `0x0A` batch) + optional read-only FINS/UDP (`9600/UDP`) diagnostics  
 **HMI Stack:** PySide6 + Qt Designer (`main_window.ui`) + PyQtGraph + QThread (100 ms poll)  
 **HMI-First Focus:** SoftHMI is primarily a desktop HMI application that connects to any Omron NJ301-1100 exposing published global CIP variables (`Publish Only`). PLC-side ladder/ST additions are kept minimal and optional depending on which bench functions you drive from the HMI.
 
@@ -304,7 +304,7 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](sysmac_plc/
 | **4. Modbus TCP** (`pymodbus`) | Modbus TCP (`502/TCP`) | **High** (NJ301 has no built-in server; requires `MTCP_NJNX` FB library + register map) | **No** | Coils/Registers only | `pymodbus` | Too much PLC ladder/ST overhead for NJ301 |
 | **5. OPC UA** (`asyncua`) | OPC UA (`4840/TCP`) | **Blocked** (NJ301-1100 has no native OPC UA server; built-in only on NJ501/NX102/NX1P2/NX701) | N/A | N/A | N/A | **Ruled out** without an external gateway |
 | **6. `pycomm3`** (`LogixDriver` / `CIPDriver`) | EtherNet/IP CIP | **None** | **No** | Rockwell-specific | `pycomm3` | **Ruled out** (`LogixDriver` is Allen-Bradley only; raw `CIPDriver` has no edge over Option 1) |
-| **7. Built-in USB Port** | Proprietary Sysmac USB | N/A | N/A | N/A | Undocumented | **Ruled out** (Sysmac Studio programming/debug only) |
+| **7. Built-in USB Port** | Proprietary Omron WDM USB (`PTUsbDrvS7.sys` / `NSX_CUSB.sys`) | None (direct USB cable) | N/A | N/A | Local Omron drivers (gitignored) | **Not for cyclic 100 ms CIP motion**; planned in **Phase 13** as a dedicated bench commissioning / recovery USB Direct tool |
 
 ### 2. Recommended Seamless Integration Architecture (`plc_transport.py`)
 Keep `PlcWorker` ([plc_worker.py](plc_worker.py)) unchanged at the signal/queue/simulator boundary by extracting a thin transport abstraction:
@@ -394,13 +394,17 @@ See **Phase 11** below for the atomic, dependency-ordered tasks, target files, a
   - [x] Poll summary telemetry (`pos`, `vel`, `torque`, `servo_on`, `homed`, `busy`, `fault`, `error_id`) for all configured axes simultaneously (`0x0A` batching on `NativeCipTransport`, round-robin on `aphyt`)
   - [x] Resolve `HMI_Act_FollowErr` and optional live G5 status tags (`HMI_Sts_G5Warning`, `HMI_Sts_CiA402Mode`, `HMI_Sts_TorqueLim`) per axis prefix, with SDO-cached live fallback from `sdo_mailbox.py`
   - [x] Add thread-safe `stop_all_axes()`, `servo_off_all_axes()`, `enqueue_write_for_axis()`, `enqueue_pulse_for_axis()`, and `enqueue_move_relative_for_axis()` (with `MultiAxisSimulator.write()` per-axis routing)
-- [x] **Dynamic Multi-Axis Overview Dialog & Sequences (`multi_axis_dialog.py`, `ui_axis.py`, `main.py`, `sequence_runner.py`, `ui_sequence.py`, `i18n.py`) `[Model: Gemini Hydrogen]`:**
-  - [x] Add `MultiAxisOverviewDialog` rendering 1..N axis cards dynamically with live state, per-axis Servo/Home/Stop/Select, and global `STOP ALL` / `SERVO OFF ALL`
-  - [x] Add compact `All Axes...` and `STOP ALL` axis-bar buttons visible when `len(axes) > 1` (verified `1024×720` clearance in EN & ES)
-  - [x] Add optional `axis_id` routing to `SequenceStep` / `SequenceRunner` for multi-axis recipes without active-axis switching
+- [x] **Dynamic Multi-Axis Overview Dialog, Trend Overlay & Sequences (`multi_axis_dialog.py`, `ui_axis.py`, `ui_telemetry.py`, `main.py`, `sequence_runner.py`, `ui_sequence.py`, `i18n.py`) `[Model: Gemini Hydrogen]`:**
+  - [x] Add `MultiAxisOverviewDialog` rendering 1..N axis cards dynamically with live state, per-axis Servo/Home/Stop/Select, and global `STOP ALL` / `SERVO OFF ALL` `[Model: Gemini Hydrogen]`
+  - [x] Add compact `All Axes...` and `STOP ALL` axis-bar buttons visible when `len(axes) > 1` (verified `1024×720` clearance in EN & ES) `[Model: Gemini Hydrogen]`
+  - [x] Add Tab 2 `All Axes Vel` (`chk_show_all_axes_trend`) multi-axis velocity overlay curves with aligned buffers across axis switch, unit change, and CSV replay `[Model: Gemini Hydrogen]`
+  - [x] Add optional `axis_id` routing to `SequenceStep` / `SequenceRunner` for multi-axis recipes without active-axis switching `[Model: Gemini Hydrogen]`
 - [x] **3-Axis Sysmac PLC Templates & Generator (`sysmac_plc/FB_HMI_Axis.st`, `sysmac_plc/HMI_MultiAxis_3Axes_Example.st`, `tools/smc2_tool.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
-  - [x] Create W508-compliant reusable `FB_HMI_Axis` Function Block ST template and 3-axis POU example
-  - [x] Add `gen-multiaxis` CLI subcommand to `tools/smc2_tool.py` generating deduplicated N-axis Sysmac Global Variable TSVs verified with `sync` & `verify_archive()`
+  - [x] Create W508-compliant reusable `FB_HMI_Axis` Function Block ST template and 3-axis POU example `[Model: Gemini Neon]`
+  - [x] Add `gen-multiaxis` CLI subcommand to `tools/smc2_tool.py` generating deduplicated N-axis Sysmac Global Variable TSVs verified with `sync` & `verify_archive()` `[Model: Gemini Hydrogen]`
+- [x] **Read-Only Omron FINS/UDP Diagnostic Client & CLI (`fins_diag.py`, `tools/fins_diag_tool.py`, `tests/test_fins_diag.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
+  - [x] Implement zero-dependency `FinsDiagnosticClient` (`9600/UDP`) for tagless `0601` CPU status/mode, `0701` BCD PLC clock, `2102` error log, and `0101` `DM`/`CIO`/`WR`/`HR`/`AR` word reads `[Model: Gemini Neon]`
+  - [x] Add standalone CLI [tools/fins_diag_tool.py](tools/fins_diag_tool.py), packaging hooks, and `MockOmronFinsUdpServer` loopback tests `[Model: Gemini Hydrogen]`
 
 ---
 
@@ -412,30 +416,56 @@ See **Phase 11** below for the atomic, dependency-ordered tasks, target files, a
 - **Omron SYSMAC PLC / NS HMI:** `Drivers/PLC_NS/64bit/Omrcomusb.inf` → **`VID_0590&PID_005B`** (`"OMRON SYSMAC PLC Device"`, `PortName="OMR"`, `\Device\NSX_CUSB`) and **`VID_0590&PID_004E`** (`"OMRON NS Device"`, `PortName="NS"`), WDM driver `NSX_CUSB.sys` using `IoRegisterDeviceInterface` + symbolic link `\DosDevices\OMR*` (*not* a Virtual COM port).
 - **Architecture Decision:** Build USB Direct with pluggable Win32 `SetupAPI`/`CreateFile` (coexists with official Omron drivers and Sysmac Studio / CX-Drive) plus optional `WinUSB`/`pyusb` bulk backends and a `MockUsbTransport` for offline CI testing.
 
-### 13.1 Windows USB Discovery & Driver Health Inspector (`usb_discovery.py`) `[Model: Gemini Neon → Gemini Hydrogen]`
-- [ ] Pure-Python `ctypes` (`setupapi.dll` + `cfgmgr32.dll`) enumerator detecting all connected Omron `VID_0590` USB devices (`PID_0085` G5 Servo, `PID_005B` SYSMAC PLC, `PID_004E` NS HMI, plus any NJ301 `VID_0590` PID)
-- [ ] Report Device Instance ID, driver service (`PTUDS7`, `NSX_CUSB`, `WinUSB`, or `Missing`), driver version, PnP status/problem code, and SetupDi Device Interface path
-- [ ] Add cross-platform/offline unit tests using mocked SetupAPI/PnP device records (`tests/test_usb_direct.py`)
+### 13.1 Windows USB Discovery & Driver Health Inspector (`usb_discovery.py`)
+- [ ] **Define Omron USB Hardware Catalog & Device Model (`usb_discovery.py`) `[Model: Gemini Hydrogen]`:**
+  - [ ] Define `OmronUsbDevice` dataclass (`vid`, `pid`, `device_kind`, `friendly_name`, `instance_id`, `driver_service`, `driver_version`, `problem_code`, `interface_path`, `ready`) and known `VID_0590` catalog (`PID_0085` Accurax G5 Servo, `PID_005B` SYSMAC PLC, `PID_004E` NS HMI, plus generic `VID_0590` NJ301 fallback) `[Model: Gemini Hydrogen]`
+  - [ ] Implement driver health evaluator (`check_driver_health()`) flagging `PTUDS7`, `NSX_CUSB`, `WinUSB`, or `Missing/Error` with local `Drivers/` install guidance (never bundling `Drivers/`) `[Model: Gemini Hydrogen]`
+- [ ] **Implement Win32 SetupAPI / CfgMgr32 Enumerator (`usb_discovery.py`) `[Model: Gemini Neon]`:**
+  - [ ] Implement zero-dependency `ctypes` bindings for `setupapi.dll` (`SetupDiGetClassDevsW`, `SetupDiEnumDeviceInfo`, `SetupDiGetDeviceRegistryPropertyW`, `SetupDiEnumDeviceInterfaces`, `SetupDiGetDeviceInterfaceDetailW`) and `cfgmgr32.dll` (`CM_Get_DevNode_Status`) `[Model: Gemini Neon]`
+  - [ ] Filter present USB devices by `VID_0590`, resolve Device Interface symbolic paths for `PTUDS7` (`{1EB03B55-83D1-43ff-952B-8997FD50E0C1}`) and `NSX_CUSB` (`\DosDevices\OMR*`), and degrade gracefully on non-Windows hosts `[Model: Gemini Neon]`
+- [ ] **Add Offline Discovery Tests (`tests/test_usb_direct.py`) `[Model: Gemini Hydrogen]`:**
+  - [ ] Test `VID_0590` parsing, `PID_0085` / `PID_005B` / `PID_004E` / unknown-NJ301 classification, and healthy vs. missing-driver status using mocked SetupAPI records `[Model: Gemini Hydrogen]`
 
-### 13.2 Pluggable USB Direct Transport Layer (`usb_transport.py`) `[Model: Gemini Neon]`
-- [ ] Define `UsbDirectTransport` protocol (`open`, `close`, `is_open`, `write`, `read`, `ioctl`, `reset_pipes`) and `UsbTransportError`
-- [ ] Implement `Win32DeviceHandleTransport` (`ctypes` `CreateFileW` / `ReadFile` / `WriteFile` / `DeviceIoControl` with overlapped timeouts) for native `PTUsbDrvS7.sys` / `NSX_CUSB.sys` handles, optional `PyUsbBulkTransport` (`pyusb`/`libusb` when WinUSB is bound), and `MockUsbTransport` for offline testing
+### 13.2 Pluggable USB Direct Transport Layer (`usb_transport.py`)
+- [ ] **Define `UsbDirectTransport` Protocol & Errors (`usb_transport.py`) `[Model: Gemini Neon]`:**
+  - [ ] Specify `UsbDirectTransport` protocol (`open`, `close`, `is_open`, `write`, `read`, `transact`, `ioctl`, `reset_pipes`) and `UsbTransportError` / `UsbTimeoutError` / `UsbDriverNotReadyError` exceptions `[Model: Gemini Neon]`
+  - [ ] Implement `create_usb_transport(backend)` factory supporting `"win32"`, `"pyusb"`, and `"mock"` `[Model: Gemini Hydrogen]`
+- [ ] **Implement Win32 Overlapped Handle, Optional PyUSB & Mock Transports (`usb_transport.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
+  - [ ] Implement `Win32DeviceHandleTransport` using `ctypes` `CreateFileW` (`FILE_FLAG_OVERLAPPED`), `ReadFile`, `WriteFile`, `DeviceIoControl`, and `CancelIoEx` with deterministic timeouts for native `PTUsbDrvS7.sys` / `NSX_CUSB.sys` handles `[Model: Gemini Neon]`
+  - [ ] Implement optional lazy-imported `PyUsbBulkTransport` (`pyusb` / `libusb` bulk OUT/IN endpoints when WinUSB is bound via Zadig) `[Model: Gemini Neon]`
+  - [ ] Implement `MockUsbTransport` with scripted request/response hooks and timeout/error injection for offline CI tests `[Model: Gemini Hydrogen]`
 
-### 13.3 Accurax G5 Direct USB Protocol (`g5_usb_direct.py`) `[Model: Gemini Neon]`
-- [ ] Implement G5 CN7 USB framing & parameter/status commands reusing [g5_catalog.py](g5_catalog.py), [g5_decoders.py](g5_decoders.py), [error_codes.py](error_codes.py), and [drive_snapshots.py](drive_snapshots.py)
-- [ ] Support standalone bench drive ID read, `Pn*` parameter dump/compare/backup, active alarm & history read, and Servo-OFF-interlocked parameter write without requiring an NJ301 PLC (write path gated behind Phase 13.6 hardware trace verification)
+### 13.3 Accurax G5 Direct USB Protocol (`g5_usb_direct.py`)
+- [ ] **Implement G5 CN7 USB Framing & Checksum Codec (`g5_usb_direct.py`) `[Model: Gemini Neon]`:**
+  - [ ] Implement G5 / MINAS A5 CN7 packet framing, checksum verification, retry/timeout handling, and transport IOCTL/bulk dispatch hooks (wire trace verified in 13.6) `[Model: Gemini Neon]`
+  - [ ] Reuse [g5_catalog.py](g5_catalog.py), [g5_decoders.py](g5_decoders.py), and [error_codes.py](error_codes.py) to decode model identity, Unit Version, statuswords (`6041h`/`4000h`/`60FDh`), and `Main.Sub` alarms `[Model: Gemini Hydrogen]`
+- [ ] **Implement Standalone Bench Drive Operations (`g5_usb_direct.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
+  - [ ] Implement read-only drive identity read, full `Pn*` parameter dump, alarm/history read, and export directly into [drive_snapshots.py](drive_snapshots.py) format without needing an NJ301 PLC `[Model: Gemini Hydrogen]`
+  - [ ] Implement Servo-OFF-interlocked parameter write & EEPROM save gated behind an explicit `allow_hardware_writes` safety flag (locked OFF until Phase 13.6 bench trace passes) `[Model: Gemini Neon]`
 
-### 13.4 Omron PLC Direct USB Diagnostics & Bench Probe (`plc_usb_direct.py`, `tools/usb_direct_tool.py`) `[Model: Gemini Neon → Gemini Hydrogen]`
-- [ ] Implement FINS-over-USB framing for `NSX_CUSB` (`PID_005B`) reusing [fins_diag.py](fins_diag.py) (`0601` CPU status, `0701` clock, `2102` error log, `0101` memory read)
-- [ ] Add safe read-only **USB Endpoint/IOCTL Bench Probe** (`tools/usb_direct_tool.py probe`) to capture exact NJ301 USB PID, descriptors, and handshake bytes on the bench
-- [ ] Build standalone CLI [tools/usb_direct_tool.py](tools/usb_direct_tool.py) (`scan`, `driver-check`, `probe`, `g5-info`, `g5-dump`, `plc-status`)
+### 13.4 Omron PLC Direct USB Diagnostics & Bench Probe (`plc_usb_direct.py`, `tools/usb_direct_tool.py`)
+- [ ] **Implement FINS-over-USB Framing for `NSX_CUSB` (`plc_usb_direct.py`) `[Model: Gemini Neon]`:**
+  - [ ] Wrap [fins_diag.py](fins_diag.py) commands (`0601` CPU status, `0701` clock, `2102` error log, `0101` `DM`/`CIO`/`WR`/`HR` reads) over `UsbDirectTransport` for `PID_005B` (`NSX_CUSB.sys`) `[Model: Gemini Neon]`
+  - [ ] Add safe read-only **USB Bench Probe** (`probe_usb_device()`) inspecting device descriptors, interface paths, and driver readiness without issuing unsafe writes `[Model: Gemini Neon]`
+- [ ] **Build Standalone USB Direct CLI (`tools/usb_direct_tool.py`) `[Model: Gemini Hydrogen]`:**
+  - [ ] Implement subcommands `scan`, `driver-check`, `probe`, `g5-info`, `g5-dump --output <snapshot.json>`, and `plc-status` with clear exit codes (`0`/`1`/`2`) `[Model: Gemini Hydrogen]`
+  - [ ] Add unit tests for CLI subcommands and `MockUsbTransport` protocol round-trips in `tests/test_usb_direct.py` `[Model: Gemini Hydrogen]`
 
-### 13.5 In-App USB Direct Dialog, Packaging & Offline Tests (`usb_direct_dialog.py`, `ui_diagnostics.py`, `i18n.py`, `SoftHMI.spec`, `package_release.ps1`, `tests/test_usb_direct.py`) `[Model: Gemini Hydrogen]`
-- [ ] Add non-modal Engineer-gated **USB Direct** dialog (`usb_direct_dialog.py`) launchable from Tab 3 Diagnostics (preserving `1024×720` clearance in EN & ES) showing live Omron USB devices, driver status badges, one-click G5 snapshot import into `DriveParamsDialog`, and PLC USB status readout
-- [ ] Add USB Direct modules to [SoftHMI.spec](SoftHMI.spec) and [package_release.ps1](package_release.ps1) (excluding `Drivers/`), and verify `ruff check .` + full `pytest -q`
+### 13.5 In-App USB Direct Dialog, i18n, Packaging & Offline Tests (`usb_direct_dialog.py`, `ui_diagnostics.py`, `i18n.py`, `SoftHMI.spec`, `package_release.ps1`)
+- [ ] **Build Engineer-Gated USB Direct Dialog (`usb_direct_dialog.py`, `ui_diagnostics.py`, `i18n.py`) `[Model: Gemini Hydrogen]`:**
+  - [ ] Create non-modal `UsbDirectDialog` listing live Omron USB devices (`VID_0590`), driver status badges, **Refresh**, **Probe**, **Dump G5 Snapshot → Drive Params**, and **Read PLC USB Status** `[Model: Gemini Hydrogen]`
+  - [ ] Wire Engineer-gated launcher in Tab 3 Diagnostics + EN/ES translations in [i18n.py](i18n.py) while verifying zero regression on `1024×720` clearance (EN & ES, normal & `touch_mode=True`) `[Model: Gemini Hydrogen]`
+- [ ] **Update Packaging & Verify Offline Suite (`SoftHMI.spec`, `package_release.ps1`, `tests/test_usb_direct.py`) `[Model: Gemini Hydrogen]`:**
+  - [ ] Add `usb_discovery`, `usb_transport`, `g5_usb_direct`, `plc_usb_direct`, and `usb_direct_dialog` to [SoftHMI.spec](SoftHMI.spec) and standalone CLI deps to [package_release.ps1](package_release.ps1) (verifying `Drivers/` is never packaged or committed) `[Model: Gemini Hydrogen]`
+  - [ ] Add GUI/dialog & packaging tests in `tests/test_usb_direct.py` and verify `ruff check .` + full `pytest -q` pass `[Model: Gemini Hydrogen]`
 
-### 13.6 Live Hardware Bench Capture & Verification `[Model: Manual / Hardware]`
-- [ ] Plug physical NJ301-1100 and `R88D-KN02H-ECT` (CN7) into Windows PC, run `tools/usb_direct_tool.py scan` & `probe`, record exact NJ301 PID / `PTUsbDrvS7` & `NSX_CUSB` IOCTL/frame trace (via Wireshark/USBPcap if needed), and verify read-only dump before enabling any USB writes
+### 13.6 Live Hardware Bench Capture & Verification
+- [ ] **Capture Physical USB Descriptors & Wire Traces `[Model: Manual / Hardware]`:**
+  - [ ] Connect physical NJ301-1100 and `R88D-KN02H-ECT` (CN7) via USB, run `tools/usb_direct_tool.py scan` and `probe`, and record exact NJ301 PID and driver bindings `[Model: Manual / Hardware]`
+  - [ ] Capture read-only Wireshark/USBPcap traces during CX-Drive (`PTUsbDrvS7.sys`) and Sysmac Studio (`NSX_CUSB.sys`) sessions to confirm exact IOCTL codes and handshake bytes `[Model: Manual / Hardware]`
+- [ ] **Bench Read-Only Validation Before Enabling Writes `[Model: Manual / Hardware]`:**
+  - [ ] Verify `tools/usb_direct_tool.py g5-dump` matches `.smc2` / live CoE SDO parameter values 100% on `R88D-KN02H-ECT` `[Model: Manual / Hardware]`
+  - [ ] Verify `tools/usb_direct_tool.py plc-status` against physical NJ301-1100 USB port before unlocking any USB write command `[Model: Manual / Hardware]`
 
 ---
 
@@ -444,7 +474,8 @@ See **Phase 11** below for the atomic, dependency-ordered tasks, target files, a
 | Qt `objectName` | Qt Widget Class | Direction | Sysmac Studio Global Variable | IEC Data Type | Network Publish | Sysmac / PLCopen Mapping |
 |---|---|---|---|---|---|---|
 | `line_plc_ip` | `QLineEdit` | HMI Local | *(N/A — EIP Target IP)* | — | — | NJ301 Built-in EtherNet/IP Port IP (e.g. `192.168.250.1`) |
-| `btn_connect` | `QPushButton` | HMI Local | *(N/A — Session Control)* | — | — | Opens/closes `aphyt` CIP explicit session |
+| `btn_connect` | `QPushButton` | HMI Local | *(N/A — Session Control)* | — | — | Opens/closes CIP session (`AphytCipTransport` or `NativeCipTransport`) |
+| `cbo_connection_backend` | `QComboBox` | HMI Local | *(N/A — Driver Selector)* | — | — | Selects `aphyt` or `native_cip` in `HmiDesignerDialog` (Engineer-gated) |
 | `lbl_conn_status` | `QLabel` | HMI Local | *(N/A — Worker State)* | — | — | Displays `DISCONNECTED` / `SIMULATION MODE` / `CONNECTED` |
 | `chk_sim_mode` | `QCheckBox` | HMI Local | *(N/A — Mode Toggle)* | — | — | Switches between `MotionSimulator` and live NJ301 |
 | *(no widget)* | — | HMI → PLC | `HMI_Heartbeat` | `UDINT` | `Publish Only` | PLC watchdog input (incremented every 100 ms by `PlcWorker`) |
@@ -483,10 +514,12 @@ See **Phase 11** below for the atomic, dependency-ordered tasks, target files, a
 | `line_seq_tag`, `cbo_seq_op`, `line_seq_val`, `spin_seq_jump` | `QLineEdit` / `QComboBox` / `QSpinBox` | PLC → HMI | *(Dynamic `io_tag` or alias)* | `BOOL` / numeric | `Publish Only` | `WaitTag` / `JumpIf` sequence steps polled via `_collect_extra_read_tags()` |
 | `btn_sim_toggle_estop` / `lbl_fault_banner` | `QPushButton` / `QLabel` | PLC → HMI | `HMI_Sts_EStop` *(optional)* | `BOOL` | `Publish Only` | Hardwired E-Stop status display (`TRUE` = E-Stop open/active) |
 | `cbo_active_axis` / `btn_manage_axes` | `QComboBox` / `QPushButton` | HMI Local | *(Axis Selector & Prefix Router)* | — | — | Switches active `MC_Axis000..N` and routes per-axis tag prefixes (`Ax1_*`) |
+| `btn_axis_overview` / `btn_stop_all_axes` | `QPushButton` | HMI ↔ PLC | *(All-Axes Overview & Global Stop)* | `BOOL` | `Publish Only` | Opens `MultiAxisOverviewDialog` and issues `MC_Stop` across all configured axes |
 | `btn_tag_watch` | `QPushButton` | HMI ↔ PLC | *(Dynamic Symbol Browser & Watch)* | Any | `Publish Only` | Discovers published CIP tags, polls watched tags at 100 ms, Engineer-gated writes |
 | `btn_export_report` | `QPushButton` | HMI Local | *(HTML / Markdown Lab Report)* | — | — | Exports trend PNG, peaks, hardware info, sequence, and alarm history |
 | `btn_scan_drives` | `QPushButton` | HMI ↔ PLC | `HMI_SDO_*` (optional `HMI_SDO_StrData`) | `UINT`/`USINT`/`BOOL`/`DINT` | `Publish Only` | Opens `DriveScannerDialog` ([drive_scanner_dialog.py](drive_scanner_dialog.py)) to discover G5 drives (`1018:01–04`), Unit Version, and bind active axis |
 | `chk_show_follow_err` | `QCheckBox` | PLC → HMI | `HMI_Act_FollowErr` *(optional / `60F4 hex`)* | `LREAL` | `Publish Only` | Toggles Following Error overlay on Tab 2 trend chart and displays Peak Following Error |
+| `chk_show_all_axes_trend` | `QCheckBox` | PLC → HMI | `HMI_Ax*_Act_Vel` | `LREAL` | `Publish Only` | Overlays velocity curves for all inactive configured axes on Tab 2 trend chart |
 | `btn_profile_preview` | `QPushButton` | HMI Local | *(Motion Profile Preview)* | — | — | Opens [profile_dialog.py](profile_dialog.py) to preview Trapezoidal/S-Curve RPM & torque |
 | `btn_commissioning_wizard` | `QPushButton` | HMI ↔ PLC | `HMI_SDO_*` *(optional)* | — | — | Opens [commissioning_dialog.py](commissioning_dialog.py) 9-step bench commissioning checklist |
 | `btn_lab_exercises` | `QPushButton` | HMI Local | *(Classroom Auto-Grader)* | — | — | Opens [lab_exercises_dialog.py](lab_exercises_dialog.py) 5-lab live objective tracker & export |
