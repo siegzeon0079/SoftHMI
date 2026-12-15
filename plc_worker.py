@@ -23,6 +23,7 @@ from axis_manager import default_axis_config, resolve_axis_tags
 from error_codes import format_fault_banner
 from i18n import t
 from motion_simulator import MotionSimulator, MultiAxisSimulator  # noqa: F401
+from plc_transport import AphytCipTransport, BACKEND_APHYT, PlcTransport, create_transport
 from sdo_mailbox import SdoMailboxMixin
 from tag_profiles import (  # noqa: F401
     CORE_READ_KEYS,
@@ -85,11 +86,13 @@ class PlcWorker(SdoMailboxMixin, QThread):
         extra_read_tags: list[str] | None = None,
         axes: list[dict[str, Any]] | None = None,
         active_axis_id: str = "MC_Axis000",
+        connection_backend: str = BACKEND_APHYT,
         parent: Any = None,
     ) -> None:
         super().__init__(parent)
         self.ip_address = ip_address.strip()
         self.sim_mode = sim_mode
+        self.connection_backend = str(connection_backend or BACKEND_APHYT).strip().lower()
         self.tag_profile = tag_profile if tag_profile in TAG_PROFILES else DEFAULT_TAG_PROFILE
         self._base_tags = TAG_PROFILES[self.tag_profile]
         self._axis_tags: dict[str, dict[str, str]] = self._build_axis_tag_maps(axes)
@@ -107,7 +110,7 @@ class PlcWorker(SdoMailboxMixin, QThread):
             if sim_mode
             else None
         )
-        self._eip: Any = None
+        self._transport: PlcTransport | None = None
         self._canonical_tags: dict[str, str] = {}
         self._missing_optional_tags: set[str] = set()
         self._extra_read_tags: list[str] = list(dict.fromkeys(t for t in (extra_read_tags or []) if t))
@@ -137,6 +140,22 @@ class PlcWorker(SdoMailboxMixin, QThread):
         self._max_vel_pls_s: float = self._compute_active_max_vel()
         self._heartbeat_fail_count: int = 0
         self._force_reconnect: bool = False
+
+    @property
+    def _eip(self) -> Any:
+        """Backwards-compatible accessor for the underlying CIP client or transport."""
+        if isinstance(self._transport, AphytCipTransport):
+            return self._transport._eip
+        return self._transport
+
+    @_eip.setter
+    def _eip(self, value: Any) -> None:
+        if value is None:
+            self._transport = None
+        elif isinstance(value, PlcTransport):
+            self._transport = value
+        else:
+            self._transport = AphytCipTransport.from_client(value)
 
     def _compute_active_max_vel(self) -> float:
         meta = self._axis_meta.get(self._active_axis_id, {})
@@ -714,9 +733,9 @@ class PlcWorker(SdoMailboxMixin, QThread):
                 if self._drive_scan is not None:
                     results = list(self._drive_scan.get("results", []))
                     self._drive_scan = None
-                    if not self.sim_mode and self._eip is not None:
+                    if not self.sim_mode and self._transport is not None:
                         try:
-                            self._eip.write_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), False)
+                            self._transport.write_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), False)
                         except Exception:
                             pass
                     self.drive_scan_finished.emit(results)
@@ -745,26 +764,17 @@ class PlcWorker(SdoMailboxMixin, QThread):
             self.symbols_discovered.emit(symbols)
             return
 
-        if self._eip is None:
+        if self._transport is None:
             self.symbols_discovered.emit([])
             return
 
         try:
-            if hasattr(self._eip, "update_variable_dictionary"):
-                self._eip.update_variable_dictionary()
-            if hasattr(self._eip, "user_variable_list"):
-                names = list(self._eip.user_variable_list())
-            elif hasattr(self._eip, "variable_list"):
-                names = list(self._eip.variable_list())
-            else:
-                names = []
-            var_dict = getattr(self._eip, "variable_dictionary", None)
+            self._transport.refresh_variables()
+            names = self._transport.list_user_variables()
+            var_types = self._transport.get_variable_types()
             symbols = []
             for name in sorted(set(str(n) for n in names if n), key=str.lower):
-                dtype = ""
-                if isinstance(var_dict, dict) and name in var_dict:
-                    entry = var_dict[name]
-                    dtype = str(getattr(entry, "data_type_name", "") or getattr(entry, "type", "") or "")
+                dtype = str(var_types.get(name, "") or "")
                 symbols.append({"name": name, "type": dtype, "value": None})
             self.symbols_discovered.emit(symbols)
         except Exception as exc:
@@ -782,11 +792,11 @@ class PlcWorker(SdoMailboxMixin, QThread):
             with self._sim_lock:
                 self._simulator.write(tag, self._heartbeat)
             return
-        if self._eip is None:
+        if self._transport is None:
             return
         resolved = self._resolve_live_tag(tag)
         try:
-            self._eip.write_variable(resolved, self._heartbeat)
+            self._transport.write_tag(resolved, self._heartbeat)
             self._heartbeat_fail_count = 0
         except Exception as exc:
             if self._canonical_tags and tag.lower() not in self._canonical_tags:
@@ -817,7 +827,7 @@ class PlcWorker(SdoMailboxMixin, QThread):
                             if key in sim.t:
                                 sim.write(sim.t[key], False)
             return
-        if self._eip is None:
+        if self._transport is None:
             return
         seen_tags: set[str] = set()
         for tmap in self._axis_tags.values():
@@ -829,7 +839,7 @@ class PlcWorker(SdoMailboxMixin, QThread):
                 if self._canonical_tags and tag.lower() not in self._canonical_tags:
                     continue
                 try:
-                    self._eip.write_variable(self._resolve_live_tag(tag), False)
+                    self._transport.write_tag(self._resolve_live_tag(tag), False)
                 except Exception as exc:
                     log.debug("Could not clear command tag %s: %s", tag, exc)
 
@@ -863,17 +873,17 @@ class PlcWorker(SdoMailboxMixin, QThread):
                         return False
             return True
 
-        if self._eip is None:
+        if self._transport is None:
             return False
         resolved = self._resolve_live_tag(tag_name)
         t0 = time.monotonic()
         try:
-            self._eip.write_variable(resolved, value)
+            self._transport.write_tag(resolved, value)
             dt_ms = (time.monotonic() - t0) * 1000.0
             status_suffix = ""
             ok = True
             if tag_name in self._verified_param_tags:
-                actual = self._eip.read_variable(resolved)
+                actual = self._transport.read_tag(resolved)
                 if not _param_values_match(value, actual):
                     status_suffix = f" [MISMATCH: plc={actual!r}]"
                     log.warning("Parameter readback mismatch (%s): wrote %s, read %s", tag_name, value, actual)
@@ -883,7 +893,7 @@ class PlcWorker(SdoMailboxMixin, QThread):
                 else:
                     status_suffix = " [confirmed]"
             elif tag_name.lower() in self._toggle_verify_tags:
-                actual = self._eip.read_variable(resolved)
+                actual = self._transport.read_tag(resolved)
                 if bool(actual) != bool(value):
                     status_suffix = f" [MISMATCH: plc={actual!r}]"
                     log.warning(
@@ -908,68 +918,46 @@ class PlcWorker(SdoMailboxMixin, QThread):
         """Resolve a tag name case-insensitively against the connected PLC dictionary."""
         return self._canonical_tags.get(tag_name.lower(), tag_name)
 
-    def _populate_canonical_tags(self, eip: Any) -> None:
-        names: list[str] = []
-        if hasattr(eip, "user_variable_list"):
-            try:
-                names = list(eip.user_variable_list())
-            except Exception:
-                names = []
-        if not names and hasattr(eip, "variable_list"):
-            try:
-                names = list(eip.variable_list())
-            except Exception:
-                names = []
-        if not names:
-            dispatcher = getattr(eip, "connected_cip_dispatcher", None)
-            var_dict = getattr(dispatcher, "variables", None)
-            if isinstance(var_dict, dict):
-                names = list(var_dict.keys())
+    def _populate_canonical_tags(self, transport: PlcTransport) -> None:
+        try:
+            names = transport.list_user_variables()
+        except Exception:
+            names = []
         self._canonical_tags = {str(n).lower(): str(n) for n in names if not str(n).startswith("_")}
 
     def _connect_live(self) -> bool:
         try:
-            from aphyt import omron  # Lazy import so Sim Mode works without aphyt installed
-            from aphyt_patch import patch_aphyt_eip
-
-            patch_aphyt_eip()
-        except ImportError as exc:
-            self.log_message.emit(f"aphyt library not installed: {exc}")
+            transport = create_transport(self.connection_backend)
+        except Exception as exc:
+            self.log_message.emit(f"Transport '{self.connection_backend}' unavailable: {exc}")
             return False
 
-        eip: Any = None
         t0 = time.monotonic()
         log.info(
-            "Connecting to NJ301 at %s (profile=%s, axis=%s)...",
+            "Connecting to NJ301 at %s (backend=%s, profile=%s, axis=%s)...",
             self.ip_address,
+            self.connection_backend,
             self.tag_profile,
             self._active_axis_id,
         )
         try:
-            eip_cls = getattr(omron, "NSeries", None) or omron.n_series.NSeriesEIP
-            eip = eip_cls()
-            try:
-                eip.connect_explicit(self.ip_address, connection_timeout=3.0)
-            except TypeError:
-                eip.connect_explicit(self.ip_address)
-            if hasattr(eip, "register_session"):
-                eip.register_session()
-            eip.update_variable_dictionary()
-            self._populate_canonical_tags(eip)
+            transport.connect(self.ip_address, connect_timeout=3.0, reply_timeout=5.0)
+            self._populate_canonical_tags(transport)
             remapped = {
                 t_name: self._resolve_live_tag(t_name)
                 for t_name in self.tags.values()
                 if self._resolve_live_tag(t_name) != t_name
             }
             log.info(
-                "CIP session ready for %s in %.0f ms (%d published user tags, %d case-remapped: %s)",
+                "CIP session ready for %s via %s in %.0f ms (%d published user tags, %d case-remapped: %s)",
                 self.ip_address,
+                transport.backend_name,
                 (time.monotonic() - t0) * 1000.0,
                 len(self._canonical_tags),
                 len(remapped),
                 remapped or "none",
             )
-            self._eip = eip
+            self._transport = transport
             self._missing_optional_tags.clear()
             if self._canonical_tags:
                 for key in OPTIONAL_READ_KEYS:
@@ -993,20 +981,17 @@ class PlcWorker(SdoMailboxMixin, QThread):
             self._last_slow_poll_warn = 0.0
             self._clear_motion_commands()
             return True
+        except ImportError as exc:
+            self.log_message.emit(f"aphyt library not installed: {exc}")
+            return False
         except Exception as exc:
             log.error("PLC connection error (%s): %s", self.ip_address, exc)
             self.log_message.emit(f"PLC connection error ({self.ip_address}): {exc}")
-            if eip is not None:
-                if hasattr(eip, "unregister_session"):
-                    try:
-                        eip.unregister_session()
-                    except Exception:
-                        pass
-                try:
-                    eip.close_explicit()
-                except Exception:
-                    pass
-            self._eip = None
+            try:
+                transport.close()
+            except Exception:
+                pass
+            self._transport = None
             self._live_poll_count = 0
             self._stagger_cursor = 0
             self._cached_slow_tags.clear()
@@ -1014,8 +999,9 @@ class PlcWorker(SdoMailboxMixin, QThread):
 
     def _read_staggered_tag(self, key: str | None, tag: str) -> tuple[bool, Any]:
         """Read a single staggered tag, preserving safety-critical error handling."""
+        assert self._transport is not None
         try:
-            val = self._eip.read_variable(self._resolve_live_tag(tag))
+            val = self._transport.read_tag(self._resolve_live_tag(tag))
             self._cached_slow_tags[tag] = val
             return True, val
         except Exception as exc:
@@ -1032,15 +1018,81 @@ class PlcWorker(SdoMailboxMixin, QThread):
                 self.log_message.emit(f"Optional PLC tag not published: {tag}")
             return True, None
 
-    def _read_live_tags(self) -> dict[str, Any] | None:
-        if self._eip is None:
+    def _read_live_tags_batched(self) -> dict[str, Any] | None:
+        """Read all active tags via ``PlcTransport.read_tags()`` batching."""
+        assert self._transport is not None
+        data: dict[str, Any] = {}
+        core_pairs = [(self.tags[k], self._resolve_live_tag(self.tags[k])) for k in CORE_READ_KEYS]
+        try:
+            core_vals = self._transport.read_tags([res for _, res in core_pairs])
+            for logical_tag, resolved in core_pairs:
+                if resolved not in core_vals:
+                    raise KeyError(f"Missing core tag {resolved} in batch response")
+                data[logical_tag] = core_vals[resolved]
+        except Exception as exc:
+            self.log_message.emit(f"Tag read error: {exc}")
             return None
+
+        opt_pairs: list[tuple[str | None, str, str, bool]] = []
+        seen_logical: set[str] = set()
+        for key in (*CRITICAL_OPTIONAL_READ_KEYS, *STAGGERED_STATUS_READ_KEYS, *SLOW_DIAG_READ_KEYS):
+            tag = self.tags[key]
+            if tag in self._missing_optional_tags or tag in seen_logical:
+                continue
+            seen_logical.add(tag)
+            is_safety = bool(
+                self._canonical_tags and tag.lower() in self._canonical_tags and key in SAFETY_CRITICAL_READ_KEYS
+            )
+            opt_pairs.append((key, tag, self._resolve_live_tag(tag), is_safety))
+
+        for tag in self._extra_read_tags:
+            if tag in data or tag in self._missing_optional_tags or tag in seen_logical:
+                continue
+            seen_logical.add(tag)
+            opt_pairs.append((None, tag, self._resolve_live_tag(tag), False))
+
+        if ESTOP_STATUS_TAG not in data and ESTOP_STATUS_TAG not in self._missing_optional_tags:
+            is_estop_safety = bool(self._canonical_tags and ESTOP_STATUS_TAG.lower() in self._canonical_tags)
+            opt_pairs.append(("__estop__", ESTOP_STATUS_TAG, self._resolve_live_tag(ESTOP_STATUS_TAG), is_estop_safety))
+
+        if FOLLOW_ERR_TAG not in data and FOLLOW_ERR_TAG not in self._missing_optional_tags:
+            opt_pairs.append((None, FOLLOW_ERR_TAG, self._resolve_live_tag(FOLLOW_ERR_TAG), False))
+
+        if opt_pairs:
+            try:
+                batch_vals = self._transport.read_tags([res for _, _, res, _ in opt_pairs])
+            except Exception:
+                batch_vals = {}
+            for key, logical_tag, resolved, is_safety in opt_pairs:
+                if resolved in batch_vals:
+                    data[logical_tag] = batch_vals[resolved]
+                else:
+                    try:
+                        data[logical_tag] = self._transport.read_tag(resolved)
+                    except Exception as exc:
+                        if is_safety:
+                            prefix = "E-Stop" if key == "__estop__" else "Safety"
+                            self.log_message.emit(f"{prefix} tag read error ({logical_tag}): {exc}")
+                            return None
+                        self._missing_optional_tags.add(logical_tag)
+                        if key is not None:
+                            self.log_message.emit(f"Optional PLC tag not published: {logical_tag}")
+
+        self._live_poll_count += 1
+        return data
+
+    def _read_live_tags(self) -> dict[str, Any] | None:
+        if self._transport is None:
+            return None
+
+        if getattr(self._transport, "supports_batch_read", False):
+            return self._read_live_tags_batched()
 
         data: dict[str, Any] = {}
         try:
             for key in CORE_READ_KEYS:
                 tag = self.tags[key]
-                data[tag] = self._eip.read_variable(self._resolve_live_tag(tag))
+                data[tag] = self._transport.read_tag(self._resolve_live_tag(tag))
         except Exception as exc:
             self.log_message.emit(f"Tag read error: {exc}")
             return None
@@ -1050,7 +1102,7 @@ class PlcWorker(SdoMailboxMixin, QThread):
             if tag in self._missing_optional_tags:
                 continue
             try:
-                data[tag] = self._eip.read_variable(self._resolve_live_tag(tag))
+                data[tag] = self._transport.read_tag(self._resolve_live_tag(tag))
             except Exception as exc:
                 if self._canonical_tags and tag.lower() in self._canonical_tags and key in SAFETY_CRITICAL_READ_KEYS:
                     self.log_message.emit(f"Safety tag read error ({tag}): {exc}")
@@ -1089,14 +1141,14 @@ class PlcWorker(SdoMailboxMixin, QThread):
             if tag in data or tag in self._missing_optional_tags:
                 continue
             try:
-                data[tag] = self._eip.read_variable(self._resolve_live_tag(tag))
+                data[tag] = self._transport.read_tag(self._resolve_live_tag(tag))
             except Exception:
                 self._missing_optional_tags.add(tag)
                 self.log_message.emit(f"Custom PLC tag not published: {tag}")
 
         if ESTOP_STATUS_TAG not in data and ESTOP_STATUS_TAG not in self._missing_optional_tags:
             try:
-                data[ESTOP_STATUS_TAG] = self._eip.read_variable(self._resolve_live_tag(ESTOP_STATUS_TAG))
+                data[ESTOP_STATUS_TAG] = self._transport.read_tag(self._resolve_live_tag(ESTOP_STATUS_TAG))
             except Exception as exc:
                 if self._canonical_tags and ESTOP_STATUS_TAG.lower() in self._canonical_tags:
                     self.log_message.emit(f"E-Stop tag read error ({ESTOP_STATUS_TAG}): {exc}")
@@ -1112,15 +1164,10 @@ class PlcWorker(SdoMailboxMixin, QThread):
         self._clear_all_axes_momentary_commands()
 
     def _disconnect_live(self) -> None:
-        if self._eip is None:
+        if self._transport is None:
             return
-        if hasattr(self._eip, "unregister_session"):
-            try:
-                self._eip.unregister_session()
-            except Exception:
-                pass
         try:
-            self._eip.close_explicit()
+            self._transport.close()
         except Exception:
             pass
         if self._poll_samples > 0:
@@ -1133,7 +1180,7 @@ class PlcWorker(SdoMailboxMixin, QThread):
             )
         else:
             log.info("Disconnected from %s", self.ip_address)
-        self._eip = None
+        self._transport = None
         self._live_poll_count = 0
         self._stagger_cursor = 0
         self._cached_slow_tags.clear()

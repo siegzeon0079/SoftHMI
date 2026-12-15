@@ -39,7 +39,7 @@ class SdoMailboxMixin:
                 )
             return
 
-        if self._eip is None:
+        if self._transport is None:
             return
 
         if self._sdo_active is None:
@@ -49,10 +49,10 @@ class SdoMailboxMixin:
             idx = int(item["index"])
             sub = int(item.get("subindex", 0))
             try:
-                self._eip.write_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["node_adr"]), int(node_adr))
-                self._eip.write_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["index"]), idx)
-                self._eip.write_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["subindex"]), sub)
-                self._eip.write_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), True)
+                self._transport.write_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["node_adr"]), int(node_adr))
+                self._transport.write_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["index"]), idx)
+                self._transport.write_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["subindex"]), sub)
+                self._transport.write_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), True)
             except Exception as exc:
                 msg = (
                     "HMI_SDO_* tags not published on PLC "
@@ -82,8 +82,8 @@ class SdoMailboxMixin:
         idx = int(item["index"])
         sub = int(item.get("subindex", 0))
         try:
-            done = bool(self._eip.read_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["done"])))
-            err = bool(self._eip.read_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["err"])))
+            done = bool(self._transport.read_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["done"])))
+            err = bool(self._transport.read_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["err"])))
         except Exception as exc:
             self._sdo_active = None
             self.sdo_read_completed.emit(
@@ -93,7 +93,7 @@ class SdoMailboxMixin:
 
         if done:
             try:
-                data = self._eip.read_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["data"]))
+                data = self._transport.read_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["data"]))
             except Exception as exc:
                 data = None
                 self.sdo_read_completed.emit(
@@ -104,13 +104,13 @@ class SdoMailboxMixin:
                     {"key": item["key"], "index": idx, "subindex": sub, "ok": True, "value": data, "error": ""}
                 )
             try:
-                self._eip.write_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), False)
+                self._transport.write_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), False)
             except Exception:
                 pass
             self._sdo_active = None
         elif err or now > active["deadline"]:
             try:
-                self._eip.write_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), False)
+                self._transport.write_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), False)
             except Exception:
                 pass
             self._sdo_active = None
@@ -183,7 +183,7 @@ class SdoMailboxMixin:
                 self.drive_scan_finished.emit(results)
             return
 
-        if self._eip is None or self._sdo_active is not None:
+        if self._transport is None or self._sdo_active is not None:
             return
 
         if scan["idx"] >= total:
@@ -215,7 +215,7 @@ class SdoMailboxMixin:
                 if "sts_ecat_ok" in self.tags:
                     try:
                         ecat_ok = bool(
-                            self._eip.read_variable(self._resolve_live_tag(self.tags["sts_ecat_ok"]))
+                            self._transport.read_tag(self._resolve_live_tag(self.tags["sts_ecat_ok"]))
                         )
                     except Exception:
                         ecat_ok = True
@@ -244,10 +244,10 @@ class SdoMailboxMixin:
 
             idx, sub, field_name, is_str = probes[scan["step_idx"]]
             try:
-                self._eip.write_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["node_adr"]), int(node_adr))
-                self._eip.write_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["index"]), idx)
-                self._eip.write_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["subindex"]), sub)
-                self._eip.write_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), True)
+                self._transport.write_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["node_adr"]), int(node_adr))
+                self._transport.write_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["index"]), idx)
+                self._transport.write_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["subindex"]), sub)
+                self._transport.write_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), True)
             except Exception as exc:
                 self.log_message.emit(
                     "Drive scan aborted: HMI_SDO_* tags not published on PLC "
@@ -266,8 +266,8 @@ class SdoMailboxMixin:
             return
 
         try:
-            done = bool(self._eip.read_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["done"])))
-            err = bool(self._eip.read_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["err"])))
+            done = bool(self._transport.read_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["done"])))
+            err = bool(self._transport.read_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["err"])))
         except Exception as exc:
             self.log_message.emit(f"Drive scan read error on node {node_adr}: {exc}")
             scan["active"] = None
@@ -281,26 +281,26 @@ class SdoMailboxMixin:
             field_name = active["field"]
             if active["is_str"]:
                 try:
-                    val = self._eip.read_variable(self._resolve_live_tag(SDO_STR_DATA_TAG))
+                    val = self._transport.read_tag(self._resolve_live_tag(SDO_STR_DATA_TAG))
                 except Exception:
                     self._missing_optional_tags.add(SDO_STR_DATA_TAG)
                     val = ""
                 scan["node_data"][field_name] = str(val or "").strip()
             else:
                 try:
-                    val = self._eip.read_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["data"]))
+                    val = self._transport.read_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["data"]))
                 except Exception:
                     val = 0
                 scan["node_data"][field_name] = _cip_to_int(val)
             try:
-                self._eip.write_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), False)
+                self._transport.write_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), False)
             except Exception:
                 pass
             scan["active"] = None
             scan["step_idx"] += 1
         elif err or now > active["deadline"]:
             try:
-                self._eip.write_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), False)
+                self._transport.write_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), False)
             except Exception:
                 pass
             field_name = active["field"]
@@ -376,7 +376,7 @@ class SdoMailboxMixin:
                 )
             return
 
-        if self._eip is None or self._sdo_active is not None or self._drive_scan is not None:
+        if self._transport is None or self._sdo_active is not None or self._drive_scan is not None:
             return
 
         if self._sdo_write_active is None:
@@ -407,12 +407,12 @@ class SdoMailboxMixin:
                     continue
                 size_bytes = int(item.get("size") or coe_byte_size(idx, sub))
                 try:
-                    self._eip.write_variable(self._resolve_live_tag(SDO_WRITE_MAILBOX_TAGS["node_adr"]), int(node_adr))
-                    self._eip.write_variable(self._resolve_live_tag(SDO_WRITE_MAILBOX_TAGS["index"]), idx)
-                    self._eip.write_variable(self._resolve_live_tag(SDO_WRITE_MAILBOX_TAGS["subindex"]), sub)
-                    self._eip.write_variable(self._resolve_live_tag(SDO_WRITE_MAILBOX_TAGS["data"]), target_val)
-                    self._eip.write_variable(self._resolve_live_tag(SDO_WRITE_MAILBOX_TAGS["size"]), size_bytes)
-                    self._eip.write_variable(self._resolve_live_tag(SDO_WRITE_MAILBOX_TAGS["write_req"]), True)
+                    self._transport.write_tag(self._resolve_live_tag(SDO_WRITE_MAILBOX_TAGS["node_adr"]), int(node_adr))
+                    self._transport.write_tag(self._resolve_live_tag(SDO_WRITE_MAILBOX_TAGS["index"]), idx)
+                    self._transport.write_tag(self._resolve_live_tag(SDO_WRITE_MAILBOX_TAGS["subindex"]), sub)
+                    self._transport.write_tag(self._resolve_live_tag(SDO_WRITE_MAILBOX_TAGS["data"]), target_val)
+                    self._transport.write_tag(self._resolve_live_tag(SDO_WRITE_MAILBOX_TAGS["size"]), size_bytes)
+                    self._transport.write_tag(self._resolve_live_tag(SDO_WRITE_MAILBOX_TAGS["write_req"]), True)
                 except Exception as exc:
                     msg = (
                         "HMI_SDO_Write* tags not published on PLC "
@@ -469,8 +469,8 @@ class SdoMailboxMixin:
 
         if active["phase"] == "write":
             try:
-                done = bool(self._eip.read_variable(self._resolve_live_tag(SDO_WRITE_MAILBOX_TAGS["done"])))
-                err = bool(self._eip.read_variable(self._resolve_live_tag(SDO_WRITE_MAILBOX_TAGS["err"])))
+                done = bool(self._transport.read_tag(self._resolve_live_tag(SDO_WRITE_MAILBOX_TAGS["done"])))
+                err = bool(self._transport.read_tag(self._resolve_live_tag(SDO_WRITE_MAILBOX_TAGS["err"])))
             except Exception as exc:
                 self._sdo_write_active = None
                 self.sdo_write_result.emit(
@@ -491,12 +491,12 @@ class SdoMailboxMixin:
 
             if done:
                 try:
-                    self._eip.write_variable(self._resolve_live_tag(SDO_WRITE_MAILBOX_TAGS["write_req"]), False)
+                    self._transport.write_tag(self._resolve_live_tag(SDO_WRITE_MAILBOX_TAGS["write_req"]), False)
                 except Exception:
                     pass
                 if active["verify"]:
                     try:
-                        self._eip.write_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), True)
+                        self._transport.write_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), True)
                     except Exception:
                         self._sdo_write_active = None
                         self.sdo_write_result.emit(
@@ -534,7 +534,7 @@ class SdoMailboxMixin:
                 )
             elif err or now > active["deadline"]:
                 try:
-                    self._eip.write_variable(self._resolve_live_tag(SDO_WRITE_MAILBOX_TAGS["write_req"]), False)
+                    self._transport.write_tag(self._resolve_live_tag(SDO_WRITE_MAILBOX_TAGS["write_req"]), False)
                 except Exception:
                     pass
                 self._sdo_write_active = None
@@ -556,8 +556,8 @@ class SdoMailboxMixin:
 
         # Phase == "verify"
         try:
-            done = bool(self._eip.read_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["done"])))
-            err = bool(self._eip.read_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["err"])))
+            done = bool(self._transport.read_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["done"])))
+            err = bool(self._transport.read_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["err"])))
         except Exception as exc:
             self._sdo_write_active = None
             self.sdo_write_result.emit(
@@ -578,7 +578,7 @@ class SdoMailboxMixin:
 
         if done:
             try:
-                rb_data = self._eip.read_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["data"]))
+                rb_data = self._transport.read_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["data"]))
                 rb_int = _cip_to_int(rb_data)
             except Exception as exc:
                 rb_data = None
@@ -588,7 +588,7 @@ class SdoMailboxMixin:
                 rb_match = rb_int == int(target_val)
                 err_txt = "" if rb_match else f"Readback mismatch: wrote {target_val}, read {rb_data}"
             try:
-                self._eip.write_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), False)
+                self._transport.write_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), False)
             except Exception:
                 pass
             self._sdo_write_active = None
@@ -608,7 +608,7 @@ class SdoMailboxMixin:
             )
         elif err or now > active["deadline"]:
             try:
-                self._eip.write_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), False)
+                self._transport.write_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), False)
             except Exception:
                 pass
             self._sdo_write_active = None
@@ -696,7 +696,7 @@ class SdoMailboxMixin:
             return
 
         if (
-            self._eip is None
+            self._transport is None
             or self._sdo_active is not None
             or self._sdo_write_active is not None
             or self._drive_scan is not None
@@ -789,10 +789,10 @@ class SdoMailboxMixin:
 
             idx, sub, _key = probes[act["step_idx"]]
             try:
-                self._eip.write_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["node_adr"]), int(act["node_adr"]))
-                self._eip.write_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["index"]), idx)
-                self._eip.write_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["subindex"]), sub)
-                self._eip.write_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), True)
+                self._transport.write_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["node_adr"]), int(act["node_adr"]))
+                self._transport.write_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["index"]), idx)
+                self._transport.write_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["subindex"]), sub)
+                self._transport.write_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), True)
             except Exception as exc:
                 self.log_message.emit(f"Drive diagnostics SDO read aborted: {exc}")
                 self._diag_req_active = None
@@ -802,8 +802,8 @@ class SdoMailboxMixin:
             return
 
         try:
-            done = bool(self._eip.read_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["done"])))
-            err = bool(self._eip.read_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["err"])))
+            done = bool(self._transport.read_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["done"])))
+            err = bool(self._transport.read_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["err"])))
         except Exception:
             self._diag_req_active = None
             return
@@ -811,18 +811,18 @@ class SdoMailboxMixin:
         if done:
             _idx, _sub, key = probes[act["step_idx"]]
             try:
-                act["data"][key] = self._eip.read_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["data"]))
+                act["data"][key] = self._transport.read_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["data"]))
             except Exception:
                 act["data"][key] = 0
             try:
-                self._eip.write_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), False)
+                self._transport.write_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), False)
             except Exception:
                 pass
             act["waiting"] = False
             act["step_idx"] += 1
         elif err or now > act["deadline"]:
             try:
-                self._eip.write_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), False)
+                self._transport.write_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), False)
             except Exception:
                 pass
             act["waiting"] = False

@@ -1,0 +1,209 @@
+"""Tests for Phase 11.1: PlcTransport abstraction, AphytCipTransport, and PlcWorker transport seam."""
+
+from __future__ import annotations
+
+import os
+import sys
+import types
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+from plc_transport import (
+    BACKEND_APHYT,
+    BACKEND_NATIVE_CIP,
+    AphytCipTransport,
+    PlcTransport,
+    TransportError,
+    create_transport,
+)
+from plc_worker import PlcWorker
+
+
+def test_create_transport_factory() -> None:
+    t_aphyt = create_transport(BACKEND_APHYT)
+    assert isinstance(t_aphyt, AphytCipTransport)
+    assert isinstance(t_aphyt, PlcTransport)
+    assert t_aphyt.backend_name == BACKEND_APHYT
+    assert t_aphyt.supports_batch_read is False
+
+    with pytest.raises(ValueError, match="Unknown PLC connection backend"):
+        create_transport("modbus_invalid")
+
+    # Before Phase 11.2/11.3 lands native_cip.py, native_cip raises NotImplementedError
+    with pytest.raises(NotImplementedError):
+        create_transport(BACKEND_NATIVE_CIP)
+
+
+def test_aphyt_cip_transport_lifecycle_and_error_cleanup(monkeypatch: pytest.MonkeyPatch) -> None:
+    events: list[str] = []
+
+    class _FakeNSeries:
+        def __init__(self) -> None:
+            self.variable_dictionary = {
+                "HMI_Act_Pos": types.SimpleNamespace(data_type_name="LREAL"),
+                "HMI_Heartbeat": types.SimpleNamespace(type="UDINT"),
+            }
+            self.tags: dict[str, Any] = {"HMI_Act_Pos": 123.5}
+
+        def connect_explicit(self, ip: str, connection_timeout: float = 3.0) -> None:
+            events.append(f"connect:{ip}:{connection_timeout}")
+
+        def register_session(self) -> None:
+            events.append("register")
+
+        def update_variable_dictionary(self) -> None:
+            events.append("refresh")
+
+        def user_variable_list(self) -> list[str]:
+            return ["HMI_Act_Pos", "HMI_Heartbeat"]
+
+        def read_variable(self, name: str) -> Any:
+            return self.tags[name]
+
+        def write_variable(self, name: str, value: Any) -> None:
+            self.tags[name] = value
+
+        def unregister_session(self) -> None:
+            events.append("unregister")
+
+        def close_explicit(self) -> None:
+            events.append("close")
+
+    fake_omron = types.ModuleType("aphyt.omron")
+    fake_omron.NSeries = _FakeNSeries
+    fake_aphyt = types.ModuleType("aphyt")
+    fake_aphyt.omron = fake_omron
+    monkeypatch.setitem(sys.modules, "aphyt", fake_aphyt)
+    monkeypatch.setitem(sys.modules, "aphyt.omron", fake_omron)
+    monkeypatch.setattr("aphyt_patch.patch_aphyt_eip", lambda **kw: True)
+
+    tr = AphytCipTransport()
+    assert not tr.is_connected()
+    with pytest.raises(TransportError):
+        tr.read_tag("HMI_Act_Pos")
+
+    tr.connect("192.168.250.1", connect_timeout=2.5, reply_timeout=4.0)
+    assert tr.is_connected()
+    assert tr.list_user_variables() == ["HMI_Act_Pos", "HMI_Heartbeat"]
+    assert tr.get_variable_types() == {"HMI_Act_Pos": "LREAL", "HMI_Heartbeat": "UDINT"}
+    assert tr.read_tag("HMI_Act_Pos") == 123.5
+    assert tr.read_tags(["HMI_Act_Pos"]) == {"HMI_Act_Pos": 123.5}
+    tr.write_tag("HMI_Heartbeat", 42)
+    assert tr.read_tag("HMI_Heartbeat") == 42
+    tr.refresh_variables()
+    tr.close()
+    assert not tr.is_connected()
+    assert events == [
+        "connect:192.168.250.1:2.5",
+        "register",
+        "refresh",
+        "refresh",
+        "unregister",
+        "close",
+    ]
+
+    # Connect failure cleans up session & socket
+    events.clear()
+
+    class _FailDictNSeries(_FakeNSeries):
+        def update_variable_dictionary(self) -> None:
+            raise TimeoutError("CIP timeout")
+
+    fake_omron.NSeries = _FailDictNSeries
+    with pytest.raises(TimeoutError):
+        tr.connect("192.168.250.1")
+    assert not tr.is_connected()
+    assert "unregister" in events and "close" in events
+
+
+def test_plc_worker_batch_transport_and_legacy_eip_property() -> None:
+    worker = PlcWorker("192.168.250.1", sim_mode=False)
+
+    class _BatchTransport:
+        backend_name = "fake_batch"
+        supports_batch_read = True
+
+        def __init__(self) -> None:
+            self.batch_calls: list[list[str]] = []
+            self.single_calls: list[str] = []
+            self.writes: list[tuple[str, Any]] = []
+            self.fail_core = False
+
+        def connect(self, ip: str, connect_timeout: float = 3.0, reply_timeout: float = 5.0) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+        def is_connected(self) -> bool:
+            return True
+
+        def refresh_variables(self) -> None:
+            pass
+
+        def list_user_variables(self) -> list[str]:
+            return list(worker.tags.values()) + ["HMI_Sts_EStop"]
+
+        def get_variable_types(self) -> dict[str, str]:
+            return {"HMI_Act_Pos": "LREAL"}
+
+        def read_tag(self, name: str) -> Any:
+            self.single_calls.append(name)
+            return 0
+
+        def read_tags(self, names: list[str]) -> dict[str, Any]:
+            self.batch_calls.append(list(names))
+            if self.fail_core:
+                raise TransportError("link down")
+            return {n: (123.0 if n == worker.tags["act_pos"] else 0) for n in names}
+
+        def write_tag(self, name: str, value: Any) -> None:
+            self.writes.append((name, value))
+
+    bt = _BatchTransport()
+    worker._transport = bt
+    worker._canonical_tags = {v.lower(): v for v in bt.list_user_variables()}
+
+    raw = worker._read_live_tags()
+    assert raw is not None
+    assert raw[worker.tags["act_pos"]] == 123.0
+    assert len(bt.batch_calls) == 2  # 1 core batch + 1 optional/diag batch
+    assert bt.single_calls == []
+
+    # Core batch failure returns None to trigger reconnect
+    bt.fail_core = True
+    assert worker._read_live_tags() is None
+
+    # Writes and symbol discovery route through _transport
+    assert worker._write_single(worker.tags["cmd_stop"], True) is True
+    worker._write_heartbeat()
+    assert any(w[0] == worker.tags["cmd_stop"] and w[1] is True for w in bt.writes)
+    assert any(w[0] == worker.tags["heartbeat"] for w in bt.writes)
+
+    discovered: list[list[dict[str, Any]]] = []
+    worker.symbols_discovered.connect(discovered.append)
+    worker._emit_discovered_symbols()
+    assert discovered and any(s["name"] == "HMI_Act_Pos" and s["type"] == "LREAL" for s in discovered[0])
+
+    # Backwards-compatible _eip property wraps/unwraps raw clients
+    class _LegacyFakeEip:
+        def read_variable(self, name: str) -> Any:
+            return 7
+
+        def write_variable(self, name: str, value: Any) -> None:
+            pass
+
+    legacy = _LegacyFakeEip()
+    worker._eip = legacy
+    assert isinstance(worker._transport, AphytCipTransport)
+    assert worker._eip is legacy
+    worker._eip = None
+    assert worker._transport is None

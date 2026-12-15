@@ -321,16 +321,16 @@ See **Phase 11** below for the atomic, dependency-ordered tasks, target files, a
 ## Phase 11: v1.5.0 — Native Pure-Python Sync CIP Transport (`NativeCipTransport`)
 *Zero-dependency synchronous EtherNet/IP CIP transport (`socket`/`struct`) for Omron NJ301-1100 (`44818/TCP`), engineered to drop in seamlessly behind a shared `PlcTransport` interface alongside the existing `aphyt` backend. Model tags follow the Phase 7/8/10 convention (`[Model: Gemini Neon]` = protocol framing/codecs/concurrency; `[Model: Gemini Hydrogen]` = config/UI/CLI/packaging/tests; `[Model: Gemini Neon → Gemini Hydrogen]` = design with Neon, implement/test with Hydrogen; `[Model: Manual / Hardware]` = live NJ301 bench).*
 
-### 11.1 Transport Abstraction & `AphytCipTransport` Seam
-- [ ] **Define `PlcTransport` Protocol & Factory (`plc_transport.py`) `[Model: Gemini Neon]`:**
-  - [ ] Specify `PlcTransport` interface (`connect(ip, connect_timeout=3.0, reply_timeout=5.0)`, `close()`, `is_connected()`, `refresh_variables()`, `list_user_variables()`, `get_variable_types()`, `read_tag(name)`, `read_tags(names) -> dict[str, Any]`, `write_tag(name, value)`) and `TransportError` / `TagNotFoundError` exceptions
-  - [ ] Implement `create_transport(backend: str = "aphyt") -> PlcTransport` supporting `"aphyt"` and `"native_cip"` (with clean `ValueError` on unknown backend)
-- [ ] **Implement `AphytCipTransport` Wrapper (`plc_transport.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
-  - [ ] Wrap `aphyt.omron.NSeries` + [aphyt_patch.py](aphyt_patch.py) inside `AphytCipTransport`, preserving `connect_explicit`, `register_session`, `update_variable_dictionary`, `unregister_session`, `close_explicit`, and single-tag `read_tags()` fallback
-- [ ] **Refactor `PlcWorker` to Use `PlcTransport` (`plc_worker.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
-  - [ ] Accept `connection_backend: str = "aphyt"` on `PlcWorker.__init__` and route `_connect_live()`, `_disconnect_live()`, `_read_live_tags()`, `_write_single()`, `_write_heartbeat()`, `_emit_discovered_symbols()`, `_step_sdo_queue()`, `_step_sdo_write_queue()`, `_step_drive_scan()`, and `_step_diag_requests()` through `self._transport`
-  - [ ] Use `self._transport.read_tags(...)` in `_read_live_tags()` so `NativeCipTransport` automatically batches core/optional reads via `0x0A` while `AphytCipTransport` remains 100% unchanged
-  - [ ] Keep `self._eip` compatibility or update existing `mocked aphyt` unit tests cleanly without breaking any Phase 1–10 tests
+### 11.1 Transport Abstraction & `AphytCipTransport` Seam (Completed)
+- [x] **Define `PlcTransport` Protocol & Factory (`plc_transport.py`) `[Model: Gemini Neon]`:**
+  - [x] Specify `PlcTransport` interface (`connect(ip, connect_timeout=3.0, reply_timeout=5.0)`, `close()`, `is_connected()`, `refresh_variables()`, `list_user_variables()`, `get_variable_types()`, `read_tag(name)`, `read_tags(names) -> dict[str, Any]`, `write_tag(name, value)`) and `TransportError` / `TagNotFoundError` exceptions
+  - [x] Implement `create_transport(backend: str = "aphyt") -> PlcTransport` supporting `"aphyt"` and `"native_cip"` (with clean `ValueError` on unknown backend)
+- [x] **Implement `AphytCipTransport` Wrapper (`plc_transport.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
+  - [x] Wrap `aphyt.omron.NSeries` + [aphyt_patch.py](aphyt_patch.py) inside `AphytCipTransport`, preserving `connect_explicit`, `register_session`, `update_variable_dictionary`, `unregister_session`, `close_explicit`, and single-tag `read_tags()` fallback
+- [x] **Refactor `PlcWorker` to Use `PlcTransport` (`plc_worker.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
+  - [x] Accept `connection_backend: str = "aphyt"` on `PlcWorker.__init__` and route `_connect_live()`, `_disconnect_live()`, `_read_live_tags()`, `_write_single()`, `_write_heartbeat()`, `_emit_discovered_symbols()`, `_step_sdo_queue()`, `_step_sdo_write_queue()`, `_step_drive_scan()`, and `_step_diag_requests()` through `self._transport`
+  - [x] Use `self._transport.read_tags(...)` in `_read_live_tags()` so `NativeCipTransport` automatically batches core/optional reads via `0x0A` while `AphytCipTransport` remains 100% unchanged
+  - [x] Keep `self._eip` compatibility or update existing `mocked aphyt` unit tests cleanly without breaking any Phase 1–10 tests
 
 ### 11.2 Native EtherNet/IP Framing & Omron CIP Codec (`native_cip.py`)
 - [ ] **EtherNet/IP Encapsulation & TCP Framing (`native_cip.py`) `[Model: Gemini Neon]`:**
