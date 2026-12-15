@@ -487,6 +487,54 @@ See **Phase 11** below for the atomic, dependency-ordered tasks, target files, a
 
 ---
 
+## Phase 15: v1.7.0 — Bench Usability, In-App FINS & 3-Axis Stage Visualizer
+
+### 15.1 G5 USB Snapshot Restore CLI & Dialog (`g5-restore`)
+- [ ] **CLI `g5-restore` Subcommand (`tools/usb_direct_tool.py`, `tools/README.md`) `[Model: Gemini Hydrogen]`:**
+  - [ ] Add `g5-restore --input <snapshot.json> [--backend ...] [--target ...] [--no-save-eeprom] [--apply-writes] [--unlock-hardware-writes]` with dry-run parameter preview by default and Servo-OFF / `allow_hardware_writes` interlocks `[Model: Gemini Hydrogen]`
+  - [ ] Document `g5-restore` rollback workflow alongside `g5-disable-cn1` in [tools/README.md](../tools/README.md) `[Model: Gemini Hydrogen]`
+- [ ] **In-App Restore Action & Tests (`src/usb_direct_dialog.py`, `src/i18n.py`, `tests/test_usb_direct.py`) `[Model: Gemini Hydrogen]`:**
+  - [ ] Add Engineer-gated **"Restore G5 Snapshot..."** button in `UsbDirectDialog` (JSON file picker, parameter-count confirmation dialog, `restore_snapshot()` call, and post-write power-cycle notice) `[Model: Gemini Hydrogen]`
+  - [ ] Add EN/ES translations in [src/i18n.py](../src/i18n.py) and offline CLI/GUI restore tests in [tests/test_usb_direct.py](../tests/test_usb_direct.py) (`ruff check .` + `pytest -q`) `[Model: Gemini Hydrogen]`
+
+### 15.2 In-App FINS/UDP PLC Diagnostics Dialog (`src/fins_diag_dialog.py`, `src/ui_diagnostics.py`)
+- [ ] **Build Non-Modal `FinsDiagDialog` & Async `QThread` Worker (`src/fins_diag_dialog.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
+  - [ ] Execute `FinsDiagnosticClient` queries (`0601` CPU status/mode, `0701` PLC clock, `2102` CPU error log, `0101` `DM`/`CIO`/`WR`/`HR`/`AR` word reads) in a background `QThread` (with synthetic NJ301 response in Simulation Mode) so the GUI never blocks `[Model: Gemini Neon]`
+  - [ ] Render CPU mode pill (`RUN`/`MONITOR`/`PROGRAM`), PLC clock, error-log table, and interactive memory viewer (`AREA:ADDR:COUNT` displaying hex, unsigned, and signed 16-bit values) `[Model: Gemini Hydrogen]`
+- [ ] **Wire Tab 3 Launcher, Packaging & Tests (`src/ui_diagnostics.py`, `src/i18n.py`, `scripts/SoftHMI.spec`, `tests/test_fins_diag.py`) `[Model: Gemini Hydrogen]`:**
+  - [ ] Add compact **PLC FINS Info** button in Tab 3 Diagnostics (preserving `1024×720` clearance in EN & ES) and register `fins_diag_dialog` in [scripts/SoftHMI.spec](../scripts/SoftHMI.spec) `[Model: Gemini Hydrogen]`
+  - [ ] Add Simulation Mode + loopback `MockOmronFinsUdpServer` dialog tests in [tests/test_fins_diag.py](../tests/test_fins_diag.py) `[Model: Gemini Hydrogen]`
+
+### 15.3 Dynamic 3-Axis X-Y / X-Y-Z Stage & Trajectory Visualizer (`src/stage_visualizer.py`, `src/stage_visualizer_dialog.py`)
+- [ ] **Pure-Python 3-Axis Projection & Trajectory Buffer (`src/stage_visualizer.py`) `[Model: Gemini Neon]`:**
+  - [ ] Create zero-Qt trajectory ring buffer and orthogonal (`X-Y`, `X-Z`) + isometric `3D→2D` projection helpers tracking live `(X, Y, Z)` positions from multi-axis telemetry, software travel limits, and planned `SequenceStep` waypoints `[Model: Gemini Neon]`
+- [ ] **Interactive `StageVisualizerDialog`, Packaging & Tests (`src/stage_visualizer_dialog.py`, `src/ui_axis.py`, `src/i18n.py`, `scripts/SoftHMI.spec`, `tests/test_stage_visualizer.py`) `[Model: Gemini Hydrogen]`:**
+  - [ ] Render live toolhead marker, trail history, travel-limit bounding box, view-mode selector (`Top X-Y` / `Side X-Z` / `Isometric 3D`), **Clear Trail** button, and axis legend `[Model: Gemini Hydrogen]`
+  - [ ] Wire **Stage View...** launcher in `MultiAxisOverviewDialog` / axis bar (`len(axes) >= 2`), add EN/ES keys in [src/i18n.py](../src/i18n.py), register in [scripts/SoftHMI.spec](../scripts/SoftHMI.spec), and add unit + GUI tests in `tests/test_stage_visualizer.py` (`1024×720` verified) `[Model: Gemini Hydrogen]`
+
+---
+
+## Investigation: GitHub Pages Interactive Web Demo
+
+**Goal:** Host a live, zero-install interactive **Simulation Mode** demo of SoftHMI on GitHub Pages (`https://siegzeon0079.github.io/SoftHMI/`) for students, instructors, and open-source visitors.
+
+**Platform Constraint:** GitHub Pages serves static assets only (HTML/CSS/JS/WASM) and browser sandboxes cannot open raw EtherNet/IP CIP (`44818/TCP`), FINS/UDP (`9600/UDP`), or Win32 `SetupAPI` USB handles. The web build is therefore strictly a **Simulation Mode & classroom preview** linking to `SoftHMI-Lite.exe` for live PLC/drive hardware.
+
+### Evaluated Options
+
+| Option | Architecture | Bundle Size & Load Time | Python Code Reuse | Verdict |
+|---|---|---|---|---|
+| **A. Pure Static HTML/CSS/JS SPA** *(Recommended Primary)* | Lightweight ES modules + Canvas/SVG mimicking SoftHMI (`MotionSimulator`, `motion_profile`, `error_codes`, `i18n`, NJ301/G5 mimic, dual-Y trend) | **`< 150 KB`**, **`< 0.3 s`** instant load on desktop, mobile, and Chromebooks | Ported 1:1 from pure-Python modules (zero Python runtime) | **Best user experience & reliability**; ideal for public GitHub Pages showcase |
+| **B. Pyodide (Python-in-WASM) + HTML/Canvas UI** | Loads CPython WASM in browser and runs `src/motion_simulator.py`, `src/motion_profile.py`, `src/error_codes.py`, `src/g5_catalog.py`, `src/i18n.py` directly | `~15–25 MB` WASM cold download (`3–6 s` startup) | **High** (reuses pure-Python simulation/catalog modules without duplicating math, though UI still needs HTML/JS) | Good fallback if avoiding dual JS/Python simulation maintenance is top priority |
+| **C. Qt6 / PySide6 for WebAssembly** | Compiles PySide6 + QtGui/QtWidgets to WASM | `40–80 MB`, experimental/unsupported PySide6 WASM wheels, COOP/COEP header hurdles on GitHub Pages | Full Python/Qt | **Ruled out** (heavyweight and fragile on static GitHub Pages) |
+
+### Recommended MVP Scope & Deployment Path (`web/` + `.github/workflows/pages.yml`)
+1. **Physics & Simulation Engine (`web/sim_engine.js`) `[Model: Gemini Neon]`:** Port trapezoidal/S-curve motion kinematics, 3,000 RPM safety clamp, 3-axis state, fault injection (`Overtravel`, `E-Stop`), and profile calculator (`motion_profile.py`).
+2. **Interactive HMI UI (`web/index.html`, `web/styles.css`, `web/app.js`) `[Model: Gemini Hydrogen]`:** Dark Slate / NA-Soft Blue theme switcher, EN/ES language toggle, live NJ301/EtherCAT/G5 hardware mimic, Jog/Home/MoveRel/Stop controls, rotating motor gauge, dual-Y velocity/torque Canvas chart, 3-axis stage preview, and a prominent banner linking to `SoftHMI-Lite.exe` releases for physical NJ301 + G5 hardware.
+3. **Zero-Config Deployment (`.github/workflows/pages.yml`) `[Model: Gemini Hydrogen]`:** Auto-deploy `web/` on push to `main` via `actions/upload-pages-artifact` + `actions/deploy-pages@v4`.
+
+---
+
 ## Qt `objectName` ↔ Sysmac Studio 1.30 Global Variable Mapping Table
 
 | Qt `objectName` | Qt Widget Class | Direction | Sysmac Studio Global Variable | IEC Data Type | Network Publish | Sysmac / PLCopen Mapping |
