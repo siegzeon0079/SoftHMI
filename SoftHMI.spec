@@ -55,6 +55,7 @@ hidden_imports = collect_submodules("aphyt") + [
     "motion_simulator",
     "sdo_mailbox",
     "plc_transport",
+    "native_cip",
     "plc_worker",
     "tag_watch_dialog",
     "ui_admin",

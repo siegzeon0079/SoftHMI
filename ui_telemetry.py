@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 
 from lab_report import LabReportData, export_lab_report
 from maintenance_tracker import DriveMaintenanceRecord, summarize_maintenance_records
+from plc_transport import BACKEND_APHYT
 from plc_worker import DEFAULT_TAG_PROFILE
 from tag_audit_dialog import TagAuditDialog
 from app_paths import writable_app_dir
@@ -269,6 +270,7 @@ class TelemetryToolsMixin:
             sim_tags=sim_tags,
             tag_prefix=str(ax_cfg.get("tag_prefix", "")),
             axis_label=str(ax_cfg.get("label", "")),
+            connection_backend=str(self._config.get("connection_backend", BACKEND_APHYT)),
             parent=self.window,
         )
         dlg.exec()

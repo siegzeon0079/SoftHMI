@@ -351,23 +351,23 @@ See **Phase 11** below for the atomic, dependency-ordered tasks, target files, a
 - [x] **Omron Symbol Dictionary Discovery (`native_cip.py`, `plc_transport.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
   - [x] Query Omron Tag Name Server (`Class 0x6A` / `GET_INSTANCE_LIST_EX2` `0x5F`) and Variable Object (`GetAttributeAll` `0x01`) to populate user-published variable names, canonical casing, and IEC/CIP type names for `TagWatchDialog`, `TagAuditDialog`, and `plc_tag_checker.py`
 
-### 11.4 Config Persistence, Backend Selector, Audit Tools & Packaging
-- [ ] **Persist `connection_backend` Setting (`config_manager.py`) `[Model: Gemini Hydrogen]`:**
-  - [ ] Add `"connection_backend": "aphyt"` to `DEFAULT_CONFIG` and validate against `("aphyt", "native_cip")` in `_merge_config_dict()` (preserving bundle export/import compatibility)
-- [ ] **UI Backend Selector & i18n (`hmi_designer.py`, `main.py`, `ui_admin.py`, `i18n.py`) `[Model: Gemini Hydrogen]`:**
-  - [ ] Add `Connection Backend` (`aphyt (Default)` / `Native Sync CIP (0x0A Batch)`) selector in `HmiDesignerDialog` (Engineer-gated, applied while disconnected) or compact header control without regressing `1024×720` layout clearance
-  - [ ] Add EN/ES translations in `i18n.py` and log active backend in `PlcWorker` startup/connection messages (`softhmi.plc`)
-- [ ] **Audit Tools & PyInstaller Spec (`tag_audit_dialog.py`, `tools/plc_tag_checker.py`, `SoftHMI.spec`) `[Model: Gemini Hydrogen]`:**
-  - [ ] Route `run_tag_audit()` (`tag_audit_dialog.py`) and `tools/plc_tag_checker.py` through `create_transport(backend)` and add `--backend` CLI option
-  - [ ] Add `plc_transport` and `native_cip` to `SoftHMI.spec` `hidden_imports` (and `package_release.ps1` if needed)
+### 11.4 Config Persistence, Backend Selector, Audit Tools & Packaging (Completed)
+- [x] **Persist `connection_backend` Setting (`config_manager.py`) `[Model: Gemini Hydrogen]`:**
+  - [x] Add `"connection_backend": "aphyt"` to `DEFAULT_CONFIG` and validate against `("aphyt", "native_cip")` in `_merge_config_dict()` (preserving bundle export/import compatibility)
+- [x] **UI Backend Selector & i18n (`hmi_designer.py`, `main.py`, `ui_customization.py`, `i18n.py`) `[Model: Gemini Hydrogen]`:**
+  - [x] Add `Connection Backend` (`aphyt (Default)` / `Native Sync CIP (0x0A Batch)`) selector in `HmiDesignerDialog` (Engineer-gated, applied while disconnected) without regressing `1024×720` layout clearance
+  - [x] Add EN/ES translations in `i18n.py` and log active backend in `PlcWorker` startup/connection messages (`softhmi.plc`)
+- [x] **Audit Tools & PyInstaller Spec (`tag_audit_dialog.py`, `tools/plc_tag_checker.py`, `SoftHMI.spec`, `package_release.ps1`) `[Model: Gemini Hydrogen]`:**
+  - [x] Route `run_tag_audit()` (`tag_audit_dialog.py`) and `tools/plc_tag_checker.py` through `create_transport(backend)` and add `--backend` CLI option
+  - [x] Add `plc_transport` and `native_cip` to `SoftHMI.spec` `hidden_imports` and `package_release.ps1`
 
-### 11.5 Loopback Mock CIP Server & Transport Parity Test Suite
-- [ ] **Build In-Process Loopback Mock NJ301 CIP Server (`tests/test_native_cip.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
-  - [ ] Implement a lightweight `socketserver` / `threading` TCP mock server speaking `0x65` `RegisterSession`, `0x66` `UnregisterSession`, `0x6F` `SendRRData`, `0x4C`, `0x4D`, `0x0A` (including `0x1E` partial errors), `0x02` busy retry, and `0x6A`/`0x6B` symbol listing
-  - [ ] Verify framing, all IEC/CIP types (`BOOL`, `WORD`, `UINT`, `DINT`, `UDINT`, `LREAL`, `STRING`), timeout cleanup on stalled sockets, and `0x0A` multi-chunk batching
-- [ ] **Transport Parity & `PlcWorker` Integration Tests (`tests/test_plc_transport.py`) `[Model: Gemini Hydrogen]`:**
-  - [ ] Verify `AphytCipTransport` vs `NativeCipTransport` parity across `PlcWorker` (live poll, parameter readback, SDO mailbox tags, `TagAuditDialog`, `TagWatchDialog`, reconnect backoff)
-  - [ ] Verify `config_manager.py` round-trip, `SoftHMI.spec` hidden imports, `ruff check .`, and full `pytest -q` pass
+### 11.5 Loopback Mock CIP Server & Transport Parity Test Suite (Completed)
+- [x] **Build In-Process Loopback Mock NJ301 CIP Server (`tests/test_native_cip.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
+  - [x] Implement a lightweight `socketserver` / `threading` TCP mock server speaking `0x65` `RegisterSession`, `0x66` `UnregisterSession`, `0x6F` `SendRRData`, `0x4C`, `0x4D`, `0x0A` (including `0x1E` partial errors), `0x02` busy retry, and `0x6A`/`0x5F` symbol listing
+  - [x] Verify framing, all IEC/CIP types (`BOOL`, `WORD`, `UINT`, `DINT`, `UDINT`, `LREAL`, `STRING`), timeout cleanup on stalled sockets, and `0x0A` multi-chunk batching
+- [x] **Transport Parity & `PlcWorker` Integration Tests (`tests/test_plc_transport.py`) `[Model: Gemini Hydrogen]`:**
+  - [x] Verify `AphytCipTransport` vs `NativeCipTransport` parity across `PlcWorker` (live poll, parameter readback, SDO mailbox tags, `TagAuditDialog`, `plc_tag_checker.py`)
+  - [x] Verify `config_manager.py` round-trip, `SoftHMI.spec` hidden imports, `ruff check .`, and full `pytest -q` pass
 
 ### 11.6 Live NJ301-1100 Hardware Verification & Rollout
 - [ ] **Bench Verification on `192.168.250.1` `[Model: Manual / Hardware]`:**

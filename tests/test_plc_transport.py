@@ -286,3 +286,95 @@ def test_plc_worker_end_to_end_with_native_cip_mock_server() -> None:
 
         worker._disconnect_live()
         assert worker._transport is None
+
+
+def test_config_connection_backend_persistence_and_validation(tmp_path: Path) -> None:
+    from config_manager import DEFAULT_CONFIG, ConfigManager, _merge_config_dict
+
+    assert DEFAULT_CONFIG["connection_backend"] == BACKEND_APHYT
+    assert _merge_config_dict({"connection_backend": "invalid"})["connection_backend"] == BACKEND_APHYT
+    assert _merge_config_dict({"connection_backend": "native_cip"})["connection_backend"] == BACKEND_NATIVE_CIP
+
+    cfg_path = tmp_path / "softhmi_config.json"
+    cm = ConfigManager(cfg_path)
+    cfg = cm.load()
+    assert cfg["connection_backend"] == BACKEND_APHYT
+    cfg["connection_backend"] = BACKEND_NATIVE_CIP
+    cm.save(cfg)
+
+    reloaded = cm.load()
+    assert reloaded["connection_backend"] == BACKEND_NATIVE_CIP
+
+    bundle_path = tmp_path / "setup_bundle.json"
+    cm.export_bundle(bundle_path, reloaded)
+    imported = cm.import_bundle(bundle_path)
+    assert imported["connection_backend"] == BACKEND_NATIVE_CIP
+
+
+def test_tag_audit_and_cli_checker_with_native_cip_mock_server() -> None:
+    from tag_audit_dialog import run_tag_audit
+    from tools.plc_tag_checker import run_live_check
+
+    mock_tags = _build_section0_mock_tags()
+    with MockNJ301CipServer(mock_tags) as srv:
+        res = run_tag_audit(
+            f"127.0.0.1:{srv.port}",
+            DEFAULT_TAG_PROFILE,
+            sim_mode=False,
+            connection_backend=BACKEND_NATIVE_CIP,
+        )
+        assert res["ok"] is True
+        assert res["backend"] == BACKEND_NATIVE_CIP
+        assert len(res["missing"]) == 0
+        assert len(res["present"]) == len(TAG_PROFILES[DEFAULT_TAG_PROFILE])
+
+        rc = run_live_check(
+            f"127.0.0.1:{srv.port}",
+            DEFAULT_TAG_PROFILE,
+            backend=BACKEND_NATIVE_CIP,
+        )
+        assert rc == 0
+
+        # Remove one tag and confirm missing detection works
+        srv.tags.pop(TAG_PROFILES[DEFAULT_TAG_PROFILE]["act_pos"], None)
+        res_missing = run_tag_audit(
+            f"127.0.0.1:{srv.port}",
+            DEFAULT_TAG_PROFILE,
+            sim_mode=False,
+            connection_backend=BACKEND_NATIVE_CIP,
+        )
+        assert res_missing["ok"] is False
+        assert any(k == "act_pos" for k, _ in res_missing["missing"])
+
+
+def test_hmi_designer_connection_backend_selector(qapp: Any) -> None:
+    from config_manager import DEFAULT_UI_CUSTOMIZATION
+    from hmi_designer import HmiDesignerDialog
+
+    dlg = HmiDesignerDialog(
+        DEFAULT_UI_CUSTOMIZATION,
+        {},
+        connection_backend=BACKEND_NATIVE_CIP,
+        is_connected=False,
+    )
+    assert dlg.get_connection_backend() == BACKEND_NATIVE_CIP
+    assert dlg.cbo_connection_backend.isEnabled() is True
+
+    dlg_conn = HmiDesignerDialog(
+        DEFAULT_UI_CUSTOMIZATION,
+        {},
+        connection_backend=BACKEND_APHYT,
+        is_connected=True,
+    )
+    assert dlg_conn.get_connection_backend() == BACKEND_APHYT
+    assert dlg_conn.cbo_connection_backend.isEnabled() is False
+
+
+def test_spec_and_release_script_include_native_cip() -> None:
+    spec_text = (ROOT_DIR / "SoftHMI.spec").read_text(encoding="utf-8")
+    assert '"plc_transport"' in spec_text
+    assert '"native_cip"' in spec_text
+
+    ps1_text = (ROOT_DIR / "package_release.ps1").read_text(encoding="utf-8")
+    assert '"plc_transport.py"' in ps1_text
+    assert '"native_cip.py"' in ps1_text

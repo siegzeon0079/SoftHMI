@@ -129,7 +129,7 @@ foreach ($ToolName in @("plc_tag_checker.py", "smc2_tool.py")) {
         Copy-Item $ToolPath (Join-Path $ToolsDest $ToolName)
     }
 }
-foreach ($ToolDep in @("tag_profiles.py", "aphyt_patch.py", "smc2_reader.py", "g5_catalog.py")) {
+foreach ($ToolDep in @("tag_profiles.py", "aphyt_patch.py", "plc_transport.py", "native_cip.py", "smc2_reader.py", "g5_catalog.py")) {
     $DepPath = Join-Path $RepoRoot $ToolDep
     if (Test-Path $DepPath) {
         Copy-Item $DepPath (Join-Path $StagingDir $ToolDep)

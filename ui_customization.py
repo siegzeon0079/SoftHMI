@@ -29,6 +29,7 @@ from config_manager import DEFAULT_CARD_ORDER, DEFAULT_UI_CUSTOMIZATION
 from designer_launcher import ensure_editable_ui_files, launch_designer
 from hmi_designer import CUSTOMIZABLE_LABELS, HmiDesignerDialog
 from i18n import get_language, normalize_language, set_language, t
+from plc_transport import BACKEND_APHYT, VALID_BACKENDS
 from sequence_runner import BUILTIN_SNAPSHOT_ALIASES
 from user_roles import (
     DEFAULT_ENGINEER_PIN,
@@ -63,10 +64,14 @@ class CustomizationMixin:
             lock_pin=pin,
             engineer_pin=eng_pin,
             language=str(self._config.get("language", "en")),
+            connection_backend=str(self._config.get("connection_backend", BACKEND_APHYT)),
+            is_connected=bool(self.worker is not None and self.worker.isRunning()),
             parent=self.window,
         )
         dlg.customization_applied.connect(
-            lambda cfg, d=dlg: self._apply_designer_changes(cfg, d.get_lock_pin(), d.get_engineer_pin())
+            lambda cfg, d=dlg: self._apply_designer_changes(
+                cfg, d.get_lock_pin(), d.get_engineer_pin(), d.get_connection_backend()
+            )
         )
         dlg.reset_requested.connect(self.reset_ui_customization)
         dlg.open_qt_designer_requested.connect(self._launch_external_qt_designer)
@@ -75,7 +80,13 @@ class CustomizationMixin:
         self._designer_dialog = dlg
         dlg.show()
 
-    def _apply_designer_changes(self, cfg: dict[str, Any], lock_pin: str, engineer_pin: str = DEFAULT_ENGINEER_PIN) -> None:
+    def _apply_designer_changes(
+        self,
+        cfg: dict[str, Any],
+        lock_pin: str,
+        engineer_pin: str = DEFAULT_ENGINEER_PIN,
+        connection_backend: str | None = None,
+    ) -> None:
         clean_inst = hash_pin(str(lock_pin or DEFAULT_INSTRUCTOR_PIN))
         clean_eng = hash_pin(str(engineer_pin or DEFAULT_ENGINEER_PIN))
         op_lock = self._config.setdefault("operator_lock", {"enabled": False, "pin": clean_inst})
@@ -86,6 +97,10 @@ class CustomizationMixin:
         )
         ur_cfg["instructor_pin"] = clean_inst
         ur_cfg["engineer_pin"] = clean_eng
+        if connection_backend is not None:
+            clean_backend = str(connection_backend).strip().lower()
+            if clean_backend in VALID_BACKENDS:
+                self._config["connection_backend"] = clean_backend
         self.apply_ui_customization(cfg, persist=True)
 
     @Slot()

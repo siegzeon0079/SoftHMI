@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 
 from axis_manager import resolve_axis_tags
 from i18n import t
+from plc_transport import BACKEND_APHYT, create_transport
 from plc_worker import DEFAULT_TAG_PROFILE, TAG_PROFILES, MotionSimulator
 
 
@@ -32,6 +33,7 @@ def run_tag_audit(
     sim_mode: bool = False,
     sim_tags: dict[str, Any] | None = None,
     tag_prefix: str = "",
+    connection_backend: str = BACKEND_APHYT,
 ) -> dict[str, Any]:
     """Audit published PLC variables against SoftHMI's expected tag profile.
 
@@ -68,56 +70,55 @@ def run_tag_audit(
         }
 
     try:
-        from aphyt import omron
-        from aphyt_patch import patch_aphyt_eip
-
-        patch_aphyt_eip()
-    except ImportError as exc:
+        transport = create_transport(connection_backend)
+    except Exception as exc:
         return {
             "ok": False,
-            "error": f"aphyt is not installed: {exc}",
+            "error": f"PLC transport '{connection_backend}' unavailable: {exc}",
             "mode": "LIVE",
+            "backend": connection_backend,
             "published_count": 0,
             "present": [],
             "missing": list(expected.items()),
         }
 
-    eip_cls = getattr(omron, "NSeries", None) or omron.n_series.NSeriesEIP
-    eip = eip_cls()
     try:
-        try:
-            eip.connect_explicit(ip, connection_timeout=3.0)
-        except TypeError:
-            eip.connect_explicit(ip)
-        if hasattr(eip, "register_session"):
-            eip.register_session()
-        eip.update_variable_dictionary()
-
-        if hasattr(eip, "user_variable_list"):
-            published = set(eip.user_variable_list())
-        elif hasattr(eip, "variable_list"):
-            published = set(eip.variable_list())
-        else:
-            published = set()
+        transport.connect(ip, connect_timeout=3.0, reply_timeout=5.0)
+        published = set(transport.list_user_variables())
 
         lower_map = {v.lower(): v for v in published}
-        present = []
+        present_pairs: list[tuple[str, str]] = []
         missing = []
         for key, tag in expected.items():
             canonical = lower_map.get(tag.lower())
             if canonical is not None:
-                try:
-                    val = eip.read_variable(canonical)
-                except Exception as exc:
-                    val = f"<read error: {exc}>"
-                present.append((key, canonical, val))
+                present_pairs.append((key, canonical))
             else:
                 missing.append((key, tag))
+
+        batch_vals: dict[str, Any] = {}
+        if present_pairs and getattr(transport, "supports_batch_read", False):
+            try:
+                batch_vals = transport.read_tags([canon for _, canon in present_pairs])
+            except Exception:
+                batch_vals = {}
+
+        present = []
+        for key, canonical in present_pairs:
+            if canonical in batch_vals:
+                val = batch_vals[canonical]
+            else:
+                try:
+                    val = transport.read_tag(canonical)
+                except Exception as exc:
+                    val = f"<read error: {exc}>"
+            present.append((key, canonical, val))
 
         return {
             "ok": len(missing) == 0,
             "error": "",
             "mode": "LIVE",
+            "backend": transport.backend_name,
             "published_count": len(published),
             "present": present,
             "missing": missing,
@@ -127,20 +128,13 @@ def run_tag_audit(
             "ok": False,
             "error": str(exc),
             "mode": "LIVE",
+            "backend": transport.backend_name,
             "published_count": 0,
             "present": [],
             "missing": list(expected.items()),
         }
     finally:
-        if hasattr(eip, "unregister_session"):
-            try:
-                eip.unregister_session()
-            except Exception:
-                pass
-        try:
-            eip.close_explicit()
-        except Exception:
-            pass
+        transport.close()
 
 
 class _TagAuditThread(QThread):
@@ -148,14 +142,28 @@ class _TagAuditThread(QThread):
 
     audit_finished = Signal(dict)
 
-    def __init__(self, ip: str, profile: str, tag_prefix: str, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        ip: str,
+        profile: str,
+        tag_prefix: str,
+        connection_backend: str = BACKEND_APHYT,
+        parent: QWidget | None = None,
+    ) -> None:
         super().__init__(parent)
         self._ip = ip
         self._profile = profile
         self._tag_prefix = tag_prefix
+        self._connection_backend = connection_backend
 
     def run(self) -> None:
-        res = run_tag_audit(self._ip, self._profile, sim_mode=False, tag_prefix=self._tag_prefix)
+        res = run_tag_audit(
+            self._ip,
+            self._profile,
+            sim_mode=False,
+            tag_prefix=self._tag_prefix,
+            connection_backend=self._connection_backend,
+        )
         self.audit_finished.emit(res)
 
 
@@ -171,6 +179,7 @@ class TagAuditDialog(QDialog):
         sim_tags: dict[str, Any] | None = None,
         tag_prefix: str = "",
         axis_label: str = "",
+        connection_backend: str = BACKEND_APHYT,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -183,6 +192,7 @@ class TagAuditDialog(QDialog):
         self._sim_tags = sim_tags
         self._tag_prefix = tag_prefix
         self._axis_label = axis_label
+        self._connection_backend = connection_backend
         self._last_result: dict[str, Any] = {}
         self._audit_thread: _TagAuditThread | None = None
 
@@ -241,7 +251,13 @@ class TagAuditDialog(QDialog):
         self.btn_copy_missing.setEnabled(False)
         self.lbl_summary.setText(f"Running live CIP tag audit against {self._ip}...")
         self.lbl_summary.setStyleSheet("color: #93c5fd; font-weight: 700;")
-        thread = _TagAuditThread(self._ip, self._profile, self._tag_prefix, parent=self)
+        thread = _TagAuditThread(
+            self._ip,
+            self._profile,
+            self._tag_prefix,
+            connection_backend=self._connection_backend,
+            parent=self,
+        )
         thread.audit_finished.connect(self._on_async_audit_finished)
         thread.finished.connect(thread.deleteLater)
         self._audit_thread = thread

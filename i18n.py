@@ -242,6 +242,8 @@ CATALOGS: dict[str, dict[str, str]] = {
         "dlg.designer.qt_designer": "Open Qt Designer",
         "dlg.designer.export_setup": "Export Setup...",
         "dlg.designer.import_setup": "Import Setup...",
+        "dlg.designer.conn_backend": "PLC Transport Backend:",
+        "dlg.designer.conn_backend_tip": "Select EtherNet/IP CIP driver (disconnect before changing).",
     },
     "es": {
         # Tabs
@@ -447,6 +449,8 @@ CATALOGS: dict[str, dict[str, str]] = {
         "dlg.designer.qt_designer": "Abrir Qt Designer",
         "dlg.designer.export_setup": "Exportar Config...",
         "dlg.designer.import_setup": "Importar Config...",
+        "dlg.designer.conn_backend": "Transporte PLC:",
+        "dlg.designer.conn_backend_tip": "Seleccione el controlador EtherNet/IP CIP (desconecte antes de cambiar).",
     },
 }
 

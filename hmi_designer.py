@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
 
 from config_manager import DEFAULT_CARD_ORDER, DEFAULT_UI_CUSTOMIZATION
 from i18n import LANGUAGE_NAMES, normalize_language, t
+from plc_transport import BACKEND_APHYT, BACKEND_LABELS, VALID_BACKENDS
 from user_roles import is_pin_hashed
 
 HMI_THEMES: dict[str, dict[str, str]] = {
@@ -240,6 +241,8 @@ class HmiDesignerDialog(QDialog):
         lock_pin: str = "1234",
         engineer_pin: str = "0000",
         language: str = "en",
+        connection_backend: str = BACKEND_APHYT,
+        is_connected: bool = False,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -250,6 +253,9 @@ class HmiDesignerDialog(QDialog):
         self._lock_pin = str(lock_pin or "1234")
         self._engineer_pin = str(engineer_pin or "0000")
         self._language = normalize_language(language)
+        clean_backend = str(connection_backend or BACKEND_APHYT).strip().lower()
+        self._connection_backend = clean_backend if clean_backend in VALID_BACKENDS else BACKEND_APHYT
+        self._is_connected = bool(is_connected)
 
         self._build_ui()
         self._load_values(self._cfg)
@@ -276,6 +282,14 @@ class HmiDesignerDialog(QDialog):
         lang_idx = self.cbo_language.findData(self._language)
         if lang_idx >= 0:
             self.cbo_language.setCurrentIndex(lang_idx)
+        self.cbo_connection_backend = QComboBox()
+        for b_key in VALID_BACKENDS:
+            self.cbo_connection_backend.addItem(BACKEND_LABELS.get(b_key, b_key), b_key)
+        b_idx = self.cbo_connection_backend.findData(self._connection_backend)
+        if b_idx >= 0:
+            self.cbo_connection_backend.setCurrentIndex(b_idx)
+        self.cbo_connection_backend.setEnabled(not self._is_connected)
+        self.cbo_connection_backend.setToolTip(t("dlg.designer.conn_backend_tip", lang=self._language))
         self.spin_font_size = QSpinBox()
         self.spin_font_size.setRange(11, 18)
         self.spin_font_size.setSuffix(" px")
@@ -294,6 +308,7 @@ class HmiDesignerDialog(QDialog):
         form_theme.addRow("Station Title:", self.line_station_title)
         form_theme.addRow("Color Theme:", self.cbo_theme)
         form_theme.addRow("Language / Idioma:", self.cbo_language)
+        form_theme.addRow(t("dlg.designer.conn_backend", lang=self._language), self.cbo_connection_backend)
         form_theme.addRow("Base Font Size:", self.spin_font_size)
         form_theme.addRow("Instructor Lock PIN:", self.txt_lock_pin)
         form_theme.addRow("Engineer PIN:", self.txt_engineer_pin)
@@ -523,6 +538,11 @@ class HmiDesignerDialog(QDialog):
     def get_language(self) -> str:
         """Return selected UI language code (``'en'`` or ``'es'``)."""
         return normalize_language(self.cbo_language.currentData())
+
+    def get_connection_backend(self) -> str:
+        """Return selected PLC transport backend key."""
+        val = str(self.cbo_connection_backend.currentData() or BACKEND_APHYT).strip().lower()
+        return val if val in VALID_BACKENDS else BACKEND_APHYT
 
     def collect_config(self) -> dict[str, Any]:
         """Collect current dialog selections as a ``ui_customization`` dictionary."""

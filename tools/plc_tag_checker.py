@@ -9,11 +9,13 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
+from typing import Any
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
+from plc_transport import BACKEND_APHYT, VALID_BACKENDS, create_transport
 from tag_profiles import DEFAULT_TAG_PROFILE, TAG_PROFILES
 
 
@@ -37,41 +39,23 @@ def audit_tag_dictionary(
     return present, missing
 
 
-def run_live_check(ip: str, profile: str) -> int:
+def run_live_check(ip: str, profile: str, backend: str = BACKEND_APHYT) -> int:
     """Connect read-only to Omron NJ301 and audit published CIP tags."""
     if profile not in TAG_PROFILES:
         print(f"[ERROR] Unknown profile '{profile}'. Valid: {list(TAG_PROFILES)}")
         return 2
 
     try:
-        from aphyt import omron
-        from aphyt_patch import patch_aphyt_eip
-
-        patch_aphyt_eip()
-    except ImportError as exc:
-        print(f"[ERROR] aphyt is not installed: {exc}")
+        transport = create_transport(backend)
+    except Exception as exc:
+        print(f"[ERROR] Transport '{backend}' unavailable: {exc}")
         return 2
 
     expected = TAG_PROFILES[profile]
-    eip_cls = getattr(omron, "NSeries", None) or omron.n_series.NSeriesEIP
-    eip = eip_cls()
-
-    print(f"Connecting to Omron NJ301 at {ip} (profile: {profile})...")
+    print(f"Connecting to Omron NJ301 at {ip} (backend: {transport.backend_name}, profile: {profile})...")
     try:
-        try:
-            eip.connect_explicit(ip, connection_timeout=3.0)
-        except TypeError:
-            eip.connect_explicit(ip)
-        if hasattr(eip, "register_session"):
-            eip.register_session()
-        eip.update_variable_dictionary()
-
-        if hasattr(eip, "user_variable_list"):
-            published = set(eip.user_variable_list())
-        elif hasattr(eip, "variable_list"):
-            published = set(eip.variable_list())
-        else:
-            published = set()
+        transport.connect(ip, connect_timeout=3.0, reply_timeout=5.0)
+        published = set(transport.list_user_variables())
 
         present, missing = audit_tag_dictionary(published, expected)
         print(f"\nPublished user variables found on PLC: {len(published)}")
@@ -79,11 +63,20 @@ def run_live_check(ip: str, profile: str) -> int:
 
         if present:
             print("--- PRESENT TAGS (live read) ---")
-            for key, tag in present:
+            batch_vals: dict[str, Any] = {}
+            if getattr(transport, "supports_batch_read", False):
                 try:
-                    val = eip.read_variable(tag)
-                except Exception as exc:
-                    val = f"<read error: {exc}>"
+                    batch_vals = transport.read_tags([tag for _, tag in present])
+                except Exception:
+                    batch_vals = {}
+            for key, tag in present:
+                if tag in batch_vals:
+                    val = batch_vals[tag]
+                else:
+                    try:
+                        val = transport.read_tag(tag)
+                    except Exception as exc:
+                        val = f"<read error: {exc}>"
                 print(f"  [OK] {key:<18} -> {tag:<24} = {val}")
 
         if missing:
@@ -98,23 +91,21 @@ def run_live_check(ip: str, profile: str) -> int:
         print(f"[ERROR] PLC check failed: {exc}")
         return 1
     finally:
-        if hasattr(eip, "unregister_session"):
-            try:
-                eip.unregister_session()
-            except Exception:
-                pass
-        try:
-            eip.close_explicit()
-        except Exception:
-            pass
+        transport.close()
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Audit Omron NJ301 CIP tags for SoftHMI.")
     parser.add_argument("--ip", default="192.168.250.1", help="NJ301 EtherNet/IP address")
     parser.add_argument("--profile", default=DEFAULT_TAG_PROFILE, help="SoftHMI tag profile name")
+    parser.add_argument(
+        "--backend",
+        default=BACKEND_APHYT,
+        choices=list(VALID_BACKENDS),
+        help="PLC transport backend",
+    )
     args = parser.parse_args()
-    return run_live_check(args.ip, args.profile)
+    return run_live_check(args.ip, args.profile, backend=args.backend)
 
 
 if __name__ == "__main__":
