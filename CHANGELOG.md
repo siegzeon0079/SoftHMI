@@ -11,10 +11,13 @@ All notable changes to **SoftHMI** are documented in this file.
 - **Offline `.smc2` Pre-Transfer Safety Audit** ([tools/smc2_tool.py](tools/smc2_tool.py), [smc2_dialog.py](smc2_dialog.py)): Added `audit` CLI subcommand and **Pre-Transfer Audit** button in `Smc2ImportDialog` checking archive XML integrity (including Sysmac v1.60 `[SLWD` entries), published globals, unsafe `100000000.0` literals, `Hm_D` / `HMI_Cmd_*` rung hazards, swapped `mv_Actv`/`mv_Bsy` pins, and motor-drive pairing.
 
 ### Live Hardware & Engineering Fixes
-- **Live NJ301-1100 CIP Compatibility** ([plc_worker.py](plc_worker.py), [tools/plc_tag_checker.py](tools/plc_tag_checker.py), [tag_audit_dialog.py](tag_audit_dialog.py), [main.py](main.py)):
-  - Added `_cip_to_int()` to decode `aphyt` 2-byte little-endian `bytes` returned for IEC `WORD` tags (`HMI_Sts_ErrorID`, `pwr_ErrID`, `Hm_ErrID`, `mv_ErrID`).
-  - Added case-insensitive canonical CIP tag resolution (`MC_en`, `pwr_Bsy`, `pwr_Err`, `pwr_ErrID`), verified **48/48** live on `192.168.250.1`.
-  - Guarded `PlcWorker.run()` against unhandled exceptions and reset the UI status pill / hardware mimic cleanly in `_on_worker_finished()`.
+- **Live NJ301-1100 CIP Compatibility** ([aphyt_patch.py](aphyt_patch.py), [plc_worker.py](plc_worker.py), [tools/plc_tag_checker.py](tools/plc_tag_checker.py), [tag_audit_dialog.py](tag_audit_dialog.py), [main.py](main.py), [ui_motion.py](ui_motion.py)):
+  - Patched upstream `aphyt` with a per-loop `asyncio.Lock` and enforced 3 s TCP connect / 5 s CIP reply timeouts so `CONNECTING...` never hangs or crashes across reconnects.
+  - Added `_cip_to_int()` to decode `aphyt` 2-byte little-endian `bytes` returned for IEC `WORD` tags (`HMI_Sts_ErrorID`, `pwr_ErrID`, `Hm_ErrID`, `mv_ErrID`) and case-insensitive canonical CIP tag resolution (**48/48** verified live on `192.168.250.1`).
+  - Added a 1.2 s pending-write holdoff on `mc_en`, `startpg`, and `pwr_Status` toggle buttons to prevent stale in-flight poll snap-back, 3×-decimated slow FB diagnostics, immediate write-queue wakeup, and readback warnings if a toggle fails to stick.
+- **Upgraded Diagnostic Logging & Program Wiring Audit** ([app_logging.py](app_logging.py), [plc_worker.py](plc_worker.py), [ui_diagnostics.py](ui_diagnostics.py), [tools/smc2_tool.py](tools/smc2_tool.py)):
+  - Added `SOFTHMI_LOG_LEVEL` / `SOFTHMI_LOG_CONSOLE` support, startup session banner, `sys.excepthook` / `threading.excepthook` crash logging (`logs/softhmi.log`), timed CIP command write + readback logging, PLC interlock/status edge-transition logging, slow-poll (>250 ms) warnings, and UI alarm mirroring to `softhmi.ui`.
+  - Added `Program Tag Wiring Coverage` check to `tools/smc2_tool.py audit` alongside `fix-section0` surgical Rung 4/5 repair.
 - **Test & Build Timers** ([tests/conftest.py](tests/conftest.py), [pyproject.toml](pyproject.toml), [build_exe.ps1](build_exe.ps1), [package_release.ps1](package_release.ps1)):
   - Added 30 s per-test and 180 s full-suite watchdog timers (`--test-timeout`, `--suite-timeout`), clean Qt top-level widget teardown on exit, and `--durations=5`.
   - Added `BuildTimeoutSec` (300 s), `SmokeTimeoutSec` (45 s), `TestTimeoutSec` (180 s), and an instant locked-exe pre-check (`FileShare.None`) before PyInstaller compiles.
