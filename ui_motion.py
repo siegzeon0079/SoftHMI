@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 import time
 
 from PySide6.QtCore import Slot
 
 TOGGLE_HOLDOFF_S = 1.2
+_ui_log = logging.getLogger("softhmi.ui")
 
 
 class MotionControlMixin:
@@ -36,6 +38,7 @@ class MotionControlMixin:
             return
         cmd_state = self.btn_servo_on.isChecked()
         self._pending_toggle_writes["servo_on"] = (cmd_state, time.monotonic() + TOGGLE_HOLDOFF_S)
+        _ui_log.info("[MOTION] Servo %s requested.", "ON" if cmd_state else "OFF")
         self.worker.enqueue_write("cmd_servo_on", cmd_state)
 
     @Slot()
@@ -76,11 +79,13 @@ class MotionControlMixin:
         accel_pls = self._scaler.to_plc(self.spin_accel.value())
         decel_pls = self._scaler.to_plc(self.spin_decel.value())
         jerk_pls = self._scaler.to_plc(float(self.spin_jerk.value()))
+        _ui_log.info("[MOTION] Jog FWD pressed (vel=%.1f pls/s).", vel_pls)
         self.worker.enqueue_jog_start("fwd", vel_pls, accel_pls, decel_pls, jerk_pls)
 
     @Slot()
     def _on_jog_fwd_released(self) -> None:
         if self.worker is not None:
+            _ui_log.info("[MOTION] Jog FWD released.")
             self.worker.enqueue_write("cmd_jog_fwd", False)
 
     @Slot()
@@ -91,11 +96,13 @@ class MotionControlMixin:
         accel_pls = self._scaler.to_plc(self.spin_accel.value())
         decel_pls = self._scaler.to_plc(self.spin_decel.value())
         jerk_pls = self._scaler.to_plc(float(self.spin_jerk.value()))
+        _ui_log.info("[MOTION] Jog REV pressed (vel=%.1f pls/s).", vel_pls)
         self.worker.enqueue_jog_start("rev", vel_pls, accel_pls, decel_pls, jerk_pls)
 
     @Slot()
     def _on_jog_rev_released(self) -> None:
         if self.worker is not None:
+            _ui_log.info("[MOTION] Jog REV released.")
             self.worker.enqueue_write("cmd_jog_rev", False)
 
     def _sync_motion_profile(self) -> None:
@@ -125,6 +132,8 @@ class MotionControlMixin:
         decel_pls = self._scaler.to_plc(self.spin_decel.value())
         jerk = self._scaler.to_plc(float(self.spin_jerk.value()))
         if self.cbo_move_mode.currentText().startswith("Absolute"):
+            _ui_log.info("[MOTION] MoveAbsolute commanded (pos=%.1f pls, vel=%.1f pls/s).", target_pls, vel_pls)
             self.worker.enqueue_move_absolute(target_pls, vel_pls, accel_pls, decel_pls, jerk)
         else:
+            _ui_log.info("[MOTION] MoveRelative commanded (dist=%.1f pls, vel=%.1f pls/s).", target_pls, vel_pls)
             self.worker.enqueue_move_relative(target_pls, vel_pls, accel_pls, decel_pls, jerk)

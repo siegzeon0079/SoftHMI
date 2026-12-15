@@ -29,7 +29,7 @@ class TelemetryToolsMixin:
     def _on_show_follow_err_toggled(self, checked: bool) -> None:
         if hasattr(self, "curve_follow_err"):
             self.curve_follow_err.setVisible(bool(checked))
-            if checked and self._time_buf:
+            if checked and self._time_buf and len(self._follow_err_buf) == len(self._time_buf):
                 self.curve_follow_err.setData(list(self._time_buf), list(self._follow_err_buf))
         self._refresh_peak_stats_label()
 
@@ -41,7 +41,7 @@ class TelemetryToolsMixin:
             t_list = list(self._time_buf)
             self.curve_vel.setData(t_list, list(self._vel_buf))
             self.curve_torque.setData(t_list, list(self._torque_buf))
-            if hasattr(self, "curve_follow_err"):
+            if hasattr(self, "curve_follow_err") and len(self._follow_err_buf) == len(t_list):
                 self.curve_follow_err.setData(t_list, list(self._follow_err_buf))
 
     @Slot()
@@ -132,29 +132,41 @@ class TelemetryToolsMixin:
         times: list[float] = []
         vels_pls: list[float] = []
         trqs: list[float] = []
+        follow_errs_pls: list[float] = []
         with csv_path.open("r", encoding="utf-8", newline="") as f:
             reader = csv.DictReader(f)
             for row in reader:
                 times.append(float(row["elapsed_s"]))
                 vels_pls.append(float(row["actual_vel_pls_s"]))
                 trqs.append(float(row["actual_torque_pct"]))
+                raw_fe = row.get("follow_err_pls")
+                follow_errs_pls.append(float(raw_fe) if raw_fe not in (None, "") else 0.0)
         if not times:
             raise ValueError("CSV file contains no telemetry rows.")
 
         self._trend_paused = True
         self.btn_pause_trend.setChecked(True)
         self.btn_pause_trend.setText("Resume Trend")
-        self._time_buf = deque(times, maxlen=max(TREND_HISTORY_POINTS, len(times)))
+        buf_maxlen = max(TREND_HISTORY_POINTS, len(times))
+        self._time_buf = deque(times, maxlen=buf_maxlen)
         self._vel_buf = deque(
             (self._scaler.to_display(v) for v in vels_pls),
-            maxlen=max(TREND_HISTORY_POINTS, len(times)),
+            maxlen=buf_maxlen,
         )
-        self._torque_buf = deque(trqs, maxlen=max(TREND_HISTORY_POINTS, len(times)))
+        self._torque_buf = deque(trqs, maxlen=buf_maxlen)
+        self._follow_err_buf = deque(
+            (self._scaler.to_display(fe) for fe in follow_errs_pls),
+            maxlen=buf_maxlen,
+        )
         self._peak_vel_pls = max(abs(v) for v in vels_pls)
         self._peak_torque = max(abs(q) for q in trqs)
+        self._peak_follow_err_pls = max((abs(fe) for fe in follow_errs_pls), default=0.0)
         self._refresh_peak_stats_label()
-        self.curve_vel.setData(list(self._time_buf), list(self._vel_buf))
-        self.curve_torque.setData(list(self._time_buf), list(self._torque_buf))
+        t_list = list(self._time_buf)
+        self.curve_vel.setData(t_list, list(self._vel_buf))
+        self.curve_torque.setData(t_list, list(self._torque_buf))
+        if hasattr(self, "curve_follow_err"):
+            self.curve_follow_err.setData(t_list, list(self._follow_err_buf))
         self.lbl_record_status.setText(f"Replaying: {csv_path.name} ({len(times)} rows)")
         return len(times)
 
@@ -248,11 +260,7 @@ class TelemetryToolsMixin:
     @Slot()
     def _on_verify_tags_clicked(self) -> None:
         sim_mode = self.chk_sim_mode.isChecked()
-        sim_tags = (
-            self.worker._simulator.read_all()
-            if (self.worker is not None and self.worker._simulator is not None)
-            else None
-        )
+        sim_tags = self.worker.get_sim_tags_snapshot() if self.worker is not None else None
         ax_cfg = self._get_active_axis_dict() if hasattr(self, "_get_active_axis_dict") else {}
         dlg = TagAuditDialog(
             self.line_plc_ip.text().strip() or "192.168.250.1",

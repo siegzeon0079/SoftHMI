@@ -17,6 +17,7 @@ from sequence_runner import (
     load_sequence_json,
     save_sequence_json,
 )
+from user_roles import get_permissions
 
 
 class SequenceTabMixin:
@@ -82,6 +83,8 @@ class SequenceTabMixin:
 
     @Slot()
     def _on_seq_teach_clicked(self) -> None:
+        if not get_permissions(self._active_role).can_edit_recipes:
+            return
         cur_pos_pls = self._last_snapshot.actual_pos if self._last_snapshot is not None else 0.0
         taught_pls = sum(s.distance_pls for s in self._seq_steps if s.step_type == "MoveRelative")
         delta_pls = cur_pos_pls - taught_pls

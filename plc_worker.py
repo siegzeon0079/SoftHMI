@@ -10,10 +10,11 @@ Supports two EtherNet/IP CIP tag profiles:
 
 from __future__ import annotations
 
+import logging
 import math
 import queue
 import random
-import logging
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -1265,6 +1266,7 @@ class PlcWorker(QThread):
         )
         self.tags = self._axis_tags[self._active_axis_id]
         self._running = True
+        self._sim_lock = threading.RLock()
         self._write_queue: queue.Queue[tuple[str, Any]] = queue.Queue()
         self._scheduled_resets: list[tuple[float, str, Any, int]] = []
         self._simulator = (
@@ -1511,10 +1513,17 @@ class PlcWorker(QThread):
         """Queue a read of ``60B8``, ``60B9``, and ``60BA``–``60BD``."""
         self._write_queue.put(("__READ_PROBE__", int(node_adr)))
 
-    def seed_sim_sdo(self, values: dict[tuple[int, int], Any]) -> None:
+    def seed_sim_sdo(self, values: dict[tuple[int, int], Any], axis_id: str | None = None) -> None:
         """Thread-safe update of simulated CoE SDO values (e.g., from ``.smc2``)."""
         if self.sim_mode:
-            self._write_queue.put(("__SIM_SEED_SDO__", dict(values)))
+            self._write_queue.put(("__SIM_SEED_SDO__", (dict(values), axis_id)))
+
+    def get_sim_tags_snapshot(self) -> dict[str, Any] | None:
+        """Return a thread-safe shallow copy of the simulated PLC tag dictionary."""
+        if not self.sim_mode or self._simulator is None:
+            return None
+        with self._sim_lock:
+            return self._simulator.read_all()
 
     def stop_worker(self) -> None:
         """Request clean shutdown of the polling loop."""
@@ -1543,15 +1552,16 @@ class PlcWorker(QThread):
 
                 if self.sim_mode:
                     assert self._simulator is not None
-                    self._simulator.step(cycle_start - last_step)
-                    last_step = cycle_start
-                    raw = self._simulator.read_all()
-                    for extra_tag in self._extra_read_tags:
-                        if extra_tag not in raw:
-                            for sim in self._simulator._sims.values():
-                                if extra_tag in sim.tags:
-                                    raw[extra_tag] = sim.tags[extra_tag]
-                                    break
+                    with self._sim_lock:
+                        self._simulator.step(cycle_start - last_step)
+                        last_step = cycle_start
+                        raw = self._simulator.read_all()
+                        for extra_tag in self._extra_read_tags:
+                            if extra_tag not in raw:
+                                for sim in self._simulator._sims.values():
+                                    if extra_tag in sim.tags:
+                                        raw[extra_tag] = sim.tags[extra_tag]
+                                        break
                 else:
                     if self._force_reconnect:
                         self._force_reconnect = False
@@ -1693,10 +1703,19 @@ class PlcWorker(QThread):
             elif tag_name == "__PULSE_KEY__":
                 key_or_raw, duration_s = payload
                 resolved_tag = self.tags.get(key_or_raw, key_or_raw)
+                if resolved_tag != self.tags.get("cmd_stop") and any(
+                    r[1] == resolved_tag for r in self._scheduled_resets
+                ):
+                    cmd_log.debug("Ignored duplicate in-flight pulse for %s", resolved_tag)
+                    continue
                 if self._write_single(resolved_tag, True):
                     self._schedule_dedup_reset(time.monotonic() + float(duration_s), resolved_tag, False, retries=0)
             elif tag_name == "__EXEC_MOVE__":
                 spec = payload
+                cmd_tag = self.tags[spec["cmd_key"]]
+                if any(r[1] == cmd_tag for r in self._scheduled_resets):
+                    cmd_log.debug("Ignored duplicate in-flight move pulse for %s", cmd_tag)
+                    continue
                 params_ok = all(
                     self._write_single(self.tags[k], spec[sk])
                     for k, sk in (
@@ -1712,7 +1731,6 @@ class PlcWorker(QThread):
                     log.error(msg)
                     self.log_message.emit(msg)
                     continue
-                cmd_tag = self.tags[spec["cmd_key"]]
                 if self._write_single(cmd_tag, True):
                     self._schedule_dedup_reset(
                         time.monotonic() + float(spec.get("duration_s", 0.30)),
@@ -1756,7 +1774,8 @@ class PlcWorker(QThread):
                     }
                     self._missing_optional_tags.clear()
                     if self._simulator is not None:
-                        self._simulator.select_axis(target_axis)
+                        with self._sim_lock:
+                            self._simulator.select_axis(target_axis)
                     self.log_message.emit(f"Switched active axis to {target_axis}.")
             elif tag_name == "__UPDATE_AXES__":
                 axes_list, target_axis = payload
@@ -1778,8 +1797,9 @@ class PlcWorker(QThread):
                 }
                 self._missing_optional_tags.clear()
                 if self._simulator is not None:
-                    self._simulator.sync_axes(self._axis_tags, next_axis)
-                    self._simulator._sync_sim_nodes_from_meta(self._axis_meta)
+                    with self._sim_lock:
+                        self._simulator.sync_axes(self._axis_tags, next_axis)
+                        self._simulator._sync_sim_nodes_from_meta(self._axis_meta)
             elif tag_name == "__SCHEDULE_RESET__":
                 if len(payload) == 3:
                     self._schedule_dedup_reset(float(payload[0]), str(payload[1]), payload[2], retries=0)
@@ -1792,10 +1812,12 @@ class PlcWorker(QThread):
                     )
             elif tag_name == "__SIM_INJECT_FAULT__":
                 if self._simulator is not None:
-                    self._simulator.inject_fault(*payload)
+                    with self._sim_lock:
+                        self._simulator.inject_fault(*payload)
             elif tag_name == "__SIM_INJECT_WARNING__":
                 if self._simulator is not None:
-                    self._simulator.inject_warning(int(payload))
+                    with self._sim_lock:
+                        self._simulator.inject_warning(int(payload))
             elif tag_name == "__REFRESH_DRIVE_IO__":
                 self._diag_req_queue.append(("io", int(payload)))
             elif tag_name == "__READ_DIAG_HISTORY__":
@@ -1803,29 +1825,38 @@ class PlcWorker(QThread):
             elif tag_name == "__SIM_TRIGGER_PROBE__":
                 if self._simulator is not None:
                     probe, edge = payload
-                    self._simulator.trigger_touch_probe(probe=probe, edge=edge)
+                    with self._sim_lock:
+                        self._simulator.trigger_touch_probe(probe=probe, edge=edge)
                     self._diag_req_queue.append(("probe", 1))
             elif tag_name == "__READ_PROBE__":
                 self._diag_req_queue.append(("probe", int(payload)))
             elif tag_name == "__SIM_TOGGLE_DRV_READY__":
                 if self._simulator is not None:
-                    cur = bool(self._simulator.tags[self._simulator.t["sts_drv_ready"]])
-                    self._simulator.set_drv_ready(not cur)
+                    with self._sim_lock:
+                        cur = bool(self._simulator.tags[self._simulator.t["sts_drv_ready"]])
+                        self._simulator.set_drv_ready(not cur)
             elif tag_name == "__SIM_TOGGLE_ECAT__":
                 if self._simulator is not None:
-                    cur = bool(self._simulator.tags[self._simulator.t["sts_ecat_ok"]])
-                    self._simulator.set_ecat_ok(not cur)
+                    with self._sim_lock:
+                        cur = bool(self._simulator.tags[self._simulator.t["sts_ecat_ok"]])
+                        self._simulator.set_ecat_ok(not cur)
             elif tag_name == "__SIM_TOGGLE_ESTOP__":
                 if self._simulator is not None:
-                    cur = bool(self._simulator.tags.get(ESTOP_STATUS_TAG, False))
-                    self._simulator.set_estop(not cur)
+                    with self._sim_lock:
+                        cur = bool(self._simulator.tags.get(ESTOP_STATUS_TAG, False))
+                        self._simulator.set_estop(not cur)
             elif tag_name == "__SET_EXTRA_TAGS__":
                 self._extra_read_tags = list(payload)
             elif tag_name == "__LIST_SYMBOLS__":
                 self._emit_discovered_symbols()
             elif tag_name == "__SIM_SEED_SDO__":
                 if self._simulator is not None:
-                    self._simulator.seed_sdo_values(payload)
+                    with self._sim_lock:
+                        if isinstance(payload, tuple) and len(payload) == 2:
+                            sdo_vals, target_aid = payload
+                            self._simulator.seed_sdo_values(sdo_vals, axis_id=target_aid)
+                        else:
+                            self._simulator.seed_sdo_values(payload)
             elif tag_name == "__ENQUEUE_SDO__":
                 node_adr, items = payload
                 for item in items:
@@ -1855,7 +1886,7 @@ class PlcWorker(QThread):
                     self._drive_scan = None
                     if not self.sim_mode and self._eip is not None:
                         try:
-                            self._eip.write_variable(SDO_MAILBOX_TAGS["read_req"], False)
+                            self._eip.write_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), False)
                         except Exception:
                             pass
                     self.drive_scan_finished.emit(results)
@@ -1869,10 +1900,11 @@ class PlcWorker(QThread):
                 self.symbols_discovered.emit([])
                 return
             merged: dict[str, Any] = {}
-            for sim in self._simulator._sims.values():
-                for k, v in sim.tags.items():
-                    if k not in merged:
-                        merged[k] = v
+            with self._sim_lock:
+                for sim in self._simulator._sims.values():
+                    for k, v in sim.tags.items():
+                        if k not in merged:
+                            merged[k] = v
             for extra in self._extra_read_tags:
                 if extra not in merged:
                     merged[extra] = None
@@ -1917,7 +1949,8 @@ class PlcWorker(QThread):
         tag = self.tags["heartbeat"]
         if self.sim_mode:
             assert self._simulator is not None
-            self._simulator.write(tag, self._heartbeat)
+            with self._sim_lock:
+                self._simulator.write(tag, self._heartbeat)
             return
         if self._eip is None:
             return
@@ -1946,12 +1979,13 @@ class PlcWorker(QThread):
     def _clear_all_axes_momentary_commands(self) -> None:
         """Clear momentary motion commands across all configured axes."""
         if self.sim_mode and self._simulator is not None:
-            for aid in list(self._axis_tags):
-                sim = self._simulator.get_axis_sim(aid)
-                if sim is not None:
-                    for key in MOMENTARY_CMD_KEYS:
-                        if key in sim.t:
-                            sim.write(sim.t[key], False)
+            with self._sim_lock:
+                for aid in list(self._axis_tags):
+                    sim = self._simulator.get_axis_sim(aid)
+                    if sim is not None:
+                        for key in MOMENTARY_CMD_KEYS:
+                            if key in sim.t:
+                                sim.write(sim.t[key], False)
             return
         if self._eip is None:
             return
@@ -1982,7 +2016,8 @@ class PlcWorker(QThread):
                 _node_adr, item = self._sdo_queue.pop(0)
                 idx = int(item["index"])
                 sub = int(item.get("subindex", 0))
-                ok, val, err = self._simulator.read_sdo(idx, sub)
+                with self._sim_lock:
+                    ok, val, err = self._simulator.read_sdo(idx, sub)
                 self.sdo_read_completed.emit(
                     {
                         "key": item["key"],
@@ -2005,10 +2040,10 @@ class PlcWorker(QThread):
             idx = int(item["index"])
             sub = int(item.get("subindex", 0))
             try:
-                self._eip.write_variable(SDO_MAILBOX_TAGS["node_adr"], int(node_adr))
-                self._eip.write_variable(SDO_MAILBOX_TAGS["index"], idx)
-                self._eip.write_variable(SDO_MAILBOX_TAGS["subindex"], sub)
-                self._eip.write_variable(SDO_MAILBOX_TAGS["read_req"], True)
+                self._eip.write_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["node_adr"]), int(node_adr))
+                self._eip.write_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["index"]), idx)
+                self._eip.write_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["subindex"]), sub)
+                self._eip.write_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), True)
             except Exception as exc:
                 msg = (
                     "HMI_SDO_* tags not published on PLC "
@@ -2038,8 +2073,8 @@ class PlcWorker(QThread):
         idx = int(item["index"])
         sub = int(item.get("subindex", 0))
         try:
-            done = bool(self._eip.read_variable(SDO_MAILBOX_TAGS["done"]))
-            err = bool(self._eip.read_variable(SDO_MAILBOX_TAGS["err"]))
+            done = bool(self._eip.read_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["done"])))
+            err = bool(self._eip.read_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["err"])))
         except Exception as exc:
             self._sdo_active = None
             self.sdo_read_completed.emit(
@@ -2049,7 +2084,7 @@ class PlcWorker(QThread):
 
         if done:
             try:
-                data = self._eip.read_variable(SDO_MAILBOX_TAGS["data"])
+                data = self._eip.read_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["data"]))
             except Exception as exc:
                 data = None
                 self.sdo_read_completed.emit(
@@ -2060,13 +2095,13 @@ class PlcWorker(QThread):
                     {"key": item["key"], "index": idx, "subindex": sub, "ok": True, "value": data, "error": ""}
                 )
             try:
-                self._eip.write_variable(SDO_MAILBOX_TAGS["read_req"], False)
+                self._eip.write_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), False)
             except Exception:
                 pass
             self._sdo_active = None
         elif err or now > active["deadline"]:
             try:
-                self._eip.write_variable(SDO_MAILBOX_TAGS["read_req"], False)
+                self._eip.write_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), False)
             except Exception:
                 pass
             self._sdo_active = None
@@ -2086,7 +2121,16 @@ class PlcWorker(QThread):
         scan = self._drive_scan
         if scan is None:
             return
+        try:
+            self._step_drive_scan_inner(now, scan)
+        except Exception as exc:
+            log.exception("Unhandled error in drive scan step")
+            self.log_message.emit(f"Drive scan error: {exc}")
+            results = list(scan.get("results", []))
+            self._drive_scan = None
+            self.drive_scan_finished.emit(results)
 
+    def _step_drive_scan_inner(self, now: float, scan: dict[str, Any]) -> None:
         nodes: list[int] = scan["nodes"]
         total: int = scan["total"]
         exp_serials: dict[int, int] = scan["expected_serials"]
@@ -2101,26 +2145,28 @@ class PlcWorker(QThread):
                     break
                 node_adr = nodes[scan["idx"]]
                 scan["idx"] += 1
-                ok_vid, vid, _ = self._simulator.read_sdo(0x1018, 1, node_adr=node_adr)
-                if ok_vid and vid is not None:
-                    _, pid, _ = self._simulator.read_sdo(0x1018, 2, node_adr=node_adr)
-                    _, rev, _ = self._simulator.read_sdo(0x1018, 3, node_adr=node_adr)
-                    _, ser, _ = self._simulator.read_sdo(0x1018, 4, node_adr=node_adr)
-                    ok_name, name, _ = self._simulator.read_sdo(0x1008, 0, node_adr=node_adr)
-                    ok_sw, sw, _ = self._simulator.read_sdo(0x100A, 0, node_adr=node_adr)
-                    scan["results"].append(
-                        build_scan_result(
-                            node_adr=node_adr,
-                            vendor_id=int(vid or 0),
-                            product_code=int(pid or 0),
-                            revision=int(rev or 0),
-                            serial_number=int(ser or 0),
-                            device_name=str(name or "") if ok_name else "",
-                            sw_version=str(sw or "") if ok_sw else "",
-                            esm_state=self._simulator.get_sim_node_esm(node_adr),
-                            expected_serial=exp_serials.get(node_adr),
+                with self._sim_lock:
+                    ok_vid, vid, _ = self._simulator.read_sdo(0x1018, 1, node_adr=node_adr)
+                    if ok_vid and vid is not None:
+                        _, pid, _ = self._simulator.read_sdo(0x1018, 2, node_adr=node_adr)
+                        _, rev, _ = self._simulator.read_sdo(0x1018, 3, node_adr=node_adr)
+                        _, ser, _ = self._simulator.read_sdo(0x1018, 4, node_adr=node_adr)
+                        ok_name, name, _ = self._simulator.read_sdo(0x1008, 0, node_adr=node_adr)
+                        ok_sw, sw, _ = self._simulator.read_sdo(0x100A, 0, node_adr=node_adr)
+                        esm_state = self._simulator.get_sim_node_esm(node_adr)
+                        scan["results"].append(
+                            build_scan_result(
+                                node_adr=node_adr,
+                                vendor_id=_cip_to_int(vid),
+                                product_code=_cip_to_int(pid),
+                                revision=_cip_to_int(rev),
+                                serial_number=_cip_to_int(ser),
+                                device_name=str(name or "") if ok_name else "",
+                                sw_version=str(sw or "") if ok_sw else "",
+                                esm_state=esm_state,
+                                expected_serial=exp_serials.get(node_adr),
+                            )
                         )
-                    )
                 self.drive_scan_progress.emit(scan["idx"], total, node_adr)
             if scan["idx"] >= total:
                 results: list[DriveScanResult] = list(scan["results"])
@@ -2156,14 +2202,21 @@ class PlcWorker(QThread):
         if active is None:
             if scan["step_idx"] >= len(probes):
                 nd = scan["node_data"]
-                ecat_ok = bool(self._eip.read_variable(self.tags["sts_ecat_ok"])) if "sts_ecat_ok" in self.tags else True
+                ecat_ok = True
+                if "sts_ecat_ok" in self.tags:
+                    try:
+                        ecat_ok = bool(
+                            self._eip.read_variable(self._resolve_live_tag(self.tags["sts_ecat_ok"]))
+                        )
+                    except Exception:
+                        ecat_ok = True
                 scan["results"].append(
                     build_scan_result(
                         node_adr=node_adr,
-                        vendor_id=int(nd.get("vendor", 0) or 0),
-                        product_code=int(nd.get("product", 0) or 0),
-                        revision=int(nd.get("revision", 0) or 0),
-                        serial_number=int(nd.get("serial", 0) or 0),
+                        vendor_id=_cip_to_int(nd.get("vendor", 0)),
+                        product_code=_cip_to_int(nd.get("product", 0)),
+                        revision=_cip_to_int(nd.get("revision", 0)),
+                        serial_number=_cip_to_int(nd.get("serial", 0)),
                         device_name=str(nd.get("name", "") or ""),
                         sw_version=str(nd.get("sw", "") or ""),
                         esm_state="OP" if ecat_ok else "UNKNOWN",
@@ -2182,10 +2235,10 @@ class PlcWorker(QThread):
 
             idx, sub, field_name, is_str = probes[scan["step_idx"]]
             try:
-                self._eip.write_variable(SDO_MAILBOX_TAGS["node_adr"], int(node_adr))
-                self._eip.write_variable(SDO_MAILBOX_TAGS["index"], idx)
-                self._eip.write_variable(SDO_MAILBOX_TAGS["subindex"], sub)
-                self._eip.write_variable(SDO_MAILBOX_TAGS["read_req"], True)
+                self._eip.write_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["node_adr"]), int(node_adr))
+                self._eip.write_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["index"]), idx)
+                self._eip.write_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["subindex"]), sub)
+                self._eip.write_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), True)
             except Exception as exc:
                 self.log_message.emit(
                     "Drive scan aborted: HMI_SDO_* tags not published on PLC "
@@ -2204,8 +2257,8 @@ class PlcWorker(QThread):
             return
 
         try:
-            done = bool(self._eip.read_variable(SDO_MAILBOX_TAGS["done"]))
-            err = bool(self._eip.read_variable(SDO_MAILBOX_TAGS["err"]))
+            done = bool(self._eip.read_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["done"])))
+            err = bool(self._eip.read_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["err"])))
         except Exception as exc:
             self.log_message.emit(f"Drive scan read error on node {node_adr}: {exc}")
             scan["active"] = None
@@ -2219,26 +2272,26 @@ class PlcWorker(QThread):
             field_name = active["field"]
             if active["is_str"]:
                 try:
-                    val = self._eip.read_variable(SDO_STR_DATA_TAG)
+                    val = self._eip.read_variable(self._resolve_live_tag(SDO_STR_DATA_TAG))
                 except Exception:
                     self._missing_optional_tags.add(SDO_STR_DATA_TAG)
                     val = ""
                 scan["node_data"][field_name] = str(val or "").strip()
             else:
                 try:
-                    val = self._eip.read_variable(SDO_MAILBOX_TAGS["data"])
+                    val = self._eip.read_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["data"]))
                 except Exception:
                     val = 0
-                scan["node_data"][field_name] = int(val or 0)
+                scan["node_data"][field_name] = _cip_to_int(val)
             try:
-                self._eip.write_variable(SDO_MAILBOX_TAGS["read_req"], False)
+                self._eip.write_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), False)
             except Exception:
                 pass
             scan["active"] = None
             scan["step_idx"] += 1
         elif err or now > active["deadline"]:
             try:
-                self._eip.write_variable(SDO_MAILBOX_TAGS["read_req"], False)
+                self._eip.write_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), False)
             except Exception:
                 pass
             field_name = active["field"]
@@ -2267,33 +2320,37 @@ class PlcWorker(QThread):
                 sub = int(item.get("subindex", 0))
                 target_val = int(item["value"])
                 verify = bool(item.get("verify", (idx, sub) not in ((0x1010, 1), (0x1011, 1), (0x4100, 0))))
-                ok, _val, note = self._simulator.write_sdo(idx, sub, target_val, node_adr=node_adr)
-                if not ok:
-                    self.sdo_write_result.emit(
-                        {
-                            "key": item["key"],
-                            "node_adr": node_adr,
-                            "index": idx,
-                            "subindex": sub,
-                            "value": target_val,
-                            "ok": False,
-                            "readback": None,
-                            "readback_match": False,
-                            "note": "",
-                            "error": note,
-                        }
-                    )
-                    continue
-                rb_val = None
-                rb_match = True
-                if verify:
-                    rb_ok, rb_raw, _ = self._simulator.read_sdo(idx, sub)
-                    if rb_ok and rb_raw is not None:
-                        rb_val = rb_raw
-                        try:
-                            rb_match = int(rb_raw) == int(target_val)
-                        except (TypeError, ValueError):
-                            rb_match = str(rb_raw) == str(target_val)
+                with self._sim_lock:
+                    ok, _val, note = self._simulator.write_sdo(idx, sub, target_val, node_adr=node_adr)
+                    if not ok:
+                        self.sdo_write_result.emit(
+                            {
+                                "key": item["key"],
+                                "node_adr": node_adr,
+                                "index": idx,
+                                "subindex": sub,
+                                "value": target_val,
+                                "ok": False,
+                                "readback": None,
+                                "readback_match": False,
+                                "note": "",
+                                "error": note,
+                            }
+                        )
+                        continue
+                    rb_val = None
+                    rb_match = True
+                    if verify:
+                        rb_ok, rb_raw, _ = self._simulator.read_sdo(idx, sub)
+                        if rb_ok and rb_raw is not None:
+                            rb_val = rb_raw
+                            if isinstance(rb_raw, (bytes, bytearray)):
+                                rb_match = _cip_to_int(rb_raw) == int(target_val)
+                            else:
+                                try:
+                                    rb_match = int(rb_raw) == int(target_val)
+                                except (TypeError, ValueError):
+                                    rb_match = str(rb_raw) == str(target_val)
                 self.sdo_write_result.emit(
                     {
                         "key": item["key"],
@@ -2341,12 +2398,12 @@ class PlcWorker(QThread):
                     continue
                 size_bytes = int(item.get("size") or coe_byte_size(idx, sub))
                 try:
-                    self._eip.write_variable(SDO_WRITE_MAILBOX_TAGS["node_adr"], int(node_adr))
-                    self._eip.write_variable(SDO_WRITE_MAILBOX_TAGS["index"], idx)
-                    self._eip.write_variable(SDO_WRITE_MAILBOX_TAGS["subindex"], sub)
-                    self._eip.write_variable(SDO_WRITE_MAILBOX_TAGS["data"], target_val)
-                    self._eip.write_variable(SDO_WRITE_MAILBOX_TAGS["size"], size_bytes)
-                    self._eip.write_variable(SDO_WRITE_MAILBOX_TAGS["write_req"], True)
+                    self._eip.write_variable(self._resolve_live_tag(SDO_WRITE_MAILBOX_TAGS["node_adr"]), int(node_adr))
+                    self._eip.write_variable(self._resolve_live_tag(SDO_WRITE_MAILBOX_TAGS["index"]), idx)
+                    self._eip.write_variable(self._resolve_live_tag(SDO_WRITE_MAILBOX_TAGS["subindex"]), sub)
+                    self._eip.write_variable(self._resolve_live_tag(SDO_WRITE_MAILBOX_TAGS["data"]), target_val)
+                    self._eip.write_variable(self._resolve_live_tag(SDO_WRITE_MAILBOX_TAGS["size"]), size_bytes)
+                    self._eip.write_variable(self._resolve_live_tag(SDO_WRITE_MAILBOX_TAGS["write_req"]), True)
                 except Exception as exc:
                     msg = (
                         "HMI_SDO_Write* tags not published on PLC "
@@ -2403,8 +2460,8 @@ class PlcWorker(QThread):
 
         if active["phase"] == "write":
             try:
-                done = bool(self._eip.read_variable(SDO_WRITE_MAILBOX_TAGS["done"]))
-                err = bool(self._eip.read_variable(SDO_WRITE_MAILBOX_TAGS["err"]))
+                done = bool(self._eip.read_variable(self._resolve_live_tag(SDO_WRITE_MAILBOX_TAGS["done"])))
+                err = bool(self._eip.read_variable(self._resolve_live_tag(SDO_WRITE_MAILBOX_TAGS["err"])))
             except Exception as exc:
                 self._sdo_write_active = None
                 self.sdo_write_result.emit(
@@ -2425,12 +2482,12 @@ class PlcWorker(QThread):
 
             if done:
                 try:
-                    self._eip.write_variable(SDO_WRITE_MAILBOX_TAGS["write_req"], False)
+                    self._eip.write_variable(self._resolve_live_tag(SDO_WRITE_MAILBOX_TAGS["write_req"]), False)
                 except Exception:
                     pass
                 if active["verify"]:
                     try:
-                        self._eip.write_variable(SDO_MAILBOX_TAGS["read_req"], True)
+                        self._eip.write_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), True)
                     except Exception:
                         self._sdo_write_active = None
                         self.sdo_write_result.emit(
@@ -2468,7 +2525,7 @@ class PlcWorker(QThread):
                 )
             elif err or now > active["deadline"]:
                 try:
-                    self._eip.write_variable(SDO_WRITE_MAILBOX_TAGS["write_req"], False)
+                    self._eip.write_variable(self._resolve_live_tag(SDO_WRITE_MAILBOX_TAGS["write_req"]), False)
                 except Exception:
                     pass
                 self._sdo_write_active = None
@@ -2490,8 +2547,8 @@ class PlcWorker(QThread):
 
         # Phase == "verify"
         try:
-            done = bool(self._eip.read_variable(SDO_MAILBOX_TAGS["done"]))
-            err = bool(self._eip.read_variable(SDO_MAILBOX_TAGS["err"]))
+            done = bool(self._eip.read_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["done"])))
+            err = bool(self._eip.read_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["err"])))
         except Exception as exc:
             self._sdo_write_active = None
             self.sdo_write_result.emit(
@@ -2512,16 +2569,17 @@ class PlcWorker(QThread):
 
         if done:
             try:
-                rb_data = self._eip.read_variable(SDO_MAILBOX_TAGS["data"])
+                rb_data = self._eip.read_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["data"]))
+                rb_int = _cip_to_int(rb_data)
             except Exception as exc:
                 rb_data = None
                 rb_match = False
                 err_txt = f"Readback failed: {exc}"
             else:
-                rb_match = int(rb_data) == int(target_val)
+                rb_match = rb_int == int(target_val)
                 err_txt = "" if rb_match else f"Readback mismatch: wrote {target_val}, read {rb_data}"
             try:
-                self._eip.write_variable(SDO_MAILBOX_TAGS["read_req"], False)
+                self._eip.write_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), False)
             except Exception:
                 pass
             self._sdo_write_active = None
@@ -2541,7 +2599,7 @@ class PlcWorker(QThread):
             )
         elif err or now > active["deadline"]:
             try:
-                self._eip.write_variable(SDO_MAILBOX_TAGS["read_req"], False)
+                self._eip.write_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), False)
             except Exception:
                 pass
             self._sdo_write_active = None
@@ -2570,11 +2628,30 @@ class PlcWorker(QThread):
             if self._simulator is None or not self._diag_req_queue:
                 return
             kind, node_adr = self._diag_req_queue.pop(0)
+            with self._sim_lock:
+                if kind == "io":
+                    _, sw, _ = self._simulator.read_sdo(0x6041, 0)
+                    _, sw1, _ = self._simulator.read_sdo(0x4000, 0)
+                    _, din, _ = self._simulator.read_sdo(0x60FD, 0)
+                    _, sysmac, _ = self._simulator.read_sdo(0x2002, 1)
+                elif kind == "probe":
+                    _, tp_func, _ = self._simulator.read_sdo(0x60B8, 0)
+                    _, tp_sts, _ = self._simulator.read_sdo(0x60B9, 0)
+                    _, tp1_pos, _ = self._simulator.read_sdo(0x60BA, 0)
+                    _, tp1_neg, _ = self._simulator.read_sdo(0x60BB, 0)
+                    _, tp2_pos, _ = self._simulator.read_sdo(0x60BC, 0)
+                    _, tp2_neg, _ = self._simulator.read_sdo(0x60BD, 0)
+                else:
+                    _, err_603f, _ = self._simulator.read_sdo(0x603F, 0)
+                    _, sub_4001, _ = self._simulator.read_sdo(0x4001, 0)
+                    _, sysmac, _ = self._simulator.read_sdo(0x2002, 1)
+                    _, newest, _ = self._simulator.read_sdo(0x10F3, 2)
+                    entries: list[DiagHistoryEntry] = []
+                    for slot, sub in enumerate(range(0x06, 0x14), start=1):
+                        ok_e, raw_e, _ = self._simulator.read_sdo(0x10F3, sub)
+                        if ok_e and raw_e:
+                            entries.append(decode_diag_history_entry(slot, self._parse_int_sdo(raw_e)))
             if kind == "io":
-                _, sw, _ = self._simulator.read_sdo(0x6041, 0)
-                _, sw1, _ = self._simulator.read_sdo(0x4000, 0)
-                _, din, _ = self._simulator.read_sdo(0x60FD, 0)
-                _, sysmac, _ = self._simulator.read_sdo(0x2002, 1)
                 self.drive_io_updated.emit(
                     {
                         "node_adr": node_adr,
@@ -2585,12 +2662,6 @@ class PlcWorker(QThread):
                     }
                 )
             elif kind == "probe":
-                _, tp_func, _ = self._simulator.read_sdo(0x60B8, 0)
-                _, tp_sts, _ = self._simulator.read_sdo(0x60B9, 0)
-                _, tp1_pos, _ = self._simulator.read_sdo(0x60BA, 0)
-                _, tp1_neg, _ = self._simulator.read_sdo(0x60BB, 0)
-                _, tp2_pos, _ = self._simulator.read_sdo(0x60BC, 0)
-                _, tp2_neg, _ = self._simulator.read_sdo(0x60BD, 0)
                 self.touch_probe_updated.emit(
                     {
                         "node_adr": node_adr,
@@ -2603,15 +2674,6 @@ class PlcWorker(QThread):
                     }
                 )
             else:
-                _, err_603f, _ = self._simulator.read_sdo(0x603F, 0)
-                _, sub_4001, _ = self._simulator.read_sdo(0x4001, 0)
-                _, sysmac, _ = self._simulator.read_sdo(0x2002, 1)
-                _, newest, _ = self._simulator.read_sdo(0x10F3, 2)
-                entries: list[DiagHistoryEntry] = []
-                for slot, sub in enumerate(range(0x06, 0x14), start=1):
-                    ok_e, raw_e, _ = self._simulator.read_sdo(0x10F3, sub)
-                    if ok_e and raw_e:
-                        entries.append(decode_diag_history_entry(slot, self._parse_int_sdo(raw_e)))
                 self.diag_history_loaded.emit(
                     {
                         "node_adr": node_adr,
@@ -2718,10 +2780,10 @@ class PlcWorker(QThread):
 
             idx, sub, _key = probes[act["step_idx"]]
             try:
-                self._eip.write_variable(SDO_MAILBOX_TAGS["node_adr"], int(act["node_adr"]))
-                self._eip.write_variable(SDO_MAILBOX_TAGS["index"], idx)
-                self._eip.write_variable(SDO_MAILBOX_TAGS["subindex"], sub)
-                self._eip.write_variable(SDO_MAILBOX_TAGS["read_req"], True)
+                self._eip.write_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["node_adr"]), int(act["node_adr"]))
+                self._eip.write_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["index"]), idx)
+                self._eip.write_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["subindex"]), sub)
+                self._eip.write_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), True)
             except Exception as exc:
                 self.log_message.emit(f"Drive diagnostics SDO read aborted: {exc}")
                 self._diag_req_active = None
@@ -2731,8 +2793,8 @@ class PlcWorker(QThread):
             return
 
         try:
-            done = bool(self._eip.read_variable(SDO_MAILBOX_TAGS["done"]))
-            err = bool(self._eip.read_variable(SDO_MAILBOX_TAGS["err"]))
+            done = bool(self._eip.read_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["done"])))
+            err = bool(self._eip.read_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["err"])))
         except Exception:
             self._diag_req_active = None
             return
@@ -2740,18 +2802,18 @@ class PlcWorker(QThread):
         if done:
             _idx, _sub, key = probes[act["step_idx"]]
             try:
-                act["data"][key] = self._eip.read_variable(SDO_MAILBOX_TAGS["data"])
+                act["data"][key] = self._eip.read_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["data"]))
             except Exception:
                 act["data"][key] = 0
             try:
-                self._eip.write_variable(SDO_MAILBOX_TAGS["read_req"], False)
+                self._eip.write_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), False)
             except Exception:
                 pass
             act["waiting"] = False
             act["step_idx"] += 1
         elif err or now > act["deadline"]:
             try:
-                self._eip.write_variable(SDO_MAILBOX_TAGS["read_req"], False)
+                self._eip.write_variable(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), False)
             except Exception:
                 pass
             act["waiting"] = False
@@ -2772,14 +2834,15 @@ class PlcWorker(QThread):
 
         if self.sim_mode:
             assert self._simulator is not None
-            self._simulator.write(tag_name, value)
-            if tag_name in self._verified_param_tags:
-                actual = self._simulator.tags.get(tag_name)
-                if not _param_values_match(value, actual):
-                    log.warning("Parameter readback mismatch (%s): wrote %s, read %s", tag_name, value, actual)
-                    self.param_write_mismatch.emit(tag_name, value, actual)
-                    self.log_message.emit(f"Param mismatch ({tag_name}): wrote {value}, read {actual}")
-                    return False
+            with self._sim_lock:
+                self._simulator.write(tag_name, value)
+                if tag_name in self._verified_param_tags:
+                    actual = self._simulator.tags.get(tag_name)
+                    if not _param_values_match(value, actual):
+                        log.warning("Parameter readback mismatch (%s): wrote %s, read %s", tag_name, value, actual)
+                        self.param_write_mismatch.emit(tag_name, value, actual)
+                        self.log_message.emit(f"Param mismatch ({tag_name}): wrote {value}, read {actual}")
+                        return False
             return True
 
         if self._eip is None:
@@ -2915,6 +2978,11 @@ class PlcWorker(QThread):
             log.error("PLC connection error (%s): %s", self.ip_address, exc)
             self.log_message.emit(f"PLC connection error ({self.ip_address}): {exc}")
             if eip is not None:
+                if hasattr(eip, "unregister_session"):
+                    try:
+                        eip.unregister_session()
+                    except Exception:
+                        pass
                 try:
                     eip.close_explicit()
                 except Exception:
@@ -3086,7 +3154,12 @@ class PlcWorker(QThread):
             fault_msg = format_fault_banner(axis_error, drive_fault, error_id)
 
         if self.sim_mode and self._simulator is not None:
-            all_axes_status = self._simulator.read_all_axes_summary()
+            with self._sim_lock:
+                all_axes_status = self._simulator.read_all_axes_summary()
+                active_warning = self._simulator.active_sim._active_warning
+                cia402_mode = int(self._simulator.active_sim._sdo_store.get((0x6061, 0), 8))
+                torque_limit_active = self._simulator.active_sim._torque_limited
+                follow_err = self._simulator.active_sim._follow_err
         else:
             all_axes_status = {
                 self._active_axis_id: {
@@ -3100,6 +3173,10 @@ class PlcWorker(QThread):
                     "error_id": error_id,
                 }
             }
+            active_warning = 0
+            cia402_mode = 8
+            torque_limit_active = False
+            follow_err = float(raw.get(FOLLOW_ERR_TAG, 0.0) or 0.0)
 
         servo_on = bool(raw.get(t["sts_servo_on"], False))
         self._last_servo_on = servo_on
@@ -3142,26 +3219,10 @@ class PlcWorker(QThread):
             wd_trip=bool(raw.get(t["sts_wd_trip"], False)),
             estop_active=estop_active,
             sto_active=estop_active,
-            active_warning=(
-                self._simulator.active_sim._active_warning
-                if (self.sim_mode and self._simulator is not None)
-                else 0
-            ),
-            cia402_mode=(
-                int(self._simulator.active_sim._sdo_store.get((0x6061, 0), 8))
-                if (self.sim_mode and self._simulator is not None)
-                else 8
-            ),
-            torque_limit_active=(
-                self._simulator.active_sim._torque_limited
-                if (self.sim_mode and self._simulator is not None)
-                else False
-            ),
-            follow_err=(
-                self._simulator.active_sim._follow_err
-                if (self.sim_mode and self._simulator is not None)
-                else float(raw.get(FOLLOW_ERR_TAG, 0.0) or 0.0)
-            ),
+            active_warning=active_warning,
+            cia402_mode=cia402_mode,
+            torque_limit_active=torque_limit_active,
+            follow_err=follow_err,
             custom_values={tag: raw.get(tag) for tag in self._extra_read_tags},
             axis_id=self._active_axis_id,
             all_axes_status=all_axes_status,

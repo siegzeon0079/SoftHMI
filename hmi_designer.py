@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
 
 from config_manager import DEFAULT_CARD_ORDER, DEFAULT_UI_CUSTOMIZATION
 from i18n import LANGUAGE_NAMES, normalize_language, t
+from user_roles import is_pin_hashed
 
 HMI_THEMES: dict[str, dict[str, str]] = {
     "Dark Slate (Default)": {},
@@ -279,12 +280,16 @@ class HmiDesignerDialog(QDialog):
         self.spin_font_size.setRange(11, 18)
         self.spin_font_size.setSuffix(" px")
         self.chk_touch_mode = QCheckBox("Touchscreen Mode (larger buttons & inputs)")
-        self.txt_lock_pin = QLineEdit(self._lock_pin)
+        self.txt_lock_pin = QLineEdit("" if is_pin_hashed(self._lock_pin) else self._lock_pin)
         self.txt_lock_pin.setEchoMode(QLineEdit.EchoMode.Password)
-        self.txt_lock_pin.setPlaceholderText("Default: 1234")
-        self.txt_engineer_pin = QLineEdit(self._engineer_pin)
+        self.txt_lock_pin.setPlaceholderText(
+            "Leave blank to keep current PIN" if is_pin_hashed(self._lock_pin) else "Default: 1234"
+        )
+        self.txt_engineer_pin = QLineEdit("" if is_pin_hashed(self._engineer_pin) else self._engineer_pin)
         self.txt_engineer_pin.setEchoMode(QLineEdit.EchoMode.Password)
-        self.txt_engineer_pin.setPlaceholderText("Default: 0000")
+        self.txt_engineer_pin.setPlaceholderText(
+            "Leave blank to keep current PIN" if is_pin_hashed(self._engineer_pin) else "Default: 0000"
+        )
 
         form_theme.addRow("Station Title:", self.line_station_title)
         form_theme.addRow("Color Theme:", self.cbo_theme)
@@ -507,11 +512,13 @@ class HmiDesignerDialog(QDialog):
 
     def get_lock_pin(self) -> str:
         """Return configured instructor lock PIN."""
-        return self.txt_lock_pin.text().strip() or "1234"
+        typed = self.txt_lock_pin.text().strip()
+        return typed if typed else (self._lock_pin or "1234")
 
     def get_engineer_pin(self) -> str:
         """Return configured engineer role PIN."""
-        return self.txt_engineer_pin.text().strip() or "0000"
+        typed = self.txt_engineer_pin.text().strip()
+        return typed if typed else (self._engineer_pin or "0000")
 
     def get_language(self) -> str:
         """Return selected UI language code (``'en'`` or ``'es'``)."""

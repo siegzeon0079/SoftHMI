@@ -176,6 +176,9 @@ class DriveScannerDialog(QDialog):
     def set_permissions(self, can_bind: bool, is_online: bool) -> None:
         self._can_bind = bool(can_bind)
         self._is_online = bool(is_online)
+        if not self._is_online and self._scanning:
+            self._scanning = False
+            self.lbl_scan_status.setText("Scan interrupted: disconnected.")
         self._sync_button_states()
 
     def _sync_button_states(self) -> None:

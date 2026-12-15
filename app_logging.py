@@ -20,13 +20,21 @@ _ACTIVE_LOG_PATH: Path | None = None
 _HOOKS_INSTALLED = False
 _PREV_SYS_HOOK: Any = None
 _PREV_THREAD_HOOK: Any = None
+_VALID_LOG_LEVELS: dict[str, int] = {
+    "DEBUG": logging.DEBUG,
+    "INFO": logging.INFO,
+    "WARNING": logging.WARNING,
+    "WARN": logging.WARNING,
+    "ERROR": logging.ERROR,
+    "CRITICAL": logging.CRITICAL,
+}
 
 
 def _resolve_log_level(level: int | None) -> int:
     if level is not None:
         return int(level)
     raw = os.environ.get("SOFTHMI_LOG_LEVEL", "INFO").strip().upper()
-    return getattr(logging, raw, logging.INFO) if isinstance(getattr(logging, raw, None), int) else logging.INFO
+    return _VALID_LOG_LEVELS.get(raw, logging.INFO)
 
 
 def get_log_file_path() -> Path | None:
@@ -46,6 +54,7 @@ def setup_logging(log_dir: Path | None = None, level: int | None = None) -> Path
     eff_level = _resolve_log_level(level)
     logger = logging.getLogger("softhmi")
     logger.setLevel(eff_level)
+    logger.propagate = False
 
     target_dir = log_dir or (writable_app_dir() / "logs")
     log_path = target_dir / "softhmi.log"
@@ -56,8 +65,9 @@ def setup_logging(log_dir: Path | None = None, level: int | None = None) -> Path
         console.setFormatter(logging.Formatter(LOG_FORMAT))
         logger.addHandler(console)
 
+    resolved_target = log_path.resolve()
     for handler in logger.handlers:
-        if isinstance(handler, RotatingFileHandler) and Path(handler.baseFilename) == log_path.resolve():
+        if isinstance(handler, RotatingFileHandler) and Path(handler.baseFilename) == resolved_target:
             _ACTIVE_LOG_PATH = log_path
             return log_path
 
@@ -67,6 +77,13 @@ def setup_logging(log_dir: Path | None = None, level: int | None = None) -> Path
     except OSError:
         return None
     handler.setFormatter(logging.Formatter(LOG_FORMAT))
+    for existing in list(logger.handlers):
+        if isinstance(existing, RotatingFileHandler):
+            logger.removeHandler(existing)
+            try:
+                existing.close()
+            except Exception:
+                pass
     logger.addHandler(handler)
     _ACTIVE_LOG_PATH = log_path
     return log_path

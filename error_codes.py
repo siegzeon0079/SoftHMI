@@ -106,6 +106,11 @@ def decode_error_id(error_id: int, lang: str | None = None) -> ErrorInfo | None:
         return None
     info = OMRON_ERROR_CODES.get(error_id)
     if info is None:
+        if 0xF000 <= error_id <= 0xF999:
+            hi_nib = (error_id >> 4) & 0x0F
+            lo_nib = error_id & 0x0F
+            if hi_nib <= 9 and lo_nib <= 9:
+                return decode_g5_sub_error(error_id, lang=lang)
         return None
     target = normalize_language(lang if lang is not None else get_language())
     if target == "es" and error_id in OMRON_ERROR_ES:

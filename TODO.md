@@ -237,28 +237,28 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](sysmac_plc/
 - [x] **Drive Scanner Bind Crash, `.smc2` Role Bypass & Sequence `MC_Stop` (`main.py`, `smc2_dialog.py`, `ui_sequence.py`, `sequence_runner.py`, `tests/test_wave1_safety.py`) `[Model: Gemini Hydrogen]`:** Fix `_save_config()` → `_save_ui_to_config()` + role guard in `_on_bind_scanned_drive()` (`C5`), gate `DriveParamsDialog.btn_load_smc2` and `_on_load_smc2_clicked()` with `can_load_smc2` (`C6`), and send `MC_Stop` when aborting a running sequence (`H10`)
 - [x] **Hardened `HMI_Interface.st` Safety & SDO Zeroing (`sysmac_plc/HMI_Interface.st`, `sysmac_plc/HMI_Interface_Internals.tsv`, `sysmac_plc/Section0_Ladder_Guide.md`) `[Model: Gemini Neon]`:** Clear `HMI_Cmd_ServoOn` and motion commands on `wd_trip OR HMI_Sts_EStop` (`H14`), gate Home/MoveRel/MoveAbs with `R_TRIG` edges (`H15`), and zero `sdoBuf := 0` before `EC_CoESDORead` (`H16`)
 
-### Wave 2 — Role Security, Lifecycle, Concurrency & Diagnostics
-- [ ] **Role Security & PIN Protection (`config_manager.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
-  - [ ] Hash `instructor_pin` and `engineer_pin` with `hashlib.pbkdf2_hmac` + per-config salt and constant-time comparison (`H7`) `[Model: Gemini Neon]`
-  - [ ] Strip PIN fields from `export_bundle()` by default (opt-in flag only) and migrate legacy plain-text PINs on config load (`H7`) `[Model: Gemini Hydrogen]`
-- [ ] **Close Operator UI Permission Leaks & Stale Control States (`main.py`, `ui_axis.py`, `smc2_dialog.py`, `drive_scanner_dialog.py`) `[Model: Gemini Hydrogen]`:**
-  - [ ] Enforce `user_roles` permissions in `_sync_sim_mode_ui()`, `_switch_scaler()`, `_load_active_axis_into_ui()`, and `_set_motion_controls_enabled()` so `line_plc_ip`, `spin_pulses_per_unit`, and `btn_seq_teach` stay locked for Operators (`H8`) `[Model: Gemini Hydrogen]`
-  - [ ] Fix disconnected/stale button states (`btn_sim_toggle_estop`, `DriveParamsDialog.btn_read_live`, `DriveScannerDialog._scanning`) (`M7`) `[Model: Gemini Hydrogen]`
-  - [ ] Pass the active axis EtherCAT node address into `DriveParamsDialog` instead of hardcoding Node 1 when no `.smc2` is loaded (`M6`) `[Model: Gemini Hydrogen]`
-- [ ] **Following Error Plot, Sequence Runner & Unit-Switch Stability (`ui_axis.py`, `ui_telemetry.py`, `main.py`, `maintenance_dialog.py`, `sequence_runner.py`, `error_codes.py`) `[Model: Gemini Hydrogen]`:**
-  - [ ] Clear/resize `_follow_err_buf` in `ui_axis.py`, `ui_telemetry.py`, and `_switch_scaler()` to prevent `pyqtgraph` shape-mismatch crashes on axis switch, CSV replay, or unit change (`H9`, `M8`) `[Model: Gemini Hydrogen]`
-  - [ ] Clear `MaintenanceDialog` red `BLOCKED:` label whenever Servo turns OFF (`M8`) `[Model: Gemini Hydrogen]`
-  - [ ] Fix `SequenceRunner` >120 s `WaitTag`/`Dwell` spurious fault and sticky `homed`/`move_done` flags (`H10`), plus verify `format_fault_banner()` `0xFxxx` G5 sub-error fallback (`L3`) `[Model: Gemini Hydrogen]`
-- [ ] **Lifecycle, Shutdown, Atomic Config & Worker Exit Cleanup (`main.py`, `config_manager.py`) `[Model: Gemini Hydrogen]`:**
-  - [ ] Guard `self._designer_dialog` with `shiboken6.isValid(...)` after `reload_ui()`, prevent duplicate `shutdown()` execution on close, and close all modeless dialogs cleanly (`H11`) `[Model: Gemini Hydrogen]`
-  - [ ] In `_on_worker_finished()`, call `_stop_csv_recording()`, `_abort_sequence()`, `_reset_lamps()`, and all 7 `_sync_*_permissions()` (`H12`) `[Model: Gemini Hydrogen]`
-  - [ ] Increase `worker.wait(...)` beyond the `5.0s` CIP timeout so disconnect never leaves an overlapping `QThread` (`M4`) `[Model: Gemini Hydrogen]`
-  - [ ] Make `config_manager.py` writes atomic (temp-file + `os.replace()`) and wrap numeric conversions in `_merge_config_dict()` with `try/except ValueError` (`H13`) `[Model: Gemini Hydrogen]`
-- [ ] **PLC Worker Thread-Safety, SDO Robustness & Live Diagnostics (`plc_worker.py`, `ui_telemetry.py`, `main.py`, `tag_audit_dialog.py`, `app_logging.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
-  - [ ] Synchronize GUI-thread reads/writes to `worker._simulator` via snapshot/lock instead of direct unsynchronized attribute access (`M1`) `[Model: Gemini Neon → Gemini Hydrogen]`
-  - [ ] Guard `_step_drive_scan` and `_step_sdo_write_queue` (`int(rb_data)` on `bytes`) against unhandled exceptions so `PlcWorker` cannot crash (`M2`) `[Model: Gemini Hydrogen]`
-  - [ ] Route SDO mailbox tags through `_resolve_live_tag()`, call `unregister_session()` in audit tools (`M5`), and deduplicate rapid double-click pulse commands (`L1`) `[Model: Gemini Hydrogen]`
-  - [ ] Log Servo/Jog/Move/Custom-tag UI actions to `softhmi.ui`; in `app_logging.py`, set `propagate=False`, close stale file handlers on directory change, and validate `SOFTHMI_LOG_LEVEL` against named levels (`M9`) `[Model: Gemini Hydrogen]`
+### Wave 2 — Role Security, Lifecycle, Concurrency & Diagnostics (Completed)
+- [x] **Role Security & PIN Protection (`config_manager.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
+  - [x] Hash `instructor_pin` and `engineer_pin` with `hashlib.pbkdf2_hmac` + per-config salt and constant-time comparison (`H7`) `[Model: Gemini Neon]`
+  - [x] Strip PIN fields from `export_bundle()` by default (opt-in flag only) and migrate legacy plain-text PINs on config load (`H7`) `[Model: Gemini Hydrogen]`
+- [x] **Close Operator UI Permission Leaks & Stale Control States (`main.py`, `ui_axis.py`, `smc2_dialog.py`, `drive_scanner_dialog.py`) `[Model: Gemini Hydrogen]`:**
+  - [x] Enforce `user_roles` permissions in `_sync_sim_mode_ui()`, `_switch_scaler()`, `_load_active_axis_into_ui()`, and `_set_motion_controls_enabled()` so `line_plc_ip`, `spin_pulses_per_unit`, and `btn_seq_teach` stay locked for Operators (`H8`) `[Model: Gemini Hydrogen]`
+  - [x] Fix disconnected/stale button states (`btn_sim_toggle_estop`, `DriveParamsDialog.btn_read_live`, `DriveScannerDialog._scanning`) (`M7`) `[Model: Gemini Hydrogen]`
+  - [x] Pass the active axis EtherCAT node address into `DriveParamsDialog` instead of hardcoding Node 1 when no `.smc2` is loaded (`M6`) `[Model: Gemini Hydrogen]`
+- [x] **Following Error Plot, Sequence Runner & Unit-Switch Stability (`ui_axis.py`, `ui_telemetry.py`, `main.py`, `maintenance_dialog.py`, `sequence_runner.py`, `error_codes.py`) `[Model: Gemini Hydrogen]`:**
+  - [x] Clear/resize `_follow_err_buf` in `ui_axis.py`, `ui_telemetry.py`, and `_switch_scaler()` to prevent `pyqtgraph` shape-mismatch crashes on axis switch, CSV replay, or unit change (`H9`, `M8`) `[Model: Gemini Hydrogen]`
+  - [x] Clear `MaintenanceDialog` red `BLOCKED:` label whenever Servo turns OFF (`M8`) `[Model: Gemini Hydrogen]`
+  - [x] Fix `SequenceRunner` >120 s `WaitTag`/`Dwell` spurious fault and sticky `homed`/`move_done` flags (`H10`), plus verify `format_fault_banner()` `0xFxxx` G5 sub-error fallback (`L3`) `[Model: Gemini Hydrogen]`
+- [x] **Lifecycle, Shutdown, Atomic Config & Worker Exit Cleanup (`main.py`, `config_manager.py`) `[Model: Gemini Hydrogen]`:**
+  - [x] Guard `self._designer_dialog` with `shiboken6.isValid(...)` after `reload_ui()`, prevent duplicate `shutdown()` execution on close, and close all modeless dialogs cleanly (`H11`) `[Model: Gemini Hydrogen]`
+  - [x] In `_on_worker_finished()`, call `_stop_csv_recording()`, `_abort_sequence()`, `_reset_lamps()`, and all 7 `_sync_*_permissions()` (`H12`) `[Model: Gemini Hydrogen]`
+  - [x] Increase `worker.wait(...)` beyond the `5.0s` CIP timeout so disconnect never leaves an overlapping `QThread` (`M4`) `[Model: Gemini Hydrogen]`
+  - [x] Make `config_manager.py` writes atomic (temp-file + `os.replace()`) and wrap numeric conversions in `_merge_config_dict()` with `try/except ValueError` (`H13`) `[Model: Gemini Hydrogen]`
+- [x] **PLC Worker Thread-Safety, SDO Robustness & Live Diagnostics (`plc_worker.py`, `ui_telemetry.py`, `main.py`, `tag_audit_dialog.py`, `app_logging.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
+  - [x] Synchronize GUI-thread reads/writes to `worker._simulator` via snapshot/lock instead of direct unsynchronized attribute access (`M1`) `[Model: Gemini Neon → Gemini Hydrogen]`
+  - [x] Guard `_step_drive_scan` and `_step_sdo_write_queue` (`int(rb_data)` on `bytes`) against unhandled exceptions so `PlcWorker` cannot crash (`M2`) `[Model: Gemini Hydrogen]`
+  - [x] Route SDO mailbox tags through `_resolve_live_tag()`, call `unregister_session()` in audit tools (`M5`), and deduplicate rapid double-click pulse commands (`L1`) `[Model: Gemini Hydrogen]`
+  - [x] Log Servo/Jog/Move/Custom-tag UI actions to `softhmi.ui`; in `app_logging.py`, set `propagate=False`, close stale file handlers on directory change, and validate `SOFTHMI_LOG_LEVEL` against named levels (`M9`) `[Model: Gemini Hydrogen]`
 
 ### Wave 3 — CI, Packaging, i18n, PLC Tooling & Refactoring
 - [ ] **CI & Dependency Hygiene (`.github/workflows/ci.yml`, `requirements-dev.txt`) `[Model: Gemini Hydrogen]`:**

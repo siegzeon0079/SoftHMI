@@ -265,6 +265,9 @@ class MaintenanceDialog(QDialog):
         if self._servo_on:
             self.lbl_abs_enc_status.setText("BLOCKED: Turn Servo OFF before executing 4102h Absolute Encoder Reset.")
             self.lbl_abs_enc_status.setStyleSheet("color: #ef4444; font-weight: 600;")
+        elif self.lbl_abs_enc_status.text().startswith("BLOCKED:"):
+            self.lbl_abs_enc_status.setText("Status: Idle")
+            self.lbl_abs_enc_status.setStyleSheet("")
 
     @Slot(str)
     def _on_motor_changed(self, text: str) -> None:

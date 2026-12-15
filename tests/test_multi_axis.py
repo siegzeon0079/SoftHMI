@@ -142,9 +142,14 @@ def test_config_manager_legacy_migration_and_multi_axis_roundtrip(tmp_path: Path
         ),
         encoding="utf-8",
     )
+    from user_roles import is_pin_hashed, verify_pin
+
     mgr = ConfigManager(cfg_path)
     loaded = mgr.load()
-    assert loaded["operator_lock"] == {"enabled": True, "pin": "9876"}
+    assert loaded["operator_lock"]["enabled"] is True
+    assert set(loaded["operator_lock"]) == {"enabled", "pin"}
+    assert is_pin_hashed(loaded["operator_lock"]["pin"])
+    assert verify_pin("9876", loaded["operator_lock"]["pin"])
     assert loaded["active_axis_id"] == "MC_Axis000"
     assert len(loaded["axes"]) == 1
     assert loaded["axes"][0]["display_unit"] == "mm"

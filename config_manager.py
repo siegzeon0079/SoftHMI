@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import copy
 import json
+import math
+import os
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -11,7 +14,15 @@ from axis_manager import default_axis_config, normalize_axes_list
 from i18n import SUPPORTED_LANGUAGES, normalize_language
 from maintenance_tracker import DriveMaintenanceRecord
 from unit_scaler import DEFAULT_PULSES_PER_REV, DEFAULT_SCALES_BY_UNIT, SUPPORTED_UNITS
-from user_roles import DEFAULT_ENGINEER_PIN, DEFAULT_INSTRUCTOR_PIN, ROLE_ENGINEER, ROLE_OPERATOR, VALID_ROLES
+from user_roles import (
+    DEFAULT_ENGINEER_PIN,
+    DEFAULT_INSTRUCTOR_PIN,
+    ROLE_ENGINEER,
+    ROLE_OPERATOR,
+    VALID_ROLES,
+    hash_pin,
+    is_pin_hashed,
+)
 
 DEFAULT_PRESETS: dict[str, dict[str, float]] = {
     "Section0 Test (500k pls)": {
@@ -97,36 +108,76 @@ DEFAULT_CONFIG: dict[str, Any] = {
 }
 
 
+def _safe_float(val: Any, default: float) -> float:
+    """Convert ``val`` to a finite float, returning ``default`` on invalid or non-finite input."""
+    try:
+        num = float(val)
+    except (TypeError, ValueError):
+        return default
+    return num if math.isfinite(num) else default
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    """Write ``text`` to ``path`` atomically via a same-directory temporary file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(path.parent),
+        prefix=f".{path.name}.",
+        suffix=".tmp",
+    )
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def _has_plaintext_pins(raw: dict[str, Any]) -> bool:
+    """Return True if ``raw`` contains any non-empty unhashed PIN strings."""
+    op_raw = raw.get("operator_lock")
+    if isinstance(op_raw, dict):
+        pin = op_raw.get("pin")
+        if isinstance(pin, str) and pin.strip() and not is_pin_hashed(pin.strip()):
+            return True
+    ur_raw = raw.get("user_roles")
+    if isinstance(ur_raw, dict):
+        for key in ("instructor_pin", "engineer_pin"):
+            pin = ur_raw.get(key)
+            if isinstance(pin, str) and pin.strip() and not is_pin_hashed(pin.strip()):
+                return True
+    return False
+
+
 def _merge_config_dict(raw: dict[str, Any]) -> dict[str, Any]:
     """Merge a raw dictionary with ``DEFAULT_CONFIG`` safely."""
     merged = copy.deepcopy(DEFAULT_CONFIG)
     if not isinstance(raw, dict):
-        return merged
+        raw = {}
 
-    for key in (
-        "plc_ip",
-        "sim_mode",
-        "tag_profile",
-        "distance",
-        "velocity",
-        "accel",
-        "decel",
-        "jerk",
-        "selected_preset",
-    ):
-        if key in raw:
+    for key in ("plc_ip", "tag_profile", "selected_preset"):
+        if key in raw and isinstance(raw[key], str):
             merged[key] = raw[key]
+    if "sim_mode" in raw:
+        merged["sim_mode"] = bool(raw["sim_mode"])
+    for key in ("distance", "velocity", "accel", "decel", "jerk"):
+        if key in raw:
+            merged[key] = _safe_float(raw[key], float(DEFAULT_CONFIG[key]))
 
     if isinstance(raw.get("presets"), dict):
         presets = copy.deepcopy(DEFAULT_PRESETS)
         for name, vals in raw["presets"].items():
             if isinstance(name, str) and isinstance(vals, dict):
                 presets[name] = {
-                    "distance": float(vals.get("distance", 500_000.0)),
-                    "velocity": float(vals.get("velocity", 500_000.0)),
-                    "accel": float(vals.get("accel", 500.0)),
-                    "decel": float(vals.get("decel", 500.0)),
-                    "jerk": float(vals.get("jerk", 0.0)),
+                    "distance": _safe_float(vals.get("distance"), 500_000.0),
+                    "velocity": _safe_float(vals.get("velocity"), 500_000.0),
+                    "accel": _safe_float(vals.get("accel"), 500.0),
+                    "decel": _safe_float(vals.get("decel"), 500.0),
+                    "jerk": _safe_float(vals.get("jerk"), 0.0),
                 }
         merged["presets"] = presets
 
@@ -140,42 +191,48 @@ def _merge_config_dict(raw: dict[str, Any]) -> dict[str, Any]:
             val = raw["scales_by_unit"].get(u_name)
             if val is not None:
                 try:
-                    scales[u_name] = max(1e-6, float(val))
+                    fval = float(val)
+                    if math.isfinite(fval):
+                        scales[u_name] = max(1e-6, fval)
                 except (TypeError, ValueError):
                     pass
         merged["scales_by_unit"] = scales
 
     if raw.get("pulses_per_rev") is not None:
         try:
-            merged["pulses_per_rev"] = max(1.0, float(raw["pulses_per_rev"]))
+            fval = float(raw["pulses_per_rev"])
+            if math.isfinite(fval):
+                merged["pulses_per_rev"] = max(1.0, fval)
         except (TypeError, ValueError):
             pass
 
-    if isinstance(raw.get("operator_lock"), dict):
-        op_raw = raw["operator_lock"]
-        pin_str = str(op_raw.get("pin", DEFAULT_INSTRUCTOR_PIN)).strip() or DEFAULT_INSTRUCTOR_PIN
-        merged["operator_lock"] = {
-            "enabled": bool(op_raw.get("enabled", False)),
-            "pin": pin_str,
-        }
+    op_raw = raw.get("operator_lock") if isinstance(raw.get("operator_lock"), dict) else {}
+    raw_op_pin = str(op_raw.get("pin", DEFAULT_INSTRUCTOR_PIN)).strip() or DEFAULT_INSTRUCTOR_PIN
+    op_pin_hash = hash_pin(raw_op_pin)
+    merged["operator_lock"] = {
+        "enabled": bool(op_raw.get("enabled", False)),
+        "pin": op_pin_hash,
+    }
 
     if isinstance(raw.get("user_roles"), dict):
         ur_raw = raw["user_roles"]
         role = str(ur_raw.get("active_role", ROLE_ENGINEER)).lower()
         if role not in VALID_ROLES:
             role = ROLE_ENGINEER
-        inst_pin = str(ur_raw.get("instructor_pin", merged["operator_lock"]["pin"])).strip() or DEFAULT_INSTRUCTOR_PIN
-        eng_pin = str(ur_raw.get("engineer_pin", DEFAULT_ENGINEER_PIN)).strip() or DEFAULT_ENGINEER_PIN
+        inst_raw = str(ur_raw.get("instructor_pin", "")).strip()
+        inst_pin_hash = hash_pin(inst_raw) if inst_raw else op_pin_hash
+        eng_raw = str(ur_raw.get("engineer_pin", "")).strip()
+        eng_pin_hash = hash_pin(eng_raw) if eng_raw else hash_pin(DEFAULT_ENGINEER_PIN)
         merged["user_roles"] = {
             "active_role": role,
-            "instructor_pin": inst_pin,
-            "engineer_pin": eng_pin,
+            "instructor_pin": inst_pin_hash,
+            "engineer_pin": eng_pin_hash,
         }
     else:
         merged["user_roles"] = {
             "active_role": ROLE_OPERATOR if merged["operator_lock"]["enabled"] else ROLE_ENGINEER,
-            "instructor_pin": merged["operator_lock"]["pin"],
-            "engineer_pin": DEFAULT_ENGINEER_PIN,
+            "instructor_pin": op_pin_hash,
+            "engineer_pin": hash_pin(DEFAULT_ENGINEER_PIN),
         }
 
     if isinstance(raw.get("smc2_project"), dict):
@@ -264,37 +321,79 @@ class ConfigManager:
         self.config_path = config_path
 
     def load(self) -> dict[str, Any]:
-        """Load JSON config merged with defaults."""
+        """Load JSON config merged with defaults and migrate plain-text PINs on disk."""
         if not self.config_path.exists():
-            return copy.deepcopy(DEFAULT_CONFIG)
+            return _merge_config_dict({})
 
         try:
             raw = json.loads(self.config_path.read_text(encoding="utf-8"))
         except Exception:
-            return copy.deepcopy(DEFAULT_CONFIG)
+            return _merge_config_dict({})
 
-        return _merge_config_dict(raw)
+        merged = _merge_config_dict(raw)
+        if isinstance(raw, dict) and _has_plaintext_pins(raw):
+            try:
+                self.save(merged)
+            except OSError:
+                pass
+        return merged
 
     def save(self, data: dict[str, Any]) -> None:
-        """Persist settings dictionary to JSON safely."""
-        self.config_path.parent.mkdir(parents=True, exist_ok=True)
-        self.config_path.write_text(
-            json.dumps(data, indent=2, sort_keys=False),
-            encoding="utf-8",
+        """Persist settings dictionary to JSON atomically with hashed PINs."""
+        payload = copy.deepcopy(data)
+        op = payload.get("operator_lock")
+        if isinstance(op, dict) and isinstance(op.get("pin"), str) and op["pin"].strip():
+            op["pin"] = hash_pin(op["pin"].strip())
+        ur = payload.get("user_roles")
+        if isinstance(ur, dict):
+            for key in ("instructor_pin", "engineer_pin"):
+                if isinstance(ur.get(key), str) and ur[key].strip():
+                    ur[key] = hash_pin(ur[key].strip())
+        _atomic_write_text(
+            self.config_path,
+            json.dumps(payload, indent=2, sort_keys=False),
         )
 
-    def export_bundle(self, target_path: Path, data: dict[str, Any]) -> None:
-        """Export a validated setup bundle JSON for classroom distribution."""
-        target_path.parent.mkdir(parents=True, exist_ok=True)
+    def export_bundle(
+        self,
+        target_path: Path,
+        data: dict[str, Any],
+        *,
+        include_pins: bool = False,
+    ) -> None:
+        """Export a validated setup bundle JSON for classroom distribution (PINs stripped by default)."""
         bundle = _merge_config_dict(data)
-        target_path.write_text(
+        if not include_pins:
+            bundle["operator_lock"].pop("pin", None)
+            bundle["user_roles"].pop("instructor_pin", None)
+            bundle["user_roles"].pop("engineer_pin", None)
+        _atomic_write_text(
+            target_path,
             json.dumps(bundle, indent=2, sort_keys=False),
-            encoding="utf-8",
         )
 
-    def import_bundle(self, source_path: Path) -> dict[str, Any]:
+    def import_bundle(
+        self,
+        source_path: Path,
+        *,
+        fallback_pins: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
         """Import and validate a setup bundle JSON."""
         raw = json.loads(source_path.read_text(encoding="utf-8"))
         if not isinstance(raw, dict):
             raise ValueError("Invalid setup bundle JSON: expected an object.")
-        return _merge_config_dict(raw)
+        merged = _merge_config_dict(raw)
+        if fallback_pins:
+            op_raw = raw.get("operator_lock") if isinstance(raw.get("operator_lock"), dict) else {}
+            ur_raw = raw.get("user_roles") if isinstance(raw.get("user_roles"), dict) else {}
+            if "pin" not in op_raw and "instructor_pin" not in ur_raw:
+                fb_inst = fallback_pins.get("instructor_pin", "").strip()
+                if fb_inst:
+                    hashed_inst = hash_pin(fb_inst)
+                    merged["operator_lock"]["pin"] = hashed_inst
+                    merged["user_roles"]["instructor_pin"] = hashed_inst
+            if "engineer_pin" not in ur_raw:
+                fb_eng = fallback_pins.get("engineer_pin", "").strip()
+                if fb_eng:
+                    merged["user_roles"]["engineer_pin"] = hash_pin(fb_eng)
+        return merged

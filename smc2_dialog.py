@@ -350,12 +350,14 @@ class DriveParamsDialog(QDialog):
         on_open_maintenance: Callable[[], None] | None = None,
         motor_model: str = "R88M-K20030H-BS2",
         travel_limit_pls: float = 5_000_000.0,
+        default_node_adr: int = 1,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle(t("dlg.drive_params.title"))
         self.resize(960, 600)
         self._drive_info: ServoDriveInfo | None = None
+        self._default_node_adr: int = max(1, int(default_node_adr or 1))
         self._project_name: str = project_name
         self._compare_snapshot: DriveSnapshot | None = None
         self._on_read_live = on_read_live
@@ -623,6 +625,12 @@ class DriveParamsDialog(QDialog):
         lay.addStretch(1)
         return tab
 
+    def set_default_node_adr(self, node_adr: int) -> None:
+        self._default_node_adr = max(1, int(node_adr or 1))
+
+    def _target_node_adr(self) -> int:
+        return self._drive_info.node_address if self._drive_info is not None else self._default_node_adr
+
     def set_travel_limit_pls(self, limit_pls: float) -> None:
         self._travel_limit_pls = max(1.0, float(limit_pls))
         self._refresh_limit_mismatch_label()
@@ -672,7 +680,7 @@ class DriveParamsDialog(QDialog):
     def _on_apply_mode_homing_clicked(self) -> None:
         if self._on_write_live is None or not self._can_write:
             return
-        node_adr = self._drive_info.node_address if self._drive_info is not None else 1
+        node_adr = self._target_node_adr()
         items = [
             {"key": "0x6060:00", "index": 0x6060, "subindex": 0, "value": int(self.cbo_cia_mode.currentData()), "verify": True},
             {"key": "0x6098:00", "index": 0x6098, "subindex": 0, "value": int(self.cbo_homing_method.currentData()), "verify": True},
@@ -685,7 +693,7 @@ class DriveParamsDialog(QDialog):
     def _on_apply_torque_limits_clicked(self) -> None:
         if self._on_write_live is None or not self._can_write:
             return
-        node_adr = self._drive_info.node_address if self._drive_info is not None else 1
+        node_adr = self._target_node_adr()
         fwd_tenth = int(round(self.spin_trq_lim_fwd.value() * 10.0))
         rev_tenth = int(round(self.spin_trq_lim_rev.value() * 10.0))
         items = [
@@ -698,7 +706,7 @@ class DriveParamsDialog(QDialog):
     def _on_apply_limits_backlash_clicked(self) -> None:
         if self._on_write_live is None or not self._can_write:
             return
-        node_adr = self._drive_info.node_address if self._drive_info is not None else 1
+        node_adr = self._target_node_adr()
         items = [
             {"key": "0x607D:01", "index": 0x607D, "subindex": 1, "value": int(self.spin_sw_lim_min.value()), "verify": True},
             {"key": "0x607D:02", "index": 0x607D, "subindex": 2, "value": int(self.spin_sw_lim_max.value()), "verify": True},
@@ -731,6 +739,8 @@ class DriveParamsDialog(QDialog):
         if hasattr(self, "btn_load_smc2"):
             allow_load = self._can_write if can_load_smc2 is None else bool(can_load_smc2)
             self.btn_load_smc2.setEnabled(allow_load and self._on_load_smc2 is not None)
+        if hasattr(self, "btn_read_live"):
+            self.btn_read_live.setEnabled(self._is_online and self._on_read_live is not None)
         if hasattr(self, "btn_tuning_assistant"):
             self.btn_tuning_assistant.setEnabled(self._can_write)
         allow = self._can_write and self._is_online and self._on_write_live is not None
@@ -860,7 +870,7 @@ class DriveParamsDialog(QDialog):
     def read_live_requested(self) -> None:
         if self._on_read_live is None:
             return
-        node_adr = self._drive_info.node_address if self._drive_info is not None else 1
+        node_adr = self._target_node_adr()
         items = [
             {"key": it["key"], "index": it["index"], "subindex": it["subindex"]}
             for it in self._row_items
@@ -955,7 +965,7 @@ class DriveParamsDialog(QDialog):
                 "Enter one or more integer values in the 'Write Value' column first.",
             )
             return
-        node_adr = self._drive_info.node_address if self._drive_info is not None else 1
+        node_adr = self._target_node_adr()
         self.lbl_live_progress.setText(f"Writing {len(items)} SDO item(s) to Node {node_adr}...")
         self._on_write_live(node_adr, items)
 
@@ -971,7 +981,7 @@ class DriveParamsDialog(QDialog):
         )
         if ans != QMessageBox.StandardButton.Yes:
             return
-        node_adr = self._drive_info.node_address if self._drive_info is not None else 1
+        node_adr = self._target_node_adr()
         self._on_write_live(
             node_adr,
             [{"key": "Config (4100)", "index": 0x4100, "subindex": 0, "value": G5_MAGIC_CONFIG_APPLY, "verify": False}],
@@ -989,7 +999,7 @@ class DriveParamsDialog(QDialog):
         )
         if ans != QMessageBox.StandardButton.Yes:
             return
-        node_adr = self._drive_info.node_address if self._drive_info is not None else 1
+        node_adr = self._target_node_adr()
         self._on_write_live(
             node_adr,
             [{"key": "Store EEPROM (1010:01)", "index": 0x1010, "subindex": 1, "value": G5_MAGIC_SAVE_EEPROM, "verify": False}],
@@ -1016,7 +1026,7 @@ class DriveParamsDialog(QDialog):
         )
         if not ok or confirm_txt.strip().upper() != "RESTORE":
             return
-        node_adr = self._drive_info.node_address if self._drive_info is not None else 1
+        node_adr = self._target_node_adr()
         self._on_write_live(
             node_adr,
             [{"key": "Restore Defaults (1011:01)", "index": 0x1011, "subindex": 1, "value": G5_MAGIC_RESTORE_DEFAULTS, "verify": False}],
@@ -1100,7 +1110,7 @@ class DriveParamsDialog(QDialog):
             project_name=self._project_name,
             drive_model=self._drive_info.model if self._drive_info else "R88D-KN02H-ECT",
             firmware=self._drive_info.firmware if self._drive_info else "",
-            node_address=self._drive_info.node_address if self._drive_info else 1,
+            node_address=self._target_node_adr(),
             parameters=params,
         )
 
@@ -1244,7 +1254,7 @@ class DriveParamsDialog(QDialog):
             project_name=self._project_name,
             drive_model=self._drive_info.model if self._drive_info else "R88D-KN02H-ECT",
             firmware=self._drive_info.firmware if self._drive_info else "",
-            node_address=self._drive_info.node_address if self._drive_info else 1,
+            node_address=self._target_node_adr(),
             parameters={
                 self.tbl_params.item(r, self.COL_PARAM).text().strip(): self.tbl_params.item(r, self.COL_PROJECT).text().strip()
                 for r in range(self.tbl_params.rowCount())

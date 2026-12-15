@@ -549,6 +549,9 @@ def test_sequence_runner_and_recipes() -> None:
 
 
 def test_config_bundle_and_lock() -> None:
+    import json
+    from user_roles import is_pin_hashed, verify_pin
+
     with tempfile.TemporaryDirectory() as tmp:
         mgr = ConfigManager(Path(tmp) / "softhmi_config.json")
         cfg = mgr.load()
@@ -556,8 +559,16 @@ def test_config_bundle_and_lock() -> None:
         cfg["ui_customization"]["theme"] = "Control Room Amber"
         bundle_path = Path(tmp) / "classroom_bundle.json"
         mgr.export_bundle(bundle_path, cfg)
+        raw_stripped = json.loads(bundle_path.read_text(encoding="utf-8"))
+        assert "pin" not in raw_stripped.get("operator_lock", {})
+        assert "instructor_pin" not in raw_stripped.get("user_roles", {})
+        assert "engineer_pin" not in raw_stripped.get("user_roles", {})
+
+        mgr.export_bundle(bundle_path, cfg, include_pins=True)
         imported = mgr.import_bundle(bundle_path)
-        assert imported["operator_lock"] == {"enabled": True, "pin": "9876"}
+        assert imported["operator_lock"]["enabled"] is True
+        assert is_pin_hashed(imported["operator_lock"]["pin"])
+        assert verify_pin("9876", imported["operator_lock"]["pin"])
         assert imported["ui_customization"]["theme"] == "Control Room Amber"
     print("[PASS] 8. ConfigManager setup bundle export/import & operator_lock persistence")
 

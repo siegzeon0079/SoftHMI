@@ -13,6 +13,7 @@ from axis_dialog import AxesConfigDialog
 from axis_manager import default_axis_config, normalize_axes_list
 from plc_worker import MotionSimulator
 from unit_scaler import DEFAULT_PULSES_PER_REV, DEFAULT_SCALES_BY_UNIT, UnitScaler
+from user_roles import get_permissions
 
 
 class AxisControlMixin:
@@ -92,7 +93,8 @@ class AxisControlMixin:
 
         self.spin_pulses_per_unit.blockSignals(True)
         self.spin_pulses_per_unit.setValue(self._scaler.effective_scale)
-        self.spin_pulses_per_unit.setEnabled(self._scaler.unit != "pls")
+        perms = get_permissions(self._active_role)
+        self.spin_pulses_per_unit.setEnabled(perms.can_edit_scaling and (self._scaler.unit != "pls"))
         self.spin_pulses_per_unit.blockSignals(False)
 
         self.spin_pulses_per_rev.blockSignals(True)
@@ -177,8 +179,16 @@ class AxisControlMixin:
         self._time_buf.clear()
         self._vel_buf.clear()
         self._torque_buf.clear()
+        self._follow_err_buf.clear()
         self._peak_vel_pls = 0.0
         self._peak_torque = 0.0
+        self._peak_follow_err_pls = 0.0
+        if hasattr(self, "curve_vel"):
+            self.curve_vel.setData([], [])
+        if hasattr(self, "curve_torque"):
+            self.curve_torque.setData([], [])
+        if hasattr(self, "curve_follow_err"):
+            self.curve_follow_err.setData([], [])
         self._refresh_peak_stats_label()
         self._last_fault_active = False
         self._last_snapshot = None
@@ -197,6 +207,8 @@ class AxisControlMixin:
 
         if self._drive_params_dialog is not None and shiboken6.isValid(self._drive_params_dialog):
             drv, proj_name = self._current_drive_info()
+            active_node = int(self._get_active_axis_dict().get("ecat_node", 1) or 1)
+            self._drive_params_dialog.set_default_node_adr(active_node)
             self._drive_params_dialog.set_project_params(drv, proj_name)
 
         self._append_alarm("INFO", "AXIS", f"Active axis switched to {axis_id}.")

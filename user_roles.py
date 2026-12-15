@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
+import secrets
 from dataclasses import dataclass
+from typing import Any
 
 from i18n import t
 
@@ -29,6 +33,59 @@ ROLE_SHORT_LABELS = {
 
 DEFAULT_INSTRUCTOR_PIN = "1234"
 DEFAULT_ENGINEER_PIN = "0000"
+PIN_HASH_PREFIX = "pbkdf2_sha256$"
+PIN_PBKDF2_ITERATIONS = 100_000
+
+
+def is_pin_hashed(value: Any) -> bool:
+    """Return True if ``value`` is a formatted ``pbkdf2_sha256$iter$salt$digest`` string."""
+    if not isinstance(value, str) or not value.startswith(PIN_HASH_PREFIX):
+        return False
+    parts = value.split("$")
+    if len(parts) != 4:
+        return False
+    _, iter_str, salt_hex, digest_hex = parts
+    if not iter_str.isdigit() or int(iter_str) <= 0:
+        return False
+    if not salt_hex or not digest_hex:
+        return False
+    try:
+        bytes.fromhex(salt_hex)
+        bytes.fromhex(digest_hex)
+    except ValueError:
+        return False
+    return True
+
+
+def hash_pin(
+    pin: str,
+    *,
+    salt_hex: str | None = None,
+    iterations: int = PIN_PBKDF2_ITERATIONS,
+) -> str:
+    """Hash ``pin`` with PBKDF2-HMAC-SHA256 and a random salt (idempotent if already hashed)."""
+    if is_pin_hashed(pin):
+        return pin
+    salt = bytes.fromhex(salt_hex) if salt_hex else secrets.token_bytes(16)
+    iters = max(1, int(iterations))
+    dk = hashlib.pbkdf2_hmac("sha256", str(pin).encode("utf-8"), salt, iters)
+    return f"{PIN_HASH_PREFIX}{iters}${salt.hex()}${dk.hex()}"
+
+
+def verify_pin(entered_pin: str, stored_pin: str) -> bool:
+    """Verify ``entered_pin`` against a PBKDF2 hash or legacy plain-text PIN in constant time."""
+    if is_pin_hashed(stored_pin):
+        _, iter_str, salt_hex, expected_hex = stored_pin.split("$")
+        try:
+            salt = bytes.fromhex(salt_hex)
+            iters = int(iter_str)
+            computed_hex = hashlib.pbkdf2_hmac(
+                "sha256", str(entered_pin).encode("utf-8"), salt, iters
+            ).hex()
+        except (ValueError, TypeError):
+            return False
+        return hmac.compare_digest(computed_hex, expected_hex)
+    return hmac.compare_digest(str(entered_pin), str(stored_pin))
 
 
 @dataclass(frozen=True)
@@ -132,12 +189,12 @@ def verify_role_switch(
     eng = str(engineer_pin or DEFAULT_ENGINEER_PIN)
 
     if tgt == ROLE_INSTRUCTOR:
-        if entered in (inst, eng):
+        if verify_pin(entered, inst) or verify_pin(entered, eng):
             return True, ""
         return False, "Incorrect Instructor/Engineer PIN."
 
     if tgt == ROLE_ENGINEER:
-        if entered == eng:
+        if verify_pin(entered, eng):
             return True, ""
         return False, "Incorrect Engineer PIN."
 

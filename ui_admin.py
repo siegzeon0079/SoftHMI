@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import shiboken6
 from PySide6.QtCore import Slot
 from PySide6.QtWidgets import (
     QComboBox,
@@ -177,6 +178,9 @@ class AdminMixin:
         for opt_name in ("line_seq_tag", "cbo_seq_op", "line_seq_val", "spin_seq_jump"):
             if hasattr(self, opt_name):
                 getattr(self, opt_name).setEnabled(perms.can_edit_recipes)
+        is_online = self.worker is not None and self._conn_state in ("connected", "sim")
+        if hasattr(self, "btn_seq_teach"):
+            self.btn_seq_teach.setEnabled(is_online and perms.can_edit_recipes)
 
         if hasattr(self, "chk_require_ack"):
             self.chk_require_ack.setEnabled(perms.can_edit_ack_policy)
@@ -217,8 +221,13 @@ class AdminMixin:
 
     @Slot()
     def _on_export_setup_clicked(self) -> None:
+        parent = (
+            self._designer_dialog
+            if (self._designer_dialog is not None and shiboken6.isValid(self._designer_dialog))
+            else self.window
+        )
         path_str, _ = QFileDialog.getSaveFileName(
-            self._designer_dialog or self.window,
+            parent,
             "Export Classroom Setup Bundle",
             str(writable_app_dir() / "softhmi_setup_bundle.json"),
             "JSON Files (*.json)",
@@ -228,8 +237,13 @@ class AdminMixin:
 
     @Slot()
     def _on_import_setup_clicked(self) -> None:
+        parent = (
+            self._designer_dialog
+            if (self._designer_dialog is not None and shiboken6.isValid(self._designer_dialog))
+            else self.window
+        )
         path_str, _ = QFileDialog.getOpenFileName(
-            self._designer_dialog or self.window,
+            parent,
             "Import Classroom Setup Bundle",
             str(writable_app_dir()),
             "JSON Files (*.json)",
@@ -238,7 +252,7 @@ class AdminMixin:
             try:
                 self.import_setup_bundle(Path(path_str))
             except Exception as exc:
-                QMessageBox.warning(self._designer_dialog or self.window, "Import Failed", str(exc))
+                QMessageBox.warning(parent, "Import Failed", str(exc))
 
     def export_setup_bundle(self, target_path: Path) -> None:
         """Export current HMI config, theme, presets, scaling, and custom widgets."""
@@ -248,7 +262,13 @@ class AdminMixin:
 
     def import_setup_bundle(self, source_path: Path) -> None:
         """Import a classroom setup bundle and apply it live."""
-        imported = self._config_mgr.import_bundle(source_path)
+        cur_ur = self._config.get("user_roles", {})
+        cur_op = self._config.get("operator_lock", {})
+        fallback_pins = {
+            "instructor_pin": str(cur_ur.get("instructor_pin", cur_op.get("pin", ""))),
+            "engineer_pin": str(cur_ur.get("engineer_pin", "")),
+        }
+        imported = self._config_mgr.import_bundle(source_path, fallback_pins=fallback_pins)
         self._config = imported
         self._active_axis_id = str(self._config.get("active_axis_id", "MC_Axis000"))
         self._watch_tags = list(self._config.get("watch_tags", []))

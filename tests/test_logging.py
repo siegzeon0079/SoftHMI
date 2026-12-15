@@ -27,6 +27,7 @@ def _clear_softhmi_file_handlers() -> None:
             h.close()
         except Exception:
             pass
+    logger.propagate = True
 
 
 def test_setup_logging_env_banner_and_recent_lines(tmp_path: Path, monkeypatch: Any) -> None:

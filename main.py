@@ -93,7 +93,17 @@ from sequence_runner import (
     SequenceStep,
 )
 from unit_scaler import DEFAULT_PULSES_PER_REV, DEFAULT_SCALES_BY_UNIT, UnitScaler
-from user_roles import DEFAULT_ENGINEER_PIN, DEFAULT_INSTRUCTOR_PIN, ROLE_ENGINEER, ROLE_OPERATOR, VALID_ROLES, get_permissions, get_role_label, get_role_short_label
+from user_roles import (
+    DEFAULT_ENGINEER_PIN,
+    DEFAULT_INSTRUCTOR_PIN,
+    ROLE_ENGINEER,
+    ROLE_OPERATOR,
+    VALID_ROLES,
+    get_permissions,
+    get_role_label,
+    get_role_short_label,
+    hash_pin,
+)
 
 TWidget = TypeVar("TWidget", bound=QWidget)
 
@@ -124,6 +134,8 @@ class SoftHMIController(
         self._last_fault_active = False
         self._last_estop_active = False
         self._pending_toggle_writes: dict[str, tuple[bool, float]] = {}
+        self._shutting_down: bool = False
+        self._orphan_workers: list[PlcWorker] = []
 
         cfg_file = config_path or (writable_app_dir() / "softhmi_config.json")
         self._config_mgr = ConfigManager(cfg_file)
@@ -604,7 +616,8 @@ class SoftHMIController(
 
         self.spin_pulses_per_unit.blockSignals(True)
         self.spin_pulses_per_unit.setValue(self._scaler.effective_scale)
-        self.spin_pulses_per_unit.setEnabled(self._scaler.unit != "pls")
+        perms = get_permissions(self._active_role)
+        self.spin_pulses_per_unit.setEnabled(perms.can_edit_scaling and (self._scaler.unit != "pls"))
         self.spin_pulses_per_unit.blockSignals(False)
 
         self.spin_pulses_per_rev.blockSignals(True)
@@ -730,7 +743,10 @@ class SoftHMIController(
         self._sync_sim_mode_ui(checked)
 
     def _sync_sim_mode_ui(self, sim_enabled: bool) -> None:
-        self.line_plc_ip.setEnabled(not sim_enabled)
+        perms = get_permissions(self._active_role)
+        self.line_plc_ip.setEnabled(
+            perms.can_edit_connection and self.worker is None and (not sim_enabled)
+        )
         mode_label = "Simulation Mode" if sim_enabled else f"Live PLC ({self.line_plc_ip.text().strip()})"
         self.statusbar.showMessage(f"Mode selected: {mode_label}")
 
@@ -797,10 +813,40 @@ class SoftHMIController(
         self._abort_sequence("Disconnected")
         self._stop_csv_recording()
         if self.worker is not None:
-            self.statusbar.showMessage("Disconnecting...")
-            self.worker.stop_worker()
-            self.worker.wait(2500)
+            worker = self.worker
             self.worker = None
+            self.statusbar.showMessage("Disconnecting...")
+            worker.stop_worker()
+            if not worker.wait(6500):
+                logging.getLogger("softhmi.ui").warning(
+                    "PLC worker did not stop within 6.5 s; detaching signals."
+                )
+                for sig in (
+                    worker.telemetry_updated,
+                    worker.connection_changed,
+                    worker.log_message,
+                    worker.sdo_read_completed,
+                    worker.sdo_write_result,
+                    worker.param_write_mismatch,
+                    worker.symbols_discovered,
+                    worker.drive_scan_progress,
+                    worker.drive_scan_finished,
+                    worker.drive_io_updated,
+                    worker.diag_history_loaded,
+                    worker.touch_probe_updated,
+                ):
+                    try:
+                        sig.disconnect()
+                    except (RuntimeError, TypeError):
+                        pass
+                self._orphan_workers.append(worker)
+                worker.finished.connect(
+                    lambda w=worker: self._orphan_workers.remove(w)
+                    if w in self._orphan_workers
+                    else None
+                )
+            elif hasattr(worker, "deleteLater") and shiboken6.isValid(worker):
+                worker.deleteLater()
 
         self._set_motion_controls_enabled(False)
         self.btn_connect.setChecked(False)
@@ -826,9 +872,13 @@ class SoftHMIController(
 
     @Slot()
     def _on_worker_finished(self) -> None:
+        if self._shutting_down or not shiboken6.isValid(self.window):
+            return
         if self.worker is not None and not self.worker.isRunning():
             self.worker = None
             self._pending_toggle_writes.clear()
+            self._abort_sequence("Worker stopped")
+            self._stop_csv_recording()
             self._set_motion_controls_enabled(False)
             self.btn_connect.setChecked(False)
             self.btn_connect.setText("Connect")
@@ -836,13 +886,25 @@ class SoftHMIController(
             self.chk_sim_mode.setEnabled(perms.can_edit_connection)
             self.cbo_tag_profile.setEnabled(perms.can_edit_tag_profile)
             self._sync_sim_mode_ui(self.chk_sim_mode.isChecked())
+            self._reset_lamps()
             if self._conn_state in ("connected", "connecting", "sim"):
                 self._conn_state = "disconnected"
                 self._set_status_pill("disconnected", t("conn.disconnected"))
-                self._refresh_hw_topology_offline()
+            self._refresh_hw_topology_offline()
+            self._sync_tag_watch_permissions()
+            self._sync_drive_scanner_permissions()
+            self._sync_drive_params_permissions()
+            self._sync_drive_diag_permissions()
+            self._sync_tuning_permissions()
+            self._sync_maintenance_permissions()
+            self._sync_commissioning_permissions()
+            self._last_maint_ts = None
+            self._last_maint_servo_on = False
 
     @Slot(str, str)
     def _on_connection_changed(self, status_key: str, status_text: str) -> None:
+        if self._shutting_down or not shiboken6.isValid(self.window):
+            return
         self._conn_state = status_key
         self._set_status_pill(status_key, status_text)
         is_online = status_key in ("connected", "sim")
@@ -864,6 +926,8 @@ class SoftHMIController(
 
     @Slot(str)
     def _on_worker_log(self, msg: str) -> None:
+        if self._shutting_down or not shiboken6.isValid(self.window):
+            return
         logging.getLogger("softhmi.ui").info(msg)
         self.statusbar.showMessage(msg)
 
@@ -899,6 +963,8 @@ class SoftHMIController(
 
     @Slot(object)
     def _on_telemetry_updated(self, snap: TelemetrySnapshot) -> None:
+        if self._shutting_down or not shiboken6.isValid(self.window):
+            return
         if getattr(snap, "axis_id", self._active_axis_id) != self._active_axis_id:
             return
         self._last_snapshot = snap
@@ -1080,7 +1146,11 @@ class SoftHMIController(
             t_list = list(self._time_buf)
             self.curve_vel.setData(t_list, list(self._vel_buf))
             self.curve_torque.setData(t_list, list(self._torque_buf))
-            if hasattr(self, "curve_follow_err") and self.chk_show_follow_err.isChecked():
+            if (
+                hasattr(self, "curve_follow_err")
+                and self.chk_show_follow_err.isChecked()
+                and len(self._follow_err_buf) == len(t_list)
+            ):
                 self.curve_follow_err.setData(t_list, list(self._follow_err_buf))
 
         if self._tuning_dialog is not None and shiboken6.isValid(self._tuning_dialog):
@@ -1247,7 +1317,8 @@ class SoftHMIController(
 
         self.spin_pulses_per_unit.blockSignals(True)
         self.spin_pulses_per_unit.setValue(self._scaler.effective_scale)
-        self.spin_pulses_per_unit.setEnabled(self._scaler.unit != "pls")
+        perms = get_permissions(self._active_role)
+        self.spin_pulses_per_unit.setEnabled(perms.can_edit_scaling and (self._scaler.unit != "pls"))
         self.spin_pulses_per_unit.blockSignals(False)
 
         self._apply_unit_formatting()
@@ -1264,10 +1335,17 @@ class SoftHMIController(
             )
         self._set_motion_spinboxes_from_plc(dist_pls, vel_pls, accel_pls, decel_pls, jerk)
 
-        if self._vel_buf:
+        if self._vel_buf or self._follow_err_buf:
             ratio = old_scaler.effective_scale / self._scaler.effective_scale
-            self._vel_buf = deque((v * ratio for v in self._vel_buf), maxlen=TREND_HISTORY_POINTS)
-            self.curve_vel.setData(list(self._time_buf), list(self._vel_buf))
+            buf_maxlen = self._time_buf.maxlen or TREND_HISTORY_POINTS
+            t_list = list(self._time_buf)
+            if self._vel_buf:
+                self._vel_buf = deque((v * ratio for v in self._vel_buf), maxlen=buf_maxlen)
+                self.curve_vel.setData(t_list, list(self._vel_buf))
+            if self._follow_err_buf:
+                self._follow_err_buf = deque((fe * ratio for fe in self._follow_err_buf), maxlen=buf_maxlen)
+                if hasattr(self, "curve_follow_err") and len(self._follow_err_buf) == len(t_list):
+                    self.curve_follow_err.setData(t_list, list(self._follow_err_buf))
 
         if self._last_snapshot is not None:
             self._on_telemetry_updated(self._last_snapshot)
@@ -1398,7 +1476,11 @@ class SoftHMIController(
 
     @Slot()
     def _on_open_designer_clicked(self) -> None:
-        if self._designer_dialog is not None and self._designer_dialog.isVisible():
+        if (
+            self._designer_dialog is not None
+            and shiboken6.isValid(self._designer_dialog)
+            and self._designer_dialog.isVisible()
+        ):
             self._designer_dialog.raise_()
             self._designer_dialog.activateWindow()
             return
@@ -1426,9 +1508,9 @@ class SoftHMIController(
         dlg.show()
 
     def _apply_designer_changes(self, cfg: dict[str, Any], lock_pin: str, engineer_pin: str = DEFAULT_ENGINEER_PIN) -> None:
-        clean_inst = str(lock_pin or DEFAULT_INSTRUCTOR_PIN)
-        clean_eng = str(engineer_pin or DEFAULT_ENGINEER_PIN)
-        op_lock = self._config.setdefault("operator_lock", {"enabled": False, "pin": DEFAULT_INSTRUCTOR_PIN})
+        clean_inst = hash_pin(str(lock_pin or DEFAULT_INSTRUCTOR_PIN))
+        clean_eng = hash_pin(str(engineer_pin or DEFAULT_ENGINEER_PIN))
+        op_lock = self._config.setdefault("operator_lock", {"enabled": False, "pin": clean_inst})
         op_lock["pin"] = clean_inst
         ur_cfg = self._config.setdefault(
             "user_roles",
@@ -1729,9 +1811,7 @@ class SoftHMIController(
                 btn.setCheckable(True)
                 btn.setEnabled(online)
                 btn.clicked.connect(
-                    lambda checked, t=tag: self.worker.enqueue_write(t, bool(checked))
-                    if self.worker is not None
-                    else None
+                    lambda checked, t=tag: self._on_custom_tag_write(t, bool(checked))
                 )
                 cell_lay.addWidget(btn)
                 self._custom_widget_refs.append({
@@ -1743,14 +1823,10 @@ class SoftHMIController(
                 btn = QPushButton(label, cell)
                 btn.setEnabled(online)
                 btn.pressed.connect(
-                    lambda t=tag: self.worker.enqueue_write(t, True)
-                    if self.worker is not None
-                    else None
+                    lambda t=tag: self._on_custom_tag_write(t, True)
                 )
                 btn.released.connect(
-                    lambda t=tag: self.worker.enqueue_write(t, False)
-                    if self.worker is not None
-                    else None
+                    lambda t=tag: self._on_custom_tag_write(t, False)
                 )
                 cell_lay.addWidget(btn)
                 self._custom_widget_refs.append({
@@ -1772,6 +1848,12 @@ class SoftHMIController(
                 })
 
             layout.addWidget(cell, row, col)
+
+    def _on_custom_tag_write(self, tag: str, value: Any) -> None:
+        if self.worker is None:
+            return
+        logging.getLogger("softhmi.ui").info("[CUSTOM] Write %s = %r", tag, value)
+        self.worker.enqueue_write(tag, value)
 
     def _update_custom_widgets(self, custom_values: dict[str, Any]) -> None:
         for ref in self._custom_widget_refs:
@@ -1795,11 +1877,34 @@ class SoftHMIController(
                     txt = f"{val} {unit}".strip()
                 widget.setText(txt)
 
+    def _close_modeless_dialogs(self) -> None:
+        """Close and clear all open modeless child dialogs cleanly."""
+        for attr in (
+            "_designer_dialog",
+            "_drive_params_dialog",
+            "_tag_watch_dialog",
+            "_drive_scanner_dialog",
+            "_drive_diag_dialog",
+            "_tuning_dialog",
+            "_maintenance_dialog",
+            "_commissioning_dialog",
+            "_profile_dialog",
+            "_lab_dialog",
+        ):
+            dlg = getattr(self, attr, None)
+            if dlg is not None and shiboken6.isValid(dlg):
+                try:
+                    dlg.close()
+                except Exception:
+                    pass
+            setattr(self, attr, None)
+
     @Slot()
     def reload_ui(self) -> bool:
         """Reload main_window.ui and styles.qss safely without restarting the app."""
         old_window = self.window
         was_visible = old_window.isVisible()
+        self._close_modeless_dialogs()
         self._disconnect()
         if self._save_on_exit:
             self._save_ui_to_config()
@@ -1889,7 +1994,7 @@ class SoftHMIController(
         smc2_cfg = self._config.get("smc2_project", {})
         by_node = smc2_cfg.get("pn_params_by_node", {}) if isinstance(smc2_cfg, dict) else {}
         axes = self._get_axes_list()
-        if by_node and self.worker._simulator is not None:
+        if by_node:
             for ax in axes:
                 node_key = str(int(ax.get("ecat_node", 1) or 1))
                 entry = by_node.get(node_key)
@@ -1904,7 +2009,7 @@ class SoftHMIController(
                         except (TypeError, ValueError):
                             sdo_vals[coe] = val
                 if sdo_vals:
-                    self.worker._simulator.seed_sdo_values(sdo_vals, axis_id=str(ax["axis_id"]))
+                    self.worker.seed_sim_sdo(sdo_vals, axis_id=str(ax["axis_id"]))
             return
         pn_map = smc2_cfg.get("pn_params", {}) if isinstance(smc2_cfg, dict) else {}
         sdo_values: dict[tuple[int, int], Any] = {}
@@ -2060,6 +2165,8 @@ class SoftHMIController(
 
         if self._drive_params_dialog is not None and shiboken6.isValid(self._drive_params_dialog):
             drv, proj_name = self._current_drive_info()
+            active_node = int(self._get_active_axis_dict().get("ecat_node", 1) or 1)
+            self._drive_params_dialog.set_default_node_adr(active_node)
             self._drive_params_dialog.set_project_params(drv, proj_name)
 
         self._save_ui_to_config()
@@ -2142,6 +2249,7 @@ class SoftHMIController(
     @Slot()
     def _on_drive_params_clicked(self) -> None:
         drv, proj_name = self._current_drive_info()
+        active_node = int(self._get_active_axis_dict().get("ecat_node", 1) or 1)
         if self._drive_params_dialog is None or not shiboken6.isValid(self._drive_params_dialog):
             self._drive_params_dialog = DriveParamsDialog(
                 drive_info=drv,
@@ -2152,9 +2260,11 @@ class SoftHMIController(
                 on_open_tuning=self._on_open_tuning_assistant,
                 on_open_maintenance=self._on_open_maintenance_dialog,
                 travel_limit_pls=self._travel_limit_pls,
+                default_node_adr=active_node,
                 parent=self.window,
             )
         else:
+            self._drive_params_dialog.set_default_node_adr(active_node)
             self._drive_params_dialog.set_project_params(drv, proj_name)
             self._drive_params_dialog.set_travel_limit_pls(self._travel_limit_pls)
         self._sync_drive_params_permissions()
@@ -2487,6 +2597,8 @@ class SoftHMIController(
         ax["ecat_node"] = int(result.node_adr)
         ax["drive_model"] = str(result.device_name or "R88D-KN02H-ECT")
         self._load_active_axis_into_ui()
+        if self._drive_params_dialog is not None and shiboken6.isValid(self._drive_params_dialog):
+            self._drive_params_dialog.set_default_node_adr(int(result.node_adr))
         if self.worker is not None:
             self.worker.update_axes(self._get_axes_list(), self._active_axis_id)
         self._save_ui_to_config()
@@ -2646,9 +2758,11 @@ class SoftHMIController(
             self.btn_record_csv,
             self.btn_seq_run,
             self.btn_seq_stop,
-            self.btn_seq_teach,
         ):
             widget.setEnabled(enabled)
+        self.btn_seq_teach.setEnabled(
+            enabled and get_permissions(self._active_role).can_edit_recipes
+        )
 
         sim_online = enabled and self.chk_sim_mode.isChecked()
         for sim_btn in (
@@ -2656,6 +2770,7 @@ class SoftHMIController(
             self.btn_sim_fault_drive,
             self.btn_sim_toggle_ready,
             self.btn_sim_toggle_ecat,
+            self.btn_sim_toggle_estop,
         ):
             sim_btn.setEnabled(sim_online)
 
@@ -2703,6 +2818,10 @@ class SoftHMIController(
 
     def shutdown(self) -> None:
         """Cleanly stop the PLC worker, persist settings, and detach event filters."""
+        if self._shutting_down:
+            return
+        self._shutting_down = True
+        self._close_modeless_dialogs()
         if shiboken6.isValid(self.window):
             self.window.removeEventFilter(self)
             if self._save_on_exit:
