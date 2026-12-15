@@ -194,6 +194,10 @@ OPTIONAL_READ_KEYS = (
     "fb_mv_errid",
 )
 
+FAST_OPTIONAL_READ_KEYS = tuple(k for k in OPTIONAL_READ_KEYS if not k.startswith("fb_"))
+SLOW_DIAG_READ_KEYS = tuple(k for k in OPTIONAL_READ_KEYS if k.startswith("fb_"))
+TOGGLE_VERIFY_KEYS = ("cmd_mc_en", "cmd_start_pg")
+
 # Optional CoE SDO mailbox tags (only used on-demand by Drive Parameters -> Read Live)
 SDO_MAILBOX_TAGS: dict[str, str] = {
     "node_adr": "HMI_SDO_NodeAdr",
@@ -1260,6 +1264,11 @@ class PlcWorker(QThread):
         self._verified_param_tags: set[str] = {
             self.tags[k] for k in VERIFIED_PARAM_KEYS if k in self.tags
         }
+        self._toggle_verify_tags: set[str] = {
+            self.tags[k].lower() for k in TOGGLE_VERIFY_KEYS if k in self.tags
+        }
+        self._live_poll_count: int = 0
+        self._cached_slow_tags: dict[str, Any] = {}
 
     def _build_axis_meta(self, axes: list[dict[str, Any]] | None) -> dict[str, dict[str, Any]]:
         if not axes:
@@ -1521,9 +1530,9 @@ class PlcWorker(QThread):
         return False
 
     def _interruptible_sleep(self, seconds: float) -> None:
-        """Sleep in 20 ms slices so stop_worker() exits promptly."""
+        """Sleep in 20 ms slices so stop_worker() and queued writes execute promptly."""
         deadline = time.monotonic() + seconds
-        while self._running and time.monotonic() < deadline:
+        while self._running and self._write_queue.empty() and time.monotonic() < deadline:
             time.sleep(min(0.02, max(0.0, deadline - time.monotonic())))
 
     def _process_scheduled_resets(self, now: float) -> None:
@@ -1561,6 +1570,9 @@ class PlcWorker(QThread):
                     self._verified_param_tags = {
                         self.tags[k] for k in VERIFIED_PARAM_KEYS if k in self.tags
                     }
+                    self._toggle_verify_tags = {
+                        self.tags[k].lower() for k in TOGGLE_VERIFY_KEYS if k in self.tags
+                    }
                     self._missing_optional_tags.clear()
                     if self._simulator is not None:
                         self._simulator.select_axis(target_axis)
@@ -1578,6 +1590,9 @@ class PlcWorker(QThread):
                 self.tags = self._axis_tags[next_axis]
                 self._verified_param_tags = {
                     self.tags[k] for k in VERIFIED_PARAM_KEYS if k in self.tags
+                }
+                self._toggle_verify_tags = {
+                    self.tags[k].lower() for k in TOGGLE_VERIFY_KEYS if k in self.tags
                 }
                 self._missing_optional_tags.clear()
                 if self._simulator is not None:
@@ -2538,6 +2553,18 @@ class PlcWorker(QThread):
                     log.warning("Parameter readback mismatch (%s): wrote %s, read %s", tag_name, value, actual)
                     self.param_write_mismatch.emit(tag_name, value, actual)
                     self.log_message.emit(f"Param mismatch ({tag_name}): wrote {value}, read {actual}")
+            elif tag_name.lower() in self._toggle_verify_tags:
+                actual = self._eip.read_variable(resolved)
+                if bool(actual) != bool(value):
+                    log.warning(
+                        "Toggle write did not stick (%s): wrote %s, PLC read back %s",
+                        resolved,
+                        value,
+                        actual,
+                    )
+                    self.log_message.emit(
+                        f"Toggle write did not stick ({resolved}): wrote {value}, PLC read back {actual}"
+                    )
         except Exception as exc:
             log.error("Write failed (%s): %s", tag_name, exc)
             self.log_message.emit(f"Write failed ({tag_name}): {exc}")
@@ -2588,6 +2615,8 @@ class PlcWorker(QThread):
             eip.update_variable_dictionary()
             self._populate_canonical_tags(eip)
             self._eip = eip
+            self._live_poll_count = 0
+            self._cached_slow_tags.clear()
             self._heartbeat_enabled = True
             self._clear_motion_commands()
             return True
@@ -2600,6 +2629,8 @@ class PlcWorker(QThread):
                 except Exception:
                     pass
             self._eip = None
+            self._live_poll_count = 0
+            self._cached_slow_tags.clear()
             return False
 
     def _read_live_tags(self) -> dict[str, Any] | None:
@@ -2615,7 +2646,7 @@ class PlcWorker(QThread):
             self.log_message.emit(f"Tag read error: {exc}")
             return None
 
-        for key in OPTIONAL_READ_KEYS:
+        for key in FAST_OPTIONAL_READ_KEYS:
             tag = self.tags[key]
             if tag in self._missing_optional_tags:
                 continue
@@ -2624,6 +2655,22 @@ class PlcWorker(QThread):
             except Exception:
                 self._missing_optional_tags.add(tag)
                 self.log_message.emit(f"Optional PLC tag not published: {tag}")
+
+        read_slow_now = (self._live_poll_count % 3) == 0
+        for key in SLOW_DIAG_READ_KEYS:
+            tag = self.tags[key]
+            if tag in self._missing_optional_tags:
+                continue
+            if read_slow_now or tag not in self._cached_slow_tags:
+                try:
+                    val = self._eip.read_variable(self._resolve_live_tag(tag))
+                    self._cached_slow_tags[tag] = val
+                    data[tag] = val
+                except Exception:
+                    self._missing_optional_tags.add(tag)
+                    self.log_message.emit(f"Optional PLC tag not published: {tag}")
+            else:
+                data[tag] = self._cached_slow_tags[tag]
 
         for tag in self._extra_read_tags:
             if tag in data or tag in self._missing_optional_tags:
@@ -2647,6 +2694,7 @@ class PlcWorker(QThread):
             except Exception:
                 self._missing_optional_tags.add(FOLLOW_ERR_TAG)
 
+        self._live_poll_count += 1
         return data
 
     def _safe_shutdown_outputs(self) -> None:
@@ -2674,6 +2722,8 @@ class PlcWorker(QThread):
         except Exception:
             pass
         self._eip = None
+        self._live_poll_count = 0
+        self._cached_slow_tags.clear()
 
     def _build_snapshot(self, raw: dict[str, Any], poll_ms: float) -> TelemetrySnapshot:
         t = self.tags

@@ -714,6 +714,157 @@ def test_aphyt_patch_per_loop_lock_and_reply_timeout() -> None:
     print("[PASS] 11. aphyt_patch per-loop Lock and CIP reply timeout")
 
 
+def test_toggle_holdoff_prevents_stale_snapback_and_warns_on_rejection(tmp_path: Path) -> None:
+    from PySide6.QtWidgets import QApplication
+    from main import SoftHMIController
+    from plc_worker import TelemetrySnapshot
+
+    app = QApplication.instance() or QApplication(sys.argv)
+    ctrl = SoftHMIController(
+        save_on_exit=False,
+        config_path=tmp_path / "cfg.json",
+        alarm_history_path=tmp_path / "alarms.json",
+    )
+    writes: list[tuple[str, object]] = []
+
+    class _DummyWorker:
+        def enqueue_write(self, key: str, value: object) -> None:
+            writes.append((key, value))
+
+        def stop_worker(self) -> None:
+            pass
+
+        def wait(self, _ms: int = 0) -> bool:
+            return True
+
+    def _snap(**kw: object) -> TelemetrySnapshot:
+        base: dict[str, object] = {
+            "timestamp": 1.0,
+            "actual_pos": 0.0,
+            "actual_vel": 0.0,
+            "actual_torque": 0.0,
+            "servo_on": False,
+            "homed": False,
+            "busy": False,
+            "axis_error": False,
+            "drive_fault": False,
+            "error_id": 0,
+            "fault_message": "",
+            "poll_ms": 5.0,
+            "mc_en": True,
+            "startpg": False,
+        }
+        base.update(kw)
+        return TelemetrySnapshot(**base)  # type: ignore[arg-type]
+
+    try:
+        ctrl.worker = _DummyWorker()  # type: ignore[assignment]
+        ctrl._set_motion_controls_enabled(True)
+        ctrl.btn_mc_enable.setChecked(True)
+
+        # User clicks MC ENABLE -> unchecked (False), enqueues False write
+        ctrl.btn_mc_enable.click()
+        app.processEvents()
+        assert writes[-1] == ("cmd_mc_en", False)
+        assert ctrl.btn_mc_enable.isChecked() is False
+
+        # Stale in-flight telemetry still reports mc_en=True -> holdoff keeps False
+        ctrl._on_telemetry_updated(_snap(mc_en=True))
+        assert ctrl.btn_mc_enable.isChecked() is False
+
+        # Confirming telemetry arrives -> clears pending holdoff
+        ctrl._on_telemetry_updated(_snap(mc_en=False))
+        assert "mc_en" not in ctrl._pending_toggle_writes
+        assert ctrl.btn_mc_enable.isChecked() is False
+
+        # Expired pending toggle -> reverts button and logs WARN alarm
+        ctrl._pending_toggle_writes["mc_en"] = (True, time.monotonic() - 0.1)
+        ctrl._on_telemetry_updated(_snap(mc_en=False))
+        assert ctrl.btn_mc_enable.isChecked() is False
+        assert any(
+            row.level == "WARN" and "MC ENABLE did not stick" in row.message
+            for row in ctrl._alarm_mgr.records
+        )
+    finally:
+        ctrl.worker = None
+        ctrl.shutdown()
+    print("[PASS] 12. Toggle button holdoff & PLC rejection warning")
+
+
+def test_toggle_write_readback_warning() -> None:
+    import types
+    from PySide6.QtWidgets import QApplication
+    from plc_worker import PlcWorker
+
+    mem: dict[str, object] = {
+        "HMI_Act_Pos": 0.0, "HMI_Act_Vel": 0.0, "HMI_Act_Torque": 0.0,
+        "pwr_Status": False, "pwr_homed": False, "HMI_Sts_Busy": False,
+        "HMI_Sts_AxisError": False, "HMI_Sts_DriveFault": False, "HMI_Sts_ErrorID": b"\x00\x00",
+        "HMI_Heartbeat": 0, "HMI_Cmd_JogFwd": False, "HMI_Cmd_JogRev": False,
+        "HMI_Cmd_MoveRel": False, "HMI_Cmd_MoveAbs": False, "HMI_Cmd_Home": False,
+        "MC_en": False, "startpg": False,
+    }
+
+    class FakeForcedNSeries:
+        def connect_explicit(self, host: str, connection_timeout: float | None = None) -> None:
+            pass
+
+        def register_session(self) -> None:
+            pass
+
+        def update_variable_dictionary(self) -> None:
+            pass
+
+        def user_variable_list(self) -> list[str]:
+            return list(mem.keys())
+
+        def read_variable(self, name: str) -> object:
+            return mem[name]
+
+        def write_variable(self, name: str, value: object) -> None:
+            if name == "MC_en":
+                return  # Simulate forced/overwritten tag staying False on PLC
+            mem[name] = value
+
+        def close_explicit(self) -> None:
+            pass
+
+    fake_aphyt = types.ModuleType("aphyt")
+    fake_omron = types.ModuleType("aphyt.omron")
+    fake_omron.NSeries = FakeForcedNSeries
+    fake_aphyt.omron = fake_omron
+    orig = (sys.modules.get("aphyt"), sys.modules.get("aphyt.omron"))
+    sys.modules["aphyt"], sys.modules["aphyt.omron"] = fake_aphyt, fake_omron
+
+    app = QApplication.instance() or QApplication(sys.argv)
+    logs: list[str] = []
+    snaps: list[TelemetrySnapshot] = []
+    worker = PlcWorker(ip_address="192.168.250.1", sim_mode=False, tag_profile="Test Ladder (Section0)")
+    worker.log_message.connect(logs.append)
+    worker.telemetry_updated.connect(snaps.append)
+    try:
+        worker.start()
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline and not snaps:
+            app.processEvents()
+            time.sleep(0.02)
+        worker.enqueue_write("cmd_mc_en", True)
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline and not any("Toggle write did not stick (MC_en)" in m for m in logs):
+            app.processEvents()
+            time.sleep(0.02)
+        assert any("Toggle write did not stick (MC_en)" in m for m in logs), f"Got logs: {logs}"
+    finally:
+        worker.stop_worker()
+        worker.wait(2000)
+        for name, mod in zip(("aphyt", "aphyt.omron"), orig):
+            if mod is not None:
+                sys.modules[name] = mod
+            else:
+                sys.modules.pop(name, None)
+    print("[PASS] 13. Toggle write readback verification warning")
+
+
 def main() -> int:
     test_error_codes()
     test_config_manager()

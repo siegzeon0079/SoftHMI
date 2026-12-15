@@ -123,6 +123,7 @@ class SoftHMIController(
         self._start_monotonic = time.monotonic()
         self._last_fault_active = False
         self._last_estop_active = False
+        self._pending_toggle_writes: dict[str, tuple[bool, float]] = {}
 
         cfg_file = config_path or (writable_app_dir() / "softhmi_config.json")
         self._config_mgr = ConfigManager(cfg_file)
@@ -756,6 +757,7 @@ class SoftHMIController(
         self._start_monotonic = time.monotonic()
         self._last_fault_active = False
         self._last_estop_active = False
+        self._pending_toggle_writes: dict[str, tuple[bool, float]] = {}
 
         self.worker = PlcWorker(
             ip_address=ip_addr,
@@ -818,11 +820,13 @@ class SoftHMIController(
         self._sync_commissioning_permissions()
         self._last_maint_ts = None
         self._last_maint_servo_on = False
+        self._pending_toggle_writes.clear()
 
     @Slot()
     def _on_worker_finished(self) -> None:
         if self.worker is not None and not self.worker.isRunning():
             self.worker = None
+            self._pending_toggle_writes.clear()
             self._set_motion_controls_enabled(False)
             self.btn_connect.setChecked(False)
             self.btn_connect.setText("Connect")
@@ -867,6 +871,30 @@ class SoftHMIController(
         self._append_alarm("WARN", "PARAM", msg)
         self.statusbar.showMessage(msg)
 
+    def _sync_toggle_button(
+        self,
+        key: str,
+        btn: QPushButton,
+        actual: bool,
+        mismatch_hint: str,
+    ) -> None:
+        """Update a PLC-bound toggle button without letting in-flight stale polls snap it back."""
+        pending = self._pending_toggle_writes.get(key)
+        if pending is None:
+            btn.setChecked(bool(actual))
+            return
+        expected, deadline = pending
+        if bool(actual) == bool(expected):
+            self._pending_toggle_writes.pop(key, None)
+            btn.setChecked(bool(actual))
+        elif time.monotonic() < deadline:
+            btn.setChecked(bool(expected))
+        else:
+            self._pending_toggle_writes.pop(key, None)
+            btn.setChecked(bool(actual))
+            self._append_alarm("WARN", "CMD", mismatch_hint)
+            self.statusbar.showMessage(mismatch_hint)
+
     @Slot(object)
     def _on_telemetry_updated(self, snap: TelemetrySnapshot) -> None:
         if getattr(snap, "axis_id", self._active_axis_id) != self._active_axis_id:
@@ -902,11 +930,26 @@ class SoftHMIController(
             self.lbl_sts_cia_mode.setStyleSheet("color: #38bdf8; font-weight: 600;")
 
         # Sync toggle buttons from PLC feedback without triggering clicked()
-        self.btn_mc_enable.setChecked(snap.mc_en)
-        self.btn_start_pg.setChecked(snap.startpg)
-        self.btn_servo_on.setChecked(snap.servo_on)
+        self._sync_toggle_button(
+            "mc_en",
+            self.btn_mc_enable,
+            snap.mc_en,
+            "MC ENABLE did not stick on PLC (check Sysmac Force or ladder write on MC_en).",
+        )
+        self._sync_toggle_button(
+            "startpg",
+            self.btn_start_pg,
+            snap.startpg,
+            "START PG did not stick on PLC (check Sysmac Force or ladder write on startpg).",
+        )
+        self._sync_toggle_button(
+            "servo_on",
+            self.btn_servo_on,
+            snap.servo_on,
+            "Servo power (pwr_Status) did not change (check DrvStatus.Ready, startpg, or Rung 1 HMI_Cmd_ServoOn).",
+        )
         self.btn_servo_on.setText(
-            "SERVO ON (MC_Power)" if snap.servo_on else "SERVO OFF (MC_Power)"
+            "SERVO ON (MC_Power)" if self.btn_servo_on.isChecked() else "SERVO OFF (MC_Power)"
         )
 
         # Fault banner & Alarm log edge detection

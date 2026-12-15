@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import time
+
 from PySide6.QtCore import Slot
+
+TOGGLE_HOLDOFF_S = 1.2
 
 
 class MotionControlMixin:
@@ -13,6 +17,7 @@ class MotionControlMixin:
         if self.worker is None:
             return
         state = self.btn_mc_enable.isChecked()
+        self._pending_toggle_writes["mc_en"] = (state, time.monotonic() + TOGGLE_HOLDOFF_S)
         self.worker.enqueue_write("cmd_mc_en", state)
         self._append_alarm("INFO", "CMD", f"MC Master Control set to {'ENABLED' if state else 'TRIPPED'}.")
 
@@ -21,6 +26,7 @@ class MotionControlMixin:
         if self.worker is None:
             return
         state = self.btn_start_pg.isChecked()
+        self._pending_toggle_writes["startpg"] = (state, time.monotonic() + TOGGLE_HOLDOFF_S)
         self.worker.enqueue_write("cmd_start_pg", state)
         self._append_alarm("INFO", "CMD", f"startpg set to {state}.")
 
@@ -29,6 +35,7 @@ class MotionControlMixin:
         if self.worker is None:
             return
         cmd_state = self.btn_servo_on.isChecked()
+        self._pending_toggle_writes["servo_on"] = (cmd_state, time.monotonic() + TOGGLE_HOLDOFF_S)
         self.worker.enqueue_write("cmd_servo_on", cmd_state)
 
     @Slot()
