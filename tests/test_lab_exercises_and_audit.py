@@ -233,3 +233,5 @@ def test_smc2_fix_section0_and_no_variable_table_false_positive(tmp_path: Path) 
     rows = {r["check"]: r for r in audit_project(out_smc2)}
     assert rows["Archive & XML Integrity"]["status"] == "PASS"
     assert rows["Section0 Ladder Safety Scan"]["status"] == "PASS"
+    assert "Program Tag Wiring Coverage" in rows
+    assert "core SoftHMI tags wired in PLC program" in rows["Program Tag Wiring Coverage"]["detail"]

@@ -494,6 +494,7 @@ def audit_project(path: Path, motor_model: str = "R88M-K20030H-BS2") -> list[dic
 
     # 2. TestLadder_GlobalVariables.tsv coverage
     tsv_main = root_dir / "sysmac_plc" / "TestLadder_GlobalVariables.tsv"
+    expected_main: list[str] = []
     if tsv_main.is_file():
         expected_main = [r["Name"] for r in read_tsv(tsv_main)]
         missing_main = [n for n in expected_main if n.lower() not in pub_names]
@@ -520,8 +521,9 @@ def audit_project(path: Path, motor_model: str = "R88M-K20030H-BS2") -> list[dic
             }
         )
 
-    # 4. Unsafe Section0 ladder literal & Rung-level safety scan
+    # 4. Unsafe Section0 ladder literal & Rung-level safety scan + program tag wiring collection
     unsafe_hits: list[str] = []
+    wired_names: set[str] = set()
     xsi_type = "{http://www.w3.org/2001/XMLSchema-instance}type"
     for info in proj.infos:
         if not info.filename.lower().endswith(".xml"):
@@ -535,6 +537,10 @@ def audit_project(path: Path, motor_model: str = "R88M-K20030H-BS2") -> list[dic
                 root = ET.fromstring(raw_bytes)
             except ET.ParseError:
                 continue
+            for v_el in root.findall(".//Variable"):
+                v_name = (v_el.text or "").strip().lower()
+                if v_name:
+                    wired_names.add(v_name)
             elements = root.find("Elements")
             if elements is None:
                 continue
@@ -580,6 +586,9 @@ def audit_project(path: Path, motor_model: str = "R88M-K20030H-BS2") -> list[dic
                                             f"Rung {r_idx}: MC_MoveRelative Busy/Active pins swapped "
                                             "(mv_Actv <-> mv_Bsy)"
                                         )
+        elif "<StructuredText" in raw_txt or "<Text>" in raw_txt:
+            for tok in re.findall(r"\b[A-Za-z_][A-Za-z0-9_]*\b", raw_txt):
+                wired_names.add(tok.lower())
         elif "<VariableGroup" not in raw_txt and "Hm_D" in raw_txt and "MC_MoveRelative" in raw_txt:
             unsafe_hits.append("Hm_D present alongside MC_MoveRelative (verify Section0_Ladder_Guide.md Rung 5)")
     unique_hits = list(dict.fromkeys(unsafe_hits))
@@ -592,6 +601,18 @@ def audit_project(path: Path, motor_model: str = "R88M-K20030H-BS2") -> list[dic
             else "; ".join(unique_hits),
         }
     )
+
+    if expected_main:
+        wired = [n for n in expected_main if n.lower() in wired_names]
+        unwired = [n for n in expected_main if n.lower() not in wired_names]
+        results.append(
+            {
+                "check": "Program Tag Wiring Coverage",
+                "status": "PASS" if not unwired else "WARN",
+                "detail": f"{len(wired)}/{len(expected_main)} core SoftHMI tags wired in PLC program"
+                + ("" if not unwired else f" ({len(unwired)} published-only, e.g. {', '.join(unwired[:6])})"),
+            }
+        )
 
     # 5. Motor-Drive pairing check
     summary = read_smc2(src)
