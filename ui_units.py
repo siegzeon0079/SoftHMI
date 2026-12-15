@@ -97,6 +97,8 @@ class UnitsMixin:
                 self._follow_err_buf = deque((fe * ratio for fe in self._follow_err_buf), maxlen=buf_maxlen)
                 if hasattr(self, "curve_follow_err") and len(self._follow_err_buf) == len(t_list):
                     self.curve_follow_err.setData(t_list, list(self._follow_err_buf))
+            if hasattr(self, "_clear_multi_axis_trend_bufs"):
+                self._clear_multi_axis_trend_bufs()
 
         if self._last_snapshot is not None:
             self._on_telemetry_updated(self._last_snapshot)

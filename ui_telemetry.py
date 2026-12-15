@@ -6,11 +6,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import Slot
+from PySide6.QtCore import Qt, Slot
 from PySide6.QtWidgets import (
     QFileDialog,
     QMessageBox,
 )
+import pyqtgraph as pg
 
 from lab_report import LabReportData, export_lab_report
 from maintenance_tracker import DriveMaintenanceRecord, summarize_maintenance_records
@@ -19,6 +20,8 @@ from plc_worker import DEFAULT_TAG_PROFILE
 from tag_audit_dialog import TagAuditDialog
 from app_paths import writable_app_dir
 from ui_constants import TREND_HISTORY_POINTS
+
+MULTI_AXIS_CURVE_COLORS: tuple[str, ...] = ("#34d399", "#a78bfa", "#fb7185", "#22d3ee", "#facc15")
 
 
 class TelemetryToolsMixin:
@@ -34,6 +37,70 @@ class TelemetryToolsMixin:
                 self.curve_follow_err.setData(list(self._time_buf), list(self._follow_err_buf))
         self._refresh_peak_stats_label()
 
+    def _sync_multi_axis_trend_curves(self) -> None:
+        axes = self._get_axes_list() if hasattr(self, "_get_axes_list") else []
+        multi = len(axes) > 1
+        show_curves = bool(
+            multi
+            and hasattr(self, "chk_show_all_axes_trend")
+            and self.chk_show_all_axes_trend.isChecked()
+        )
+        if hasattr(self, "chk_show_all_axes_trend"):
+            self.chk_show_all_axes_trend.setVisible(multi)
+        if not hasattr(self, "plot_widget"):
+            return
+
+        plot_item = self.plot_widget.getPlotItem()
+        inactive_axes = [
+            ax for ax in axes if str(ax.get("axis_id", "")) and str(ax.get("axis_id", "")) != self._active_axis_id
+        ]
+        inactive_ids = {str(ax["axis_id"]) for ax in inactive_axes}
+
+        for old_aid in [aid for aid in self._axis_vel_curves if aid not in inactive_ids]:
+            old_curve = self._axis_vel_curves.pop(old_aid)
+            if hasattr(self, "_legend") and self._legend is not None:
+                try:
+                    self._legend.removeItem(old_curve)
+                except Exception:
+                    pass
+            try:
+                plot_item.removeItem(old_curve)
+            except Exception:
+                pass
+
+        for idx, ax in enumerate(inactive_axes):
+            aid = str(ax["axis_id"])
+            if aid not in self._axis_vel_curves:
+                color = MULTI_AXIS_CURVE_COLORS[idx % len(MULTI_AXIS_CURVE_COLORS)]
+                label = str(ax.get("label", aid))
+                curve = plot_item.plot(
+                    pen=pg.mkPen(color, width=1.6, style=Qt.PenStyle.DotLine),
+                    name=f"{label} Vel",
+                )
+                self._axis_vel_curves[aid] = curve
+                self._axis_vel_bufs.setdefault(aid, deque(maxlen=TREND_HISTORY_POINTS))
+            self._axis_vel_curves[aid].setVisible(show_curves)
+
+    def _refresh_multi_axis_trend_curves(self, t_list: list[float]) -> None:
+        for aid, curve in self._axis_vel_curves.items():
+            if not curve.isVisible():
+                continue
+            buf = self._axis_vel_bufs.get(aid)
+            if buf is not None and len(buf) == len(t_list):
+                curve.setData(t_list, list(buf))
+
+    def _clear_multi_axis_trend_bufs(self) -> None:
+        for buf in self._axis_vel_bufs.values():
+            buf.clear()
+        for curve in self._axis_vel_curves.values():
+            curve.setData([], [])
+
+    @Slot(bool)
+    def _on_show_all_axes_trend_toggled(self, checked: bool) -> None:
+        self._sync_multi_axis_trend_curves()
+        if checked and self._time_buf:
+            self._refresh_multi_axis_trend_curves(list(self._time_buf))
+
     @Slot()
     def _on_pause_trend_clicked(self) -> None:
         self._trend_paused = self.btn_pause_trend.isChecked()
@@ -44,6 +111,8 @@ class TelemetryToolsMixin:
             self.curve_torque.setData(t_list, list(self._torque_buf))
             if hasattr(self, "curve_follow_err") and len(self._follow_err_buf) == len(t_list):
                 self.curve_follow_err.setData(t_list, list(self._follow_err_buf))
+            if hasattr(self, "chk_show_all_axes_trend") and self.chk_show_all_axes_trend.isChecked():
+                self._refresh_multi_axis_trend_curves(t_list)
 
     @Slot()
     def _on_reset_peaks_clicked(self) -> None:
@@ -168,6 +237,8 @@ class TelemetryToolsMixin:
         self.curve_torque.setData(t_list, list(self._torque_buf))
         if hasattr(self, "curve_follow_err"):
             self.curve_follow_err.setData(t_list, list(self._follow_err_buf))
+        if hasattr(self, "_clear_multi_axis_trend_bufs"):
+            self._clear_multi_axis_trend_bufs()
         self.lbl_record_status.setText(f"Replaying: {csv_path.name} ({len(times)} rows)")
         return len(times)
 

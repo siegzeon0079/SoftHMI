@@ -58,6 +58,8 @@ class AxisControlMixin:
         if hasattr(self, "btn_stop_all_axes"):
             self.btn_stop_all_axes.setVisible(multi)
             self.btn_stop_all_axes.setEnabled(self.worker is not None and self._conn_state in ("connected", "sim"))
+        if hasattr(self, "_sync_multi_axis_trend_curves"):
+            self._sync_multi_axis_trend_curves()
         self._refresh_axis_summary_label()
 
     def _save_active_axis_from_ui(self) -> None:
@@ -196,6 +198,10 @@ class AxisControlMixin:
             self.curve_torque.setData([], [])
         if hasattr(self, "curve_follow_err"):
             self.curve_follow_err.setData([], [])
+        if hasattr(self, "_clear_multi_axis_trend_bufs"):
+            self._clear_multi_axis_trend_bufs()
+        if hasattr(self, "_sync_multi_axis_trend_curves"):
+            self._sync_multi_axis_trend_curves()
         self._refresh_peak_stats_label()
         self._last_fault_active = False
         self._last_snapshot = None

@@ -165,3 +165,69 @@ def test_three_axis_bar_visibility_and_1024x720_clearance(qapp: Any, tmp_path: P
         ctrl.apply_language("en", persist=False)
         ctrl.shutdown()
         ctrl.window.close()
+
+
+def test_multi_axis_trend_overlay_curves_and_alignment(qapp: Any, tmp_path: Path) -> None:
+    cfg_path = tmp_path / "softhmi_config.json"
+    ctrl = SoftHMIController(config_path=cfg_path, save_on_exit=False)
+    try:
+        ctrl.window.resize(1024, 720)
+        ctrl.window.show()
+        qapp.processEvents()
+
+        from PySide6.QtWidgets import QTabWidget
+
+        tab_main = ctrl.window.findChild(QTabWidget, "tab_main")
+        if tab_main is not None:
+            tab_main.setCurrentIndex(1)
+            qapp.processEvents()
+
+        # Hidden for single axis
+        assert ctrl.chk_show_all_axes_trend.isVisible() is False
+
+        # Visible for 3 axes
+        ctrl.apply_axes_config(_make_three_axes(), persist=False)
+        qapp.processEvents()
+        assert ctrl.chk_show_all_axes_trend.isVisible() is True
+        assert set(ctrl._axis_vel_curves.keys()) == {"MC_Axis001", "MC_Axis002"}
+
+        ctrl.chk_show_all_axes_trend.setChecked(True)
+        qapp.processEvents()
+        assert ctrl._axis_vel_curves["MC_Axis001"].isVisible() is True
+        assert ctrl._axis_vel_curves["MC_Axis002"].isVisible() is True
+
+        for step_idx in range(5):
+            snap = TelemetrySnapshot(
+                timestamp=float(step_idx + 1),
+                actual_pos=float(step_idx * 100.0),
+                actual_vel=1000.0,
+                actual_torque=10.0,
+                servo_on=True,
+                homed=True,
+                busy=True,
+                axis_error=False,
+                drive_fault=False,
+                error_id=0,
+                fault_message="",
+                poll_ms=10.0,
+                all_axes_status={
+                    "MC_Axis000": {"pos": 0.0, "vel": 1000.0, "torque": 10.0, "servo_on": True, "homed": True, "busy": True, "fault": False, "error_id": 0},
+                    "MC_Axis001": {"pos": 0.0, "vel": 2500.0 + step_idx, "torque": 12.0, "servo_on": True, "homed": True, "busy": True, "fault": False, "error_id": 0},
+                    "MC_Axis002": {"pos": 0.0, "vel": -1500.0, "torque": 8.0, "servo_on": True, "homed": True, "busy": True, "fault": False, "error_id": 0},
+                },
+            )
+            ctrl._on_telemetry_updated(snap)
+
+        assert len(ctrl._time_buf) == 5
+        assert len(ctrl._axis_vel_bufs["MC_Axis001"]) == 5
+        assert len(ctrl._axis_vel_bufs["MC_Axis002"]) == 5
+
+        # Switch active axis to MC_Axis001 -> curves update to MC_Axis000 & MC_Axis002 cleanly
+        ctrl.select_axis("MC_Axis001", persist=False)
+        qapp.processEvents()
+        assert set(ctrl._axis_vel_curves.keys()) == {"MC_Axis000", "MC_Axis002"}
+        assert len(ctrl._axis_vel_bufs["MC_Axis002"]) == 0
+    finally:
+        ctrl.apply_language("en", persist=False)
+        ctrl.shutdown()
+        ctrl.window.close()

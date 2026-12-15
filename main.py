@@ -125,6 +125,8 @@ class SoftHMIController(
         self._last_estop_active = False
         self._last_travel_blocked = False
         self._pending_toggle_writes: dict[str, tuple[bool, float]] = {}
+        self._axis_vel_bufs: dict[str, deque[float]] = {}
+        self._axis_vel_curves: dict[str, Any] = {}
         self._shutting_down: bool = False
         self._orphan_workers: list[PlcWorker] = []
 
@@ -394,6 +396,23 @@ class SoftHMIController(
         self.lbl_record_status = self._get(QLabel, "lbl_record_status")
         self.btn_pause_trend = self._get(QPushButton, "btn_pause_trend")
         self.chk_show_follow_err = self._get(QCheckBox, "chk_show_follow_err")
+        self.chk_show_all_axes_trend = QCheckBox(
+            t("chk.all_axes_trend"),
+            self.chk_show_follow_err.parentWidget(),
+        )
+        self.chk_show_all_axes_trend.setObjectName("chk_show_all_axes_trend")
+        trend_bar_lay = (
+            self.chk_show_follow_err.parentWidget().layout()
+            if self.chk_show_follow_err.parentWidget() is not None
+            else None
+        )
+        if trend_bar_lay is not None:
+            idx_fe = trend_bar_lay.indexOf(self.chk_show_follow_err)
+            if idx_fe >= 0:
+                trend_bar_lay.insertWidget(idx_fe + 1, self.chk_show_all_axes_trend)
+            else:
+                trend_bar_lay.addWidget(self.chk_show_all_axes_trend)
+        self.chk_show_all_axes_trend.setVisible(len(self._get_axes_list()) > 1)
         self.btn_export_chart = self._get(QPushButton, "btn_export_chart")
         self.btn_load_csv = self._get(QPushButton, "btn_load_csv")
         self.btn_export_report = self._get(QPushButton, "btn_export_report")
@@ -541,6 +560,7 @@ class SoftHMIController(
             name="Following Error (pls)",
         )
         self.curve_follow_err.setVisible(False)
+        self._sync_multi_axis_trend_curves()
 
         # Secondary ViewBox for Torque (%) on the right Y-axis
         self._torque_vb = pg.ViewBox()
@@ -709,6 +729,7 @@ class SoftHMIController(
         self.btn_record_csv.clicked.connect(self._on_record_csv_clicked)
         self.btn_pause_trend.clicked.connect(self._on_pause_trend_clicked)
         self.chk_show_follow_err.toggled.connect(self._on_show_follow_err_toggled)
+        self.chk_show_all_axes_trend.toggled.connect(self._on_show_all_axes_trend_toggled)
         self.btn_export_chart.clicked.connect(self._on_export_chart_clicked)
         self.btn_load_csv.clicked.connect(self._on_load_csv_clicked)
         self.btn_export_report.clicked.connect(self._on_export_report_clicked)
@@ -781,6 +802,7 @@ class SoftHMIController(
         self._vel_buf.clear()
         self._torque_buf.clear()
         self._follow_err_buf.clear()
+        self._clear_multi_axis_trend_bufs()
         self._peak_follow_err_pls = 0.0
         self._start_monotonic = time.monotonic()
         self._last_fault_active = False
@@ -1167,6 +1189,16 @@ class SoftHMIController(
         self._vel_buf.append(disp_vel)
         self._torque_buf.append(snap.actual_torque)
         self._follow_err_buf.append(self._scaler.to_display(follow_err))
+        for ax in self._get_axes_list():
+            aid = str(ax.get("axis_id", ""))
+            if not aid or aid == self._active_axis_id:
+                continue
+            buf = self._axis_vel_bufs.setdefault(aid, deque(maxlen=TREND_HISTORY_POINTS))
+            while len(buf) + 1 < len(self._time_buf):
+                buf.append(0.0)
+            st = snap.all_axes_status.get(aid)
+            vel_val = self._scaler.to_display(float(st.get("vel", 0.0) or 0.0)) if st is not None else 0.0
+            buf.append(vel_val)
 
         if not self._trend_paused:
             t_list = list(self._time_buf)
@@ -1178,6 +1210,8 @@ class SoftHMIController(
                 and len(self._follow_err_buf) == len(t_list)
             ):
                 self.curve_follow_err.setData(t_list, list(self._follow_err_buf))
+            if hasattr(self, "chk_show_all_axes_trend") and self.chk_show_all_axes_trend.isChecked():
+                self._refresh_multi_axis_trend_curves(t_list)
 
         if self._tuning_dialog is not None and shiboken6.isValid(self._tuning_dialog):
             self._tuning_dialog.update_following_error(follow_err, self._peak_follow_err_pls)
