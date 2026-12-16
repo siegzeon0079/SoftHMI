@@ -4,7 +4,8 @@
 **Protocol:** EtherNet/IP CIP Symbolic Tag Read/Write (zero-dependency `NativeCipTransport` `0x0A` batch default, or optional `aphyt` via `requirements-aphyt.txt`) + optional read-only FINS/UDP (`9600/UDP`) & USB Direct diagnostics  
 **HMI Stack:** PySide6 + Qt Designer (`main_window.ui`) + PyQtGraph + QThread (100 ms poll)  
 **HMI-First Focus:** SoftHMI is primarily a desktop HMI application that connects to any Omron NJ301-1100 exposing published global CIP variables (`Publish Only`). PLC-side ladder/ST additions are kept minimal and optional depending on which bench functions you drive from the HMI.  
-**Background Tests & Tasks Rule:** Always set a reasonable timer/timeout (`NotificationTimeoutSeconds`, e.g., `120`–`180` s for full `pytest` runs, `60` s for targeted test files or builds) when launching background tests or long-running tasks. If a test runner prints its final summary (`passed`/`skipped`) and stalls on teardown, inspect its task log and terminate the hung process rather than waiting indefinitely.
+**Background Tests & Tasks Rule:** Always set a reasonable timer/timeout (`NotificationTimeoutSeconds`, e.g., `120`–`180` s for full `pytest` runs, `60` s for targeted test files or builds) when launching background tests or long-running tasks. If a test runner prints its final summary (`passed`/`skipped`) and stalls on teardown, inspect its task log and terminate the hung process rather than waiting indefinitely.  
+**Task Decomposition & Model Rule:** Always break tasks into smaller, atomic subtasks that can be completed by Gemini Hydrogen (`[Model: Gemini Hydrogen]`); only use Gemini Neon for high-level planning, complex debugging, or cross-cutting architecture when a task cannot be decomposed further.
 
 ---
 
