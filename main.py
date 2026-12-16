@@ -494,11 +494,9 @@ class SoftHMIController(
         self.btn_usb_direct.setObjectName("btn_usb_direct")
         self.btn_fins_diag = QPushButton(t("btn.fins_diag"), self.btn_scan_drives.parentWidget())
         self.btn_fins_diag.setObjectName("btn_fins_diag")
-        diag_bar_lay = (
-            self.btn_scan_drives.parentWidget().layout()
-            if self.btn_scan_drives.parentWidget() is not None
-            else None
-        )
+        diag_bar_lay = self.window.findChild(QHBoxLayout, "layout_plc_tools_bar")
+        if diag_bar_lay is None and self.btn_scan_drives.parentWidget() is not None:
+            diag_bar_lay = self.btn_scan_drives.parentWidget().layout()
         if diag_bar_lay is not None:
             idx_scan = diag_bar_lay.indexOf(self.btn_scan_drives)
             if idx_scan >= 0:

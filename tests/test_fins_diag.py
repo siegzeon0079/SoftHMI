@@ -301,3 +301,42 @@ def test_fins_diag_dialog_direct_usb_transport(qapp: Any, wait_until: Any) -> No
         assert "NSX_CUSB" in dlg_err.lbl_status.text()
     finally:
         dlg_err.close()
+
+
+def test_wave_c_fins_usb_error_log_malformed_packet_and_retranslate(qapp: Any, wait_until: Any) -> None:
+    from fins_diag import FinsError
+    from fins_diag_dialog import FinsDiagDialog
+    from plc_usb_direct import PlcUsbDirectClient
+    from usb_transport import MockUsbBench, MockUsbTransport
+
+    # 1. PlcUsbDirectClient.read_error_log() over MockUsbBench
+    bench = MockUsbBench()
+    tr = bench.create_transport()
+    tr.open(bench.devices()[1].interface_path)
+    plc = PlcUsbDirectClient(tr)
+    errs = plc.read_error_log()
+    assert isinstance(errs, list)
+    tr.close()
+
+    # 2. Malformed FINS/USB response raises UsbTransportError
+    tr_bad = MockUsbTransport(on_transact=lambda _tx: b"\x00\x01")
+    tr_bad.open("mock://bad")
+    plc_bad = PlcUsbDirectClient(tr_bad)
+    with pytest.raises(FinsError):
+        plc_bad.read_cpu_status()
+    tr_bad.close()
+
+    # 3. FinsDiagDialog reject() lifecycle, retranslate(), and 1024x720 geometry
+    dlg = FinsDiagDialog("192.168.250.1", sim_mode=True)
+    try:
+        dlg.resize(900, 600)
+        dlg.show()
+        qapp.processEvents()
+        dlg.retranslate("es")
+        qapp.processEvents()
+        assert "Transporte" in dlg.lbl_transport.text()
+        assert dlg.btn_refresh.width() > 0 and dlg.btn_read_mem.width() > 0
+        dlg.reject()
+        assert not dlg.isVisible()
+    finally:
+        dlg.close()

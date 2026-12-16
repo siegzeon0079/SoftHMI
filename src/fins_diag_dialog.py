@@ -177,7 +177,7 @@ class FinsDiagDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle(t("dlg.fins_diag.title"))
-        self.setMinimumSize(780, 480)
+        self.setMinimumSize(700, 480)
         self._sim_mode = bool(sim_mode)
         self._usb_enumerator = usb_enumerator
         self._usb_transport_factory = usb_transport_factory
@@ -189,7 +189,8 @@ class FinsDiagDialog(QDialog):
         root.setSpacing(10)
 
         top_bar = QHBoxLayout()
-        top_bar.addWidget(QLabel(t("dlg.fins_diag.transport")))
+        self.lbl_transport = QLabel(t("dlg.fins_diag.transport"))
+        top_bar.addWidget(self.lbl_transport)
         self.cbo_transport = QComboBox()
         self.cbo_transport.addItem(t("dlg.fins_diag.transport_udp"), "udp")
         self.cbo_transport.addItem(t("dlg.fins_diag.transport_usb"), "usb")
@@ -197,20 +198,6 @@ class FinsDiagDialog(QDialog):
         if idx_mode >= 0:
             self.cbo_transport.setCurrentIndex(idx_mode)
         top_bar.addWidget(self.cbo_transport)
-
-        top_bar.addWidget(QLabel("PLC IP:"))
-        self.line_ip = QLineEdit(str(ip_address or "192.168.250.1").strip())
-        self.line_ip.setMinimumWidth(130)
-        top_bar.addWidget(self.line_ip)
-
-        top_bar.addWidget(QLabel("Port:"))
-        self.spin_port = QSpinBox()
-        self.spin_port.setRange(1, 65535)
-        self.spin_port.setValue(int(port))
-        top_bar.addWidget(self.spin_port)
-
-        self.btn_refresh = QPushButton(t("dlg.fins_diag.refresh"))
-        top_bar.addWidget(self.btn_refresh)
         top_bar.addStretch(1)
 
         self.lbl_mode_pill = QLabel("MODE: --")
@@ -220,6 +207,25 @@ class FinsDiagDialog(QDialog):
         top_bar.addWidget(self.lbl_mode_pill)
         root.addLayout(top_bar)
 
+        conn_bar = QHBoxLayout()
+        self.lbl_plc_ip = QLabel(t("dlg.fins_diag.plc_ip"))
+        conn_bar.addWidget(self.lbl_plc_ip)
+        self.line_ip = QLineEdit(str(ip_address or "192.168.250.1").strip())
+        self.line_ip.setMinimumWidth(130)
+        conn_bar.addWidget(self.line_ip)
+
+        self.lbl_port = QLabel(t("dlg.fins_diag.port"))
+        conn_bar.addWidget(self.lbl_port)
+        self.spin_port = QSpinBox()
+        self.spin_port.setRange(1, 65535)
+        self.spin_port.setValue(int(port))
+        conn_bar.addWidget(self.spin_port)
+
+        self.btn_refresh = QPushButton(t("dlg.fins_diag.refresh"))
+        conn_bar.addWidget(self.btn_refresh)
+        conn_bar.addStretch(1)
+        root.addLayout(conn_bar)
+
         info_row = QHBoxLayout()
         self.lbl_clock_status = QLabel("Clock: --")
         self.lbl_flags = QLabel("Fatal: 0x0000 | Non-Fatal: 0x0000")
@@ -227,9 +233,12 @@ class FinsDiagDialog(QDialog):
         info_row.addWidget(self.lbl_flags)
         root.addLayout(info_row)
 
-        root.addWidget(QLabel("CPU Error Log (FINS 2102):"))
+        self.lbl_error_log_hdr = QLabel(t("dlg.fins_diag.error_log_hdr"))
+        root.addWidget(self.lbl_error_log_hdr)
         self.tbl_errors = QTableWidget(0, 3)
-        self.tbl_errors.setHorizontalHeaderLabels(["Code", "Detail", "Timestamp"])
+        self.tbl_errors.setHorizontalHeaderLabels(
+            [t("dlg.fins_diag.col_code"), t("dlg.fins_diag.col_detail"), t("dlg.fins_diag.col_timestamp")]
+        )
         self.tbl_errors.setAlternatingRowColors(True)
         self.tbl_errors.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.tbl_errors.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -241,18 +250,21 @@ class FinsDiagDialog(QDialog):
         root.addWidget(self.tbl_errors)
 
         mem_bar = QHBoxLayout()
-        mem_bar.addWidget(QLabel("Area:"))
+        self.lbl_area = QLabel(t("dlg.fins_diag.area"))
+        mem_bar.addWidget(self.lbl_area)
         self.cbo_area = QComboBox()
         for area in FINS_AREA_CODES:
             self.cbo_area.addItem(area, area)
         mem_bar.addWidget(self.cbo_area)
 
-        mem_bar.addWidget(QLabel("Address:"))
+        self.lbl_address = QLabel(t("dlg.fins_diag.address"))
+        mem_bar.addWidget(self.lbl_address)
         self.spin_addr = QSpinBox()
         self.spin_addr.setRange(0, 32767)
         mem_bar.addWidget(self.spin_addr)
 
-        mem_bar.addWidget(QLabel("Count:"))
+        self.lbl_count = QLabel(t("dlg.fins_diag.count"))
+        mem_bar.addWidget(self.lbl_count)
         self.spin_count = QSpinBox()
         self.spin_count.setRange(1, 64)
         self.spin_count.setValue(8)
@@ -264,7 +276,14 @@ class FinsDiagDialog(QDialog):
         root.addLayout(mem_bar)
 
         self.tbl_memory = QTableWidget(0, 4)
-        self.tbl_memory.setHorizontalHeaderLabels(["Address", "Hex", "Unsigned (U16)", "Signed (INT16)"])
+        self.tbl_memory.setHorizontalHeaderLabels(
+            [
+                t("dlg.fins_diag.col_addr"),
+                t("dlg.fins_diag.col_hex"),
+                t("dlg.fins_diag.col_u16"),
+                t("dlg.fins_diag.col_i16"),
+            ]
+        )
         self.tbl_memory.setAlternatingRowColors(True)
         self.tbl_memory.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         mem_hdr = self.tbl_memory.horizontalHeader()
@@ -293,6 +312,37 @@ class FinsDiagDialog(QDialog):
         is_usb = self.cbo_transport.currentData() == "usb"
         self.line_ip.setEnabled(not is_usb)
         self.spin_port.setEnabled(not is_usb)
+
+    def retranslate(self, lang: str | None = None) -> None:
+        """Update all dialog labels, headers, and buttons for the given language."""
+        self.setWindowTitle(t("dlg.fins_diag.title", lang=lang))
+        self.lbl_transport.setText(t("dlg.fins_diag.transport", lang=lang))
+        self.cbo_transport.setItemText(0, t("dlg.fins_diag.transport_udp", lang=lang))
+        self.cbo_transport.setItemText(1, t("dlg.fins_diag.transport_usb", lang=lang))
+        self.lbl_plc_ip.setText(t("dlg.fins_diag.plc_ip", lang=lang))
+        self.lbl_port.setText(t("dlg.fins_diag.port", lang=lang))
+        self.btn_refresh.setText(t("dlg.fins_diag.refresh", lang=lang))
+        self.lbl_error_log_hdr.setText(t("dlg.fins_diag.error_log_hdr", lang=lang))
+        self.tbl_errors.setHorizontalHeaderLabels(
+            [
+                t("dlg.fins_diag.col_code", lang=lang),
+                t("dlg.fins_diag.col_detail", lang=lang),
+                t("dlg.fins_diag.col_timestamp", lang=lang),
+            ]
+        )
+        self.lbl_area.setText(t("dlg.fins_diag.area", lang=lang))
+        self.lbl_address.setText(t("dlg.fins_diag.address", lang=lang))
+        self.lbl_count.setText(t("dlg.fins_diag.count", lang=lang))
+        self.btn_read_mem.setText(t("dlg.fins_diag.read_mem", lang=lang))
+        self.tbl_memory.setHorizontalHeaderLabels(
+            [
+                t("dlg.fins_diag.col_addr", lang=lang),
+                t("dlg.fins_diag.col_hex", lang=lang),
+                t("dlg.fins_diag.col_u16", lang=lang),
+                t("dlg.fins_diag.col_i16", lang=lang),
+            ]
+        )
+        self.btn_close.setText(t("dlg.common.close", lang=lang))
 
     def set_connection_context(self, ip_address: str, sim_mode: bool) -> None:
         """Update target PLC IP and simulation mode flag."""

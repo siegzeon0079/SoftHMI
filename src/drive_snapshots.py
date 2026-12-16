@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -58,10 +60,32 @@ class DriveSnapshot:
 
 
 def save_drive_snapshot(snapshot: DriveSnapshot, path: Path) -> Path:
-    """Persist a ``DriveSnapshot`` to UTF-8 JSON."""
+    """Atomically persist a ``DriveSnapshot`` to UTF-8 JSON."""
     out = Path(path)
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(snapshot.to_dict(), indent=2), encoding="utf-8")
+    payload = json.dumps(snapshot.to_dict(), indent=2)
+    tmp_path: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=out.parent,
+            prefix=f".{out.stem}_",
+            suffix=".tmp",
+            delete=False,
+        ) as fh:
+            tmp_path = fh.name
+            fh.write(payload)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, out)
+        tmp_path = None
+    finally:
+        if tmp_path is not None:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
     return out
 
 

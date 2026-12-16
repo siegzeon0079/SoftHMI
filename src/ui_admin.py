@@ -202,6 +202,10 @@ class AdminMixin:
         self.btn_reload_ui.setEnabled(perms.can_use_designer)
         if hasattr(self, "btn_usb_direct"):
             self.btn_usb_direct.setEnabled(perms.can_use_designer)
+        if not perms.can_use_designer:
+            usb_dlg = getattr(self, "_usb_direct_dialog", None)
+            if usb_dlg is not None and shiboken6.isValid(usb_dlg):
+                usb_dlg.close()
 
         self.cbo_tag_profile.setEnabled(perms.can_edit_tag_profile and is_idle)
         self.chk_sim_mode.setEnabled(perms.can_edit_connection and is_idle)

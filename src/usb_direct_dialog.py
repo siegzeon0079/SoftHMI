@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 import sys
 import threading
@@ -16,8 +19,10 @@ from PySide6.QtWidgets import (
     QDialog,
     QDoubleSpinBox,
     QFileDialog,
+    QGridLayout,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -262,7 +267,7 @@ class UsbDirectDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle(t("dlg.usb_direct.title"))
-        self.setMinimumSize(860, 580)
+        self.setMinimumSize(760, 540)
         self._enumerator = enumerator
         self._transport_factory = transport_factory
         self._allow_hardware_writes = bool(allow_hardware_writes)
@@ -277,19 +282,17 @@ class UsbDirectDialog(QDialog):
         self._jog_active: bool = False
         self._pending_jog_stop: bool = False
         self._last_recovered_plc_ip: str = ""
+        self._last_ip_copy_result: tuple[bool, str] | None = None
         self._trace_logger: UsbTraceLogger | None = None
         self._mock_bench = MockUsbBench()
 
         root = QVBoxLayout(self)
         root.setSpacing(10)
 
-        lbl_info = QLabel(
-            "USB Direct bench tool (PTUsbDrvS7 / NSX_CUSB). EtherNet/IP CIP remains the primary "
-            "100 ms cyclic motion transport. Hardware USB writes are locked until Phase 13.6 trace verification."
-        )
-        lbl_info.setWordWrap(True)
-        lbl_info.setStyleSheet("color: #93c5fd; font-weight: 600;")
-        root.addWidget(lbl_info)
+        self.lbl_info = QLabel(t("dlg.usb_direct.info_banner"))
+        self.lbl_info.setWordWrap(True)
+        self.lbl_info.setStyleSheet("color: #93c5fd; font-weight: 600;")
+        root.addWidget(self.lbl_info)
 
         options_row = QHBoxLayout()
         self.chk_auto_refresh = QCheckBox(t("dlg.usb_direct.auto_refresh"))
@@ -309,7 +312,14 @@ class UsbDirectDialog(QDialog):
 
         self.tbl_devices = QTableWidget(0, 6)
         self.tbl_devices.setHorizontalHeaderLabels(
-            ["Kind", "VID:PID", "Device Name", "Driver", "Health", "Interface / Instance"]
+            [
+                t("dlg.usb_direct.col_kind"),
+                t("dlg.usb_direct.col_vid_pid"),
+                t("dlg.usb_direct.col_device_name"),
+                t("dlg.usb_direct.col_driver"),
+                t("dlg.usb_direct.col_health"),
+                t("dlg.usb_direct.col_interface"),
+            ]
         )
         self.tbl_devices.setAlternatingRowColors(True)
         self.tbl_devices.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -325,46 +335,48 @@ class UsbDirectDialog(QDialog):
         tab_devices = QWidget()
         dev_lay = QVBoxLayout(tab_devices)
 
-        btn_row = QHBoxLayout()
+        btn_grid = QGridLayout()
+        btn_grid.setSpacing(6)
         self.btn_refresh = QPushButton(t("dlg.usb_direct.refresh"))
         self.btn_probe = QPushButton(t("dlg.usb_direct.probe"))
-        self.btn_g5_dump = QPushButton("Dump G5 Snapshot...")
-        self.btn_plc_status = QPushButton("Read PLC USB Status")
+        self.btn_g5_dump = QPushButton(t("dlg.usb_direct.g5_dump"))
+        self.btn_plc_status = QPushButton(t("dlg.usb_direct.plc_status"))
         self.btn_read_plc_ip = QPushButton(t("dlg.usb_direct.read_plc_ip"))
         self.btn_copy_ip_hmi = QPushButton(t("dlg.usb_direct.copy_ip_hmi"))
         self.btn_copy_ip_hmi.setEnabled(False)
-        for b in (
-            self.btn_refresh,
-            self.btn_probe,
-            self.btn_g5_dump,
-            self.btn_plc_status,
-            self.btn_read_plc_ip,
-            self.btn_copy_ip_hmi,
+        for idx_b, b in enumerate(
+            (
+                self.btn_refresh,
+                self.btn_probe,
+                self.btn_g5_dump,
+                self.btn_plc_status,
+                self.btn_read_plc_ip,
+                self.btn_copy_ip_hmi,
+            )
         ):
-            btn_row.addWidget(b)
-        btn_row.addStretch(1)
-        dev_lay.addLayout(btn_row)
+            btn_grid.addWidget(b, idx_b // 3, idx_b % 3)
+        dev_lay.addLayout(btn_grid)
 
-        cn1_row = QHBoxLayout()
+        cn1_grid = QGridLayout()
+        cn1_grid.setSpacing(6)
         self.chk_widen_fe = QCheckBox(t("dlg.usb_direct.widen_fe"))
         self.btn_disable_cn1 = QPushButton(t("dlg.usb_direct.disable_cn1"))
         self.btn_restore_snapshot = QPushButton(t("dlg.usb_direct.restore_snapshot"))
         self.btn_compare_smc2 = QPushButton(t("dlg.usb_direct.compare_smc2"))
-        cn1_row.addWidget(self.btn_disable_cn1)
-        cn1_row.addWidget(self.btn_restore_snapshot)
-        cn1_row.addWidget(self.btn_compare_smc2)
-        cn1_row.addWidget(self.chk_widen_fe)
-        cn1_row.addStretch(1)
-        dev_lay.addLayout(cn1_row)
+        cn1_grid.addWidget(self.btn_disable_cn1, 0, 0)
+        cn1_grid.addWidget(self.btn_restore_snapshot, 0, 1)
+        cn1_grid.addWidget(self.btn_compare_smc2, 0, 2)
+        cn1_grid.addWidget(self.chk_widen_fe, 1, 0, 1, 3)
+        dev_lay.addLayout(cn1_grid)
 
-        presets_row = QHBoxLayout()
+        presets_row = QGridLayout()
+        presets_row.setSpacing(6)
         self.btn_torque_cap_30 = QPushButton(t("dlg.usb_direct.torque_cap_30"))
         self.btn_restore_cn1_defaults = QPushButton(t("dlg.usb_direct.restore_cn1_defaults"))
         self.btn_clone_drive = QPushButton(t("dlg.usb_direct.clone_drive"))
-        presets_row.addWidget(self.btn_torque_cap_30)
-        presets_row.addWidget(self.btn_restore_cn1_defaults)
-        presets_row.addWidget(self.btn_clone_drive)
-        presets_row.addStretch(1)
+        presets_row.addWidget(self.btn_torque_cap_30, 0, 0)
+        presets_row.addWidget(self.btn_restore_cn1_defaults, 0, 1)
+        presets_row.addWidget(self.btn_clone_drive, 0, 2)
         dev_lay.addLayout(presets_row)
 
         self.txt_output = QPlainTextEdit()
@@ -378,7 +390,7 @@ class UsbDirectDialog(QDialog):
         self.line_pn_filter = QLineEdit()
         self.line_pn_filter.setPlaceholderText(t("dlg.usb_direct.pn_search"))
         self.cbo_pn_category = QComboBox()
-        self.cbo_pn_category.addItem("All Categories", "")
+        self.cbo_pn_category.addItem(t("dlg.usb_direct.pn_all_categories"), "")
         pn_entries = list_writable_g5_usb_params()
         for cat in sorted({spec.category or "Other" for _, spec in pn_entries}):
             self.cbo_pn_category.addItem(cat, cat)
@@ -388,7 +400,16 @@ class UsbDirectDialog(QDialog):
 
         self.tbl_pn_editor = QTableWidget(0, 8)
         self.tbl_pn_editor.setHorizontalHeaderLabels(
-            ["Param", "CoE", "Description", "Attr", "Current", "New Value", "Unit", "Range"]
+            [
+                t("dlg.usb_direct.col_param"),
+                t("dlg.usb_direct.col_coe"),
+                t("dlg.usb_direct.col_desc"),
+                t("dlg.usb_direct.col_attr"),
+                t("dlg.usb_direct.col_current"),
+                t("dlg.usb_direct.col_new_val"),
+                t("dlg.usb_direct.col_unit"),
+                t("dlg.usb_direct.col_range"),
+            ]
         )
         self.tbl_pn_editor.setAlternatingRowColors(True)
         self.tbl_pn_editor.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -398,21 +419,23 @@ class UsbDirectDialog(QDialog):
         pn_hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         pn_lay.addWidget(self.tbl_pn_editor, 1)
 
-        pn_btn_row = QHBoxLayout()
+        pn_btn_row = QGridLayout()
+        pn_btn_row.setSpacing(6)
         self.btn_pn_read_all = QPushButton(t("dlg.usb_direct.pn_read_all"))
         self.btn_pn_write_edited = QPushButton(t("dlg.usb_direct.pn_write_edited"))
         self.btn_pn_save_eeprom = QPushButton(t("dlg.usb_direct.pn_save_eeprom"))
         self.btn_pn_apply_config = QPushButton(t("dlg.usb_direct.pn_apply_config"))
         self.btn_pn_factory_restore = QPushButton(t("dlg.usb_direct.pn_factory_restore"))
-        for b in (
-            self.btn_pn_read_all,
-            self.btn_pn_write_edited,
-            self.btn_pn_save_eeprom,
-            self.btn_pn_apply_config,
-            self.btn_pn_factory_restore,
+        for idx_p, b in enumerate(
+            (
+                self.btn_pn_read_all,
+                self.btn_pn_write_edited,
+                self.btn_pn_save_eeprom,
+                self.btn_pn_apply_config,
+                self.btn_pn_factory_restore,
+            )
         ):
-            pn_btn_row.addWidget(b)
-        pn_btn_row.addStretch(1)
+            pn_btn_row.addWidget(b, idx_p // 3, idx_p % 3)
         pn_lay.addLayout(pn_btn_row)
         self.tab_usb.addTab(tab_pn, t("dlg.usb_direct.tab_pn_editor"))
 
@@ -442,7 +465,14 @@ class UsbDirectDialog(QDialog):
         st_lay.addWidget(self.lbl_g5_sto_io)
 
         self.tbl_alarm_history = QTableWidget(0, 4)
-        self.tbl_alarm_history.setHorizontalHeaderLabels(["Slot", "Code", "Fault", "Corrective Action"])
+        self.tbl_alarm_history.setHorizontalHeaderLabels(
+            [
+                t("dlg.usb_direct.col_slot"),
+                t("dlg.usb_direct.col_code"),
+                t("dlg.usb_direct.col_fault"),
+                t("dlg.usb_direct.col_action"),
+            ]
+        )
         self.tbl_alarm_history.setAlternatingRowColors(True)
         self.tbl_alarm_history.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.tbl_alarm_history.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -464,7 +494,8 @@ class UsbDirectDialog(QDialog):
         jog_lay.addWidget(self.lbl_jog_gate_warning)
 
         jog_params_row = QHBoxLayout()
-        jog_params_row.addWidget(QLabel("Speed (<=100 RPM):"))
+        self.lbl_jog_speed = QLabel(t("dlg.usb_direct.jog_speed_lbl"))
+        jog_params_row.addWidget(self.lbl_jog_speed)
         self.spin_usb_jog_rpm = QDoubleSpinBox()
         self.spin_usb_jog_rpm.setRange(1.0, 100.0)
         self.spin_usb_jog_rpm.setDecimals(0)
@@ -472,7 +503,8 @@ class UsbDirectDialog(QDialog):
         self.spin_usb_jog_rpm.setSuffix(" RPM")
         jog_params_row.addWidget(self.spin_usb_jog_rpm)
 
-        jog_params_row.addWidget(QLabel("Torque Cap (<=30%):"))
+        self.lbl_jog_torque = QLabel(t("dlg.usb_direct.jog_torque_lbl"))
+        jog_params_row.addWidget(self.lbl_jog_torque)
         self.spin_usb_jog_torque = QDoubleSpinBox()
         self.spin_usb_jog_torque.setRange(1.0, 30.0)
         self.spin_usb_jog_torque.setDecimals(1)
@@ -566,6 +598,94 @@ class UsbDirectDialog(QDialog):
         if 0 <= row < len(self._devices):
             return self._devices[row]
         return self._devices[0] if self._devices else None
+
+    def _require_selected_device(self) -> OmronUsbDevice | None:
+        dev = self._selected_device()
+        if dev is None:
+            self.txt_output.setPlainText(t("dlg.usb_direct.no_device"))
+        return dev
+
+    def retranslate(self, lang: str | None = None) -> None:
+        """Update all dialog labels, tabs, table headers, and buttons for ``lang``."""
+        self.setWindowTitle(t("dlg.usb_direct.title", lang=lang))
+        self.lbl_info.setText(t("dlg.usb_direct.info_banner", lang=lang))
+        self.chk_auto_refresh.setText(t("dlg.usb_direct.auto_refresh", lang=lang))
+        self.chk_mock_bench.setText(t("dlg.usb_direct.mock_bench", lang=lang))
+        self.chk_trace_log.setText(t("dlg.usb_direct.trace_log", lang=lang))
+        self.tbl_devices.setHorizontalHeaderLabels(
+            [
+                t("dlg.usb_direct.col_kind", lang=lang),
+                t("dlg.usb_direct.col_vid_pid", lang=lang),
+                t("dlg.usb_direct.col_device_name", lang=lang),
+                t("dlg.usb_direct.col_driver", lang=lang),
+                t("dlg.usb_direct.col_health", lang=lang),
+                t("dlg.usb_direct.col_interface", lang=lang),
+            ]
+        )
+        self.tab_usb.setTabText(0, t("dlg.usb_direct.tab_devices", lang=lang))
+        self.tab_usb.setTabText(1, t("dlg.usb_direct.tab_pn_editor", lang=lang))
+        self.tab_usb.setTabText(2, t("dlg.usb_direct.tab_status", lang=lang))
+        self.tab_usb.setTabText(3, t("dlg.usb_direct.tab_jog", lang=lang))
+        self.btn_refresh.setText(t("dlg.usb_direct.refresh", lang=lang))
+        self.btn_probe.setText(t("dlg.usb_direct.probe", lang=lang))
+        self.btn_g5_dump.setText(t("dlg.usb_direct.g5_dump", lang=lang))
+        self.btn_plc_status.setText(t("dlg.usb_direct.plc_status", lang=lang))
+        self.btn_read_plc_ip.setText(t("dlg.usb_direct.read_plc_ip", lang=lang))
+        self.btn_copy_ip_hmi.setText(t("dlg.usb_direct.copy_ip_hmi", lang=lang))
+        self.btn_disable_cn1.setText(t("dlg.usb_direct.disable_cn1", lang=lang))
+        self.btn_restore_snapshot.setText(t("dlg.usb_direct.restore_snapshot", lang=lang))
+        self.btn_compare_smc2.setText(t("dlg.usb_direct.compare_smc2", lang=lang))
+        self.chk_widen_fe.setText(t("dlg.usb_direct.widen_fe", lang=lang))
+        self.btn_torque_cap_30.setText(t("dlg.usb_direct.torque_cap_30", lang=lang))
+        self.btn_restore_cn1_defaults.setText(t("dlg.usb_direct.restore_cn1_defaults", lang=lang))
+        self.btn_clone_drive.setText(t("dlg.usb_direct.clone_drive", lang=lang))
+        self.line_pn_filter.setPlaceholderText(t("dlg.usb_direct.pn_search", lang=lang))
+        self.cbo_pn_category.setItemText(0, t("dlg.usb_direct.pn_all_categories", lang=lang))
+        self.tbl_pn_editor.setHorizontalHeaderLabels(
+            [
+                t("dlg.usb_direct.col_param", lang=lang),
+                t("dlg.usb_direct.col_coe", lang=lang),
+                t("dlg.usb_direct.col_desc", lang=lang),
+                t("dlg.usb_direct.col_attr", lang=lang),
+                t("dlg.usb_direct.col_current", lang=lang),
+                t("dlg.usb_direct.col_new_val", lang=lang),
+                t("dlg.usb_direct.col_unit", lang=lang),
+                t("dlg.usb_direct.col_range", lang=lang),
+            ]
+        )
+        self.btn_pn_read_all.setText(t("dlg.usb_direct.pn_read_all", lang=lang))
+        self.btn_pn_write_edited.setText(t("dlg.usb_direct.pn_write_edited", lang=lang))
+        self.btn_pn_save_eeprom.setText(t("dlg.usb_direct.pn_save_eeprom", lang=lang))
+        self.btn_pn_apply_config.setText(t("dlg.usb_direct.pn_apply_config", lang=lang))
+        self.btn_pn_factory_restore.setText(t("dlg.usb_direct.pn_factory_restore", lang=lang))
+        self.btn_status_refresh.setText(t("dlg.usb_direct.status_refresh", lang=lang))
+        self.tbl_alarm_history.setHorizontalHeaderLabels(
+            [
+                t("dlg.usb_direct.col_slot", lang=lang),
+                t("dlg.usb_direct.col_code", lang=lang),
+                t("dlg.usb_direct.col_fault", lang=lang),
+                t("dlg.usb_direct.col_action", lang=lang),
+            ]
+        )
+        self.lbl_jog_gate_warning.setText(t("dlg.usb_direct.jog_warning", lang=lang))
+        self.lbl_jog_speed.setText(t("dlg.usb_direct.jog_speed_lbl", lang=lang))
+        self.lbl_jog_torque.setText(t("dlg.usb_direct.jog_torque_lbl", lang=lang))
+        self.chk_usb_jog_safety_ack.setText(t("dlg.usb_direct.jog_safety_ack", lang=lang))
+        self.btn_usb_jog_rev.setText(t("dlg.usb_direct.jog_rev", lang=lang))
+        self.btn_usb_jog_fwd.setText(t("dlg.usb_direct.jog_fwd", lang=lang))
+        self.btn_usb_jog_stop.setText(t("dlg.usb_direct.jog_stop", lang=lang))
+        self.btn_cancel_op.setText(t("dlg.usb_direct.cancel", lang=lang))
+        self.btn_close.setText(t("dlg.common.close", lang=lang))
+
+    @contextmanager
+    def _device_transport_ctx(self, dev: OmronUsbDevice) -> Iterator[UsbDirectTransport]:
+        tr: UsbDirectTransport | None = None
+        try:
+            tr = self._open_device_transport(dev)
+            yield tr
+        finally:
+            if tr is not None:
+                tr.close()
 
     def _set_busy(self, busy: bool) -> None:
         for w in (
@@ -745,9 +865,8 @@ class UsbDirectDialog(QDialog):
 
     @Slot()
     def _on_pn_read_all_clicked(self) -> None:
-        dev = self._selected_device()
+        dev = self._require_selected_device()
         if dev is None:
-            self.txt_output.setPlainText("No Omron USB device selected.")
             return
         codes = [code for code, _ in self._pn_entries]
 
@@ -785,9 +904,8 @@ class UsbDirectDialog(QDialog):
 
     @Slot()
     def _on_pn_write_edited_clicked(self) -> None:
-        dev = self._selected_device()
+        dev = self._require_selected_device()
         if dev is None:
-            self.txt_output.setPlainText("No Omron USB device selected.")
             return
         updates: dict[str, int] = {}
         for row_idx in range(self.tbl_pn_editor.rowCount()):
@@ -809,13 +927,23 @@ class UsbDirectDialog(QDialog):
         if not updates:
             self.lbl_op_status.setText("No edited parameters to write.")
             return
+        preview = ", ".join(f"{k}={v}" for k, v in list(updates.items())[:12])
+        if len(updates) > 12:
+            preview += f", ... (+{len(updates) - 12} more)"
+        reply = QMessageBox.question(
+            self,
+            t("dlg.usb_direct.pn_write_edited"),
+            t("dlg.usb_direct.pn_write_confirm", count=len(updates), preview=preview),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
 
         def _work(
             progress_cb: Callable[[int, int, str], None], cancel_check: Callable[[], bool]
         ) -> list[tuple[str, int]]:
-            tr: UsbDirectTransport | None = None
-            try:
-                tr = self._open_device_transport(dev)
+            with self._device_transport_ctx(dev) as tr:
                 client = G5UsbDirectClient(tr, allow_hardware_writes=self._effective_allow_writes(tr))
                 return client.write_parameters(
                     updates,
@@ -823,9 +951,6 @@ class UsbDirectDialog(QDialog):
                     progress_cb=progress_cb,
                     cancel_check=cancel_check,
                 )
-            finally:
-                if tr is not None:
-                    tr.close()
 
         def _done(written: list[tuple[str, int]]) -> None:
             written_map = dict(written)
@@ -846,24 +971,27 @@ class UsbDirectDialog(QDialog):
 
     @Slot()
     def _on_pn_save_eeprom_clicked(self) -> None:
-        dev = self._selected_device()
+        dev = self._require_selected_device()
         if dev is None:
-            self.txt_output.setPlainText("No Omron USB device selected.")
+            return
+        reply = QMessageBox.question(
+            self,
+            t("dlg.usb_direct.pn_save_eeprom"),
+            t("dlg.usb_direct.pn_save_eeprom_confirm"),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
             return
 
         def _work(progress_cb: Callable[[int, int, str], None], cancel_check: Callable[[], bool]) -> str:
             if cancel_check():
                 raise UsbOperationCancelledError("EEPROM save cancelled.")
-            tr: UsbDirectTransport | None = None
-            try:
-                tr = self._open_device_transport(dev)
+            with self._device_transport_ctx(dev) as tr:
                 client = G5UsbDirectClient(tr, allow_hardware_writes=self._effective_allow_writes(tr))
                 progress_cb(1, 1, "1010:01")
                 client.save_eeprom()
                 return "Saved G5 parameters to EEPROM (1010:01)."
-            finally:
-                if tr is not None:
-                    tr.close()
 
         def _done(msg: str) -> None:
             self.lbl_op_status.setText(msg)
@@ -873,24 +1001,27 @@ class UsbDirectDialog(QDialog):
 
     @Slot()
     def _on_pn_apply_config_clicked(self) -> None:
-        dev = self._selected_device()
+        dev = self._require_selected_device()
         if dev is None:
-            self.txt_output.setPlainText("No Omron USB device selected.")
+            return
+        reply = QMessageBox.question(
+            self,
+            t("dlg.usb_direct.pn_apply_config"),
+            t("dlg.usb_direct.pn_apply_config_confirm"),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
             return
 
         def _work(progress_cb: Callable[[int, int, str], None], cancel_check: Callable[[], bool]) -> str:
             if cancel_check():
                 raise UsbOperationCancelledError("Apply Config cancelled.")
-            tr: UsbDirectTransport | None = None
-            try:
-                tr = self._open_device_transport(dev)
+            with self._device_transport_ctx(dev) as tr:
                 client = G5UsbDirectClient(tr, allow_hardware_writes=self._effective_allow_writes(tr))
                 progress_cb(1, 1, "4100:00")
                 client.apply_config()
                 return "Applied Attribute C Config (4100:00). Cycle power if prompted."
-            finally:
-                if tr is not None:
-                    tr.close()
 
         def _done(msg: str) -> None:
             self.lbl_op_status.setText(msg)
@@ -900,9 +1031,8 @@ class UsbDirectDialog(QDialog):
 
     @Slot()
     def _on_pn_factory_restore_clicked(self) -> None:
-        dev = self._selected_device()
+        dev = self._require_selected_device()
         if dev is None:
-            self.txt_output.setPlainText("No Omron USB device selected.")
             return
         reply = QMessageBox.warning(
             self,
@@ -913,20 +1043,23 @@ class UsbDirectDialog(QDialog):
         )
         if reply != QMessageBox.StandardButton.Yes:
             return
+        typed, ok = QInputDialog.getText(
+            self,
+            t("dlg.usb_direct.pn_factory_restore"),
+            t("dlg.usb_direct.pn_factory_type_confirm"),
+        )
+        if not ok or typed.strip() != "RESTORE":
+            self.lbl_op_status.setText("Factory restore cancelled.")
+            return
 
         def _work(progress_cb: Callable[[int, int, str], None], cancel_check: Callable[[], bool]) -> str:
             if cancel_check():
                 raise UsbOperationCancelledError("Factory restore cancelled.")
-            tr: UsbDirectTransport | None = None
-            try:
-                tr = self._open_device_transport(dev)
+            with self._device_transport_ctx(dev) as tr:
                 client = G5UsbDirectClient(tr, allow_hardware_writes=self._effective_allow_writes(tr))
                 progress_cb(1, 1, "1011:01")
                 client.restore_factory_defaults(save_eeprom=True)
                 return f"Factory defaults restored (1011:01) & saved to EEPROM. {t('dlg.usb_direct.cn1_power_cycle')}"
-            finally:
-                if tr is not None:
-                    tr.close()
 
         def _done(msg: str) -> None:
             self.lbl_op_status.setText(msg)
@@ -936,9 +1069,8 @@ class UsbDirectDialog(QDialog):
 
     @Slot()
     def _on_status_refresh_clicked(self) -> None:
-        dev = self._selected_device()
+        dev = self._require_selected_device()
         if dev is None:
-            self.txt_output.setPlainText("No Omron USB device selected.")
             return
 
         def _work(progress_cb: Callable[[int, int, str], None], cancel_check: Callable[[], bool]) -> Any:
@@ -1104,9 +1236,8 @@ class UsbDirectDialog(QDialog):
     def _on_usb_jog_pressed(self, direction: int) -> None:
         if not self._is_usb_jog_transport_unlocked() or not self.chk_usb_jog_safety_ack.isChecked():
             return
-        dev = self._selected_device()
+        dev = self._require_selected_device()
         if dev is None:
-            self.txt_output.setPlainText("No Omron USB device selected.")
             return
         rpm = float(self.spin_usb_jog_rpm.value())
         torque = float(self.spin_usb_jog_torque.value())
@@ -1303,9 +1434,8 @@ class UsbDirectDialog(QDialog):
 
     @Slot()
     def _on_probe_clicked(self) -> None:
-        dev = self._selected_device()
+        dev = self._require_selected_device()
         if dev is None:
-            self.txt_output.setPlainText("No Omron USB device selected.")
             return
 
         def _work(progress_cb: Callable[[int, int, str], None], cancel_check: Callable[[], bool]) -> dict[str, Any]:
@@ -1322,22 +1452,16 @@ class UsbDirectDialog(QDialog):
 
     @Slot()
     def _on_g5_dump_clicked(self) -> None:
-        dev = self._selected_device()
+        dev = self._require_selected_device()
         if dev is None:
-            self.txt_output.setPlainText("No Omron USB device selected.")
             return
 
         def _work(progress_cb: Callable[[int, int, str], None], cancel_check: Callable[[], bool]) -> Any:
-            tr: UsbDirectTransport | None = None
-            try:
-                tr = self._open_device_transport(dev)
+            with self._device_transport_ctx(dev) as tr:
                 return G5UsbDirectClient(tr).dump_parameters(
                     progress_cb=progress_cb,
                     cancel_check=cancel_check,
                 )
-            finally:
-                if tr is not None:
-                    tr.close()
 
         def _done(snap: Any) -> None:
             self.g5_snapshot_captured.emit(snap)
@@ -1361,9 +1485,8 @@ class UsbDirectDialog(QDialog):
 
     @Slot()
     def _on_plc_status_clicked(self) -> None:
-        dev = self._selected_device()
+        dev = self._require_selected_device()
         if dev is None:
-            self.txt_output.setPlainText("No Omron USB device selected.")
             return
 
         def _work(progress_cb: Callable[[int, int, str], None], cancel_check: Callable[[], bool]) -> tuple[Any, Any]:
@@ -1396,9 +1519,8 @@ class UsbDirectDialog(QDialog):
 
     @Slot()
     def _on_read_plc_ip_clicked(self) -> None:
-        dev = self._selected_device()
+        dev = self._require_selected_device()
         if dev is None:
-            self.txt_output.setPlainText("No Omron USB device selected.")
             return
 
         def _work(progress_cb: Callable[[int, int, str], None], cancel_check: Callable[[], bool]) -> Any:
@@ -1426,20 +1548,32 @@ class UsbDirectDialog(QDialog):
 
         self._start_async_op("Recover PLC IP", _work, _done)
 
+    def set_ip_copy_result(self, ok: bool, message: str) -> None:
+        """Record the host HMI's acceptance or refusal of a recovered PLC IP."""
+        self._last_ip_copy_result = (bool(ok), str(message))
+
     @Slot()
     def _on_copy_ip_hmi_clicked(self) -> None:
         if not self._last_recovered_plc_ip:
             return
+        self._last_ip_copy_result = None
         self.plc_ip_recovered.emit(self._last_recovered_plc_ip)
-        msg = t("dlg.usb_direct.ip_copied", ip=self._last_recovered_plc_ip)
+        if self._last_ip_copy_result is None:
+            msg = t("dlg.usb_direct.ip_copied", ip=self._last_recovered_plc_ip)
+        else:
+            _ok, msg = self._last_ip_copy_result
         self.lbl_op_status.setText(msg)
         self.txt_output.setPlainText(msg)
 
+    @staticmethod
+    def _timestamped_backup_path(prefix: str) -> Path:
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
+        return writable_app_dir() / "logs" / f"{prefix}_{stamp}.json"
+
     @Slot()
     def _on_disable_cn1_clicked(self) -> None:
-        dev = self._selected_device()
+        dev = self._require_selected_device()
         if dev is None:
-            self.txt_output.setPlainText("No Omron USB device selected.")
             return
         reply = QMessageBox.warning(
             self,
@@ -1452,12 +1586,10 @@ class UsbDirectDialog(QDialog):
             return
         widen_fe = self.chk_widen_fe.isChecked()
         use_mock_dry_run = self.chk_mock_bench.isChecked() and not self._allow_hardware_writes
-        backup_path = writable_app_dir() / "logs" / "g5_cn1_pre_backup.json"
+        backup_path = self._timestamped_backup_path("g5_cn1_pre_backup")
 
         def _work(progress_cb: Callable[[int, int, str], None], cancel_check: Callable[[], bool]) -> dict[str, Any]:
-            tr: UsbDirectTransport | None = None
-            try:
-                tr = self._open_device_transport(dev)
+            with self._device_transport_ctx(dev) as tr:
                 client = G5UsbDirectClient(tr, allow_hardware_writes=self._allow_hardware_writes)
                 return client.apply_no_cn1_preset(
                     widen_following_error=widen_fe,
@@ -1466,9 +1598,6 @@ class UsbDirectDialog(QDialog):
                     progress_cb=progress_cb,
                     cancel_check=cancel_check,
                 )
-            finally:
-                if tr is not None:
-                    tr.close()
 
         def _done(res: dict[str, Any]) -> None:
             self.g5_snapshot_captured.emit(res["backup_snapshot"])
@@ -1500,9 +1629,8 @@ class UsbDirectDialog(QDialog):
         apply_fn: Callable[[G5UsbDirectClient, Path, bool, Callable[[int, int, str], None], Callable[[], bool]], dict[str, Any]],
         applied_label: str,
     ) -> None:
-        dev = self._selected_device()
+        dev = self._require_selected_device()
         if dev is None:
-            self.txt_output.setPlainText("No Omron USB device selected.")
             return
         reply = QMessageBox.warning(
             self,
@@ -1514,17 +1642,12 @@ class UsbDirectDialog(QDialog):
         if reply != QMessageBox.StandardButton.Yes:
             return
         use_mock_dry_run = self.chk_mock_bench.isChecked() and not self._allow_hardware_writes
-        backup_path = writable_app_dir() / "logs" / backup_filename
+        backup_path = self._timestamped_backup_path(backup_filename)
 
         def _work(progress_cb: Callable[[int, int, str], None], cancel_check: Callable[[], bool]) -> dict[str, Any]:
-            tr: UsbDirectTransport | None = None
-            try:
-                tr = self._open_device_transport(dev)
+            with self._device_transport_ctx(dev) as tr:
                 client = G5UsbDirectClient(tr, allow_hardware_writes=self._allow_hardware_writes)
                 return apply_fn(client, backup_path, use_mock_dry_run, progress_cb, cancel_check)
-            finally:
-                if tr is not None:
-                    tr.close()
 
         def _done(res: dict[str, Any]) -> None:
             self.g5_snapshot_captured.emit(res["backup_snapshot"])
@@ -1552,7 +1675,7 @@ class UsbDirectDialog(QDialog):
             op_name="Torque cap 30%",
             confirm_title=t("dlg.usb_direct.torque_cap_30"),
             confirm_body=t("dlg.usb_direct.torque_cap_confirm_body"),
-            backup_filename="g5_torque_cap_pre_backup.json",
+            backup_filename="g5_torque_cap_pre_backup",
             apply_fn=lambda client, bp, dry, pcb, cchk: client.apply_torque_cap_preset(
                 limit_percent=30.0,
                 backup_path=bp,
@@ -1569,7 +1692,7 @@ class UsbDirectDialog(QDialog):
             op_name="Restore factory CN1",
             confirm_title=t("dlg.usb_direct.restore_cn1_defaults"),
             confirm_body=t("dlg.usb_direct.restore_cn1_confirm_body"),
-            backup_filename="g5_factory_cn1_pre_backup.json",
+            backup_filename="g5_factory_cn1_pre_backup",
             apply_fn=lambda client, bp, dry, pcb, cchk: client.apply_factory_cn1_preset(
                 backup_path=bp,
                 dry_run=dry,
@@ -1635,9 +1758,8 @@ class UsbDirectDialog(QDialog):
 
     @Slot()
     def _on_compare_smc2_clicked(self) -> None:
-        dev = self._selected_device()
+        dev = self._require_selected_device()
         if dev is None:
-            self.txt_output.setPlainText("No Omron USB device selected.")
             return
         in_path, _ = QFileDialog.getOpenFileName(
             self,
@@ -1681,9 +1803,8 @@ class UsbDirectDialog(QDialog):
 
     @Slot()
     def _on_restore_snapshot_clicked(self) -> None:
-        dev = self._selected_device()
+        dev = self._require_selected_device()
         if dev is None:
-            self.txt_output.setPlainText("No Omron USB device selected.")
             return
         in_path, _ = QFileDialog.getOpenFileName(
             self,
@@ -1748,9 +1869,8 @@ class UsbDirectDialog(QDialog):
 
     @Slot()
     def _on_clone_drive_clicked(self) -> None:
-        dev = self._selected_device()
+        dev = self._require_selected_device()
         if dev is None:
-            self.txt_output.setPlainText("No Omron USB device selected.")
             return
         in_path, _ = QFileDialog.getOpenFileName(
             self,
@@ -1768,7 +1888,8 @@ class UsbDirectDialog(QDialog):
             return
 
         sanitized_snap, stripped = sanitize_snapshot_for_clone(source_snap)
-        backup_path = writable_app_dir() / "logs" / "g5_clone_target_backup.json"
+        use_mock_dry_run = self.chk_mock_bench.isChecked() and not self._allow_hardware_writes
+        backup_path = self._timestamped_backup_path("g5_clone_target_backup")
 
         def _read_target(
             progress_cb: Callable[[int, int, str], None], cancel_check: Callable[[], bool]
@@ -1787,30 +1908,34 @@ class UsbDirectDialog(QDialog):
             def _work(
                 progress_cb: Callable[[int, int, str], None], cancel_check: Callable[[], bool]
             ) -> dict[str, Any]:
-                tr: UsbDirectTransport | None = None
-                try:
-                    tr = self._open_device_transport(dev)
+                with self._device_transport_ctx(dev) as tr:
                     client = G5UsbDirectClient(tr, allow_hardware_writes=self._effective_allow_writes(tr))
                     return client.clone_from_snapshot(
                         source_snap,
                         target_backup_path=backup_path,
                         save_eeprom=True,
-                        dry_run=False,
+                        dry_run=use_mock_dry_run,
                         progress_cb=progress_cb,
                         cancel_check=cancel_check,
                     )
-                finally:
-                    if tr is not None:
-                        tr.close()
 
             def _done(res: dict[str, Any]) -> None:
                 self.g5_snapshot_captured.emit(res["backup_snapshot"])
-                lines = [
-                    f"Cloned {len(res['written'])} parameters from {snap_path.name} -> {res['target_model']} "
-                    f"(stripped {len(stripped)} identity/RO keys).",
-                    f"Target backup saved: {res['backup_path']}",
-                    t("dlg.usb_direct.cn1_power_cycle"),
-                ]
+                if res.get("dry_run"):
+                    planned = res.get("planned_keys", [])
+                    lines = [
+                        f"[MOCK BENCH DRY-RUN] {res['target_model']} — {len(planned)} planned clone writes "
+                        f"(stripped {len(stripped)} identity/RO keys):",
+                        *(f"  {code}" for code in planned[:20]),
+                        f"Target backup saved: {res['backup_path']}",
+                    ]
+                else:
+                    lines = [
+                        f"Cloned {len(res['written'])} parameters from {snap_path.name} -> {res['target_model']} "
+                        f"(stripped {len(stripped)} identity/RO keys).",
+                        f"Target backup saved: {res['backup_path']}",
+                        t("dlg.usb_direct.cn1_power_cycle"),
+                    ]
                 self.txt_output.setPlainText("\n".join(lines))
 
             self._start_async_op("Clone G5 drive", _work, _done)

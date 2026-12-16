@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QFileDialog, QTableWidgetItem
 from alarm_manager import AlarmRecord
 from app_paths import writable_app_dir
 from fins_diag_dialog import FinsDiagDialog
+from i18n import t
 from ui_constants import MAX_ALARM_ROWS
 from usb_direct_dialog import UsbDirectDialog
 from user_roles import get_permissions
@@ -30,7 +31,7 @@ class DiagnosticsMixin:
         self._rebuild_alarm_table()
         if keep_unacked and self._alarm_mgr.unacked_count() > 0:
             self.statusbar.showMessage(
-                f"Cleared acknowledged entries; {self._alarm_mgr.unacked_count()} unacknowledged alarm(s) retained."
+                t("diag.alarms_retained", count=self._alarm_mgr.unacked_count())
             )
 
     @Slot(bool)
@@ -69,7 +70,7 @@ class DiagnosticsMixin:
         logs_dir.mkdir(parents=True, exist_ok=True)
         path_str, selected_filter = QFileDialog.getSaveFileName(
             self.window,
-            "Export Alarm History",
+            t("diag.export_alarms_title"),
             str(logs_dir / "alarm_history.csv"),
             "CSV Files (*.csv);;JSON Files (*.json)",
         )
@@ -79,7 +80,7 @@ class DiagnosticsMixin:
         if "JSON" in selected_filter and target.suffix.lower() != ".json":
             target = target.with_suffix(".json")
         self.export_alarm_history(target)
-        self.statusbar.showMessage(f"Exported alarm history to {target.name}")
+        self.statusbar.showMessage(t("diag.alarms_exported", filename=target.name))
 
     def export_alarm_history(self, target_path: Path) -> Path:
         """Export persisted alarm history to CSV or JSON based on file extension."""
@@ -106,18 +107,40 @@ class DiagnosticsMixin:
         dlg.show()
 
     @Slot(str)
-    def _on_usb_plc_ip_recovered(self, ip_address: str) -> None:
+    def _on_usb_plc_ip_recovered(self, ip_address: str) -> bool:
+        import shiboken6
+
+        from i18n import t
+
+        usb_dlg = getattr(self, "_usb_direct_dialog", None)
+        has_usb_dlg = usb_dlg is not None and shiboken6.isValid(usb_dlg)
+
         if not get_permissions(self._active_role).can_edit_connection:
-            return
+            msg = t("dlg.usb_direct.ip_copy_blocked_role")
+            self.statusbar.showMessage(msg)
+            if has_usb_dlg:
+                usb_dlg.set_ip_copy_result(False, msg)
+            return False
+        if self.worker is not None:
+            msg = t("dlg.usb_direct.ip_copy_blocked_connected")
+            self.statusbar.showMessage(msg)
+            if has_usb_dlg:
+                usb_dlg.set_ip_copy_result(False, msg)
+            return False
         try:
             clean_ip = str(ipaddress.IPv4Address(str(ip_address or "").strip()))
         except ValueError:
-            return
+            if has_usb_dlg:
+                usb_dlg.set_ip_copy_result(False, "Invalid IPv4 address.")
+            return False
         self.line_plc_ip.setText(clean_ip)
         self._config["plc_ip"] = clean_ip
-        msg = f"Updated Main HMI PLC IP from USB: {clean_ip}"
+        msg = t("dlg.usb_direct.ip_copied", ip=clean_ip)
         self.statusbar.showMessage(msg)
+        if has_usb_dlg:
+            usb_dlg.set_ip_copy_result(True, msg)
         _ui_log.info(msg)
+        return True
 
     @Slot()
     def _on_fins_diag_clicked(self) -> None:

@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from i18n import G5_CATEGORY_ES, get_language, normalize_language
-from plc_worker import DEFAULT_TAG_PROFILE, TAG_PROFILES
+from tag_profiles import DEFAULT_TAG_PROFILE, TAG_PROFILES
 
 
 class Smc2ReadError(Exception):

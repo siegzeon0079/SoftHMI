@@ -282,6 +282,10 @@ class CustomizationMixin:
 
         if hasattr(self, "_rebuild_demo_recipe_menu"):
             self._rebuild_demo_recipe_menu(lang=clean_lang)
+        for attr in ("_usb_direct_dialog", "_fins_diag_dialog"):
+            dlg = getattr(self, attr, None)
+            if dlg is not None and shiboken6.isValid(dlg) and hasattr(dlg, "retranslate"):
+                dlg.retranslate(clean_lang)
         self.hw_topology.update()
         self.motor_gauge.update()
         self.travel_bar.update()
