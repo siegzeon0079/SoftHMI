@@ -1464,6 +1464,30 @@
             </property>
            </spacer>
           </item>
+         </layout>
+        </item>
+        <item>
+         <layout class="QHBoxLayout" name="layout_telemetry_status_bar">
+          <item>
+           <widget class="QLabel" name="lbl_cursor_readout">
+            <property name="text">
+             <string>Cursor: hover over chart to inspect</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <spacer name="spacer_telemetry_status">
+            <property name="orientation">
+             <enum>Qt::Horizontal</enum>
+            </property>
+            <property name="sizeHint" stdset="0">
+             <size>
+              <width>20</width>
+              <height>20</height>
+             </size>
+            </property>
+           </spacer>
+          </item>
           <item>
            <widget class="QLabel" name="lbl_peak_stats">
             <property name="text">
@@ -1479,13 +1503,6 @@
            </widget>
           </item>
          </layout>
-        </item>
-        <item>
-         <widget class="QLabel" name="lbl_cursor_readout">
-          <property name="text">
-           <string>Cursor: hover over chart to inspect</string>
-          </property>
-         </widget>
         </item>
         <item>
          <widget class="QFrame" name="frame_trend_chart">

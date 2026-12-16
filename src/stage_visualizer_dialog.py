@@ -5,8 +5,9 @@ from __future__ import annotations
 from typing import Any
 
 from PySide6.QtCore import QPointF, Qt, Slot
-from PySide6.QtGui import QColor, QPainter, QPaintEvent, QPen
+from PySide6.QtGui import QColor, QMouseEvent, QPainter, QPaintEvent, QPen, QWheelEvent
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDialog,
     QHBoxLayout,
@@ -23,8 +24,11 @@ from stage_visualizer import (
     VIEW_SIDE_XZ,
     VIEW_TOP_XY,
     TrajectoryBuffer,
+    compute_viewport_bounds,
     extract_sequence_waypoints,
     extract_xyz_from_snapshot,
+    format_distance_pls,
+    nice_scale_step,
     project_point_3d,
 )
 from tag_profiles import TelemetrySnapshot
@@ -42,6 +46,13 @@ class StageCanvasWidget(QWidget):
         self._limits: tuple[float, float, float] = (500_000.0, 500_000.0, 500_000.0)
         self._labels: tuple[str, str, str] = ("X", "Y", "Z")
         self._current_xyz: tuple[float, float, float] = (0.0, 0.0, 0.0)
+        self._auto_fit: bool = True
+        self._zoom_factor: float = 1.0
+
+    def reset_zoom(self) -> None:
+        """Reset interactive wheel zoom back to 1.0x."""
+        self._zoom_factor = 1.0
+        self.update()
 
     def set_scene(
         self,
@@ -52,6 +63,7 @@ class StageCanvasWidget(QWidget):
         limits: tuple[float, float, float],
         labels: tuple[str, str, str],
         current_xyz: tuple[float, float, float],
+        auto_fit: bool = True,
     ) -> None:
         """Update scene geometry and trigger a repaint."""
         self._view_mode = view_mode if view_mode in VALID_VIEWS else VIEW_TOP_XY
@@ -60,12 +72,27 @@ class StageCanvasWidget(QWidget):
         self._limits = limits
         self._labels = labels
         self._current_xyz = current_xyz
+        self._auto_fit = bool(auto_fit)
         self.update()
+
+    def wheelEvent(self, event: QWheelEvent) -> None:  # noqa: N802
+        delta = event.angleDelta().y()
+        if delta == 0:
+            return
+        factor = 1.15 if delta > 0 else (1.0 / 1.15)
+        self._zoom_factor = max(0.2, min(20.0, self._zoom_factor * factor))
+        self.update()
+        event.accept()
+
+    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        self.reset_zoom()
+        event.accept()
 
     def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802
         del event
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setClipRect(self.rect())
         w = float(self.width())
         h = float(self.height())
         p.fillRect(self.rect(), QColor("#0f172a"))
@@ -75,21 +102,18 @@ class StageCanvasWidget(QWidget):
         usable_h = max(40.0, h - 2.0 * margin)
 
         lx, ly, lz = self._limits
-        corners_3d = [
-            (sx * lx, sy * ly, sz * lz)
-            for sx in (-1.0, 1.0)
-            for sy in (-1.0, 1.0)
-            for sz in (-1.0, 1.0)
-        ]
-        all_pts = corners_3d + self._trail + self._waypoints + [self._current_xyz]
-        proj = [project_point_3d(x, y, z, self._view_mode) for x, y, z in all_pts]
-        xs = [pt[0] for pt in proj]
-        ys = [pt[1] for pt in proj]
-        min_x, max_x = min(xs), max(xs)
-        min_y, max_y = min(ys), max(ys)
+        min_x, max_x, min_y, max_y = compute_viewport_bounds(
+            self._trail,
+            self._waypoints,
+            self._current_xyz,
+            self._limits,
+            self._view_mode,
+            auto_fit=self._auto_fit,
+        )
         span_x = max(1.0, max_x - min_x)
         span_y = max(1.0, max_y - min_y)
-        scale = min(usable_w / span_x, usable_h / span_y)
+        base_scale = min(usable_w / span_x, usable_h / span_y)
+        scale = base_scale * self._zoom_factor
         cx = (min_x + max_x) * 0.5
         cy = (min_y + max_y) * 0.5
 
@@ -102,6 +126,21 @@ class StageCanvasWidget(QWidget):
         o = to_screen(0.0, 0.0, 0.0)
         p.drawLine(QPointF(margin, o.y()), QPointF(w - margin, o.y()))
         p.drawLine(QPointF(o.x(), margin), QPointF(o.x(), h - margin))
+
+        # Origin axis triad (X=red, Y=green, Z=blue)
+        triad_len = max(100.0, (min(usable_w, usable_h) * 0.14) / max(scale, 1e-9))
+        triad_axes: list[tuple[tuple[float, float, float], str, str]] = [
+            ((triad_len, 0.0, 0.0), "#f87171", "X"),
+        ]
+        if self._view_mode != VIEW_SIDE_XZ:
+            triad_axes.append(((0.0, triad_len, 0.0), "#34d399", "Y"))
+        if self._view_mode != VIEW_TOP_XY:
+            triad_axes.append(((0.0, 0.0, triad_len), "#60a5fa", "Z"))
+        for vec, color_hex, axis_lbl in triad_axes:
+            tip = to_screen(*vec)
+            p.setPen(QPen(QColor(color_hex), 1.6))
+            p.drawLine(o, tip)
+            p.drawText(QPointF(tip.x() + 4.0, tip.y() - 2.0), axis_lbl)
 
         # Bounding box / stage limits
         p.setPen(QPen(QColor("#334155"), 1.2, Qt.PenStyle.DashLine))
@@ -160,6 +199,19 @@ class StageCanvasWidget(QWidget):
             20,
             f"View: {self._view_mode.upper()} | Axes: {ax}, {ay}, {az} | Trail pts: {len(self._trail)}",
         )
+
+        # Dynamic scale bar (bottom-left)
+        step_pls = nice_scale_step(90.0 / max(scale, 1e-9))
+        bar_px = max(24.0, min(180.0, step_pls * scale))
+        bar_x0 = 14.0
+        bar_y = h - 14.0
+        p.setPen(QPen(QColor("#cbd5e1"), 2.0))
+        p.drawLine(QPointF(bar_x0, bar_y), QPointF(bar_x0 + bar_px, bar_y))
+        p.drawLine(QPointF(bar_x0, bar_y - 4.0), QPointF(bar_x0, bar_y + 2.0))
+        p.drawLine(QPointF(bar_x0 + bar_px, bar_y - 4.0), QPointF(bar_x0 + bar_px, bar_y + 2.0))
+        zoom_suffix = f" ({self._zoom_factor:.1f}x)" if abs(self._zoom_factor - 1.0) >= 0.05 else ""
+        p.setPen(QColor("#cbd5e1"))
+        p.drawText(QPointF(bar_x0, bar_y - 7.0), f"{format_distance_pls(step_pls)}{zoom_suffix}")
         p.end()
 
 
@@ -197,6 +249,10 @@ class StageVisualizerDialog(QDialog):
 
         self.btn_clear_trail = QPushButton(t("dlg.stage_viz.clear_trail"))
         top.addWidget(self.btn_clear_trail)
+
+        self.chk_auto_fit = QCheckBox(t("dlg.stage_viz.auto_fit"))
+        self.chk_auto_fit.setChecked(True)
+        top.addWidget(self.chk_auto_fit)
         top.addStretch(1)
 
         self.lbl_coords = QLabel("X: 0.0 | Y: 0.0 | Z: 0.0 pls")
@@ -216,6 +272,7 @@ class StageVisualizerDialog(QDialog):
 
         self.cbo_view.currentIndexChanged.connect(self._on_view_changed)
         self.btn_clear_trail.clicked.connect(self.clear_trail)
+        self.chk_auto_fit.toggled.connect(self._on_auto_fit_toggled)
 
         self.set_axes(axes)
         if sequence_steps is not None:
@@ -262,6 +319,12 @@ class StageVisualizerDialog(QDialog):
     def clear_trail(self) -> None:
         """Clear recorded toolhead trajectory points."""
         self._buffer.clear()
+        self.canvas.reset_zoom()
+        self._repaint_canvas()
+
+    @Slot()
+    def _on_auto_fit_toggled(self) -> None:
+        self.canvas.reset_zoom()
         self._repaint_canvas()
 
     def update_snapshot(self, snap: TelemetrySnapshot) -> None:
@@ -279,4 +342,5 @@ class StageVisualizerDialog(QDialog):
             limits=self._limits,
             labels=self._labels,
             current_xyz=self._buffer.latest(),
+            auto_fit=self.chk_auto_fit.isChecked(),
         )

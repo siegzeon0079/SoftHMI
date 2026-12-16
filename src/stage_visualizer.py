@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import deque
+import math
 from typing import Any
 
 from tag_profiles import TelemetrySnapshot
@@ -25,6 +26,115 @@ def project_point_3d(x: float, y: float, z: float, view: str = VIEW_TOP_XY) -> t
         # Right-handed isometric projection with +Z pointing upward
         return ((float(x) - float(y)) * _COS30, float(z) - (float(x) + float(y)) * _SIN30)
     return (float(x), float(y))
+
+
+def nice_scale_step(raw_step: float) -> float:
+    """Round a positive step size to a clean ``1 / 2 / 5 × 10^n`` value."""
+    val = float(raw_step)
+    if not math.isfinite(val) or val <= 1.0:
+        return 1.0
+    exp = math.floor(math.log10(val))
+    base = 10.0 ** exp
+    frac = val / base
+    if frac <= 1.5:
+        mult = 1.0
+    elif frac <= 3.5:
+        mult = 2.0
+    elif frac <= 7.5:
+        mult = 5.0
+    else:
+        mult = 10.0
+    return max(1.0, mult * base)
+
+
+def format_distance_pls(val: float) -> str:
+    """Format a pulse distance compactly for canvas scale bars."""
+    v = abs(float(val))
+    if v >= 1_000_000.0:
+        scaled = v / 1_000_000.0
+        txt = f"{scaled:.0f}" if abs(scaled - round(scaled)) < 1e-6 else f"{scaled:.1f}"
+        return f"{txt}M pls"
+    if v >= 1_000.0:
+        scaled = v / 1_000.0
+        txt = f"{scaled:.0f}" if abs(scaled - round(scaled)) < 1e-6 else f"{scaled:.1f}"
+        return f"{txt}k pls"
+    return f"{v:.0f} pls"
+
+
+def compute_viewport_bounds(
+    trail: list[tuple[float, float, float]],
+    waypoints: list[tuple[float, float, float]],
+    current_xyz: tuple[float, float, float],
+    limits: tuple[float, float, float],
+    view: str = VIEW_TOP_XY,
+    *,
+    auto_fit: bool = True,
+    pad_ratio: float = 0.15,
+) -> tuple[float, float, float, float]:
+    """Compute projected 2D ``(min_x, max_x, min_y, max_y)`` viewport bounds.
+
+    When ``auto_fit`` is True, bounds tightly frame the origin, live trail,
+    planned waypoints, and current toolhead instead of shrinking everything
+    inside the full ``±travel_limit_pls`` cube.
+    """
+    lx, ly, lz = (max(1000.0, float(v)) for v in limits)
+    active_pts: list[tuple[float, float, float]] = [
+        (0.0, 0.0, 0.0),
+        *trail,
+        *waypoints,
+        current_xyz,
+    ]
+
+    if not auto_fit:
+        corners_3d = [
+            (sx * lx, sy * ly, sz * lz)
+            for sx in (-1.0, 1.0)
+            for sy in (-1.0, 1.0)
+            for sz in (-1.0, 1.0)
+        ]
+        proj = [project_point_3d(x, y, z, view) for x, y, z in (corners_3d + active_pts)]
+        xs = [pt[0] for pt in proj]
+        ys = [pt[1] for pt in proj]
+        min_x, max_x = min(xs), max(xs)
+        min_y, max_y = min(ys), max(ys)
+        pad_x = max(1.0, max_x - min_x) * 0.05
+        pad_y = max(1.0, max_y - min_y) * 0.05
+        return (min_x - pad_x, max_x + pad_x, min_y - pad_y, max_y + pad_y)
+
+    proj = [project_point_3d(x, y, z, view) for x, y, z in active_pts]
+    xs = [pt[0] for pt in proj]
+    ys = [pt[1] for pt in proj]
+    min_x, max_x = min(xs), max(xs)
+    min_y, max_y = min(ys), max(ys)
+    raw_span = max(max_x - min_x, max_y - min_y)
+
+    if raw_span <= 1.0:
+        idle_lx = min(lx, 50_000.0)
+        idle_ly = min(ly, 50_000.0)
+        idle_lz = min(lz, 50_000.0)
+        idle_corners = [
+            (sx * idle_lx, sy * idle_ly, sz * idle_lz)
+            for sx in (-1.0, 1.0)
+            for sy in (-1.0, 1.0)
+            for sz in (-1.0, 1.0)
+        ]
+        idle_proj = [project_point_3d(x, y, z, view) for x, y, z in idle_corners]
+        xs = [pt[0] for pt in idle_proj]
+        ys = [pt[1] for pt in idle_proj]
+        min_x, max_x = min(xs), max(xs)
+        min_y, max_y = min(ys), max(ys)
+        pad_x = max(1.0, max_x - min_x) * 0.05
+        pad_y = max(1.0, max_y - min_y) * 0.05
+        return (min_x - pad_x, max_x + pad_x, min_y - pad_y, max_y + pad_y)
+
+    min_axis_span = max(1000.0, 0.25 * raw_span)
+    span_x = max(min_axis_span, max_x - min_x)
+    span_y = max(min_axis_span, max_y - min_y)
+    cx = (min_x + max_x) * 0.5
+    cy = (min_y + max_y) * 0.5
+    half_x = span_x * 0.5 * (1.0 + 2.0 * max(0.0, float(pad_ratio)))
+    half_y = span_y * 0.5 * (1.0 + 2.0 * max(0.0, float(pad_ratio)))
+    return (cx - half_x, cx + half_x, cy - half_y, cy + half_y)
 
 
 class TrajectoryBuffer:

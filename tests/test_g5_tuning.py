@@ -143,8 +143,21 @@ def test_tab2_follow_err_overlay_and_1024x720_clearance(tmp_path: Path) -> None:
         assert ctrl._drive_params_dialog.btn_tuning_assistant.isEnabled()
         ctrl._drive_params_dialog.close()
 
-        # Verify Tab 2 toolbar clearance at 1024x720
-        assert ctrl.chk_show_follow_err.width() > 40
-        assert ctrl.btn_reset_peaks.x() + ctrl.btn_reset_peaks.width() <= ctrl.window.width()
+        # Verify Tab 2 toolbar & status bar clearance at 1024x720 in EN and ES
+        from PySide6.QtWidgets import QTabWidget
+
+        tab_main = ctrl.window.findChild(QTabWidget, "tab_main")
+        assert tab_main is not None
+        tab_main.setCurrentIndex(1)
+        for lang in ("en", "es"):
+            ctrl.apply_language(lang, persist=False)
+            app.processEvents()
+            assert ctrl.chk_show_follow_err.width() > 40
+            assert ctrl.btn_export_report.x() + ctrl.btn_export_report.width() <= ctrl.window.width()
+            assert not ctrl.lbl_peak_stats.geometry().intersects(ctrl.btn_reset_peaks.geometry())
+            assert not ctrl.lbl_cursor_readout.geometry().intersects(ctrl.lbl_peak_stats.geometry())
+            assert ctrl.lbl_peak_stats.x() + ctrl.lbl_peak_stats.width() <= ctrl.btn_reset_peaks.x()
+            assert ctrl.btn_reset_peaks.x() + ctrl.btn_reset_peaks.width() <= ctrl.window.width()
+        ctrl.apply_language("en", persist=False)
     finally:
         ctrl.shutdown()

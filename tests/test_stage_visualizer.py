@@ -21,8 +21,11 @@ from stage_visualizer import (
     VIEW_SIDE_XZ,
     VIEW_TOP_XY,
     TrajectoryBuffer,
+    compute_viewport_bounds,
     extract_sequence_waypoints,
     extract_xyz_from_snapshot,
+    format_distance_pls,
+    nice_scale_step,
     project_point_3d,
 )
 from stage_visualizer_dialog import StageVisualizerDialog
@@ -86,6 +89,32 @@ def test_stage_projection_buffer_and_waypoints() -> None:
         (0.0, 2500.0, 0.0),
     ]
 
+    assert nice_scale_step(0.4) == 1.0
+    assert nice_scale_step(18_000.0) == 20_000.0
+    assert nice_scale_step(420_000.0) == 500_000.0
+    assert format_distance_pls(500.0) == "500 pls"
+    assert format_distance_pls(20_000.0) == "20k pls"
+    assert format_distance_pls(1_500_000.0) == "1.5M pls"
+
+    limits = (5_000_000.0, 5_000_000.0, 5_000_000.0)
+    trail = [(0.0, 0.0, 0.0), (1_000_000.0, 500_000.0, 0.0)]
+    for v in (VIEW_TOP_XY, VIEW_ISO_3D):
+        fx0, fx1, fy0, fy1 = compute_viewport_bounds(
+            trail, [], trail[-1], limits, v, auto_fit=True
+        )
+        lx0, lx1, ly0, ly1 = compute_viewport_bounds(
+            trail, [], trail[-1], limits, v, auto_fit=False
+        )
+        assert (fx1 - fx0) < 2_000_000.0
+        assert (fy1 - fy0) < 2_000_000.0
+        assert (lx1 - lx0) >= 10_000_000.0
+        assert (ly1 - ly0) >= 10_000_000.0
+
+    ix0, ix1, iy0, iy1 = compute_viewport_bounds(
+        [(0.0, 0.0, 0.0)], [], (0.0, 0.0, 0.0), limits, VIEW_ISO_3D, auto_fit=True
+    )
+    assert (ix1 - ix0) > 1000.0 and (iy1 - iy0) > 1000.0
+
 
 def test_stage_visualizer_dialog_multi_axis_hook_and_spec(qapp: Any) -> None:
     axes = [default_axis_config(0).to_dict(), default_axis_config(1).to_dict(), default_axis_config(2).to_dict()]
@@ -96,10 +125,17 @@ def test_stage_visualizer_dialog_multi_axis_hook_and_spec(qapp: Any) -> None:
     for pos_x, pos_y, pos_z in ((0.0, 0.0, 0.0), (50_000.0, 25_000.0, 10_000.0), (120_000.0, 80_000.0, 30_000.0)):
         dlg.update_snapshot(_make_snap(pos_x, pos_y, pos_z))
 
+    assert dlg.chk_auto_fit.isChecked() is True
     for view in (VIEW_TOP_XY, VIEW_SIDE_XZ, VIEW_ISO_3D):
         dlg.set_view_mode(view)
         qapp.processEvents()
         assert not dlg.canvas.grab().isNull()
+
+    dlg.chk_auto_fit.setChecked(False)
+    qapp.processEvents()
+    assert not dlg.canvas.grab().isNull()
+    dlg.chk_auto_fit.setChecked(True)
+    qapp.processEvents()
 
     assert "120,000.0" in dlg.lbl_coords.text()
     dlg.clear_trail()
