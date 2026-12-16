@@ -522,6 +522,7 @@ class MockUsbBench:
         self.statusword: int = 0x0250  # CiA 402 Switch-On Disabled (Servo OFF)
         self.active_alarm: int = 0
         self.alarm_history: tuple[int, ...] = (0xF727, 0xF016)
+        self.bench_jog_state: tuple[int, int, int] = (0, 0, 0)
         self.g5_params: dict[tuple[int, int], int] = self._default_g5_params()
 
     def devices(self) -> list[Any]:
@@ -590,6 +591,10 @@ class MockUsbBench:
                     struct.pack("<H", code) for code in self.alarm_history
                 )
                 return _pack_g5_reply(node, mode, cmd, payload)
+            if cmd == 0x30:  # G5_USB_CMD_BENCH_JOG
+                direction, speed_rpm, torque_tenths = struct.unpack_from("<bHH", data, 0)
+                self.bench_jog_state = (int(direction), int(speed_rpm), int(torque_tenths))
+                return _pack_g5_reply(node, mode, cmd, b"\x00")
         raise UsbTransportError(f"Unsupported mock G5 USB command 0x{cmd:02X}.")
 
     def _handle_plc(self, req: bytes) -> bytes:

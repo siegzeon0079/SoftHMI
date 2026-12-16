@@ -1043,3 +1043,62 @@ def test_g5_usb_three_drive_clone_workflow_and_cli(
         assert (tmp_path / "logs" / "g5_clone_target_backup.json").is_file()
     finally:
         dlg.close()
+
+
+def test_g5_usb_bench_test_jog_safety_gates_and_mock_hold_to_run(qapp: Any, wait_until: Any) -> None:
+    from g5_usb_direct import G5UsbDirectClient
+    from usb_direct_dialog import UsbDirectDialog
+    from usb_transport import MockUsbBench
+
+    bench = MockUsbBench()
+    tr = bench.create_transport()
+    tr.open("mock://usb/g5_kn02h")
+
+    # 1. Double-lock: requires both allow_hardware_writes=True and hardware_trace_verified=True
+    with pytest.raises(UsbTransportError, match="Phase 13.6"):
+        G5UsbDirectClient(tr, allow_hardware_writes=False).bench_test_jog(1, hardware_trace_verified=True)
+    with pytest.raises(UsbTransportError, match="trace verification"):
+        G5UsbDirectClient(tr, allow_hardware_writes=True).bench_test_jog(1, hardware_trace_verified=False)
+
+    client = G5UsbDirectClient(tr, allow_hardware_writes=True)
+    # Bounds enforcement: <= 30% torque and <= 100 RPM
+    with pytest.raises(ValueError, match="torque limit"):
+        client.bench_test_jog(1, speed_rpm=30.0, torque_limit_pct=35.0, hardware_trace_verified=True)
+    with pytest.raises(ValueError, match="speed"):
+        client.bench_test_jog(1, speed_rpm=120.0, torque_limit_pct=20.0, hardware_trace_verified=True)
+
+    res = client.bench_test_jog(-1, speed_rpm=45.0, torque_limit_pct=25.0, hardware_trace_verified=True)
+    assert res["direction"] == -1 and res["torque_tenths"] == 250
+    assert bench.g5_params[(0x60E0, 0)] == 250
+    assert bench.g5_params[(0x60E1, 0)] == 250
+    assert bench.bench_jog_state == (-1, 45, 250)
+
+    client.bench_test_jog_stop(hardware_trace_verified=True)
+    assert bench.bench_jog_state == (0, 0, 0)
+
+    # 2. Dialog Tab 3 locked on real hardware by default, unlocked on Mock Bench with safety ack
+    dlg_real = UsbDirectDialog(enumerator=lambda: bench.devices(), mock_bench=False)
+    try:
+        dlg_real.chk_usb_jog_safety_ack.setChecked(True)
+        assert dlg_real.btn_usb_jog_fwd.isEnabled() is False
+        assert dlg_real.btn_usb_jog_rev.isEnabled() is False
+    finally:
+        dlg_real.close()
+
+    dlg_mock = UsbDirectDialog(enumerator=lambda: [], mock_bench=True)
+    try:
+        assert dlg_mock.tab_usb.count() >= 4
+        assert dlg_mock.btn_usb_jog_fwd.isEnabled() is False
+        dlg_mock.chk_usb_jog_safety_ack.setChecked(True)
+        assert dlg_mock.btn_usb_jog_fwd.isEnabled() is True
+
+        dlg_mock.tbl_devices.selectRow(0)
+        dlg_mock.spin_usb_jog_rpm.setValue(40.0)
+        dlg_mock.spin_usb_jog_torque.setValue(15.0)
+        dlg_mock.btn_usb_jog_fwd.pressed.emit()
+        assert wait_until(lambda: dlg_mock._mock_bench.bench_jog_state == (1, 40, 150) and dlg_mock._worker is None)
+
+        dlg_mock.btn_usb_jog_fwd.released.emit()
+        assert wait_until(lambda: dlg_mock._mock_bench.bench_jog_state == (0, 0, 0) and dlg_mock._worker is None)
+    finally:
+        dlg_mock.close()

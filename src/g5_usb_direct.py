@@ -9,6 +9,7 @@ default until Phase 13.6 live hardware trace verification).
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 from pathlib import Path
 import struct
 from typing import Any, Callable
@@ -40,6 +41,10 @@ G5_USB_CMD_DRIVE_INFO = 0x01
 G5_USB_CMD_READ_PARAM = 0x10
 G5_USB_CMD_WRITE_PARAM = 0x11
 G5_USB_CMD_ALARM_HISTORY = 0x20
+G5_USB_CMD_BENCH_JOG = 0x30
+
+G5_USB_BENCH_JOG_MAX_TORQUE_PCT = 30.0
+G5_USB_BENCH_JOG_MAX_RPM = 100.0
 
 DEFAULT_G5_BENCH_PARAMS: tuple[str, ...] = (
     "Pn000",
@@ -756,6 +761,66 @@ class G5UsbDirectClient:
             "backup_path": str(saved_path) if saved_path else "",
             "written": written,
         }
+
+    def _require_bench_jog_unlocked(self, hardware_trace_verified: bool) -> None:
+        if not self.allow_hardware_writes:
+            raise UsbTransportError(
+                "G5 USB writes are disabled until Phase 13.6 hardware trace verification "
+                "(set allow_hardware_writes=True only after bench verification)."
+            )
+        if not hardware_trace_verified:
+            raise UsbTransportError(
+                "USB bench test jog is locked until Phase 13.6 live hardware trace verification "
+                "(set hardware_trace_verified=True only after trace sign-off)."
+            )
+
+    def bench_test_jog(
+        self,
+        direction: int,
+        *,
+        speed_rpm: float = 30.0,
+        torque_limit_pct: float = 20.0,
+        hardware_trace_verified: bool = False,
+    ) -> dict[str, Any]:
+        """Execute a low-speed (<=100 RPM), torque-capped (<=30%) CN7 USB bench jog."""
+        self._require_bench_jog_unlocked(hardware_trace_verified)
+        dir_int = int(direction)
+        if dir_int not in (-1, 0, 1):
+            raise ValueError(f"Jog direction must be -1, 0, or 1 (got {direction!r}).")
+
+        rpm = float(speed_rpm)
+        torque = float(torque_limit_pct)
+        if not math.isfinite(rpm) or (dir_int != 0 and not (0.0 < rpm <= G5_USB_BENCH_JOG_MAX_RPM)):
+            raise ValueError(
+                f"USB bench jog speed must be in (0, {G5_USB_BENCH_JOG_MAX_RPM:.0f}] RPM (got {speed_rpm!r})."
+            )
+        if not math.isfinite(torque) or not (0.0 < torque <= G5_USB_BENCH_JOG_MAX_TORQUE_PCT):
+            raise ValueError(
+                f"USB bench jog torque limit must be in (0, {G5_USB_BENCH_JOG_MAX_TORQUE_PCT:.0f}%] "
+                f"(got {torque_limit_pct!r})."
+            )
+
+        torque_tenths = max(1, min(300, int(round(torque * 10.0))))
+        rpm_int = 0 if dir_int == 0 else max(1, min(100, int(round(rpm))))
+
+        # Enforce torque cap in 60E0h / 60E1h before issuing the bench jog command
+        self.write_parameter("60E0:00", torque_tenths, servo_on=False)
+        self.write_parameter("60E1:00", torque_tenths, servo_on=False)
+        payload = struct.pack("<bHH", dir_int, rpm_int, torque_tenths)
+        self._transact_cmd(G5_USB_CMD_BENCH_JOG, payload)
+        return {
+            "direction": dir_int,
+            "speed_rpm": rpm_int,
+            "torque_limit_pct": torque_tenths / 10.0,
+            "torque_tenths": torque_tenths,
+        }
+
+    def bench_test_jog_stop(self, *, hardware_trace_verified: bool = False) -> dict[str, Any]:
+        """Stop an active CN7 USB bench test jog immediately."""
+        self._require_bench_jog_unlocked(hardware_trace_verified)
+        payload = struct.pack("<bHH", 0, 0, 0)
+        self._transact_cmd(G5_USB_CMD_BENCH_JOG, payload)
+        return {"direction": 0, "speed_rpm": 0, "torque_tenths": 0}
 
 
 def _resolve_param_index(param_code: str) -> tuple[int, int]:

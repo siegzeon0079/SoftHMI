@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
+    QDoubleSpinBox,
     QFileDialog,
     QHBoxLayout,
     QHeaderView,
@@ -248,6 +249,7 @@ class UsbDirectDialog(QDialog):
         enumerator: Callable[[], list[OmronUsbDevice]] = enumerate_omron_usb_devices,
         transport_factory: Callable[[str], UsbDirectTransport] = create_usb_transport,
         allow_hardware_writes: bool = False,
+        hardware_trace_verified: bool = False,
         hotplug_interval_ms: int = 2000,
         mock_bench: bool = False,
         parent: QWidget | None = None,
@@ -258,10 +260,13 @@ class UsbDirectDialog(QDialog):
         self._enumerator = enumerator
         self._transport_factory = transport_factory
         self._allow_hardware_writes = bool(allow_hardware_writes)
+        self._hardware_trace_verified = bool(hardware_trace_verified)
         self._devices: list[OmronUsbDevice] = []
         self._last_device_sig: list[tuple[Any, ...]] | None = None
         self._worker: _UsbOperationThread | None = None
         self._on_op_success: Callable[[Any], None] | None = None
+        self._jog_active: bool = False
+        self._pending_jog_stop: bool = False
         self._mock_bench = MockUsbBench()
 
         root = QVBoxLayout(self)
@@ -426,6 +431,50 @@ class UsbDirectDialog(QDialog):
         st_lay.addWidget(self.tbl_alarm_history, 1)
         self.tab_usb.addTab(tab_status, t("dlg.usb_direct.tab_status"))
 
+        tab_jog = QWidget()
+        jog_lay = QVBoxLayout(tab_jog)
+        self.lbl_jog_gate_warning = QLabel(t("dlg.usb_direct.jog_warning"))
+        self.lbl_jog_gate_warning.setWordWrap(True)
+        self.lbl_jog_gate_warning.setStyleSheet(
+            "padding: 6px 10px; border-radius: 4px; background: #451a03; color: #fde68a; font-weight: 600;"
+        )
+        jog_lay.addWidget(self.lbl_jog_gate_warning)
+
+        jog_params_row = QHBoxLayout()
+        jog_params_row.addWidget(QLabel("Speed (<=100 RPM):"))
+        self.spin_usb_jog_rpm = QDoubleSpinBox()
+        self.spin_usb_jog_rpm.setRange(1.0, 100.0)
+        self.spin_usb_jog_rpm.setDecimals(0)
+        self.spin_usb_jog_rpm.setValue(30.0)
+        self.spin_usb_jog_rpm.setSuffix(" RPM")
+        jog_params_row.addWidget(self.spin_usb_jog_rpm)
+
+        jog_params_row.addWidget(QLabel("Torque Cap (<=30%):"))
+        self.spin_usb_jog_torque = QDoubleSpinBox()
+        self.spin_usb_jog_torque.setRange(1.0, 30.0)
+        self.spin_usb_jog_torque.setDecimals(1)
+        self.spin_usb_jog_torque.setValue(20.0)
+        self.spin_usb_jog_torque.setSuffix(" %")
+        jog_params_row.addWidget(self.spin_usb_jog_torque)
+        jog_params_row.addStretch(1)
+        jog_lay.addLayout(jog_params_row)
+
+        self.chk_usb_jog_safety_ack = QCheckBox(t("dlg.usb_direct.jog_safety_ack"))
+        jog_lay.addWidget(self.chk_usb_jog_safety_ack)
+
+        jog_btn_row = QHBoxLayout()
+        self.btn_usb_jog_rev = QPushButton(t("dlg.usb_direct.jog_rev"))
+        self.btn_usb_jog_fwd = QPushButton(t("dlg.usb_direct.jog_fwd"))
+        self.btn_usb_jog_stop = QPushButton(t("dlg.usb_direct.jog_stop"))
+        self.btn_usb_jog_stop.setStyleSheet("background: #7f1d1d; color: #fecaca; font-weight: 700;")
+        jog_btn_row.addWidget(self.btn_usb_jog_rev)
+        jog_btn_row.addWidget(self.btn_usb_jog_fwd)
+        jog_btn_row.addWidget(self.btn_usb_jog_stop)
+        jog_btn_row.addStretch(1)
+        jog_lay.addLayout(jog_btn_row)
+        jog_lay.addStretch(1)
+        self.tab_usb.addTab(tab_jog, t("dlg.usb_direct.tab_jog"))
+
         root.addWidget(self.tab_usb, 1)
 
         progress_row = QHBoxLayout()
@@ -466,12 +515,19 @@ class UsbDirectDialog(QDialog):
         self.btn_pn_apply_config.clicked.connect(self._on_pn_apply_config_clicked)
         self.btn_pn_factory_restore.clicked.connect(self._on_pn_factory_restore_clicked)
         self.btn_status_refresh.clicked.connect(self._on_status_refresh_clicked)
+        self.chk_usb_jog_safety_ack.toggled.connect(self._on_usb_jog_safety_toggled)
+        self.btn_usb_jog_rev.pressed.connect(lambda: self._on_usb_jog_pressed(-1))
+        self.btn_usb_jog_rev.released.connect(self._on_usb_jog_released)
+        self.btn_usb_jog_fwd.pressed.connect(lambda: self._on_usb_jog_pressed(1))
+        self.btn_usb_jog_fwd.released.connect(self._on_usb_jog_released)
+        self.btn_usb_jog_stop.clicked.connect(self._on_usb_jog_stop_clicked)
         self.btn_cancel_op.clicked.connect(self._on_cancel_op_clicked)
         self.chk_auto_refresh.toggled.connect(self._on_auto_refresh_toggled)
         self.chk_mock_bench.toggled.connect(self._on_mock_bench_toggled)
         self.btn_close.clicked.connect(self.close)
 
         self.refresh_devices()
+        self._sync_usb_jog_controls()
         if self.chk_mock_bench.isChecked():
             self.lbl_op_status.setText(t("dlg.usb_direct.mock_bench_hint"))
 
@@ -554,10 +610,16 @@ class UsbDirectDialog(QDialog):
             op_name = str(res.get("op", "USB operation"))
             self.lbl_op_status.setText(f"{op_name}: {err}")
             self.txt_output.setPlainText(f"{op_name} failed: {err}")
+            if self._pending_jog_stop:
+                self._pending_jog_stop = False
+                self._on_usb_jog_stop_clicked()
             return
         self.lbl_op_status.setText("")
         if on_success is not None:
             on_success(res.get("payload"))
+        if self._pending_jog_stop:
+            self._pending_jog_stop = False
+            self._on_usb_jog_stop_clicked()
 
     @Slot()
     def _on_cancel_op_clicked(self) -> None:
@@ -955,7 +1017,115 @@ class UsbDirectDialog(QDialog):
     def _on_mock_bench_toggled(self, checked: bool) -> None:
         self._last_device_sig = None
         self.refresh_devices()
+        self._sync_usb_jog_controls()
         self.lbl_op_status.setText(t("dlg.usb_direct.mock_bench_hint") if checked else "")
+
+    def _is_usb_jog_transport_unlocked(self) -> bool:
+        return self.chk_mock_bench.isChecked() or (
+            self._allow_hardware_writes and self._hardware_trace_verified
+        )
+
+    def _sync_usb_jog_controls(self) -> None:
+        unlocked = self._is_usb_jog_transport_unlocked()
+        can_jog = unlocked and self.chk_usb_jog_safety_ack.isChecked()
+        self.btn_usb_jog_rev.setEnabled(can_jog)
+        self.btn_usb_jog_fwd.setEnabled(can_jog)
+        self.btn_usb_jog_stop.setEnabled(unlocked)
+
+    @Slot(bool)
+    def _on_usb_jog_safety_toggled(self, checked: bool) -> None:
+        if not checked and self._jog_active:
+            self._on_usb_jog_stop_clicked()
+        self._sync_usb_jog_controls()
+
+    def _on_usb_jog_pressed(self, direction: int) -> None:
+        if not self._is_usb_jog_transport_unlocked() or not self.chk_usb_jog_safety_ack.isChecked():
+            return
+        dev = self._selected_device()
+        if dev is None:
+            self.txt_output.setPlainText("No Omron USB device selected.")
+            return
+        rpm = float(self.spin_usb_jog_rpm.value())
+        torque = float(self.spin_usb_jog_torque.value())
+        use_mock = self.chk_mock_bench.isChecked()
+        self._jog_active = True
+
+        def _work(progress_cb: Callable[[int, int, str], None], cancel_check: Callable[[], bool]) -> dict[str, Any]:
+            if cancel_check():
+                raise UsbOperationCancelledError("USB bench jog cancelled.")
+            tr: UsbDirectTransport | None = None
+            try:
+                tr = self._open_device_transport(dev)
+                is_mock_tr = use_mock and isinstance(tr, MockUsbTransport)
+                client = G5UsbDirectClient(
+                    tr,
+                    allow_hardware_writes=self._allow_hardware_writes or is_mock_tr,
+                )
+                progress_cb(1, 1, f"USB Jog {'FWD' if direction > 0 else 'REV'} ({rpm:.0f} RPM)")
+                return client.bench_test_jog(
+                    direction,
+                    speed_rpm=rpm,
+                    torque_limit_pct=torque,
+                    hardware_trace_verified=self._hardware_trace_verified or is_mock_tr,
+                )
+            finally:
+                if tr is not None:
+                    tr.close()
+
+        def _done(res: dict[str, Any]) -> None:
+            msg = (
+                f"USB Bench Jog dir={res['direction']} @ {res['speed_rpm']} RPM "
+                f"(torque cap {res['torque_limit_pct']:.1f}%)."
+            )
+            self.lbl_op_status.setText(msg)
+            self.txt_output.setPlainText(msg)
+
+        self._start_async_op("USB Bench Jog", _work, _done)
+
+    @Slot()
+    def _on_usb_jog_released(self) -> None:
+        if not self._jog_active:
+            return
+        if self._worker is not None and self._worker.isRunning():
+            self._pending_jog_stop = True
+            return
+        self._on_usb_jog_stop_clicked()
+
+    @Slot()
+    def _on_usb_jog_stop_clicked(self) -> None:
+        self._jog_active = False
+        if self._worker is not None and self._worker.isRunning():
+            self._pending_jog_stop = True
+            return
+        dev = self._selected_device()
+        if dev is None:
+            return
+        use_mock = self.chk_mock_bench.isChecked()
+
+        def _work(progress_cb: Callable[[int, int, str], None], cancel_check: Callable[[], bool]) -> dict[str, Any]:
+            del cancel_check
+            tr: UsbDirectTransport | None = None
+            try:
+                tr = self._open_device_transport(dev)
+                is_mock_tr = use_mock and isinstance(tr, MockUsbTransport)
+                client = G5UsbDirectClient(
+                    tr,
+                    allow_hardware_writes=self._allow_hardware_writes or is_mock_tr,
+                )
+                progress_cb(1, 1, "USB Bench Jog STOP")
+                return client.bench_test_jog_stop(
+                    hardware_trace_verified=self._hardware_trace_verified or is_mock_tr,
+                )
+            finally:
+                if tr is not None:
+                    tr.close()
+
+        def _done(_res: dict[str, Any]) -> None:
+            msg = "USB Bench Jog stopped."
+            self.lbl_op_status.setText(msg)
+            self.txt_output.setPlainText(msg)
+
+        self._start_async_op("USB Bench Jog Stop", _work, _done)
 
     @Slot(bool)
     def _on_auto_refresh_toggled(self, checked: bool) -> None:
@@ -971,6 +1141,8 @@ class UsbDirectDialog(QDialog):
 
     def hideEvent(self, event: QHideEvent) -> None:
         self._hotplug_timer.stop()
+        if self._jog_active:
+            self._on_usb_jog_stop_clicked()
         super().hideEvent(event)
 
     def nativeEvent(self, eventType: Any, message: Any) -> tuple[bool, int]:
@@ -1482,6 +1654,8 @@ class UsbDirectDialog(QDialog):
 
     def closeEvent(self, event: QCloseEvent) -> None:
         self._hotplug_timer.stop()
+        if self._jog_active:
+            self._on_usb_jog_stop_clicked()
         if self._worker is not None and self._worker.isRunning():
             self._worker.request_cancel()
             self._worker.wait(2500)
