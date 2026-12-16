@@ -561,43 +561,55 @@ See **Phase 11** below for the atomic, dependency-ordered tasks, target files, a
 ---
 
 ## Phase 17: v1.8.x Audit Remediation (`v1.8.0-beta.1` Post-Merge Hardening)
-*Derived from the post-merge audit of `v1.8.0-beta.1` (`4711184`). Tagged with `[Model: Gemini Neon]` (safety, threading, protocol/Win32) and `[Model: Gemini Hydrogen]` (packaging, permissions, layout, i18n, docs, tests).*
+*Derived from the post-merge audit of `v1.8.0-beta.1` (`4711184`). Broken into small, atomic subtasks sized for `[Model: Gemini Hydrogen]`, reserving `[Model: Gemini Neon]` strictly for subtle `QThread`/dead-man-jog concurrency and Win32 overlapped-I/O memory-lifetime invariants (3 subtasks total).*
 
-### Wave A — Safety, Threading & Protocol Correctness (`[Model: Gemini Neon]`)
-- [ ] **`QThread` Lifecycle, `reject()` & Post-Close Safety (`src/usb_direct_dialog.py`, `src/fins_diag_dialog.py`) `[Model: Gemini Neon]`:**
-  - [ ] Override `reject()` and guard `closeEvent()` / `hideEvent()` with `_closing` & `shiboken6.isValid(self)` so `_on_worker_finished` never respawns threads on a closed dialog; detach/clean up timed-out workers (`C1`) `[Model: Gemini Neon]`
-  - [ ] Add cancellation support, clear `self._thread = None` on finish, and handle `reject()` in `_FinsQueryThread` / `FinsDiagDialog` (`C1`) `[Model: Gemini Neon]`
-- [ ] **USB Bench Jog Dead-Man Release & Safety Interlocks (`src/usb_direct_dialog.py`, `src/g5_usb_direct.py`) `[Model: Gemini Neon]`:**
-  - [ ] Install an `eventFilter` on `UsbDirectDialog` and jog buttons to stop jog on `WindowDeactivate`, `FocusOut`, `Hide`, `Leave`, and tab switches; drain `_pending_jog_stop` even when cancelled; only set `_jog_active = True` when `_start_async_op()` succeeds; disable jog buttons while busy (`C2`) `[Model: Gemini Neon]`
-  - [ ] Send synchronous jog-stop on dialog close and check live drive status/STO state before commanding `bench_test_jog()` (`C2`) `[Model: Gemini Neon]`
-- [ ] **Omron G5 `PnXYZ` ↔ CoE `0x3XYZ` Hex Mapping & CN7 Frame Codec (`src/smc2_reader.py`, `src/g5_catalog.py`, `src/g5_usb_direct.py`, `src/usb_transport.py`) `[Model: Gemini Neon]`:**
-  - [ ] Align `pn_to_coe()` and `list_writable_g5_usb_params()` to Omron G5 BCD/hex CoE indexing (`Pn410 = 0x3410`, `Pn312 = 0x3312`, `Pn014 = 0x3014`, resolving `0x3013`/`0x3014`/`0x3312`/`0x3410` mismatch) (`H1`) `[Model: Gemini Neon]`
-  - [ ] Enforce `len(data) <= 255` in `pack_g5_frame()`, validate reply `node_id`/status in `_transact_cmd()`, decode `U32` unsigned in `read_parameter()`, and remove unused `G5_SAFE_TORQUE_CAP_30_PRESET` (`M`) `[Model: Gemini Neon]`
-- [ ] **Win32 Overlapped USB I/O & Handle Lifecycle (`src/usb_transport.py`, `src/usb_discovery.py`) `[Model: Gemini Neon]`:**
-  - [ ] Define explicit `argtypes`/`restype` (`c_void_p`) for all `kernel32` calls (`CreateEventW`, `CloseHandle`, `CancelIoEx`, `GetOverlappedResult`, `WriteFile`, `ReadFile`, `DeviceIoControl`), check `NULL` event handles, and wait on `GetOverlappedResult(..., True)` after `CancelIoEx` before freeing overlapped buffers (`H2`) `[Model: Gemini Neon]`
-  - [ ] Populate/handle `interface_path` safely in `usb_discovery.py`, close leaked `dev` handles on partial failure in `PyUsbBulkTransport.open()`, and deduplicate `_Overlapped` (`M`) `[Model: Gemini Neon]`
-- [ ] **Cross-Thread Qt Widget Access & Safe `WM_DEVICECHANGE` Refresh (`src/usb_direct_dialog.py`) `[Model: Gemini Neon]`:**
-  - [ ] Snapshot `chk_mock_bench.isChecked()` on the GUI thread before spawning `_UsbOperationThread`, and guard `nativeEvent` `QTimer.singleShot` with `self` context, `shiboken6.isValid(self)`, `isVisible()`, and `_worker` idle check (`H4`) `[Model: Gemini Neon]`
+### Wave A — Safety, Threading & Protocol Correctness (3 `[Model: Gemini Neon]` + 6 `[Model: Gemini Hydrogen]`)
+- [ ] **A.1a `UsbDirectDialog` `QThread` Close & `reject()` Lifecycle (`src/usb_direct_dialog.py`) (`C1`) `[Model: Gemini Neon]`:**
+  - [ ] Override `reject()` and guard `closeEvent()` / `hideEvent()` with `_closing` & `shiboken6.isValid(self)` so `_on_worker_finished` never respawns threads on a closed dialog; detach/clean up timed-out workers
+- [ ] **A.1b `FinsDiagDialog` `_FinsQueryThread` Cancellation & `reject()` (`src/fins_diag_dialog.py`) (`C1`) `[Model: Gemini Hydrogen]`:**
+  - [ ] Add cancellation flag/check, clear `self._thread = None` on finish, and handle `reject()` cleanly in `_FinsQueryThread` / `FinsDiagDialog`
+- [ ] **A.2a USB Bench Jog Dead-Man Release & Event Filter (`src/usb_direct_dialog.py`) (`C2`) `[Model: Gemini Neon]`:**
+  - [ ] Install an `eventFilter` on `UsbDirectDialog` and jog buttons to stop jog on `WindowDeactivate`, `FocusOut`, `Hide`, `Leave`, and tab switches; drain `_pending_jog_stop` even when cancelled; only set `_jog_active = True` when `_start_async_op()` succeeds; disable jog buttons while busy; send synchronous jog-stop on dialog close
+- [ ] **A.2b Pre-Jog Drive Status & STO Interlock (`src/g5_usb_direct.py`) (`C2`) `[Model: Gemini Hydrogen]`:**
+  - [ ] Check live drive status/STO state before commanding `bench_test_jog()` and refuse jog if faulted or STO is active
+- [ ] **A.3a Omron G5 `PnXYZ` ↔ CoE `0x3XYZ` Hex Indexing (`src/smc2_reader.py`, `src/g5_catalog.py`) (`H1`) `[Model: Gemini Hydrogen]`:**
+  - [ ] Align `pn_to_coe()` and `list_writable_g5_usb_params()` to Omron G5 BCD/hex CoE indexing (`Pn410 = 0x3410`, `Pn312 = 0x3312`, `Pn014 = 0x3014`, resolving `0x3013`/`0x3014`/`0x3312`/`0x3410` mismatch)
+- [ ] **A.3b CN7 Frame Codec Guards & Dead Constant Cleanup (`src/g5_usb_direct.py`) (`M`) `[Model: Gemini Hydrogen]`:**
+  - [ ] Enforce `len(data) <= 255` in `pack_g5_frame()`, validate reply `node_id`/status in `_transact_cmd()`, decode `U32` unsigned in `read_parameter()`, and remove unused `G5_SAFE_TORQUE_CAP_30_PRESET`
+- [ ] **A.4a Win32 Overlapped I/O `ctypes` Signatures & `CancelIoEx` Safety (`src/usb_transport.py`) (`H2`) `[Model: Gemini Neon]`:**
+  - [ ] Define explicit `argtypes`/`restype` (`c_void_p`) for all `kernel32` calls (`CreateEventW`, `CloseHandle`, `CancelIoEx`, `GetOverlappedResult`, `WriteFile`, `ReadFile`, `DeviceIoControl`), check `NULL` event handles, and wait on `GetOverlappedResult(..., True)` after `CancelIoEx` before freeing overlapped buffers
+- [ ] **A.4b `_Overlapped` Deduplication, `PyUsb` Cleanup & `interface_path` (`src/usb_transport.py`, `src/usb_discovery.py`) (`M`) `[Model: Gemini Hydrogen]`:**
+  - [ ] Deduplicate `_Overlapped` in `src/usb_transport.py`, close leaked `dev` handles on partial failure in `PyUsbBulkTransport.open()`, and populate/handle `interface_path` safely in `src/usb_discovery.py`
+- [ ] **A.5 Cross-Thread Mock Checkbox Snapshot & Safe `WM_DEVICECHANGE` (`src/usb_direct_dialog.py`) (`H4`) `[Model: Gemini Hydrogen]`:**
+  - [ ] Snapshot `chk_mock_bench.isChecked()` on the GUI thread before spawning `_UsbOperationThread`, and guard `nativeEvent` `QTimer.singleShot` with `self` context, `shiboken6.isValid(self)`, `isVisible()`, and `_worker` idle check
 
-### Wave B — Security, Packaging, Layout & Cleanup (`[Model: Gemini Hydrogen]`)
-- [ ] **Release Zip CLI Dependencies (`scripts/package_release.ps1`, `src/smc2_reader.py`) `[Model: Gemini Hydrogen]`:**
-  - [ ] Import `DEFAULT_TAG_PROFILE, TAG_PROFILES` from `tag_profiles` (not `plc_worker`) in [src/smc2_reader.py](../src/smc2_reader.py) and add `app_paths.py` to `$ToolDep` in [scripts/package_release.ps1](../scripts/package_release.ps1) so packaged CLI tools run without `ModuleNotFoundError` (`H3`) `[Model: Gemini Hydrogen]`
-- [ ] **Role Downgrade Guard & Safe `Copy IP to Main HMI` (`src/ui_admin.py`, `src/ui_diagnostics.py`, `src/usb_direct_dialog.py`) `[Model: Gemini Hydrogen]`:**
-  - [ ] Close or lock open `self._usb_direct_dialog` when `set_user_role()` downgrades below Engineer; block `_on_usb_plc_ip_recovered()` while `self.worker is not None` and return status so UI never reports false copy success (`H5`) `[Model: Gemini Hydrogen]`
-- [ ] **Destructive Write Confirmations & Atomic Timestamped Backups (`src/usb_direct_dialog.py`, `src/drive_snapshots.py`) `[Model: Gemini Hydrogen]`:**
-  - [ ] Require typed `"RESTORE"` double-confirmation on USB Factory Restore (`1011:01`), add confirmation prompts for `Write Edited` / `Save EEPROM` / `Apply Config`, respect Mock Bench `dry_run` in `_on_clone_drive_clicked`, make `save_drive_snapshot()` atomic (`os.replace`), and use timestamped backup filenames (`H6`) `[Model: Gemini Hydrogen]`
-- [ ] **`1024×720` Layout Fixes & Tab 3 Toolbar Placement (`main.py`, `src/usb_direct_dialog.py`, `src/fins_diag_dialog.py`) `[Model: Gemini Hydrogen]`:**
-  - [ ] Insert `btn_usb_direct` and `btn_fins_diag` into `layout_plc_tools_bar` (not `grp_alarm_log`'s outer `QVBoxLayout`) in [main.py](../main.py), and wrap wide button rows in `UsbDirectDialog` & `FinsDiagDialog` so zero widgets clip or overlap at `1024×720` in EN & ES (`H7`) `[Model: Gemini Hydrogen]`
-- [ ] **CLI Dead-Code & Dialog Helper Deduplication (`tools/usb_direct_tool.py`, `src/usb_direct_dialog.py`) `[Model: Gemini Hydrogen]`:**
-  - [ ] Remove duplicate unreachable `if args.cmd == "g5-clone":` block in [tools/usb_direct_tool.py](../tools/usb_direct_tool.py) and extract shared device-selection / transport-context helpers in [src/usb_direct_dialog.py](../src/usb_direct_dialog.py) (`M`) `[Model: Gemini Hydrogen]`
+### Wave B — Security, Packaging, Layout & Cleanup (All `[Model: Gemini Hydrogen]`)
+- [ ] **B.1 Release Zip CLI Dependencies (`src/smc2_reader.py`, `scripts/package_release.ps1`) (`H3`) `[Model: Gemini Hydrogen]`:**
+  - [ ] Import `DEFAULT_TAG_PROFILE, TAG_PROFILES` from `tag_profiles` (not `plc_worker`) in [src/smc2_reader.py](../src/smc2_reader.py) and add `app_paths.py` to `$ToolDep` in [scripts/package_release.ps1](../scripts/package_release.ps1) so packaged CLI tools run without `ModuleNotFoundError`
+- [ ] **B.2 Role Downgrade Guard for Open `UsbDirectDialog` (`src/ui_admin.py`, `src/usb_direct_dialog.py`) (`H5`) `[Model: Gemini Hydrogen]`:**
+  - [ ] Close or lock open `self._usb_direct_dialog` whenever `set_user_role()` downgrades below Engineer
+- [ ] **B.3 Safe `Copy IP to Main HMI` Connected Guard (`src/ui_diagnostics.py`, `src/usb_direct_dialog.py`) (`H5`) `[Model: Gemini Hydrogen]`:**
+  - [ ] Block `_on_usb_plc_ip_recovered()` while `self.worker is not None` and return status so `UsbDirectDialog` never reports false copy success
+- [ ] **B.4 USB Write & Factory Restore Confirmations (`src/usb_direct_dialog.py`) (`H6`) `[Model: Gemini Hydrogen]`:**
+  - [ ] Require typed `"RESTORE"` double-confirmation on USB Factory Restore (`1011:01`), add confirmation prompts for `Write Edited` / `Save EEPROM` / `Apply Config`, and respect Mock Bench `dry_run` in `_on_clone_drive_clicked`
+- [ ] **B.5 Atomic Snapshot Saves & Timestamped Backups (`src/drive_snapshots.py`, `src/usb_direct_dialog.py`) (`H6`) `[Model: Gemini Hydrogen]`:**
+  - [ ] Make `save_drive_snapshot()` atomic (`os.replace`) and use timestamped backup filenames
+- [ ] **B.6 Tab 3 Toolbar Placement & `1024×720` Dialog Wrapping (`main.py`, `src/usb_direct_dialog.py`, `src/fins_diag_dialog.py`) (`H7`) `[Model: Gemini Hydrogen]`:**
+  - [ ] Insert `btn_usb_direct` and `btn_fins_diag` into `layout_plc_tools_bar` (not `grp_alarm_log`'s outer `QVBoxLayout`) in [main.py](../main.py), and wrap wide button rows in `UsbDirectDialog` & `FinsDiagDialog` so zero widgets clip or overlap at `1024×720` in EN & ES
+- [ ] **B.7 CLI Dead-Code & Dialog Helper Deduplication (`tools/usb_direct_tool.py`, `src/usb_direct_dialog.py`) (`M`) `[Model: Gemini Hydrogen]`:**
+  - [ ] Remove duplicate unreachable `if args.cmd == "g5-clone":` block in [tools/usb_direct_tool.py](../tools/usb_direct_tool.py) and extract shared device-selection / transport-context helpers in [src/usb_direct_dialog.py](../src/usb_direct_dialog.py)
 
-### Wave C — i18n, Docs & Hardening Tests (`[Model: Gemini Hydrogen]`)
-- [ ] **EN/ES i18n Completeness & Live Retranslation (`src/i18n.py`, `src/usb_direct_dialog.py`, `src/fins_diag_dialog.py`, `src/ui_diagnostics.py`, `src/ui_customization.py`) `[Model: Gemini Hydrogen]`:**
-  - [ ] Externalize remaining hardcoded English strings in `UsbDirectDialog`, `FinsDiagDialog`, and `ui_diagnostics.py`, fix literal `&&` in `dlg.stage_viz.title`, remove or wire unused `restore_confirm_*` keys, and retranslate/sync open dialogs in `apply_language()` (`M`) `[Model: Gemini Hydrogen]`
-- [ ] **Update Docs for Phase 16 / `v1.8.0-beta.1` (`README.md`, `README.es.md`, `tools/README.md`, `docs/TODO.md`) `[Model: Gemini Hydrogen]`:**
-  - [ ] Document Phase 16 USB Direct & FINS-over-USB capabilities in [README.md](../README.md), [README.es.md](../README.es.md), and [tools/README.md](../tools/README.md), and clean up stale Phase 16 heading/status labels (`M`) `[Model: Gemini Hydrogen]`
-- [ ] **Hardening Regression Tests (`tests/test_usb_direct.py`, `tests/test_fins_diag.py`) `[Model: Gemini Hydrogen]`:**
-  - [ ] Add tests covering Wave A/B fixes (`PnXYZ` hex mapping, `Win32`/`PyUSB` guards & non-Windows fallback, `PlcUsbDirectClient.read_error_log()`, malformed FINS/G5 packets, `UsbDirectDialog` `Esc`/close/jog-stop/role-downgrade, `Copy IP` connected guard, `1024×720` EN/ES geometry, and CLI exit-code error cases) (`M`) `[Model: Gemini Hydrogen]`
+### Wave C — i18n, Docs & Hardening Tests (All `[Model: Gemini Hydrogen]`)
+- [ ] **C.1 Externalize Hardcoded Strings & Fix i18n Keys (`src/i18n.py`, `src/usb_direct_dialog.py`, `src/fins_diag_dialog.py`, `src/ui_diagnostics.py`) (`M`) `[Model: Gemini Hydrogen]`:**
+  - [ ] Externalize remaining hardcoded English strings in `UsbDirectDialog`, `FinsDiagDialog`, and `ui_diagnostics.py`, fix literal `&&` in `dlg.stage_viz.title`, and remove or wire unused `restore_confirm_*` keys
+- [ ] **C.2 Live Retranslation of Open USB & FINS Dialogs (`src/ui_customization.py`, `src/usb_direct_dialog.py`, `src/fins_diag_dialog.py`) (`M`) `[Model: Gemini Hydrogen]`:**
+  - [ ] Retranslate/sync open `UsbDirectDialog` and `FinsDiagDialog` instances in `apply_language()`
+- [ ] **C.3 Update Docs for Phase 16 / `v1.8.0-beta.1` (`README.md`, `README.es.md`, `tools/README.md`, `docs/TODO.md`) (`M`) `[Model: Gemini Hydrogen]`:**
+  - [ ] Document Phase 16 USB Direct & FINS-over-USB capabilities in [README.md](../README.md), [README.es.md](../README.es.md), and [tools/README.md](../tools/README.md), and clean up stale Phase 16 heading/status labels
+- [ ] **C.4 Protocol, Transport & CLI Hardening Tests (`tests/test_usb_direct.py`, `tests/test_fins_diag.py`) (`M`) `[Model: Gemini Hydrogen]`:**
+  - [ ] Add tests covering `PnXYZ` hex mapping, `Win32`/`PyUSB` guards & non-Windows fallback, `PlcUsbDirectClient.read_error_log()`, malformed FINS/G5 packets, atomic snapshot saves, and CLI exit-code error cases
+- [ ] **C.5 Dialog Lifecycle, Safety & Layout Hardening Tests (`tests/test_usb_direct.py`, `tests/test_fins_diag.py`) (`M`) `[Model: Gemini Hydrogen]`:**
+  - [ ] Add tests covering `UsbDirectDialog` & `FinsDiagDialog` `Esc`/close lifecycle, jog-stop dead-man release, role-downgrade lock/close, `Copy IP` connected guard, and `1024×720` EN/ES geometry clearance
 
 ---
 
