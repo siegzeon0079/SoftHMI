@@ -807,3 +807,89 @@ def test_g5_usb_pn_editor_eeprom_config_and_factory_restore(
         assert dlg._mock_bench.g5_params[(0x3003, 0)] == 12
     finally:
         dlg.close()
+
+
+def test_g5_usb_torque_cap_and_factory_cn1_presets_and_cli(
+    qapp: Any, wait_until: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+    from g5_usb_direct import G5UsbDirectClient
+    from tools.usb_direct_tool import run_cli
+    from usb_direct_dialog import UsbDirectDialog
+    from usb_transport import MockUsbBench
+
+    bench = MockUsbBench()
+    # Set CN1 disabled first so factory CN1 restore makes real changes
+    bench.g5_params[(0x3504, 0)] = 1
+    bench.g5_params[(0x3400, 0)] = 0
+    bench.g5_params[(0x3410, 0)] = 0
+
+    g5_dev = bench.devices()[0]
+    tr = bench.create_transport()
+    tr.open(g5_dev.interface_path)
+
+    # Dry-run creates backup without writing
+    locked = G5UsbDirectClient(tr, allow_hardware_writes=False)
+    t_backup = tmp_path / "torque_dry.json"
+    dry_t = locked.apply_torque_cap_preset(limit_percent=30.0, backup_path=t_backup, dry_run=True)
+    assert dry_t["dry_run"] is True and t_backup.is_file()
+    assert bench.g5_params[(0x60E0, 0)] == 1000
+
+    with pytest.raises(UsbTransportError, match="Phase 13.6"):
+        locked.apply_torque_cap_preset(dry_run=False)
+    with pytest.raises(UsbTransportError, match="Phase 13.6"):
+        locked.apply_factory_cn1_preset(dry_run=False)
+
+    unlocked = G5UsbDirectClient(tr, allow_hardware_writes=True)
+    # Servo ON blocks Attr C factory CN1 restore
+    bench.statusword = 0x0237
+    with pytest.raises(UsbTransportError, match="Servo OFF"):
+        unlocked.apply_factory_cn1_preset(dry_run=False)
+    bench.statusword = 0x0250
+
+    res_t = unlocked.apply_torque_cap_preset(limit_percent=30.0, backup_path=tmp_path / "t_pre.json", dry_run=False)
+    assert res_t["applied"] is True
+    assert bench.g5_params[(0x60E0, 0)] == 300 and bench.g5_params[(0x60E1, 0)] == 300
+
+    res_cn1 = unlocked.apply_factory_cn1_preset(backup_path=tmp_path / "cn1_pre.json", dry_run=False)
+    assert res_cn1["applied"] is True
+    assert bench.g5_params[(0x3504, 0)] == 0
+    assert bench.g5_params[(0x3400, 0)] == 0x94
+    assert bench.g5_params[(0x3407, 0)] == 0x2E
+    assert bench.g5_params[(0x3410, 0)] == 0x03
+
+    # CLI subcommands (dry-run & apply)
+    assert (
+        run_cli(
+            ["g5-torque-cap", "--backend", "mock", "--percent", "25", "--apply-writes", "--unlock-hardware-writes"],
+            enumerator=lambda: [g5_dev],
+            transport_factory=lambda _b: bench.create_transport(),
+        )
+        == 0
+    )
+    assert bench.g5_params[(0x60E0, 0)] == 250
+    assert (
+        run_cli(
+            ["g5-restore-cn1-defaults", "--backend", "mock"],
+            enumerator=lambda: [g5_dev],
+            transport_factory=lambda _b: bench.create_transport(),
+        )
+        == 0
+    )
+    assert "[DRY-RUN]" in capsys.readouterr().out
+
+    # Dialog preset buttons on Mock USB Bench
+    monkeypatch.setattr("usb_direct_dialog.writable_app_dir", lambda: tmp_path)
+    monkeypatch.setattr(QMessageBox, "warning", lambda *_args, **_kwargs: QMessageBox.StandardButton.Yes)
+    dlg = UsbDirectDialog(enumerator=lambda: [], mock_bench=True)
+    try:
+        dlg.tbl_devices.selectRow(0)
+        dlg._on_torque_cap_30_clicked()
+        assert wait_until(lambda: "[MOCK BENCH DRY-RUN]" in dlg.txt_output.toPlainText() and dlg._worker is None)
+        assert (tmp_path / "logs" / "g5_torque_cap_pre_backup.json").is_file()
+
+        dlg._on_restore_cn1_defaults_clicked()
+        assert wait_until(lambda: "[MOCK BENCH DRY-RUN]" in dlg.txt_output.toPlainText() and dlg._worker is None)
+        assert (tmp_path / "logs" / "g5_factory_cn1_pre_backup.json").is_file()
+    finally:
+        dlg.close()

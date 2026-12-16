@@ -329,6 +329,14 @@ class UsbDirectDialog(QDialog):
         cn1_row.addStretch(1)
         dev_lay.addLayout(cn1_row)
 
+        presets_row = QHBoxLayout()
+        self.btn_torque_cap_30 = QPushButton(t("dlg.usb_direct.torque_cap_30"))
+        self.btn_restore_cn1_defaults = QPushButton(t("dlg.usb_direct.restore_cn1_defaults"))
+        presets_row.addWidget(self.btn_torque_cap_30)
+        presets_row.addWidget(self.btn_restore_cn1_defaults)
+        presets_row.addStretch(1)
+        dev_lay.addLayout(presets_row)
+
         self.txt_output = QPlainTextEdit()
         self.txt_output.setReadOnly(True)
         dev_lay.addWidget(self.txt_output, 1)
@@ -406,6 +414,8 @@ class UsbDirectDialog(QDialog):
         self.btn_disable_cn1.clicked.connect(self._on_disable_cn1_clicked)
         self.btn_restore_snapshot.clicked.connect(self._on_restore_snapshot_clicked)
         self.btn_compare_smc2.clicked.connect(self._on_compare_smc2_clicked)
+        self.btn_torque_cap_30.clicked.connect(self._on_torque_cap_30_clicked)
+        self.btn_restore_cn1_defaults.clicked.connect(self._on_restore_cn1_defaults_clicked)
         self.line_pn_filter.textChanged.connect(self._filter_pn_editor_rows)
         self.cbo_pn_category.currentIndexChanged.connect(self._filter_pn_editor_rows)
         self.btn_pn_read_all.clicked.connect(self._on_pn_read_all_clicked)
@@ -437,6 +447,8 @@ class UsbDirectDialog(QDialog):
             self.btn_disable_cn1,
             self.btn_restore_snapshot,
             self.btn_compare_smc2,
+            self.btn_torque_cap_30,
+            self.btn_restore_cn1_defaults,
             self.chk_widen_fe,
             self.chk_mock_bench,
             self.btn_pn_read_all,
@@ -1031,6 +1043,95 @@ class UsbDirectDialog(QDialog):
             self.txt_output.setPlainText("\n".join(lines))
 
         self._start_async_op("CN1 disable", _work, _done)
+
+    def _run_preset_action(
+        self,
+        *,
+        op_name: str,
+        confirm_title: str,
+        confirm_body: str,
+        backup_filename: str,
+        apply_fn: Callable[[G5UsbDirectClient, Path, bool, Callable[[int, int, str], None], Callable[[], bool]], dict[str, Any]],
+        applied_label: str,
+    ) -> None:
+        dev = self._selected_device()
+        if dev is None:
+            self.txt_output.setPlainText("No Omron USB device selected.")
+            return
+        reply = QMessageBox.warning(
+            self,
+            confirm_title,
+            confirm_body,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        use_mock_dry_run = self.chk_mock_bench.isChecked() and not self._allow_hardware_writes
+        backup_path = writable_app_dir() / "logs" / backup_filename
+
+        def _work(progress_cb: Callable[[int, int, str], None], cancel_check: Callable[[], bool]) -> dict[str, Any]:
+            tr: UsbDirectTransport | None = None
+            try:
+                tr = self._open_device_transport(dev)
+                client = G5UsbDirectClient(tr, allow_hardware_writes=self._allow_hardware_writes)
+                return apply_fn(client, backup_path, use_mock_dry_run, progress_cb, cancel_check)
+            finally:
+                if tr is not None:
+                    tr.close()
+
+        def _done(res: dict[str, Any]) -> None:
+            self.g5_snapshot_captured.emit(res["backup_snapshot"])
+            if res.get("dry_run"):
+                planned = res.get("planned_writes", [])
+                lines = [
+                    f"[MOCK BENCH DRY-RUN] {res['drive_model']} — {len(planned)} planned writes:",
+                    *(f"  {code} <- {val} ({desc})" for code, val, desc in planned),
+                    f"Backup saved: {res['backup_path']}",
+                    *res.get("safety_reminders", []),
+                ]
+            else:
+                lines = [
+                    f"{applied_label} on {res['drive_model']} ({len(res['written'])} writes).",
+                    f"Backup saved: {res['backup_path']}",
+                    *res.get("safety_reminders", []),
+                ]
+            self.txt_output.setPlainText("\n".join(lines))
+
+        self._start_async_op(op_name, _work, _done)
+
+    @Slot()
+    def _on_torque_cap_30_clicked(self) -> None:
+        self._run_preset_action(
+            op_name="Torque cap 30%",
+            confirm_title=t("dlg.usb_direct.torque_cap_30"),
+            confirm_body=t("dlg.usb_direct.torque_cap_confirm_body"),
+            backup_filename="g5_torque_cap_pre_backup.json",
+            apply_fn=lambda client, bp, dry, pcb, cchk: client.apply_torque_cap_preset(
+                limit_percent=30.0,
+                backup_path=bp,
+                dry_run=dry,
+                progress_cb=pcb,
+                cancel_check=cchk,
+            ),
+            applied_label="Safe 30% torque cap applied",
+        )
+
+    @Slot()
+    def _on_restore_cn1_defaults_clicked(self) -> None:
+        self._run_preset_action(
+            op_name="Restore factory CN1",
+            confirm_title=t("dlg.usb_direct.restore_cn1_defaults"),
+            confirm_body=t("dlg.usb_direct.restore_cn1_confirm_body"),
+            backup_filename="g5_factory_cn1_pre_backup.json",
+            apply_fn=lambda client, bp, dry, pcb, cchk: client.apply_factory_cn1_preset(
+                backup_path=bp,
+                dry_run=dry,
+                progress_cb=pcb,
+                cancel_check=cchk,
+            ),
+            applied_label="Factory CN1 I/O defaults restored",
+        )
 
     def _read_current_snapshot_for_diff(
         self,

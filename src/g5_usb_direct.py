@@ -67,6 +67,24 @@ G5_BENCH_FOLLOWING_ERROR_WINDOW: tuple[str, int, str] = (
     "Pn739 Following Error Window (8 rev on 20-bit encoder)",
 )
 
+G5_SAFE_TORQUE_CAP_30_PRESET: tuple[tuple[str, int, str], ...] = (
+    ("60E0:00", 300, "Positive Torque Limit Value (30.0%)"),
+    ("60E1:00", 300, "Negative Torque Limit Value (30.0%)"),
+)
+
+G5_FACTORY_CN1_DEFAULTS_PRESET: tuple[tuple[str, int, str], ...] = (
+    ("3504:00", 0, "Pn504 Drive Prohibition Input Selection (POT/NOT enabled)"),
+    ("3400:00", 0x94, "Pn400 Input Signal Selection 1 (default 0x94)"),
+    ("3401:00", 0x81, "Pn401 Input Signal Selection 2 (default 0x81)"),
+    ("3402:00", 0x82, "Pn402 Input Signal Selection 3 (default 0x82)"),
+    ("3403:00", 0x22, "Pn403 Input Signal Selection 4 (default 0x22)"),
+    ("3404:00", 0x28, "Pn404 Input Signal Selection 5 (default 0x28)"),
+    ("3405:00", 0x21, "Pn405 Input Signal Selection 6 (default 0x21)"),
+    ("3406:00", 0x20, "Pn406 Input Signal Selection 7 (default 0x20)"),
+    ("3407:00", 0x2E, "Pn407 Input Signal Selection 8 (default 0x2E)"),
+    ("3410:00", 0x03, "Pn410 Output Signal Selection 1 (BKIR default 0x03)"),
+)
+
 CN1_SAFETY_REMINDERS: tuple[str, ...] = (
     "CN8 STO (SF1/SF2) factory jumper plug or 24 VDC safety relay is still required.",
     "24 VDC holding brake (R88M-K20030H-BS2) must be released safely via an external 24 VDC bench supply (turn off when idle).",
@@ -79,6 +97,27 @@ def build_no_cn1_usb_plan(*, widen_following_error: bool = False) -> list[tuple[
     plan = list(G5_NO_CN1_PRESET_PARAMS)
     if widen_following_error:
         plan.append(G5_BENCH_FOLLOWING_ERROR_WINDOW)
+    plan.append(("1010:01", G5_MAGIC_SAVE_EEPROM, "Save parameters to EEPROM"))
+    plan.append(("4100:00", G5_MAGIC_CONFIG_APPLY, "Apply Attribute C Config"))
+    return plan
+
+
+def build_torque_cap_usb_plan(limit_percent: float = 30.0) -> list[tuple[str, int, str]]:
+    """Build the ordered write plan to clamp forward/reverse torque limits in ``0.1%`` units."""
+    pct = float(limit_percent)
+    if not (0.0 < pct <= 500.0):
+        raise ValueError(f"Torque limit percent must be in (0, 500], got {limit_percent!r}.")
+    tenths = max(1, min(5000, int(round(pct * 10.0))))
+    return [
+        ("60E0:00", tenths, f"Positive Torque Limit Value ({pct:.1f}%)"),
+        ("60E1:00", tenths, f"Negative Torque Limit Value ({pct:.1f}%)"),
+        ("1010:01", G5_MAGIC_SAVE_EEPROM, "Save parameters to EEPROM"),
+    ]
+
+
+def build_factory_cn1_usb_plan() -> list[tuple[str, int, str]]:
+    """Build the ordered write plan to restore Omron factory CN1 I/O defaults."""
+    plan = list(G5_FACTORY_CN1_DEFAULTS_PRESET)
     plan.append(("1010:01", G5_MAGIC_SAVE_EEPROM, "Save parameters to EEPROM"))
     plan.append(("4100:00", G5_MAGIC_CONFIG_APPLY, "Apply Attribute C Config"))
     return plan
@@ -251,21 +290,24 @@ class G5UsbDirectClient:
         req_data = struct.pack("<HBI", coe_idx, sub, int(value) & 0xFFFFFFFF)
         self._transact_cmd(G5_USB_CMD_WRITE_PARAM, req_data)
 
-    def apply_no_cn1_preset(
+    def _apply_plan_preset(
         self,
+        plan: list[tuple[str, int, str]],
         *,
-        widen_following_error: bool = False,
+        cancel_label: str,
+        servo_off_error: str,
+        safety_reminders: list[str],
+        power_cycle_required: bool,
+        require_servo_off: bool = True,
         backup_path: Path | None = None,
         servo_on: bool | None = None,
         dry_run: bool = False,
         progress_cb: Callable[[int, int, str], None] | None = None,
         cancel_check: Callable[[], bool] | None = None,
     ) -> dict[str, Any]:
-        """Backup current CN1 parameters and optionally apply the no-CN1 bench preset."""
         if cancel_check is not None and cancel_check():
-            raise UsbOperationCancelledError("CN1 disable preset cancelled.")
+            raise UsbOperationCancelledError(f"{cancel_label} cancelled.")
         info = self.read_drive_info()
-        plan = build_no_cn1_usb_plan(widen_following_error=widen_following_error)
         param_codes = [code for code, _, _ in plan if code not in ("1010:01", "4100:00")]
         backup_snap = self.dump_parameters(
             param_codes=param_codes,
@@ -284,8 +326,8 @@ class G5UsbDirectClient:
                 "backup_snapshot": backup_snap,
                 "backup_path": str(saved_path) if saved_path else "",
                 "planned_writes": [(c, v, d) for c, v, d in plan],
-                "power_cycle_required": True,
-                "safety_reminders": list(CN1_SAFETY_REMINDERS),
+                "power_cycle_required": power_cycle_required,
+                "safety_reminders": list(safety_reminders),
             }
 
         if not self.allow_hardware_writes:
@@ -293,14 +335,14 @@ class G5UsbDirectClient:
                 "G5 USB writes are disabled until Phase 13.6 hardware trace verification "
                 "(set allow_hardware_writes=True only after bench verification)."
             )
-        if effective_servo_on:
-            raise UsbTransportError("Turn Servo OFF before applying the CN1 I/O disable preset.")
+        if require_servo_off and effective_servo_on:
+            raise UsbTransportError(servo_off_error)
 
         written: list[tuple[str, int]] = []
         total = len(plan)
         for step, (code, val, _desc) in enumerate(plan, start=1):
             if cancel_check is not None and cancel_check():
-                raise UsbOperationCancelledError("CN1 disable preset cancelled.")
+                raise UsbOperationCancelledError(f"{cancel_label} cancelled.")
             self.write_parameter(code, val, servo_on=effective_servo_on)
             written.append((code, val))
             if progress_cb is not None:
@@ -310,13 +352,97 @@ class G5UsbDirectClient:
             "applied": True,
             "dry_run": False,
             "drive_model": info.model,
-            "servo_on": False,
+            "servo_on": effective_servo_on,
             "backup_snapshot": backup_snap,
             "backup_path": str(saved_path) if saved_path else "",
             "written": written,
-            "power_cycle_required": True,
-            "safety_reminders": list(CN1_SAFETY_REMINDERS),
+            "power_cycle_required": power_cycle_required,
+            "safety_reminders": list(safety_reminders),
         }
+
+    def apply_no_cn1_preset(
+        self,
+        *,
+        widen_following_error: bool = False,
+        backup_path: Path | None = None,
+        servo_on: bool | None = None,
+        dry_run: bool = False,
+        progress_cb: Callable[[int, int, str], None] | None = None,
+        cancel_check: Callable[[], bool] | None = None,
+    ) -> dict[str, Any]:
+        """Backup current CN1 parameters and optionally apply the no-CN1 bench preset."""
+        plan = build_no_cn1_usb_plan(widen_following_error=widen_following_error)
+        return self._apply_plan_preset(
+            plan,
+            cancel_label="CN1 disable preset",
+            servo_off_error="Turn Servo OFF before applying the CN1 I/O disable preset.",
+            safety_reminders=list(CN1_SAFETY_REMINDERS),
+            power_cycle_required=True,
+            require_servo_off=True,
+            backup_path=backup_path,
+            servo_on=servo_on,
+            dry_run=dry_run,
+            progress_cb=progress_cb,
+            cancel_check=cancel_check,
+        )
+
+    def apply_torque_cap_preset(
+        self,
+        *,
+        limit_percent: float = 30.0,
+        backup_path: Path | None = None,
+        servo_on: bool | None = None,
+        dry_run: bool = False,
+        progress_cb: Callable[[int, int, str], None] | None = None,
+        cancel_check: Callable[[], bool] | None = None,
+    ) -> dict[str, Any]:
+        """Backup current torque limits and optionally clamp ``60E0h``/``60E1h`` (default 30%)."""
+        plan = build_torque_cap_usb_plan(limit_percent=limit_percent)
+        reminders = [
+            f"Forward/Reverse torque limits clamped to {float(limit_percent):.1f}% rated torque for bench collision protection.",
+        ]
+        return self._apply_plan_preset(
+            plan,
+            cancel_label="Torque cap preset",
+            servo_off_error="Turn Servo OFF before applying the torque cap preset.",
+            safety_reminders=reminders,
+            power_cycle_required=False,
+            require_servo_off=False,
+            backup_path=backup_path,
+            servo_on=servo_on,
+            dry_run=dry_run,
+            progress_cb=progress_cb,
+            cancel_check=cancel_check,
+        )
+
+    def apply_factory_cn1_preset(
+        self,
+        *,
+        backup_path: Path | None = None,
+        servo_on: bool | None = None,
+        dry_run: bool = False,
+        progress_cb: Callable[[int, int, str], None] | None = None,
+        cancel_check: Callable[[], bool] | None = None,
+    ) -> dict[str, Any]:
+        """Backup current CN1 parameters and optionally restore Omron factory CN1 I/O defaults."""
+        plan = build_factory_cn1_usb_plan()
+        reminders = [
+            "Ensure field/limit-switch CN1 wiring (POT/NOT/STOP/BKIR) is connected before enabling Servo.",
+            "Cycle drive control power after EEPROM save (1010:01) and Config (4100:00) for Attribute C changes to activate.",
+        ]
+        return self._apply_plan_preset(
+            plan,
+            cancel_label="Factory CN1 restore preset",
+            servo_off_error="Turn Servo OFF before restoring factory CN1 I/O defaults.",
+            safety_reminders=reminders,
+            power_cycle_required=True,
+            require_servo_off=True,
+            backup_path=backup_path,
+            servo_on=servo_on,
+            dry_run=dry_run,
+            progress_cb=progress_cb,
+            cancel_check=cancel_check,
+        )
 
     def restore_snapshot(
         self,
