@@ -524,27 +524,27 @@ See **Phase 11** below for the atomic, dependency-ordered tasks, target files, a
 
 ## Phase 16: v1.8.0 Backlog — USB Direct Tools Expansion (`UsbDirectDialog`, `G5UsbDirectClient`, `PlcUsbDirectClient`, `FinsDiagDialog`, `tools/usb_direct_tool.py`)
 
-### 16.1 Dialog UX, Async Worker & Offline Classroom Bench (`src/usb_direct_dialog.py`, `src/drive_snapshots.py`, `src/i18n.py`)
-- [ ] **Async `QThread` USB Worker & Progress/Cancel (`src/usb_direct_dialog.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
-  - [ ] Move USB probe, `Pn*` dump, preset write, and snapshot restore off the GUI thread into a cancellable `QThread` worker with progress bar so timeouts never freeze the HMI `[Model: Gemini Neon → Gemini Hydrogen]`
-- [ ] **USB Hot-Plug Auto-Refresh (`src/usb_direct_dialog.py`) `[Model: Gemini Hydrogen]`:**
-  - [ ] Refresh `tbl_devices` automatically on cable plug/unplug while the dialog is open (2 s active poll or Windows `WM_DEVICECHANGE`) `[Model: Gemini Hydrogen]`
-- [ ] **Offline "Mock USB Bench" Simulation Toggle (`src/usb_direct_dialog.py`, `src/usb_transport.py`, `src/i18n.py`) `[Model: Gemini Hydrogen]`:**
-  - [ ] Add a Simulation/Classroom toggle loading synthetic NJ301 (`NSX_CUSB`) + Accurax G5 (`PTUsbDrvS7`) devices backed by `MockUsbTransport` so students can practice USB probing, CN1-disable dry runs, and snapshot restore without hardware `[Model: Gemini Hydrogen]`
-- [ ] **Pre-Restore & `.smc2` Visual Parameter Diff Preview (`src/usb_direct_dialog.py`, `src/drive_snapshots.py`) `[Model: Gemini Hydrogen]`:**
-  - [ ] Display a color-coded *"Current Drive vs. Backup / `.smc2`"* diff table before committing `restore_snapshot()` or comparing a live CN7 USB dump against a Sysmac `.smc2` project `[Model: Gemini Hydrogen]`
+### 16.1 Dialog UX, Async Worker & Offline Classroom Bench (`src/usb_direct_dialog.py`, `src/drive_snapshots.py`, `src/i18n.py`) (Completed)
+- [x] **Async `QThread` USB Worker & Progress/Cancel (`src/usb_direct_dialog.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
+  - [x] Move USB probe, `Pn*` dump, preset write, and snapshot restore off the GUI thread into a cancellable `QThread` worker with progress bar so timeouts never freeze the HMI `[Model: Gemini Neon → Gemini Hydrogen]`
+- [x] **USB Hot-Plug Auto-Refresh (`src/usb_direct_dialog.py`) `[Model: Gemini Hydrogen]`:**
+  - [x] Refresh `tbl_devices` automatically on cable plug/unplug while the dialog is open (2 s active poll or Windows `WM_DEVICECHANGE`) `[Model: Gemini Hydrogen]`
+- [x] **Offline "Mock USB Bench" Simulation Toggle (`src/usb_direct_dialog.py`, `src/usb_transport.py`, `src/i18n.py`) `[Model: Gemini Hydrogen]`:**
+  - [x] Add a Simulation/Classroom toggle loading synthetic NJ301 (`NSX_CUSB`) + Accurax G5 (`PTUsbDrvS7`) devices backed by `MockUsbTransport` so students can practice USB probing, CN1-disable dry runs, and snapshot restore without hardware `[Model: Gemini Hydrogen]`
+- [x] **Pre-Restore & `.smc2` Visual Parameter Diff Preview (`src/usb_direct_dialog.py`, `src/drive_snapshots.py`) `[Model: Gemini Hydrogen]`:**
+  - [x] Display a color-coded *"Current Drive vs. Backup / `.smc2`"* diff table before committing `restore_snapshot()` or comparing a live CN7 USB dump against a Sysmac `.smc2` project `[Model: Gemini Hydrogen]`
 
-### 16.2 Accurax G5 CN7 Standalone Commissioning (`src/g5_usb_direct.py`, `src/usb_direct_dialog.py`, `src/g5_catalog.py`, `tools/usb_direct_tool.py`)
-- [ ] **Searchable Full `Pn*` Parameter Editor (`src/usb_direct_dialog.py`, `src/g5_catalog.py`, `src/g5_usb_direct.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
-  - [ ] Add a searchable/filterable `Pn*` parameter grid over CN7 USB with Servo-OFF & `allow_hardware_writes` interlocks plus one-click **Save EEPROM (`1010:01`)**, **Apply Config (`4100:00`)**, and **Factory Restore (`1011:01`)** `[Model: Gemini Neon → Gemini Hydrogen]`
-- [ ] **Additional One-Click Bench Presets (`src/g5_usb_direct.py`, `src/usb_direct_dialog.py`, `tools/usb_direct_tool.py`) `[Model: Gemini Hydrogen]`:**
-  - [ ] Add **Safe Bench Torque Cap (30%)** (`60E0h`/`60E1h = 300`) and **Restore Factory CN1 I/O Defaults** (`3504h=0`, `3400h–3407h` & `3410h` restored to Omron factory defaults `94h/81h/82h/22h/28h/21h/20h/2Eh` & `03h`) `[Model: Gemini Hydrogen]`
-- [ ] **Live G5 CN7 Status & Alarm History Tab (`src/usb_direct_dialog.py`, `src/g5_usb_direct.py`, `src/error_codes.py`) `[Model: Gemini Hydrogen]`:**
-  - [ ] Surface `read_drive_info()` and `G5_USB_CMD_ALARM_HISTORY` (`0x20`) in a dedicated status tab showing active `E.xx` fault + EN/ES corrective action, CiA 402/STO/CN1 status bits, and drive alarm history `[Model: Gemini Hydrogen]`
-- [ ] **3-Drive Clone Workflow (`src/g5_usb_direct.py`, `src/usb_direct_dialog.py`, `tools/usb_direct_tool.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
-  - [ ] Add **Clone Drive 1 → Drives 2 & 3** helper that dumps a source drive over CN7 USB, strips node/serial identity fields, backs up the target drive automatically, and applies matching tuning/I/O config `[Model: Gemini Neon → Gemini Hydrogen]`
-- [ ] **Low-Speed, Torque-Capped USB Bench Test Run / Jog *(Phase 13.6+)* (`src/g5_usb_direct.py`, `src/usb_direct_dialog.py`) `[Model: Gemini Neon]`:**
-  - [ ] Add optional hold-to-run CN7 USB test jog capped at `≤ 30%` torque and `≤ 100 RPM` to verify `U/V/W` phasing, encoder direction, and 24 VDC brake release before EtherCAT wiring *(gated behind `[Model: Manual / Hardware]` live trace verification)* `[Model: Gemini Neon]`
+### 16.2 Accurax G5 CN7 Standalone Commissioning (`src/g5_usb_direct.py`, `src/usb_direct_dialog.py`, `src/g5_catalog.py`, `tools/usb_direct_tool.py`) (Completed)
+- [x] **Searchable Full `Pn*` Parameter Editor (`src/usb_direct_dialog.py`, `src/g5_catalog.py`, `src/g5_usb_direct.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
+  - [x] Add a searchable/filterable `Pn*` parameter grid over CN7 USB with Servo-OFF & `allow_hardware_writes` interlocks plus one-click **Save EEPROM (`1010:01`)**, **Apply Config (`4100:00`)**, and **Factory Restore (`1011:01`)** `[Model: Gemini Neon → Gemini Hydrogen]`
+- [x] **Additional One-Click Bench Presets (`src/g5_usb_direct.py`, `src/usb_direct_dialog.py`, `tools/usb_direct_tool.py`) `[Model: Gemini Hydrogen]`:**
+  - [x] Add **Safe Bench Torque Cap (30%)** (`60E0h`/`60E1h = 300`) and **Restore Factory CN1 I/O Defaults** (`3504h=0`, `3400h–3407h` & `3410h` restored to Omron factory defaults `94h/81h/82h/22h/28h/21h/20h/2Eh` & `03h`) `[Model: Gemini Hydrogen]`
+- [x] **Live G5 CN7 Status & Alarm History Tab (`src/usb_direct_dialog.py`, `src/g5_usb_direct.py`, `src/error_codes.py`) `[Model: Gemini Hydrogen]`:**
+  - [x] Surface `read_drive_info()` and `G5_USB_CMD_ALARM_HISTORY` (`0x20`) in a dedicated status tab showing active `E.xx` fault + EN/ES corrective action, CiA 402/STO/CN1 status bits, and drive alarm history `[Model: Gemini Hydrogen]`
+- [x] **3-Drive Clone Workflow (`src/g5_usb_direct.py`, `src/usb_direct_dialog.py`, `tools/usb_direct_tool.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
+  - [x] Add **Clone Drive 1 → Drives 2 & 3** helper that dumps a source drive over CN7 USB, strips node/serial identity fields, backs up the target drive automatically, and applies matching tuning/I/O config `[Model: Gemini Neon → Gemini Hydrogen]`
+- [x] **Low-Speed, Torque-Capped USB Bench Test Run / Jog *(Phase 13.6+)* (`src/g5_usb_direct.py`, `src/usb_direct_dialog.py`) `[Model: Gemini Neon]`:**
+  - [x] Add optional hold-to-run CN7 USB test jog capped at `≤ 30%` torque and `≤ 100 RPM` to verify `U/V/W` phasing, encoder direction, and 24 VDC brake release before EtherCAT wiring *(gated behind `[Model: Manual / Hardware]` live trace verification)* `[Model: Gemini Neon]`
 
 ### 16.3 NJ301 PLC Direct USB (`NSX_CUSB`) Expansions (`src/fins_diag_dialog.py`, `src/plc_usb_direct.py`, `src/usb_direct_dialog.py`)
 - [ ] **Unify `FinsDiagDialog` with `Direct USB (NSX_CUSB)` Transport (`src/fins_diag_dialog.py`, `src/plc_usb_direct.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**

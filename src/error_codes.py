@@ -201,6 +201,22 @@ def decode_g5_sub_error(code_4001: int, lang: str | None = None) -> ErrorInfo | 
     )
 
 
+def format_g5_alarm_code(code_4001: int) -> str:
+    """Format a CoE ``4001 hex`` G5 sub-error code as ``E.Main.Sub`` (or ``Normal`` / hex)."""
+    val = int(code_4001) & 0xFFFF
+    if val == 0:
+        return "Normal"
+    high = (val >> 8) & 0xFF
+    low = val & 0xFF
+    hi_nib = (low >> 4) & 0x0F
+    lo_nib = low & 0x0F
+    if 0xF0 <= high <= 0xF9 and hi_nib <= 9 and lo_nib <= 9:
+        sub = high & 0x0F
+        main = hi_nib * 10 + lo_nib
+        return f"E.{main}.{sub}"
+    return f"0x{val:04X}"
+
+
 G5_WARNINGS: dict[int, ErrorInfo] = {
     0xA0: ErrorInfo(0xFFA0, "Warning A0 — Overload Warning (>= 85%)", "Accurax G5 Drive", "Reduce load/duty cycle before Error 16.0 trips."),
     0xA1: ErrorInfo(0xFFA1, "Warning A1 — Excessive Regeneration (>= 85%)", "Accurax G5 Drive", "Increase decel time or check regen resistor."),

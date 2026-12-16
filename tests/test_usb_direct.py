@@ -217,7 +217,9 @@ def test_plc_usb_direct_fins_over_usb_and_cli(tmp_path: Path, capsys: pytest.Cap
     assert "Mode: RUN" in capsys.readouterr().out
 
 
-def test_usb_direct_dialog_role_gating_1024x720_and_packaging(qapp: Any, tmp_path: Path) -> None:
+def test_usb_direct_dialog_role_gating_1024x720_and_packaging(
+    qapp: Any, wait_until: Any, tmp_path: Path
+) -> None:
     from PySide6.QtWidgets import QTabWidget
     from main import SoftHMIController
     from usb_direct_dialog import UsbDirectDialog
@@ -233,7 +235,7 @@ def test_usb_direct_dialog_role_gating_1024x720_and_packaging(qapp: Any, tmp_pat
     )
     assert dlg.tbl_devices.rowCount() == 1
     dlg._on_probe_clicked()
-    assert "handle_opened: True" in dlg.txt_output.toPlainText()
+    assert wait_until(lambda: "handle_opened: True" in dlg.txt_output.toPlainText())
     dlg.close()
 
     # Role gating & 1024x720 Tab 3 toolbar clearance in EN & ES
@@ -424,3 +426,679 @@ def test_g5_usb_disable_cn1_preset_backup_guards_restore_and_cli(tmp_path: Path,
     assert dlg.chk_widen_fe is not None
     dlg.close()
     assert (ROOT_DIR / ".github" / "workflows" / "release.yml").is_file()
+
+
+def test_usb_direct_dialog_async_progress_and_cancel(
+    qapp: Any, wait_until: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import struct
+    import threading
+    from PySide6.QtWidgets import QFileDialog
+    from g5_usb_direct import (
+        G5_USB_CMD_DRIVE_INFO,
+        G5_USB_CMD_READ_PARAM,
+        pack_g5_frame,
+        unpack_g5_frame,
+    )
+    from i18n import t
+    from usb_direct_dialog import UsbDirectDialog
+
+    dev_g5 = build_omron_device_from_record(
+        r"USB\VID_0590&PID_0085\001", driver_service="PTUDS7", interface_path=r"\\?\usb#g5"
+    )
+    assert dev_g5 is not None
+
+    first_read_started = threading.Event()
+    release_reads = threading.Event()
+
+    def _fast_tx(req: bytes) -> bytes:
+        node, mode, cmd, data = unpack_g5_frame(req)
+        if cmd == G5_USB_CMD_DRIVE_INFO:
+            payload = struct.pack("<IIIHH", 0x00000006, 0x00020001, 0x20260001, 0x0250, 0) + b"V2.10\x00"
+            return pack_g5_frame(node, mode, cmd, payload)
+        if cmd == G5_USB_CMD_READ_PARAM:
+            idx, _sub = struct.unpack_from("<HB", data, 0)
+            return pack_g5_frame(node, mode, cmd, struct.pack("<i", idx & 0xFF))
+        return pack_g5_frame(node, mode, cmd, b"\x00")
+
+    def _slow_tx(req: bytes) -> bytes:
+        node, mode, cmd, data = unpack_g5_frame(req)
+        if cmd == G5_USB_CMD_READ_PARAM:
+            first_read_started.set()
+            release_reads.wait(timeout=1.5)
+        return _fast_tx(req)
+
+    # 1. Async G5 dump emits g5_snapshot_captured and updates txt_output
+    saved_file = tmp_path / "async_dump.json"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_args, **_kwargs: (str(saved_file), "JSON"))
+    dlg = UsbDirectDialog(
+        enumerator=lambda: [dev_g5],
+        transport_factory=lambda _b: MockUsbTransport(on_transact=_fast_tx),
+    )
+    captured: list[Any] = []
+    dlg.g5_snapshot_captured.connect(captured.append)
+    dlg._on_g5_dump_clicked()
+    assert wait_until(lambda: len(captured) == 1 and dlg._worker is None)
+    assert saved_file.is_file()
+    assert "Captured" in dlg.txt_output.toPlainText()
+    assert dlg.btn_cancel_op.isEnabled() is False
+    dlg.close()
+
+    # 2. Slow G5 dump can be cancelled cleanly via btn_cancel_op
+    dlg2 = UsbDirectDialog(
+        enumerator=lambda: [dev_g5],
+        transport_factory=lambda _b: MockUsbTransport(on_transact=_slow_tx),
+    )
+    dlg2._on_g5_dump_clicked()
+    assert dlg2.btn_cancel_op.isEnabled() is True
+    assert wait_until(first_read_started.is_set)
+    dlg2.btn_cancel_op.click()
+    release_reads.set()
+    assert wait_until(lambda: dlg2._worker is None)
+    assert t("dlg.usb_direct.op_cancelled") in dlg2.txt_output.toPlainText()
+    dlg2.close()
+
+
+def test_usb_direct_dialog_hotplug_auto_refresh(qapp: Any, wait_until: Any) -> None:
+    from usb_direct_dialog import UsbDirectDialog
+
+    dev_g5 = build_omron_device_from_record(
+        r"USB\VID_0590&PID_0085\001", driver_service="PTUDS7", interface_path=r"\\?\usb#g5"
+    )
+    dev_plc = build_omron_device_from_record(
+        r"USB\VID_0590&PID_005B\002", driver_service="NSX_CUSB", interface_path=r"\\?\usb#plc"
+    )
+    assert dev_g5 is not None and dev_plc is not None
+
+    attached: list[Any] = []
+    dlg = UsbDirectDialog(
+        enumerator=lambda: list(attached),
+        transport_factory=lambda _b: MockUsbTransport(),
+        hotplug_interval_ms=30,
+    )
+    try:
+        dlg.show()
+        assert dlg.tbl_devices.rowCount() == 0
+
+        # Plugging G5 device updates table automatically
+        attached.append(dev_g5)
+        assert wait_until(lambda: dlg.tbl_devices.rowCount() == 1)
+        assert "1 detected" in dlg.lbl_op_status.text()
+
+        # Plugging second device & selecting row 1 preserves selection and custom txt_output on unchanged ticks
+        attached.append(dev_plc)
+        assert wait_until(lambda: dlg.tbl_devices.rowCount() == 2)
+        dlg.tbl_devices.selectRow(1)
+        dlg.txt_output.setPlainText("keep-existing-probe-output")
+        qapp.processEvents()
+        dlg._on_hotplug_tick()
+        assert dlg.tbl_devices.currentRow() == 1
+        assert dlg.txt_output.toPlainText() == "keep-existing-probe-output"
+
+        # Disabling auto-refresh stops hot-plug updates
+        dlg.chk_auto_refresh.setChecked(False)
+        attached.clear()
+        for _ in range(4):
+            qapp.processEvents()
+        assert dlg.tbl_devices.rowCount() == 2
+
+        # Manual refresh still picks up unplugged state
+        dlg.refresh_devices()
+        assert dlg.tbl_devices.rowCount() == 0
+    finally:
+        dlg.close()
+
+
+def test_usb_direct_mock_bench_toggle_and_safety(
+    qapp: Any, wait_until: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+    from drive_snapshots import DriveSnapshot, save_drive_snapshot
+    from g5_usb_direct import G5UsbDirectClient
+    from usb_direct_dialog import UsbDirectDialog
+
+    # Real enumerator returns empty, real transport stays write-locked
+    dlg = UsbDirectDialog(
+        enumerator=lambda: [],
+        transport_factory=lambda _b: MockUsbTransport(),
+        allow_hardware_writes=False,
+    )
+    try:
+        assert dlg.tbl_devices.rowCount() == 0
+
+        # Toggling Mock USB Bench loads synthetic G5 + NJ301 devices
+        dlg.chk_mock_bench.setChecked(True)
+        assert dlg.tbl_devices.rowCount() == 2
+        assert "Mock USB Bench active" in dlg.lbl_op_status.text()
+
+        # Probe G5 (row 0)
+        dlg.tbl_devices.selectRow(0)
+        dlg._on_probe_clicked()
+        assert wait_until(lambda: "handle_opened: True" in dlg.txt_output.toPlainText() and dlg._worker is None)
+
+        # G5 Dump on Mock Bench
+        dump_file = tmp_path / "mock_bench_dump.json"
+        monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_args, **_kwargs: (str(dump_file), "JSON"))
+        dlg._on_g5_dump_clicked()
+        assert wait_until(lambda: dump_file.is_file() and dlg._worker is None)
+        assert "Captured" in dlg.txt_output.toPlainText()
+
+        # PLC Status on Mock Bench (row 1)
+        dlg.tbl_devices.selectRow(1)
+        dlg._on_plc_status_clicked()
+        assert wait_until(lambda: "PLC Status: RUN" in dlg.txt_output.toPlainText() and dlg._worker is None)
+
+        # CN1 disable on Mock Bench runs dry-run + creates backup JSON without hardware writes
+        monkeypatch.setattr("usb_direct_dialog.writable_app_dir", lambda: tmp_path)
+        monkeypatch.setattr(QMessageBox, "warning", lambda *_args, **_kwargs: QMessageBox.StandardButton.Yes)
+        dlg.tbl_devices.selectRow(0)
+        dlg._on_disable_cn1_clicked()
+        assert wait_until(lambda: "[MOCK BENCH DRY-RUN]" in dlg.txt_output.toPlainText() and dlg._worker is None)
+        assert (tmp_path / "logs" / "g5_cn1_pre_backup.json").is_file()
+        assert dlg._mock_bench.g5_params[(0x3504, 0)] == 0  # unchanged by dry-run
+
+        # Snapshot restore on Mock Bench opens diff preview & updates synthetic G5 params when confirmed
+        restore_file = tmp_path / "restore_target.json"
+        save_drive_snapshot(DriveSnapshot(parameters={"Pn003": "18"}), restore_file)
+        monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_args, **_kwargs: (str(restore_file), "JSON"))
+        diff_calls: list[bool] = []
+        monkeypatch.setattr(
+            dlg,
+            "_show_diff_dialog",
+            lambda _cur, _tgt, **_kw: diff_calls.append(True) or True,
+        )
+        dlg._on_restore_snapshot_clicked()
+        assert wait_until(lambda: "Restored 1 G5 parameters" in dlg.txt_output.toPlainText() and dlg._worker is None)
+        assert len(diff_calls) == 1
+        assert dlg._mock_bench.g5_params[(0x3003, 0)] == 18
+
+        # Turning Mock USB Bench OFF restores real enumerator & preserves allow_hardware_writes=False
+        dlg.chk_mock_bench.setChecked(False)
+        assert dlg.tbl_devices.rowCount() == 0
+        non_mock_tr = dlg._transport_factory("mock")
+        non_mock_tr.open("real://g5")
+        with pytest.raises(UsbTransportError, match="Phase 13.6"):
+            G5UsbDirectClient(non_mock_tr, allow_hardware_writes=dlg._allow_hardware_writes).write_parameter(
+                "Pn003", 10, servo_on=False
+            )
+    finally:
+        dlg.close()
+
+
+def test_usb_snapshot_diff_preview_and_smc2_compare(
+    qapp: Any, wait_until: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import zipfile
+    from PySide6.QtWidgets import QDialog, QFileDialog
+    from drive_snapshots import (
+        DriveSnapshot,
+        diff_drive_snapshots,
+        save_drive_snapshot,
+        summarize_snapshot_diff,
+    )
+    from usb_direct_dialog import UsbDirectDialog, UsbSnapshotDiffDialog
+
+    cur = DriveSnapshot(parameters={"Pn003": "12", "Pn100": "480", "Pn504": "0"})
+    tgt = DriveSnapshot(parameters={"Pn003": "20", "Pn100": "480", "Pn101": "270"})
+    rows = diff_drive_snapshots(cur, tgt)
+    summary = summarize_snapshot_diff(rows)
+    assert summary == {"total": 4, "changed": 1, "added": 1, "removed": 1, "match": 1}
+
+    # 1. Visual UsbSnapshotDiffDialog filtering, colors, export, and confirm/cancel buttons
+    diff_dlg = UsbSnapshotDiffDialog(cur, tgt, target_label="backup.json", confirm_restore=True)
+    try:
+        assert diff_dlg.tbl_diff.rowCount() == 4
+        assert "Changed: 1" in diff_dlg.lbl_summary.text()
+
+        # Find CHANGED row and verify foreground color
+        statuses = [diff_dlg.tbl_diff.item(r, 5).text() for r in range(diff_dlg.tbl_diff.rowCount())]
+        changed_idx = statuses.index("CHANGED")
+        assert diff_dlg.tbl_diff.item(changed_idx, 5).foreground().color().name() == "#fde68a"
+
+        # Changes-only filter hides MATCH row
+        diff_dlg.chk_changes_only.setChecked(True)
+        assert diff_dlg.tbl_diff.rowCount() == 3
+
+        md_out = tmp_path / "usb_diff.md"
+        monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_args, **_kwargs: (str(md_out), "Markdown"))
+        diff_dlg.btn_export_diff.click()
+        assert md_out.is_file()
+        assert "Pn003" in md_out.read_text(encoding="utf-8")
+
+        diff_dlg.btn_confirm_restore.click()
+        assert diff_dlg.result() == QDialog.DialogCode.Accepted
+    finally:
+        diff_dlg.close()
+
+    # 2. End-to-end .smc2 compare & pre-restore reject/accept on Mock USB Bench
+    smc2_path = tmp_path / "bench_ref.smc2"
+    servo_xml = (
+        "<Servo><Model>R88D-KN02H-ECT</Model><Family>R88D-KN</Family><Firmware>2.10</Firmware>"
+        '<DeviceName>E001</DeviceName><Address Value="1" />'
+        "<ParameterCollection>"
+        '<Parameter Index="Pn003" Value="20" />'
+        '<Parameter Index="Pn100" Value="480" />'
+        "</ParameterCollection></Servo>"
+    )
+    with zipfile.ZipFile(smc2_path, "w") as zf:
+        zf.writestr("sol/servo.xml", servo_xml)
+
+    dlg = UsbDirectDialog(enumerator=lambda: [], mock_bench=True)
+    try:
+        assert dlg.tbl_devices.rowCount() == 2
+        dlg.tbl_devices.selectRow(0)
+
+        shown_dialogs: list[tuple[bool, dict[str, int]]] = []
+
+        def _fake_show(
+            current_snap: DriveSnapshot,
+            target_snap: DriveSnapshot,
+            *,
+            target_label: str,
+            confirm_restore: bool,
+        ) -> bool:
+            del target_label
+            s = summarize_snapshot_diff(diff_drive_snapshots(current_snap, target_snap))
+            shown_dialogs.append((confirm_restore, s))
+            return False
+
+        monkeypatch.setattr(dlg, "_show_diff_dialog", _fake_show)
+        monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_args, **_kwargs: (str(smc2_path), "SMC2"))
+
+        dlg._on_compare_smc2_clicked()
+        assert wait_until(lambda: len(shown_dialogs) == 1 and dlg._worker is None)
+        assert shown_dialogs[0] == (False, {"total": 2, "changed": 1, "added": 0, "removed": 0, "match": 1})
+        assert "Changed: 1" in dlg.txt_output.toPlainText()
+
+        # Pre-restore cancelled at diff preview -> G5 Pn003 remains 12
+        restore_json = tmp_path / "restore_diff.json"
+        save_drive_snapshot(DriveSnapshot(parameters={"Pn003": "25"}), restore_json)
+        monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_args, **_kwargs: (str(restore_json), "JSON"))
+        dlg._on_restore_snapshot_clicked()
+        assert wait_until(lambda: len(shown_dialogs) == 2 and dlg._worker is None)
+        assert dlg._mock_bench.g5_params[(0x3003, 0)] == 12
+
+        # Pre-restore confirmed -> G5 Pn003 updated to 25
+        monkeypatch.setattr(
+            dlg,
+            "_show_diff_dialog",
+            lambda _cur, _tgt, **_kw: shown_dialogs.append((True, {})) or True,
+        )
+        dlg._on_restore_snapshot_clicked()
+        assert wait_until(lambda: "Restored 1 G5 parameters" in dlg.txt_output.toPlainText() and dlg._worker is None)
+        assert dlg._mock_bench.g5_params[(0x3003, 0)] == 25
+    finally:
+        dlg.close()
+
+
+def test_g5_usb_pn_editor_eeprom_config_and_factory_restore(
+    qapp: Any, wait_until: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+    from g5_catalog import list_writable_g5_usb_params
+    from g5_usb_direct import G5UsbDirectClient
+    from usb_direct_dialog import UsbDirectDialog
+    from usb_transport import MockUsbBench
+
+    entries = list_writable_g5_usb_params()
+    codes = [c for c, _ in entries]
+    assert "Pn000" in codes and "Pn003" in codes and "Pn100" in codes and "Pn504" in codes
+    assert "60E0:00" in codes and "60E1:00" in codes
+    # RO and magic commands must not appear in editor list
+    assert "1010:01" not in codes and "1011:01" not in codes and "6041:00" not in codes
+
+    # Client safety gates (hardware write lock + Servo ON)
+    bench = MockUsbBench()
+    tr = bench.create_transport()
+    tr.open("mock://usb/g5_kn02h")
+    locked = G5UsbDirectClient(tr, allow_hardware_writes=False)
+    with pytest.raises(UsbTransportError, match="Phase 13.6"):
+        locked.write_parameters({"Pn003": 15})
+    with pytest.raises(UsbTransportError, match="Phase 13.6"):
+        locked.save_eeprom()
+    with pytest.raises(UsbTransportError, match="Phase 13.6"):
+        locked.apply_config()
+    with pytest.raises(UsbTransportError, match="Phase 13.6"):
+        locked.restore_factory_defaults()
+
+    unlocked = G5UsbDirectClient(tr, allow_hardware_writes=True)
+    bench.statusword = 0x0237  # Servo ON
+    with pytest.raises(UsbTransportError, match="Servo OFF"):
+        unlocked.restore_factory_defaults()
+    bench.statusword = 0x0250  # Servo OFF
+
+    # Dialog Tab 1 search/filter, read all, edit Pn003, write, EEPROM/config, and factory restore
+    dlg = UsbDirectDialog(enumerator=lambda: [], mock_bench=True)
+    try:
+        assert dlg.tab_usb.count() >= 2
+        dlg.tbl_devices.selectRow(0)
+
+        dlg.line_pn_filter.setText("Pn003")
+        visible = [
+            dlg.tbl_pn_editor.item(r, 0).text()
+            for r in range(dlg.tbl_pn_editor.rowCount())
+            if not dlg.tbl_pn_editor.isRowHidden(r)
+        ]
+        assert visible == ["Pn003"]
+        dlg.line_pn_filter.clear()
+
+        dlg._on_pn_read_all_clicked()
+        assert wait_until(lambda: "Read " in dlg.txt_output.toPlainText() and dlg._worker is None)
+
+        pn003_row = next(
+            r for r in range(dlg.tbl_pn_editor.rowCount()) if dlg.tbl_pn_editor.item(r, 0).text() == "Pn003"
+        )
+        assert dlg.tbl_pn_editor.item(pn003_row, 4).text() == "12"
+        dlg.tbl_pn_editor.item(pn003_row, 5).setText("21")
+        dlg._on_pn_write_edited_clicked()
+        assert wait_until(lambda: "Wrote 1 G5 parameter(s)" in dlg.txt_output.toPlainText() and dlg._worker is None)
+        assert dlg._mock_bench.g5_params[(0x3003, 0)] == 21
+        assert dlg.tbl_pn_editor.item(pn003_row, 4).text() == "21"
+
+        dlg._on_pn_save_eeprom_clicked()
+        assert wait_until(lambda: "EEPROM" in dlg.txt_output.toPlainText() and dlg._worker is None)
+
+        dlg._on_pn_apply_config_clicked()
+        assert wait_until(lambda: "4100:00" in dlg.txt_output.toPlainText() and dlg._worker is None)
+
+        monkeypatch.setattr(QMessageBox, "warning", lambda *_args, **_kwargs: QMessageBox.StandardButton.Yes)
+        dlg._on_pn_factory_restore_clicked()
+        assert wait_until(lambda: "Factory defaults restored" in dlg.txt_output.toPlainText() and dlg._worker is None)
+        assert dlg._mock_bench.g5_params[(0x3003, 0)] == 12
+    finally:
+        dlg.close()
+
+
+def test_g5_usb_torque_cap_and_factory_cn1_presets_and_cli(
+    qapp: Any, wait_until: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+    from g5_usb_direct import G5UsbDirectClient
+    from tools.usb_direct_tool import run_cli
+    from usb_direct_dialog import UsbDirectDialog
+    from usb_transport import MockUsbBench
+
+    bench = MockUsbBench()
+    # Set CN1 disabled first so factory CN1 restore makes real changes
+    bench.g5_params[(0x3504, 0)] = 1
+    bench.g5_params[(0x3400, 0)] = 0
+    bench.g5_params[(0x3410, 0)] = 0
+
+    g5_dev = bench.devices()[0]
+    tr = bench.create_transport()
+    tr.open(g5_dev.interface_path)
+
+    # Dry-run creates backup without writing
+    locked = G5UsbDirectClient(tr, allow_hardware_writes=False)
+    t_backup = tmp_path / "torque_dry.json"
+    dry_t = locked.apply_torque_cap_preset(limit_percent=30.0, backup_path=t_backup, dry_run=True)
+    assert dry_t["dry_run"] is True and t_backup.is_file()
+    assert bench.g5_params[(0x60E0, 0)] == 1000
+
+    with pytest.raises(UsbTransportError, match="Phase 13.6"):
+        locked.apply_torque_cap_preset(dry_run=False)
+    with pytest.raises(UsbTransportError, match="Phase 13.6"):
+        locked.apply_factory_cn1_preset(dry_run=False)
+
+    unlocked = G5UsbDirectClient(tr, allow_hardware_writes=True)
+    # Servo ON blocks Attr C factory CN1 restore
+    bench.statusword = 0x0237
+    with pytest.raises(UsbTransportError, match="Servo OFF"):
+        unlocked.apply_factory_cn1_preset(dry_run=False)
+    bench.statusword = 0x0250
+
+    res_t = unlocked.apply_torque_cap_preset(limit_percent=30.0, backup_path=tmp_path / "t_pre.json", dry_run=False)
+    assert res_t["applied"] is True
+    assert bench.g5_params[(0x60E0, 0)] == 300 and bench.g5_params[(0x60E1, 0)] == 300
+
+    res_cn1 = unlocked.apply_factory_cn1_preset(backup_path=tmp_path / "cn1_pre.json", dry_run=False)
+    assert res_cn1["applied"] is True
+    assert bench.g5_params[(0x3504, 0)] == 0
+    assert bench.g5_params[(0x3400, 0)] == 0x94
+    assert bench.g5_params[(0x3407, 0)] == 0x2E
+    assert bench.g5_params[(0x3410, 0)] == 0x03
+
+    # CLI subcommands (dry-run & apply)
+    assert (
+        run_cli(
+            ["g5-torque-cap", "--backend", "mock", "--percent", "25", "--apply-writes", "--unlock-hardware-writes"],
+            enumerator=lambda: [g5_dev],
+            transport_factory=lambda _b: bench.create_transport(),
+        )
+        == 0
+    )
+    assert bench.g5_params[(0x60E0, 0)] == 250
+    assert (
+        run_cli(
+            ["g5-restore-cn1-defaults", "--backend", "mock"],
+            enumerator=lambda: [g5_dev],
+            transport_factory=lambda _b: bench.create_transport(),
+        )
+        == 0
+    )
+    assert "[DRY-RUN]" in capsys.readouterr().out
+
+    # Dialog preset buttons on Mock USB Bench
+    monkeypatch.setattr("usb_direct_dialog.writable_app_dir", lambda: tmp_path)
+    monkeypatch.setattr(QMessageBox, "warning", lambda *_args, **_kwargs: QMessageBox.StandardButton.Yes)
+    dlg = UsbDirectDialog(enumerator=lambda: [], mock_bench=True)
+    try:
+        dlg.tbl_devices.selectRow(0)
+        dlg._on_torque_cap_30_clicked()
+        assert wait_until(lambda: "[MOCK BENCH DRY-RUN]" in dlg.txt_output.toPlainText() and dlg._worker is None)
+        assert (tmp_path / "logs" / "g5_torque_cap_pre_backup.json").is_file()
+
+        dlg._on_restore_cn1_defaults_clicked()
+        assert wait_until(lambda: "[MOCK BENCH DRY-RUN]" in dlg.txt_output.toPlainText() and dlg._worker is None)
+        assert (tmp_path / "logs" / "g5_factory_cn1_pre_backup.json").is_file()
+    finally:
+        dlg.close()
+
+
+def test_g5_usb_live_status_and_alarm_history_tab(qapp: Any, wait_until: Any) -> None:
+    from error_codes import format_g5_alarm_code
+    from g5_usb_direct import G5UsbDirectClient
+    from i18n import set_language
+    from usb_direct_dialog import UsbDirectDialog
+    from usb_transport import MockUsbBench
+
+    assert format_g5_alarm_code(0) == "Normal"
+    assert format_g5_alarm_code(0xF727) == "E.27.7"
+    assert format_g5_alarm_code(0xF016) == "E.16.0"
+    assert format_g5_alarm_code(0x2707) == "0x2707"
+
+    bench = MockUsbBench()
+    bench.active_alarm = 0xF727
+    bench.g5_params[(0x60FD, 0)] = 0  # SF1/SF2 open -> STO ACTIVE
+    tr = bench.create_transport()
+    tr.open("mock://usb/g5_kn02h")
+    client = G5UsbDirectClient(tr)
+
+    try:
+        set_language("en")
+        st_en = client.read_live_status()
+        assert st_en.active_alarm_code_str == "E.27.7"
+        assert "Error 27.7" in st_en.active_alarm_name
+        assert st_en.active_alarm_action != ""
+        assert st_en.digital_inputs.sto_active is True
+        assert st_en.alarm_history[0]["code_str"] == "E.27.7"
+
+        set_language("es")
+        st_es = client.read_live_status()
+        assert "Error G5 27.7" in st_es.active_alarm_name
+        assert "alimentación" in st_es.active_alarm_action
+    finally:
+        set_language("en")
+
+    # Dialog Tab 2 refresh populates identity, fault banner, CiA 402, STO I/O, and alarm history
+    dlg = UsbDirectDialog(enumerator=lambda: [], mock_bench=True)
+    try:
+        dlg._mock_bench.active_alarm = 0xF016
+        dlg._mock_bench.g5_params[(0x60FD, 0)] = (1 << 27) | (1 << 28)  # STO OK
+        dlg.tbl_devices.selectRow(0)
+        dlg._on_status_refresh_clicked()
+        assert wait_until(lambda: dlg.tbl_alarm_history.rowCount() == 2 and dlg._worker is None)
+        assert "E.16.0" in dlg.lbl_g5_fault_banner.text()
+        assert "STO OK" in dlg.lbl_g5_sto_io.text()
+        assert "Switch ON Disabled" in dlg.lbl_g5_cia402.text()
+        assert dlg.tbl_alarm_history.item(0, 1).text() == "E.27.7"
+    finally:
+        dlg.close()
+
+
+def test_g5_usb_three_drive_clone_workflow_and_cli(
+    qapp: Any, wait_until: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from PySide6.QtWidgets import QFileDialog
+    from drive_snapshots import DriveSnapshot, save_drive_snapshot
+    from g5_usb_direct import G5UsbDirectClient, sanitize_snapshot_for_clone
+    from tools.usb_direct_tool import run_cli
+    from usb_direct_dialog import UsbDirectDialog
+    from usb_transport import MockUsbBench
+
+    src = DriveSnapshot(
+        drive_model="R88D-KN02H-ECT",
+        node_address=1,
+        parameters={
+            "1018:04": "999999",
+            "4000:00": "516",
+            "6041:00": "592",
+            "Pn003": "19",
+            "Pn100": "550",
+            "3504:00": "1",
+        },
+    )
+    sanitized, stripped = sanitize_snapshot_for_clone(src, target_node_address=2)
+    assert set(stripped) == {"1018:04", "4000:00", "6041:00"}
+    assert set(sanitized.parameters) == {"Pn003", "Pn100", "3504:00"}
+    assert sanitized.node_address == 2
+
+    bench = MockUsbBench()
+    g5_dev = bench.devices()[0]
+    tr = bench.create_transport()
+    tr.open(g5_dev.interface_path)
+    unlocked = G5UsbDirectClient(tr, allow_hardware_writes=True)
+
+    # Model mismatch refused unless allow_model_mismatch=True
+    mismatch_src = DriveSnapshot(drive_model="R88D-KN04H-ECT", parameters={"Pn003": "19"})
+    with pytest.raises(UsbTransportError, match="mismatch"):
+        unlocked.clone_from_snapshot(mismatch_src)
+
+    # Clone applies sanitized params & auto-backs up target drive
+    tgt_backup = tmp_path / "target_backup.json"
+    res = unlocked.clone_from_snapshot(src, target_backup_path=tgt_backup, dry_run=False)
+    assert res["applied"] is True
+    assert tgt_backup.is_file()
+    assert bench.g5_params[(0x3003, 0)] == 19
+    assert bench.g5_params[(0x3100, 0)] == 550
+    assert bench.g5_params[(0x3504, 0)] == 1
+
+    # CLI g5-clone dry-run & apply
+    src_file = tmp_path / "drive1_src.json"
+    save_drive_snapshot(DriveSnapshot(drive_model="R88D-KN02H-ECT", parameters={"Pn003": "22", "1018:04": "111"}), src_file)
+    assert (
+        run_cli(
+            ["g5-clone", "--source", str(src_file), "--backend", "mock"],
+            enumerator=lambda: [g5_dev],
+            transport_factory=lambda _b: bench.create_transport(),
+        )
+        == 0
+    )
+    assert "[DRY-RUN]" in capsys.readouterr().out
+    assert (
+        run_cli(
+            [
+                "g5-clone",
+                "--source",
+                str(src_file),
+                "--backend",
+                "mock",
+                "--backup",
+                str(tmp_path / "cli_clone_bak.json"),
+                "--apply-writes",
+                "--unlock-hardware-writes",
+            ],
+            enumerator=lambda: [g5_dev],
+            transport_factory=lambda _b: bench.create_transport(),
+        )
+        == 0
+    )
+    assert bench.g5_params[(0x3003, 0)] == 22
+
+    # Dialog clone flow on Mock USB Bench
+    monkeypatch.setattr("usb_direct_dialog.writable_app_dir", lambda: tmp_path)
+    dlg_src = tmp_path / "dlg_drive1.json"
+    save_drive_snapshot(
+        DriveSnapshot(drive_model="R88D-KN02H-ECT", parameters={"Pn003": "24", "6041:00": "592"}),
+        dlg_src,
+    )
+    dlg = UsbDirectDialog(enumerator=lambda: [], mock_bench=True)
+    try:
+        dlg.tbl_devices.selectRow(0)
+        monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_args, **_kwargs: (str(dlg_src), "JSON"))
+        monkeypatch.setattr(dlg, "_show_diff_dialog", lambda _cur, _tgt, **_kw: True)
+        dlg._on_clone_drive_clicked()
+        assert wait_until(lambda: "Cloned 1 parameters" in dlg.txt_output.toPlainText() and dlg._worker is None)
+        assert dlg._mock_bench.g5_params[(0x3003, 0)] == 24
+        assert (tmp_path / "logs" / "g5_clone_target_backup.json").is_file()
+    finally:
+        dlg.close()
+
+
+def test_g5_usb_bench_test_jog_safety_gates_and_mock_hold_to_run(qapp: Any, wait_until: Any) -> None:
+    from g5_usb_direct import G5UsbDirectClient
+    from usb_direct_dialog import UsbDirectDialog
+    from usb_transport import MockUsbBench
+
+    bench = MockUsbBench()
+    tr = bench.create_transport()
+    tr.open("mock://usb/g5_kn02h")
+
+    # 1. Double-lock: requires both allow_hardware_writes=True and hardware_trace_verified=True
+    with pytest.raises(UsbTransportError, match="Phase 13.6"):
+        G5UsbDirectClient(tr, allow_hardware_writes=False).bench_test_jog(1, hardware_trace_verified=True)
+    with pytest.raises(UsbTransportError, match="trace verification"):
+        G5UsbDirectClient(tr, allow_hardware_writes=True).bench_test_jog(1, hardware_trace_verified=False)
+
+    client = G5UsbDirectClient(tr, allow_hardware_writes=True)
+    # Bounds enforcement: <= 30% torque and <= 100 RPM
+    with pytest.raises(ValueError, match="torque limit"):
+        client.bench_test_jog(1, speed_rpm=30.0, torque_limit_pct=35.0, hardware_trace_verified=True)
+    with pytest.raises(ValueError, match="speed"):
+        client.bench_test_jog(1, speed_rpm=120.0, torque_limit_pct=20.0, hardware_trace_verified=True)
+
+    res = client.bench_test_jog(-1, speed_rpm=45.0, torque_limit_pct=25.0, hardware_trace_verified=True)
+    assert res["direction"] == -1 and res["torque_tenths"] == 250
+    assert bench.g5_params[(0x60E0, 0)] == 250
+    assert bench.g5_params[(0x60E1, 0)] == 250
+    assert bench.bench_jog_state == (-1, 45, 250)
+
+    client.bench_test_jog_stop(hardware_trace_verified=True)
+    assert bench.bench_jog_state == (0, 0, 0)
+
+    # 2. Dialog Tab 3 locked on real hardware by default, unlocked on Mock Bench with safety ack
+    dlg_real = UsbDirectDialog(enumerator=lambda: bench.devices(), mock_bench=False)
+    try:
+        dlg_real.chk_usb_jog_safety_ack.setChecked(True)
+        assert dlg_real.btn_usb_jog_fwd.isEnabled() is False
+        assert dlg_real.btn_usb_jog_rev.isEnabled() is False
+    finally:
+        dlg_real.close()
+
+    dlg_mock = UsbDirectDialog(enumerator=lambda: [], mock_bench=True)
+    try:
+        assert dlg_mock.tab_usb.count() >= 4
+        assert dlg_mock.btn_usb_jog_fwd.isEnabled() is False
+        dlg_mock.chk_usb_jog_safety_ack.setChecked(True)
+        assert dlg_mock.btn_usb_jog_fwd.isEnabled() is True
+
+        dlg_mock.tbl_devices.selectRow(0)
+        dlg_mock.spin_usb_jog_rpm.setValue(40.0)
+        dlg_mock.spin_usb_jog_torque.setValue(15.0)
+        dlg_mock.btn_usb_jog_fwd.pressed.emit()
+        assert wait_until(lambda: dlg_mock._mock_bench.bench_jog_state == (1, 40, 150) and dlg_mock._worker is None)
+
+        dlg_mock.btn_usb_jog_fwd.released.emit()
+        assert wait_until(lambda: dlg_mock._mock_bench.bench_jog_state == (0, 0, 0) and dlg_mock._worker is None)
+    finally:
+        dlg_mock.close()

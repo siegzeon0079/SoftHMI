@@ -32,5 +32,8 @@ Run any tool from the repository root with `.venv\Scripts\python.exe` (or `pytho
 .venv\Scripts\python.exe tools\usb_direct_tool.py driver-check
 .venv\Scripts\python.exe tools\usb_direct_tool.py g5-dump -o g5_usb_backup.json
 .venv\Scripts\python.exe tools\usb_direct_tool.py g5-disable-cn1 --widen-following-error --backup g5_pre_cn1.json
+.venv\Scripts\python.exe tools\usb_direct_tool.py g5-torque-cap --percent 30 --backup g5_pre_torque.json
+.venv\Scripts\python.exe tools\usb_direct_tool.py g5-restore-cn1-defaults --backup g5_pre_factory_cn1.json
 .venv\Scripts\python.exe tools\usb_direct_tool.py g5-restore --input g5_pre_cn1.json
+.venv\Scripts\python.exe tools\usb_direct_tool.py g5-clone --source drive1_dump.json --backup drive2_pre_clone.json
 ```

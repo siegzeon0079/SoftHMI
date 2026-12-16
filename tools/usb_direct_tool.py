@@ -78,6 +78,43 @@ def run_cli(
         help="Explicitly unlock USB writes (only after Phase 13.6 trace verification)",
     )
 
+    p_tcap = sub.add_parser("g5-torque-cap")
+    p_tcap.add_argument("--backend", default="win32", choices=["win32", "pyusb", "mock"])
+    p_tcap.add_argument("--target", default="")
+    p_tcap.add_argument("--percent", type=float, default=30.0, help="Torque limit in %% (default 30.0)")
+    p_tcap.add_argument("--backup", default="", help="Optional pre-change DriveSnapshot JSON backup path")
+    p_tcap.add_argument("--apply-writes", action="store_true", help="Execute writes (otherwise dry-run preview)")
+    p_tcap.add_argument(
+        "--unlock-hardware-writes",
+        action="store_true",
+        help="Explicitly unlock USB writes (only after Phase 13.6 trace verification)",
+    )
+
+    p_f_cn1 = sub.add_parser("g5-restore-cn1-defaults")
+    p_f_cn1.add_argument("--backend", default="win32", choices=["win32", "pyusb", "mock"])
+    p_f_cn1.add_argument("--target", default="")
+    p_f_cn1.add_argument("--backup", default="", help="Optional pre-change DriveSnapshot JSON backup path")
+    p_f_cn1.add_argument("--apply-writes", action="store_true", help="Execute writes (otherwise dry-run preview)")
+    p_f_cn1.add_argument(
+        "--unlock-hardware-writes",
+        action="store_true",
+        help="Explicitly unlock USB writes (only after Phase 13.6 trace verification)",
+    )
+
+    p_clone = sub.add_parser("g5-clone")
+    p_clone.add_argument("--source", required=True, help="Source Drive 1 DriveSnapshot JSON or .smc2 path")
+    p_clone.add_argument("--backend", default="win32", choices=["win32", "pyusb", "mock"])
+    p_clone.add_argument("--target", default="")
+    p_clone.add_argument("--backup", default="", help="Optional target drive pre-clone backup JSON path")
+    p_clone.add_argument("--allow-model-mismatch", action="store_true", help="Allow cloning across drive models")
+    p_clone.add_argument("--no-save-eeprom", action="store_true", help="Skip EEPROM save (1010:01) & Config (4100h)")
+    p_clone.add_argument("--apply-writes", action="store_true", help="Execute writes (otherwise dry-run preview)")
+    p_clone.add_argument(
+        "--unlock-hardware-writes",
+        action="store_true",
+        help="Explicitly unlock USB writes (only after Phase 13.6 trace verification)",
+    )
+
     args = parser.parse_args(argv)
     devices = enumerator()
 
@@ -121,7 +158,15 @@ def run_cli(
 
     target = args.target
     if not target:
-        if args.cmd in ("g5-info", "g5-dump", "g5-disable-cn1", "g5-restore"):
+        if args.cmd in (
+            "g5-info",
+            "g5-dump",
+            "g5-disable-cn1",
+            "g5-restore",
+            "g5-torque-cap",
+            "g5-restore-cn1-defaults",
+            "g5-clone",
+        ):
             dev = next((d for d in devices if d.device_kind == "g5_servo"), None)
         else:
             dev = next((d for d in devices if d.device_kind == "sysmac_plc"), None)
@@ -172,6 +217,29 @@ def run_cli(
             for note in res["safety_reminders"]:
                 print(f"  [SAFETY] {note}")
             return 0
+        if args.cmd == "g5-clone":
+            src_snap = load_drive_snapshot(Path(args.source))
+            client = G5UsbDirectClient(tr, allow_hardware_writes=bool(args.unlock_hardware_writes))
+            backup_path = Path(args.backup) if args.backup else None
+            res = client.clone_from_snapshot(
+                src_snap,
+                target_backup_path=backup_path,
+                save_eeprom=not bool(args.no_save_eeprom),
+                allow_model_mismatch=bool(args.allow_model_mismatch),
+                dry_run=not bool(args.apply_writes),
+            )
+            mode_lbl = "CLONED" if res["applied"] else "DRY-RUN"
+            print(
+                f"[{mode_lbl}] {res['source_model']} -> {res['target_model']} | "
+                f"stripped={len(res['stripped_keys'])}"
+            )
+            if res["backup_path"]:
+                print(f"Target pre-clone backup saved to: {res['backup_path']}")
+            if not res["applied"]:
+                print(f"  [PLAN]  {len(res['planned_keys'])} parameters ready to clone.")
+            else:
+                print(f"  [WROTE] {len(res['written'])} parameters cloned.")
+            return 0
         if args.cmd == "g5-restore":
             snap = load_drive_snapshot(Path(args.input))
             if not args.apply_writes:
@@ -183,6 +251,56 @@ def run_cli(
             restored = client.restore_snapshot(snap, save_eeprom=not bool(args.no_save_eeprom))
             print(f"[RESTORED] {len(restored)} parameters from {args.input}")
             print("  [SAFETY] Cycle drive control power for Attribute C changes to take effect.")
+            return 0
+        if args.cmd in ("g5-torque-cap", "g5-restore-cn1-defaults"):
+            client = G5UsbDirectClient(tr, allow_hardware_writes=bool(args.unlock_hardware_writes))
+            backup_path = Path(args.backup) if args.backup else None
+            if args.cmd == "g5-torque-cap":
+                res = client.apply_torque_cap_preset(
+                    limit_percent=float(args.percent),
+                    backup_path=backup_path,
+                    dry_run=not bool(args.apply_writes),
+                )
+            else:
+                res = client.apply_factory_cn1_preset(
+                    backup_path=backup_path,
+                    dry_run=not bool(args.apply_writes),
+                )
+            mode_lbl = "APPLIED" if res["applied"] else "DRY-RUN"
+            print(f"[{mode_lbl}] Drive: {res['drive_model']} | Servo ON: {res['servo_on']}")
+            if res["backup_path"]:
+                print(f"Pre-change backup saved to: {res['backup_path']}")
+            if res["applied"]:
+                for code, val in res["written"]:
+                    print(f"  [WROTE] {code} = {val} (0x{val & 0xFFFFFFFF:X})")
+            else:
+                for code, val, desc in res["planned_writes"]:
+                    print(f"  [PLAN]  {code} = {val} (0x{val & 0xFFFFFFFF:X}) — {desc}")
+            for note in res["safety_reminders"]:
+                print(f"  [SAFETY] {note}")
+            return 0
+        if args.cmd == "g5-clone":
+            src_snap = load_drive_snapshot(Path(args.source))
+            client = G5UsbDirectClient(tr, allow_hardware_writes=bool(args.unlock_hardware_writes))
+            backup_path = Path(args.backup) if args.backup else None
+            res = client.clone_from_snapshot(
+                src_snap,
+                target_backup_path=backup_path,
+                save_eeprom=not bool(args.no_save_eeprom),
+                allow_model_mismatch=bool(args.allow_model_mismatch),
+                dry_run=not bool(args.apply_writes),
+            )
+            mode_lbl = "CLONED" if res["applied"] else "DRY-RUN"
+            print(
+                f"[{mode_lbl}] {res['source_model']} -> {res['target_model']} | "
+                f"stripped={len(res['stripped_keys'])}"
+            )
+            if res["backup_path"]:
+                print(f"Target pre-clone backup saved to: {res['backup_path']}")
+            if not res["applied"]:
+                print(f"  [PLAN]  {len(res['planned_keys'])} parameters ready to clone.")
+            else:
+                print(f"  [WROTE] {len(res['written'])} parameters cloned.")
             return 0
     except Exception as exc:
         print(f"[ERROR] {exc}", file=sys.stderr)
