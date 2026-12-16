@@ -13,7 +13,7 @@ from typing import Any, Callable
 import pytest
 
 _ROOT_DIR = Path(__file__).resolve().parent.parent
-for _p in (_ROOT_DIR / "src", _ROOT_DIR):
+for _p in (_ROOT_DIR / "src_usb", _ROOT_DIR / "src", _ROOT_DIR):
     if _p.is_dir() and str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 

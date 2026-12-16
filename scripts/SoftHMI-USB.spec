@@ -63,7 +63,7 @@ repo_root = Path(SPECPATH).resolve().parent  # noqa: F821
 
 a = Analysis(
     [str(repo_root / "usb_bench_main.py")],
-    pathex=[str(repo_root / "src"), str(repo_root)],
+    pathex=[str(repo_root / "src_usb"), str(repo_root / "src"), str(repo_root)],
     binaries=[],
     datas=[
         (str(repo_root / "styles.qss"), "."),

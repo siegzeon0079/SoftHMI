@@ -27,9 +27,22 @@ import shiboken6
 
 from fins_diag import FINS_AREA_CODES, FINS_DEFAULT_PORT, FinsDiagnosticClient
 from i18n import t
-from plc_usb_direct import PlcUsbDirectClient, discover_plc_usb_target
-from usb_discovery import OmronUsbDevice, enumerate_omron_usb_devices
-from usb_transport import MockUsbBench, UsbDirectTransport, create_usb_transport
+
+try:
+    from plc_usb_direct import PlcUsbDirectClient, discover_plc_usb_target
+    from usb_discovery import OmronUsbDevice, enumerate_omron_usb_devices
+    from usb_transport import MockUsbBench, UsbDirectTransport, create_usb_transport
+
+    _HAS_USB_DIRECT = True
+except ImportError:
+    PlcUsbDirectClient = None  # type: ignore[assignment,misc]
+    discover_plc_usb_target = None  # type: ignore[assignment]
+    OmronUsbDevice = Any  # type: ignore[assignment,misc]
+    enumerate_omron_usb_devices = None  # type: ignore[assignment]
+    MockUsbBench = None  # type: ignore[assignment,misc]
+    UsbDirectTransport = Any  # type: ignore[assignment,misc]
+    create_usb_transport = None  # type: ignore[assignment]
+    _HAS_USB_DIRECT = False
 
 
 def _build_sim_fins_result(
@@ -101,8 +114,8 @@ class _FinsQueryThread(QThread):
         port: int,
         *,
         transport_mode: str = "udp",
-        usb_enumerator: Callable[[], list[OmronUsbDevice]] = enumerate_omron_usb_devices,
-        usb_transport_factory: Callable[[str], UsbDirectTransport] = create_usb_transport,
+        usb_enumerator: Callable[[], list[OmronUsbDevice]] | None = None,
+        usb_transport_factory: Callable[[str], UsbDirectTransport] | None = None,
         area: str = "DM",
         addr: int = 0,
         count: int = 8,
@@ -113,8 +126,12 @@ class _FinsQueryThread(QThread):
         self._ip = ip
         self._port = int(port)
         self._transport_mode = str(transport_mode or "udp").strip().lower()
-        self._usb_enumerator = usb_enumerator
-        self._usb_transport_factory = usb_transport_factory
+        self._usb_enumerator = (
+            enumerate_omron_usb_devices if usb_enumerator is None else usb_enumerator
+        )
+        self._usb_transport_factory = (
+            create_usb_transport if usb_transport_factory is None else usb_transport_factory
+        )
         self._area = area
         self._addr = int(addr)
         self._count = int(count)
@@ -130,6 +147,16 @@ class _FinsQueryThread(QThread):
     def run(self) -> None:
         try:
             if self._transport_mode == "usb":
+                if (
+                    not _HAS_USB_DIRECT
+                    or PlcUsbDirectClient is None
+                    or discover_plc_usb_target is None
+                    or self._usb_enumerator is None
+                    or self._usb_transport_factory is None
+                ):
+                    raise RuntimeError(
+                        "Direct USB (NSX_CUSB) is unavailable in this build; use SoftHMI-USB."
+                    )
                 _dev, backend, target = discover_plc_usb_target(list(self._usb_enumerator()))
                 tr: UsbDirectTransport | None = None
                 try:
@@ -171,16 +198,20 @@ class FinsDiagDialog(QDialog):
         sim_mode: bool = True,
         port: int = FINS_DEFAULT_PORT,
         transport_mode: str = "udp",
-        usb_enumerator: Callable[[], list[OmronUsbDevice]] = enumerate_omron_usb_devices,
-        usb_transport_factory: Callable[[str], UsbDirectTransport] = create_usb_transport,
+        usb_enumerator: Callable[[], list[OmronUsbDevice]] | None = None,
+        usb_transport_factory: Callable[[str], UsbDirectTransport] | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle(t("dlg.fins_diag.title"))
         self.setMinimumSize(700, 480)
         self._sim_mode = bool(sim_mode)
-        self._usb_enumerator = usb_enumerator
-        self._usb_transport_factory = usb_transport_factory
+        self._usb_enumerator = (
+            enumerate_omron_usb_devices if usb_enumerator is None else usb_enumerator
+        )
+        self._usb_transport_factory = (
+            create_usb_transport if usb_transport_factory is None else usb_transport_factory
+        )
         self._thread: _FinsQueryThread | None = None
         self._detached_threads: list[_FinsQueryThread] = []
         self._closing: bool = False
@@ -193,7 +224,8 @@ class FinsDiagDialog(QDialog):
         top_bar.addWidget(self.lbl_transport)
         self.cbo_transport = QComboBox()
         self.cbo_transport.addItem(t("dlg.fins_diag.transport_udp"), "udp")
-        self.cbo_transport.addItem(t("dlg.fins_diag.transport_usb"), "usb")
+        if _HAS_USB_DIRECT:
+            self.cbo_transport.addItem(t("dlg.fins_diag.transport_usb"), "usb")
         idx_mode = self.cbo_transport.findData(str(transport_mode or "udp").strip().lower())
         if idx_mode >= 0:
             self.cbo_transport.setCurrentIndex(idx_mode)
@@ -318,7 +350,8 @@ class FinsDiagDialog(QDialog):
         self.setWindowTitle(t("dlg.fins_diag.title", lang=lang))
         self.lbl_transport.setText(t("dlg.fins_diag.transport", lang=lang))
         self.cbo_transport.setItemText(0, t("dlg.fins_diag.transport_udp", lang=lang))
-        self.cbo_transport.setItemText(1, t("dlg.fins_diag.transport_usb", lang=lang))
+        if self.cbo_transport.count() > 1:
+            self.cbo_transport.setItemText(1, t("dlg.fins_diag.transport_usb", lang=lang))
         self.lbl_plc_ip.setText(t("dlg.fins_diag.plc_ip", lang=lang))
         self.lbl_port.setText(t("dlg.fins_diag.port", lang=lang))
         self.btn_refresh.setText(t("dlg.fins_diag.refresh", lang=lang))
@@ -358,8 +391,25 @@ class FinsDiagDialog(QDialog):
         count = int(self.spin_count.value())
         mode = str(self.cbo_transport.currentData() or "udp")
 
+        if mode == "usb" and (not _HAS_USB_DIRECT or PlcUsbDirectClient is None):
+            self._apply_result(
+                {
+                    "ok": False,
+                    "error": "Direct USB (NSX_CUSB) is unavailable in this build; use SoftHMI-USB.",
+                }
+            )
+            return
+
         if self._sim_mode:
             if mode == "usb":
+                if MockUsbBench is None or PlcUsbDirectClient is None:
+                    self._apply_result(
+                        {
+                            "ok": False,
+                            "error": "Direct USB (NSX_CUSB) is unavailable in this build; use SoftHMI-USB.",
+                        }
+                    )
+                    return
                 bench = MockUsbBench()
                 tr = bench.create_transport("mock")
                 try:

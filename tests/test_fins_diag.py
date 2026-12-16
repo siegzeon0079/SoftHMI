@@ -340,3 +340,20 @@ def test_wave_c_fins_usb_error_log_malformed_packet_and_retranslate(qapp: Any, w
         assert not dlg.isVisible()
     finally:
         dlg.close()
+
+
+def test_fins_diag_dialog_udp_only_when_usb_absent(
+    qapp: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import fins_diag_dialog
+
+    monkeypatch.setattr(fins_diag_dialog, "_HAS_USB_DIRECT", False)
+    dlg = fins_diag_dialog.FinsDiagDialog("192.168.250.1", sim_mode=True, transport_mode="usb")
+    try:
+        assert dlg.cbo_transport.count() == 1
+        assert dlg.cbo_transport.currentData() == "udp"
+        dlg.retranslate("es")
+        assert dlg.cbo_transport.count() == 1
+        assert "Ethernet" in dlg.cbo_transport.itemText(0)
+    finally:
+        dlg.close()

@@ -134,7 +134,8 @@ $env:QT_QPA_PLATFORM='offscreen'
 ## 4b. Repository Layout
 - `main.py`, `main_window.ui`, `styles.qss` — main operator HMI entrypoint and Qt Designer UI/stylesheet (`SoftHMI.exe`)
 - `usb_bench_main.py` — standalone USB Direct & FINS-over-USB bench utility entrypoint (`SoftHMI-USB.exe`, zero `pyqtgraph`/`numpy`/CIP imports)
-- [`src/`](src/) — core Python modules (CIP/FINS/USB transports, motion simulator, PySide6 dialogs, i18n, safety/role policy)
+- [`src/`](src/) — core Main HMI Python modules (CIP/FINS/UDP transports, motion simulator, PySide6 dialogs, i18n, safety/role policy)
+- [`src_usb/`](src_usb/) — isolated USB Direct & G5 CN7 / `NSX_CUSB` bench modules (`usb_discovery.py`, `usb_transport.py`, `g5_usb_direct.py`, `plc_usb_direct.py`, `usb_direct_dialog.py`)
 - [`tools/`](tools/README.md) — standalone CLI tools (`plc_tag_checker.py`, `smc2_tool.py`, `fins_diag_tool.py`, `usb_direct_tool.py`)
 - [`sysmac_plc/`](sysmac_plc/README.md) — Sysmac Studio Ladder/ST guides and `Publish Only` Global Variable TSVs
 - [`scripts/`](scripts/build_exe.ps1) — Windows PyInstaller build (`SoftHMI.spec`, `build_exe.ps1`) and release packager (`package_release.ps1`)

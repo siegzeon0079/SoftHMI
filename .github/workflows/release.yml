@@ -47,13 +47,23 @@ jobs:
         shell: pwsh
         run: .\scripts\package_release.ps1 -Lite -SkipTests
 
+      - name: Build SoftHMI-USB.exe
+        shell: pwsh
+        run: .\scripts\build_exe.ps1 -UsbBench
+
+      - name: Package USB release zip
+        shell: pwsh
+        run: .\scripts\package_release.ps1 -UsbBench -SkipTests
+
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
         with:
           name: SoftHMI-Lite-${{ github.ref_name }}
           path: |
             dist/SoftHMI-Lite.exe
+            dist/SoftHMI-USB.exe
             release/SoftHMI_Lite_Release_*.zip
+            release/SoftHMI_USB_Release_*.zip
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -63,4 +73,6 @@ jobs:
           generate_release_notes: true
           files: |
             dist/SoftHMI-Lite.exe
+            dist/SoftHMI-USB.exe
             release/SoftHMI_Lite_Release_*.zip
+            release/SoftHMI_USB_Release_*.zip

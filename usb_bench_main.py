@@ -11,9 +11,10 @@ import sys
 from pathlib import Path
 from typing import Callable
 
-_SRC_DIR = Path(__file__).resolve().parent / "src"
-if _SRC_DIR.is_dir() and str(_SRC_DIR) not in sys.path:
-    sys.path.insert(0, str(_SRC_DIR))
+_ROOT_DIR = Path(__file__).resolve().parent
+for _dir in (_ROOT_DIR / "src_usb", _ROOT_DIR / "src"):
+    if _dir.is_dir() and str(_dir) not in sys.path:
+        sys.path.insert(0, str(_dir))
 
 from PySide6.QtCore import Qt, Slot  # noqa: E402
 from PySide6.QtGui import QCloseEvent, QIcon  # noqa: E402

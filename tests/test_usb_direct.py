@@ -266,10 +266,14 @@ def test_usb_direct_dialog_role_gating_1024x720_and_packaging(
         ctrl.window.close()
 
     usb_spec_text = (ROOT_DIR / "scripts" / "SoftHMI-USB.spec").read_text(encoding="utf-8")
+    assert "src_usb" in usb_spec_text
     for mod in ("usb_discovery", "usb_transport", "g5_usb_direct", "plc_usb_direct", "usb_direct_dialog"):
         assert f'"{mod}"' in usb_spec_text
+        assert (ROOT_DIR / "src_usb" / f"{mod}.py").is_file()
+        assert not (ROOT_DIR / "src" / f"{mod}.py").exists()
     main_spec_text = (ROOT_DIR / "scripts" / "SoftHMI.spec").read_text(encoding="utf-8")
-    assert '"usb_direct_dialog"' not in main_spec_text
+    for mod in ("usb_discovery", "usb_transport", "g5_usb_direct", "plc_usb_direct", "usb_direct_dialog"):
+        assert f'"{mod}"' not in main_spec_text
 
     ps1_text = (ROOT_DIR / "scripts" / "package_release.ps1").read_text(encoding="utf-8")
     assert '"usb_direct_tool.py"' in ps1_text

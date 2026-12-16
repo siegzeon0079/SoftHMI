@@ -133,7 +133,8 @@ $env:QT_QPA_PLATFORM='offscreen'
 ## 4b. Estructura del Repositorio
 - `main.py`, `main_window.ui`, `styles.qss` — punto de entrada del HMI principal y diseño visual Qt Designer (`SoftHMI.exe`)
 - `usb_bench_main.py` — utilidad independiente USB Directa y FINS por USB (`SoftHMI-USB.exe`, sin `pyqtgraph`/`numpy`/CIP)
-- [`src/`](src/) — módulos internos en Python (transportes CIP/FINS/USB, simulador de movimiento, diálogos PySide6, i18n, roles)
+- [`src/`](src/) — módulos Python del HMI principal (transportes CIP/FINS/UDP, simulador de movimiento, diálogos PySide6, i18n, roles)
+- [`src_usb/`](src_usb/) — módulos aislados USB Directo / G5 CN7 / `NSX_CUSB` (`usb_discovery.py`, `usb_transport.py`, `g5_usb_direct.py`, `plc_usb_direct.py`, `usb_direct_dialog.py`)
 - [`tools/`](tools/README.md) — utilidades CLI independientes (`plc_tag_checker.py`, `smc2_tool.py`, `fins_diag_tool.py`, `usb_direct_tool.py`)
 - [`sysmac_plc/`](sysmac_plc/README.md) — guías Ladder/ST de Sysmac Studio y tablas TSV `Publish Only`
 - [`scripts/`](scripts/build_exe.ps1) — scripts de compilación PyInstaller (`SoftHMI.spec`, `build_exe.ps1`) y empaquetado (`package_release.ps1`)
