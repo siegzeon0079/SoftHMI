@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ipaddress
 import logging
 from pathlib import Path
 
@@ -15,8 +14,6 @@ from app_paths import writable_app_dir
 from fins_diag_dialog import FinsDiagDialog
 from i18n import t
 from ui_constants import MAX_ALARM_ROWS
-from usb_direct_dialog import UsbDirectDialog
-from user_roles import get_permissions
 
 _ui_log = logging.getLogger("softhmi.ui")
 
@@ -88,59 +85,6 @@ class DiagnosticsMixin:
         if target_path.suffix.lower() == ".json":
             return self._alarm_mgr.export_json(target_path)
         return self._alarm_mgr.export_csv(target_path)
-
-    @Slot()
-    def _on_usb_direct_clicked(self) -> None:
-        if not get_permissions(self._active_role).can_use_designer:
-            return
-        import shiboken6
-
-        if self._usb_direct_dialog is not None and shiboken6.isValid(self._usb_direct_dialog):
-            self._usb_direct_dialog.refresh_devices()
-            self._usb_direct_dialog.show()
-            self._usb_direct_dialog.raise_()
-            self._usb_direct_dialog.activateWindow()
-            return
-        dlg = UsbDirectDialog(parent=self.window)
-        dlg.plc_ip_recovered.connect(self._on_usb_plc_ip_recovered)
-        self._usb_direct_dialog = dlg
-        dlg.show()
-
-    @Slot(str)
-    def _on_usb_plc_ip_recovered(self, ip_address: str) -> bool:
-        import shiboken6
-
-        from i18n import t
-
-        usb_dlg = getattr(self, "_usb_direct_dialog", None)
-        has_usb_dlg = usb_dlg is not None and shiboken6.isValid(usb_dlg)
-
-        if not get_permissions(self._active_role).can_edit_connection:
-            msg = t("dlg.usb_direct.ip_copy_blocked_role")
-            self.statusbar.showMessage(msg)
-            if has_usb_dlg:
-                usb_dlg.set_ip_copy_result(False, msg)
-            return False
-        if self.worker is not None:
-            msg = t("dlg.usb_direct.ip_copy_blocked_connected")
-            self.statusbar.showMessage(msg)
-            if has_usb_dlg:
-                usb_dlg.set_ip_copy_result(False, msg)
-            return False
-        try:
-            clean_ip = str(ipaddress.IPv4Address(str(ip_address or "").strip()))
-        except ValueError:
-            if has_usb_dlg:
-                usb_dlg.set_ip_copy_result(False, "Invalid IPv4 address.")
-            return False
-        self.line_plc_ip.setText(clean_ip)
-        self._config["plc_ip"] = clean_ip
-        msg = t("dlg.usb_direct.ip_copied", ip=clean_ip)
-        self.statusbar.showMessage(msg)
-        if has_usb_dlg:
-            usb_dlg.set_ip_copy_result(True, msg)
-        _ui_log.info(msg)
-        return True
 
     @Slot()
     def _on_fins_diag_clicked(self) -> None:

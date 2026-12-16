@@ -1,6 +1,6 @@
 # SoftHMI CLI Tools
 
-Standalone command-line utilities for offline Sysmac `.smc2` editing, EtherNet/IP CIP pre-flight verification, FINS/UDP PLC diagnostics, and Windows USB Direct bench inspection.
+Standalone command-line utilities for offline Sysmac `.smc2` editing, EtherNet/IP CIP pre-flight verification, FINS/UDP PLC diagnostics, and Windows USB Direct bench inspection. (For the standalone GUI bench app, see `usb_bench_main.py` / `SoftHMI-USB.exe`.)
 
 Run any tool from the repository root with `.venv\Scripts\python.exe` (or `python` in an activated environment):
 

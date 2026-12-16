@@ -1,5 +1,6 @@
 param(
     [switch]$Lite,
+    [switch]$UsbBench,
     [int]$BuildTimeoutSec = 300,
     [int]$SmokeTimeoutSec = 45
 )
@@ -50,13 +51,20 @@ if (-not (Test-Path ".venv\Scripts\pyinstaller.exe")) {
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
-if ($Lite) {
+if ($UsbBench) {
+    $specFile = "scripts\SoftHMI-USB.spec"
+    $exeName = "SoftHMI-USB.exe"
+    $smokeArgs = @("--smoke-test")
+    Write-Host "Building standalone SoftHMI-USB.exe..."
+} elseif ($Lite) {
     $env:SOFTHMI_LITE = "1"
+    $specFile = "scripts\SoftHMI.spec"
     $exeName = "SoftHMI-Lite.exe"
     $smokeArgs = @("--smoke-test", "--no-designer-check")
     Write-Host "Building standalone SoftHMI-Lite.exe (without Qt Designer)..."
 } else {
     $env:SOFTHMI_LITE = "0"
+    $specFile = "scripts\SoftHMI.spec"
     $exeName = "SoftHMI.exe"
     $smokeArgs = @("--smoke-test")
     Write-Host "Building standalone SoftHMI.exe..."
@@ -79,7 +87,7 @@ if (Test-Path $exeTarget) {
 }
 
 $buildRes = Invoke-ProcessWithTimeout -FilePath ".venv\Scripts\pyinstaller.exe" `
-    -ArgumentList @("--noconfirm", "--clean", "--workpath", "build", "--distpath", "dist", "scripts\SoftHMI.spec") `
+    -ArgumentList @("--noconfirm", "--clean", "--workpath", "build", "--distpath", "dist", $specFile) `
     -TimeoutSec $BuildTimeoutSec `
     -Label "PyInstaller build ($exeName)" `
     -NoNewWindow

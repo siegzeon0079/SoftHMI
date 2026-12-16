@@ -76,7 +76,7 @@ Edit the layout visually in Qt Designer:
   - **Pre-Transfer `.smc2` Safety Audit (`smc2_dialog.py` / `tools/smc2_tool.py audit`):** Checks archive XML integrity (including Sysmac v1.60 `[SLWD` entries), published globals, unsafe `100000000.0` literals, `Hm_D` / `HMI_Cmd_*` rung hazards, swapped `mv_Actv`/`mv_Bsy` pins, and motor-drive pairing.
 - **Dynamic Multi-Axis Support (`MC_Axis000..N`):** Switch active axis via `cbo_active_axis`, open **All Axes...** (`MultiAxisOverviewDialog`) for simultaneous multi-axis live cards + **STOP ALL** / **SERVO OFF ALL**, inspect live 2D/3D paths in **Stage View...** (`StageVisualizerDialog`, `Top X-Y` / `Side X-Z` / `Isometric 3D` with planned sequence waypoints), and run multi-axis `SequenceStep(axis_id=...)` recipes.
 - **In-App FINS Diagnostics (`FinsDiagDialog`):** Query NJ301 CPU mode (`RUN`/`MONITOR`/`PROGRAM`), PLC clock, error log, and `DM`/`CIO`/`WR`/`HR` memory over **Ethernet FINS/UDP** or **Direct USB (`NSX_CUSB`)** from Tab 3 (`FINS Info`) without blocking the UI.
-- **USB Direct Bench Tool (`UsbDirectDialog` / `tools/usb_direct_tool.py`):** Engineer-gated Windows SetupAPI/CfgMgr32 discovery (`VID_0590`), driver health check (`PTUDS7`, `NSX_CUSB`, `WinUSB`), hot-plug auto-refresh, offline **Mock USB Bench** simulation, searchable G5 `Pn*` editor, live G5 CN7 status/alarm history, visual `.smc2`/backup diff preview, CN1-disable & 30% torque-cap bench presets, 3-drive clone workflow, PLC EtherNet/IP IP recovery (`Copy IP to Main HMI`), and hex/IOCTL trace logging (`--trace`). Proprietary Omron USB drivers are installed separately from Omron and never bundled.
+- **USB Direct Bench Utility (`SoftHMI-USB.exe` / `usb_bench_main.py` / `tools/usb_direct_tool.py`):** Standalone Windows SetupAPI/CfgMgr32 discovery (`VID_0590`), driver health check (`PTUDS7`, `NSX_CUSB`, `WinUSB`), hot-plug auto-refresh, offline **Mock USB Bench** simulation, searchable G5 `Pn*` editor, live G5 CN7 status/alarm history, visual `.smc2`/backup diff preview, CN1-disable & 30% torque-cap bench presets, 3-drive clone workflow, PLC EtherNet/IP IP recovery + USB FINS (`NSX_CUSB`) diagnostics, and hex/IOCTL trace logging (`--trace`). Proprietary Omron USB drivers are installed separately from Omron and never bundled.
 - **Persistent Alarm History & Acknowledge Workflow:** Persists alarms to `logs/alarm_history.json` (`alarm_manager.py`), exports CSV/JSON, and enforces **`Require Ack`** before `MC_Reset` when enabled.
 - **User Roles & Release Packaging:** Switch between **`Operator`**, **`Instructor`**, and **`Engineer`** roles via the toolbar role button (`user_roles.py`, Instructor/Engineer PINs configurable in **HMI Designer**). Use **Export Setup...** / **Import Setup...** in **HMI Designer** to copy configs between lab PCs, or run `.\scripts\package_release.ps1` to generate `release\SoftHMI_Release_<date>.zip`.
 - **Safety Fail-Safes:**
@@ -122,16 +122,18 @@ $env:QT_QPA_PLATFORM='offscreen'
 .venv\Scripts\python.exe -m pytest -q
 # Override watchdogs if needed: --test-timeout=60 --suite-timeout=300 (or 0 to disable)
 
-# Rebuild full dist\SoftHMI.exe (close any running SoftHMI.exe first!)
+# Rebuild full dist\SoftHMI.exe, Lite, or standalone SoftHMI-USB.exe (close any running exe first!)
 # Timers: -BuildTimeoutSec 300 (5 min), -SmokeTimeoutSec 45 (45 s), plus -TestTimeoutSec 180 in scripts\package_release.ps1
 .\scripts\build_exe.ps1
 .\scripts\build_exe.ps1 -Lite
+.\scripts\build_exe.ps1 -UsbBench
 ```
 
 ---
 
 ## 4b. Repository Layout
-- `main.py`, `main_window.ui`, `styles.qss` — application entrypoint and Qt Designer UI/stylesheet
+- `main.py`, `main_window.ui`, `styles.qss` — main operator HMI entrypoint and Qt Designer UI/stylesheet (`SoftHMI.exe`)
+- `usb_bench_main.py` — standalone USB Direct & FINS-over-USB bench utility entrypoint (`SoftHMI-USB.exe`, zero `pyqtgraph`/`numpy`/CIP imports)
 - [`src/`](src/) — core Python modules (CIP/FINS/USB transports, motion simulator, PySide6 dialogs, i18n, safety/role policy)
 - [`tools/`](tools/README.md) — standalone CLI tools (`plc_tag_checker.py`, `smc2_tool.py`, `fins_diag_tool.py`, `usb_direct_tool.py`)
 - [`sysmac_plc/`](sysmac_plc/README.md) — Sysmac Studio Ladder/ST guides and `Publish Only` Global Variable TSVs

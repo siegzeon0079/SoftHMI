@@ -198,7 +198,6 @@ class CustomizationMixin:
             (self.btn_save_preset, "btn.save_preset", ""),
             (self.chk_show_follow_err, "chk.follow_err", ""),
             (self.chk_show_all_axes_trend, "chk.all_axes_trend", ""),
-            (self.btn_usb_direct, "btn.usb_direct", ""),
             (self.btn_fins_diag, "btn.fins_diag", ""),
             (self.btn_export_chart, "btn.export_chart", ""),
             (self.btn_load_csv, "btn.load_csv", ""),
@@ -289,7 +288,7 @@ class CustomizationMixin:
 
         if hasattr(self, "_rebuild_demo_recipe_menu"):
             self._rebuild_demo_recipe_menu(lang=clean_lang)
-        for attr in ("_usb_direct_dialog", "_fins_diag_dialog"):
+        for attr in ("_fins_diag_dialog",):
             dlg = getattr(self, attr, None)
             if dlg is not None and shiboken6.isValid(dlg) and hasattr(dlg, "retranslate"):
                 dlg.retranslate(clean_lang)
@@ -519,7 +518,6 @@ class CustomizationMixin:
             "_commissioning_dialog",
             "_profile_dialog",
             "_multi_axis_dialog",
-            "_usb_direct_dialog",
             "_fins_diag_dialog",
             "_stage_visualizer_dialog",
             "_lab_dialog",

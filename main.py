@@ -163,7 +163,6 @@ class SoftHMIController(
         self._commissioning_state = CommissioningState()
         self._profile_dialog: MotionProfileDialog | None = None
         self._multi_axis_dialog: Any = None
-        self._usb_direct_dialog: Any = None
         self._fins_diag_dialog: Any = None
         self._stage_visualizer_dialog: Any = None
         self._lab_tracker = LabSessionTracker()
@@ -472,9 +471,10 @@ class SoftHMIController(
         self.btn_load_csv = self._get(QPushButton, "btn_load_csv")
         self.btn_export_report = self._get(QPushButton, "btn_export_report")
         self.lbl_cursor_readout = self._get(QLabel, "lbl_cursor_readout")
+        self.lbl_cursor_readout.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.lbl_cursor_readout.setMinimumWidth(160)
         self.lbl_peak_stats = self._get(QLabel, "lbl_peak_stats")
-        self.lbl_peak_stats.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self.lbl_peak_stats.setMinimumWidth(240)
+        self.lbl_peak_stats.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
         self.btn_reset_peaks = self._get(QPushButton, "btn_reset_peaks")
         self.frame_trend_chart = self._get(QFrame, "frame_trend_chart")
 
@@ -509,8 +509,6 @@ class SoftHMIController(
         self.btn_drive_params = self._get(QPushButton, "btn_drive_params")
         self.btn_tag_watch = self._get(QPushButton, "btn_tag_watch")
         self.btn_scan_drives = self._get(QPushButton, "btn_scan_drives")
-        self.btn_usb_direct = QPushButton(t("btn.usb_direct"), self.btn_scan_drives.parentWidget())
-        self.btn_usb_direct.setObjectName("btn_usb_direct")
         self.btn_fins_diag = QPushButton(t("btn.fins_diag"), self.btn_scan_drives.parentWidget())
         self.btn_fins_diag.setObjectName("btn_fins_diag")
         diag_bar_lay = self.window.findChild(QHBoxLayout, "layout_plc_tools_bar")
@@ -519,10 +517,8 @@ class SoftHMIController(
         if diag_bar_lay is not None:
             idx_scan = diag_bar_lay.indexOf(self.btn_scan_drives)
             if idx_scan >= 0:
-                diag_bar_lay.insertWidget(idx_scan + 1, self.btn_usb_direct)
-                diag_bar_lay.insertWidget(idx_scan + 2, self.btn_fins_diag)
+                diag_bar_lay.insertWidget(idx_scan + 1, self.btn_fins_diag)
             else:
-                diag_bar_lay.addWidget(self.btn_usb_direct)
                 diag_bar_lay.addWidget(self.btn_fins_diag)
         self.lbl_g5_state_pill = self._get(QLabel, "lbl_g5_state_pill")
         self.lbl_g5_sto_pill = self._get(QLabel, "lbl_g5_sto_pill")
@@ -824,7 +820,6 @@ class SoftHMIController(
         self.btn_drive_params.clicked.connect(self._on_drive_params_clicked)
         self.btn_tag_watch.clicked.connect(self._on_tag_watch_clicked)
         self.btn_scan_drives.clicked.connect(self._on_scan_drives_clicked)
-        self.btn_usb_direct.clicked.connect(self._on_usb_direct_clicked)
         self.btn_fins_diag.clicked.connect(self._on_fins_diag_clicked)
         self.btn_refresh_drive_io.clicked.connect(self._on_refresh_drive_io_clicked)
         self.btn_drive_history.clicked.connect(self._on_drive_history_clicked)

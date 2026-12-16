@@ -383,10 +383,16 @@ CATALOGS: dict[str, dict[str, str]] = {
         "btn.stage_view": "Stage View...",
         "dlg.stage_viz.title": "3-Axis Stage & Trajectory Visualizer",
         "dlg.stage_viz.clear_trail": "Clear Trail",
+        "dlg.stage_viz.auto_fit": "Auto-Fit",
         "conn_mode.sim": "Simulation",
         "conn_mode.native_cip": "EtherNet/IP (Native)",
         "conn_mode.aphyt": "EtherNet/IP (aphyt)",
         "conn_mode.tooltip": "Connection Mode: Offline Simulation or Live Omron NJ301 EtherNet/IP CIP driver",
+        "usb_bench.title": "SoftHMI-USB — Omron USB Direct Bench",
+        "usb_bench.header_title": "SoftHMI-USB | Direct Bench Utility",
+        "usb_bench.btn_fins_usb": "FINS over USB (NSX_CUSB)",
+        "usb_bench.lang_label": "Language:",
+        "usb_bench.ip_copied_clipboard": "Copied recovered PLC IP {ip} to clipboard.",
     },
     "es": {
         # Tabs
@@ -733,10 +739,16 @@ CATALOGS: dict[str, dict[str, str]] = {
         "btn.stage_view": "Vista Ejes...",
         "dlg.stage_viz.title": "Visualizador 3 Ejes y Trayectoria",
         "dlg.stage_viz.clear_trail": "Limpiar Traza",
+        "dlg.stage_viz.auto_fit": "Auto-Ajustar",
         "conn_mode.sim": "Simulación",
         "conn_mode.native_cip": "EtherNet/IP (Nativo)",
         "conn_mode.aphyt": "EtherNet/IP (aphyt)",
         "conn_mode.tooltip": "Modo de Conexión: Simulación Offline o driver EtherNet/IP CIP en vivo para Omron NJ301",
+        "usb_bench.title": "SoftHMI-USB — Banco USB Directo Omron",
+        "usb_bench.header_title": "SoftHMI-USB | Utilidad USB Directa",
+        "usb_bench.btn_fins_usb": "FINS por USB (NSX_CUSB)",
+        "usb_bench.lang_label": "Idioma:",
+        "usb_bench.ip_copied_clipboard": "IP del PLC {ip} copiada al portapapeles.",
     },
 }
 

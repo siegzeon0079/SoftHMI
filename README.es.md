@@ -76,7 +76,7 @@ Edite el diseño visualmente en Qt Designer:
   - **Auditoría de Seguridad `.smc2` Pre-Transferencia (`smc2_dialog.py` / `tools/smc2_tool.py audit`):** Verifica integridad XML (incluyendo entradas `[SLWD` de Sysmac v1.60), variables globales publicadas, literales inseguros `100000000.0`, riesgos `Hm_D` / `HMI_Cmd_*`, pines `mv_Actv`/`mv_Bsy` intercambiados y compatibilidad motor-drive.
 - **Soporte Multi-Eje Dinámico (`MC_Axis000..N`):** Cambie de eje mediante `cbo_active_axis`, abra **All Axes...** (`MultiAxisOverviewDialog`) para ver tarjetas simultáneas de todos los ejes + **STOP ALL** / **SERVO OFF ALL**, visualice trayectorias en **Stage View...** (`StageVisualizerDialog`, vistas `Top X-Y` / `Side X-Z` / `Isometric 3D` con trayectoria planeada) y ejecute recetas multi-eje `SequenceStep(axis_id=...)`.
 - **Diagnóstico FINS Integrado (`FinsDiagDialog`):** Consulte el modo CPU del NJ301 (`RUN`/`MONITOR`/`PROGRAM`), reloj del PLC, historial de errores y memoria `DM`/`CIO`/`WR`/`HR` por **Ethernet FINS/UDP** o **USB Directo (`NSX_CUSB`)** desde la Pestaña 3 (`FINS PLC`) sin bloquear la interfaz.
-- **Herramienta USB Directa (`UsbDirectDialog` / `tools/usb_direct_tool.py`):** Descubrimiento en Windows vía SetupAPI/CfgMgr32 (`VID_0590`), verificación de salud de drivers (`PTUDS7`, `NSX_CUSB`, `WinUSB`), refresco automático hot-plug, **Banco USB Simulado** sin hardware, editor filtrable de `Pn*` G5, estado y alarmas G5 CN7 en vivo, vista previa visual de diferencias `.smc2`/respaldo, presets de banco (deshabilitar CN1, límite de torque 30%), clonación de 3 drives, recuperación de IP del PLC (`Copiar IP al HMI Principal`) y registro de traza hex/IOCTL (`--trace`). Los drivers propietarios de Omron se instalan por separado desde Omron y nunca se incluyen en el repositorio.
+- **Utilidad USB Directa (`SoftHMI-USB.exe` / `usb_bench_main.py` / `tools/usb_direct_tool.py`):** Aplicación independiente con descubrimiento en Windows vía SetupAPI/CfgMgr32 (`VID_0590`), verificación de salud de drivers (`PTUDS7`, `NSX_CUSB`, `WinUSB`), refresco automático hot-plug, **Banco USB Simulado** sin hardware, editor filtrable de `Pn*` G5, estado y alarmas G5 CN7 en vivo, vista previa visual de diferencias `.smc2`/respaldo, presets de banco (deshabilitar CN1, límite de torque 30%), clonación de 3 drives, recuperación de IP del PLC + diagnóstico FINS por USB (`NSX_CUSB`) y registro de traza hex/IOCTL (`--trace`). Los drivers propietarios de Omron se instalan por separado desde Omron y nunca se incluyen en el repositorio.
 - **Historial Persistente de Alarmas y Reconocimiento:** Guarda alarmas en `logs/alarm_history.json` (`alarm_manager.py`), exporta CSV/JSON y exige **`Require Ack`** antes de `MC_Reset` cuando está habilitado.
 - **Roles de Usuario y Empaquetado:** Alterne entre **`Operator`**, **`Instructor`** y **`Engineer`** desde la barra de herramientas (`user_roles.py`, con PINs configurables en **HMI Designer**). Use **Export Setup...** / **Import Setup...** para copiar configuraciones entre PCs de laboratorio, o ejecute `.\scripts\package_release.ps1` para generar `release\SoftHMI_Release_<fecha>.zip`.
 - **Protecciones de Seguridad:**
@@ -122,15 +122,17 @@ $env:QT_QPA_PLATFORM='offscreen'
 .venv\Scripts\python.exe -m pytest -q
 # Ajuste los watchdogs si es necesario: --test-timeout=60 --suite-timeout=300 (o 0 para desactivar)
 
-# Recompilar dist\SoftHMI.exe (¡cierre cualquier SoftHMI.exe abierto antes!)
+# Recompilar dist\SoftHMI.exe, Lite o SoftHMI-USB.exe independiente (¡cierre cualquier exe abierto antes!)
 .\scripts\build_exe.ps1
 .\scripts\build_exe.ps1 -Lite
+.\scripts\build_exe.ps1 -UsbBench
 ```
 
 ---
 
 ## 4b. Estructura del Repositorio
-- `main.py`, `main_window.ui`, `styles.qss` — punto de entrada y diseño visual/hoja de estilos Qt Designer
+- `main.py`, `main_window.ui`, `styles.qss` — punto de entrada del HMI principal y diseño visual Qt Designer (`SoftHMI.exe`)
+- `usb_bench_main.py` — utilidad independiente USB Directa y FINS por USB (`SoftHMI-USB.exe`, sin `pyqtgraph`/`numpy`/CIP)
 - [`src/`](src/) — módulos internos en Python (transportes CIP/FINS/USB, simulador de movimiento, diálogos PySide6, i18n, roles)
 - [`tools/`](tools/README.md) — utilidades CLI independientes (`plc_tag_checker.py`, `smc2_tool.py`, `fins_diag_tool.py`, `usb_direct_tool.py`)
 - [`sysmac_plc/`](sysmac_plc/README.md) — guías Ladder/ST de Sysmac Studio y tablas TSV `Publish Only`

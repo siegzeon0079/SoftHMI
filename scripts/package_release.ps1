@@ -1,6 +1,7 @@
 param(
     [switch]$SkipTests,
     [switch]$Lite,
+    [switch]$UsbBench,
     [string]$CertThumbprint = "",
     [int]$TestTimeoutSec = 180,
     [int]$SmokeTimeoutSec = 45
@@ -67,7 +68,11 @@ if (-not $SkipTests) {
     Write-Host "Pytest suite PASSED in $($testRes.ElapsedSec)s." -ForegroundColor Cyan
 }
 
-if ($Lite) {
+if ($UsbBench) {
+    $ExeName = "SoftHMI-USB.exe"
+    $SmokeArgs = @("--smoke-test")
+    $ZipPrefix = "SoftHMI_USB_Release"
+} elseif ($Lite) {
     $ExeName = "SoftHMI-Lite.exe"
     $SmokeArgs = @("--smoke-test", "--no-designer-check")
     $ZipPrefix = "SoftHMI_Lite_Release"
@@ -79,7 +84,8 @@ if ($Lite) {
 
 $ExePath = Join-Path $RepoRoot "dist\$ExeName"
 if (-not (Test-Path $ExePath)) {
-    throw "dist\$ExeName not found. Run .\scripts\build_exe.ps1$(if ($Lite) { ' -Lite' }) first."
+    $BuildFlag = if ($UsbBench) { " -UsbBench" } elseif ($Lite) { " -Lite" } else { "" }
+    throw "dist\$ExeName not found. Run .\scripts\build_exe.ps1$BuildFlag first."
 }
 
 if ($CertThumbprint) {
@@ -106,7 +112,7 @@ if ($smokeRes.ExitCode -ne 0) {
 Write-Host "Smoke test PASSED in $($smokeRes.ElapsedSec)s." -ForegroundColor Cyan
 
 $ReleaseRoot = Join-Path $RepoRoot "release"
-$StagingDir = Join-Path $ReleaseRoot "SoftHMI_Release"
+$StagingDir = Join-Path $ReleaseRoot $(if ($UsbBench) { "SoftHMI_USB_Release" } else { "SoftHMI_Release" })
 if (Test-Path $StagingDir) {
     Remove-Item -Recurse -Force $StagingDir
 }

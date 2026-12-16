@@ -249,28 +249,32 @@ def test_usb_direct_dialog_role_gating_1024x720_and_packaging(
         qapp.processEvents()
 
         ctrl.set_user_role(ROLE_OPERATOR, persist=False)
-        assert ctrl.btn_usb_direct.isEnabled() is False
+        assert not hasattr(ctrl, "btn_usb_direct")
+        assert not hasattr(ctrl, "_usb_direct_dialog")
 
         ctrl.set_user_role(ROLE_ENGINEER, persist=False)
-        assert ctrl.btn_usb_direct.isEnabled() is True
+        assert ctrl.btn_fins_diag.isEnabled() is True
 
         for lang in ("en", "es"):
             ctrl.apply_language(lang, persist=False)
             qapp.processEvents()
-            assert ctrl.btn_usb_direct.isVisible() is True
-            assert ctrl.btn_usb_direct.geometry().width() > 0
+            assert ctrl.btn_fins_diag.isVisible() is True
+            assert ctrl.btn_fins_diag.geometry().width() > 0
     finally:
         ctrl.apply_language("en", persist=False)
         ctrl.shutdown()
         ctrl.window.close()
 
-    spec_text = (ROOT_DIR / "scripts" / "SoftHMI.spec").read_text(encoding="utf-8")
+    usb_spec_text = (ROOT_DIR / "scripts" / "SoftHMI-USB.spec").read_text(encoding="utf-8")
     for mod in ("usb_discovery", "usb_transport", "g5_usb_direct", "plc_usb_direct", "usb_direct_dialog"):
-        assert f'"{mod}"' in spec_text
+        assert f'"{mod}"' in usb_spec_text
+    main_spec_text = (ROOT_DIR / "scripts" / "SoftHMI.spec").read_text(encoding="utf-8")
+    assert '"usb_direct_dialog"' not in main_spec_text
 
     ps1_text = (ROOT_DIR / "scripts" / "package_release.ps1").read_text(encoding="utf-8")
     assert '"usb_direct_tool.py"' in ps1_text
     assert '"usb_discovery.py"' in ps1_text
+    assert "$UsbBench" in ps1_text
     assert "Drivers" not in ps1_text
 
 
@@ -1123,13 +1127,12 @@ def test_plc_usb_ip_recovery_cli_and_copy_to_main_hmi(
     qapp: Any, wait_until: Any, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     import ipaddress
+    from PySide6.QtWidgets import QApplication
     from fins_diag import FinsError, pack_fins_header, unpack_fins_header
-    from main import SoftHMIController
     from plc_usb_direct import PlcUsbDirectClient
     from tools.usb_direct_tool import run_cli
-    from usb_direct_dialog import UsbDirectDialog
+    import usb_bench_main
     from usb_transport import MockUsbBench
-    from user_roles import ROLE_ENGINEER, ROLE_OPERATOR
 
     # 1. Client read_ethernet_ip_config parses custom IPv4 triple and rejects 0.0.0.0
     bench = MockUsbBench()
@@ -1166,16 +1169,11 @@ def test_plc_usb_ip_recovery_cli_and_copy_to_main_hmi(
     )
     assert "192.168.250.77" in capsys.readouterr().out
 
-    # 3. Dialog Recover PLC IP -> Copy IP to Main HMI + role gate
-    ctrl = SoftHMIController(
-        save_on_exit=False,
-        config_path=tmp_path / "cfg.json",
-        alarm_history_path=tmp_path / "alarms.json",
-    )
-    dlg = UsbDirectDialog(enumerator=lambda: [], mock_bench=True)
+    # 3. Standalone UsbBenchWindow Recover PLC IP -> Copy IP to clipboard
+    win = usb_bench_main.UsbBenchWindow(mock_bench=True)
+    dlg = win.usb_dialog
     try:
         dlg._mock_bench.plc_ip_address = "192.168.250.88"
-        dlg.plc_ip_recovered.connect(ctrl._on_usb_plc_ip_recovered)
         assert dlg.btn_copy_ip_hmi.isEnabled() is False
 
         dlg.tbl_devices.selectRow(1)
@@ -1183,21 +1181,13 @@ def test_plc_usb_ip_recovery_cli_and_copy_to_main_hmi(
         assert wait_until(lambda: dlg.btn_copy_ip_hmi.isEnabled() and dlg._worker is None)
         assert "192.168.250.88" in dlg.txt_output.toPlainText()
 
-        # Operator cannot overwrite Main HMI IP
-        ctrl.set_user_role(ROLE_OPERATOR, persist=False)
-        ctrl.line_plc_ip.setText("192.168.250.1")
         dlg._on_copy_ip_hmi_clicked()
-        assert ctrl.line_plc_ip.text() == "192.168.250.1"
-
-        # Engineer updates Main HMI IP & persisted config
-        ctrl.set_user_role(ROLE_ENGINEER, persist=False)
-        dlg._on_copy_ip_hmi_clicked()
-        assert ctrl.line_plc_ip.text() == "192.168.250.88"
-        assert ctrl._config["plc_ip"] == "192.168.250.88"
+        cb = QApplication.clipboard()
+        if cb is not None:
+            assert cb.text() == "192.168.250.88"
+        assert dlg._last_ip_copy_result is not None and dlg._last_ip_copy_result[0] is True
     finally:
-        dlg.close()
-        ctrl.shutdown()
-        ctrl.window.close()
+        win.close()
 
 
 def test_usb_hex_ioctl_trace_logger_cli_and_dialog(
@@ -1396,8 +1386,7 @@ def test_wave_c_dialog_lifecycle_guards_and_1024x720_layout(
     finally:
         dlg.close()
 
-    # 2. MainWindow: role downgrade closes open UsbDirectDialog, Copy IP blocked while connected,
-    #    live retranslation updates open dialog, and 1024x720 EN/ES has zero overlap/clipping
+    # 2. MainWindow: FINS Info button & dialog work at 1024x720 EN/ES without btn_usb_direct
     ctrl = SoftHMIController(
         save_on_exit=False,
         config_path=tmp_path / "cfg.json",
@@ -1406,50 +1395,15 @@ def test_wave_c_dialog_lifecycle_guards_and_1024x720_layout(
     try:
         ctrl.window.resize(1024, 720)
         ctrl.show()
-        ctrl.set_user_role("engineer", persist=False)
-        ctrl._on_usb_direct_clicked()
-        usb_dlg = ctrl._usb_direct_dialog
-        assert usb_dlg is not None and usb_dlg.isVisible()
+        assert not hasattr(ctrl, "btn_usb_direct")
 
-        # Copy IP blocked while worker is active (Sim Mode or live connected)
-        ctrl.worker = object()  # type: ignore[assignment]
-        try:
-            ctrl._on_usb_plc_ip_recovered("192.168.250.99")
-            assert usb_dlg._last_ip_copy_result is not None and usb_dlg._last_ip_copy_result[0] is False
-            assert ctrl.line_plc_ip.text().strip() != "192.168.250.99"
-        finally:
-            ctrl.worker = None
-
-        # Live retranslation propagates to open UsbDirectDialog
-        ctrl.apply_language("es", persist=False)
-        qapp.processEvents()
-        assert "USB" in usb_dlg.windowTitle()
-
-        # 1024x720 EN/ES clearance for Tab 3 toolbar & UsbDirectDialog
         tab_main = ctrl.window.findChild(QWidget, "tab_main")
         if hasattr(tab_main, "setCurrentIndex"):
             tab_main.setCurrentIndex(2)
         for lang in ("en", "es"):
             ctrl.apply_language(lang, persist=False)
-            usb_dlg.resize(960, 640)
             qapp.processEvents()
-            assert ctrl.btn_usb_direct.isVisible() and ctrl.btn_usb_direct.width() > 0
             assert ctrl.btn_fins_diag.isVisible() and ctrl.btn_fins_diag.width() > 0
-            assert not ctrl.btn_usb_direct.geometry().intersects(ctrl.btn_fins_diag.geometry())
-            for btn in (
-                usb_dlg.btn_refresh,
-                usb_dlg.btn_probe,
-                usb_dlg.btn_g5_dump,
-                usb_dlg.btn_plc_status,
-                usb_dlg.btn_read_plc_ip,
-                usb_dlg.btn_copy_ip_hmi,
-            ):
-                assert btn.width() > 0 and btn.height() > 0
-
-        # Role downgrade below Engineer closes open UsbDirectDialog
-        ctrl.set_user_role("operator", persist=False)
-        qapp.processEvents()
-        assert not usb_dlg.isVisible()
 
         # Silence unused import check
         assert QMessageBox is not None
