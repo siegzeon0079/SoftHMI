@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 from pathlib import Path
 
@@ -100,8 +101,23 @@ class DiagnosticsMixin:
             self._usb_direct_dialog.activateWindow()
             return
         dlg = UsbDirectDialog(parent=self.window)
+        dlg.plc_ip_recovered.connect(self._on_usb_plc_ip_recovered)
         self._usb_direct_dialog = dlg
         dlg.show()
+
+    @Slot(str)
+    def _on_usb_plc_ip_recovered(self, ip_address: str) -> None:
+        if not get_permissions(self._active_role).can_edit_connection:
+            return
+        try:
+            clean_ip = str(ipaddress.IPv4Address(str(ip_address or "").strip()))
+        except ValueError:
+            return
+        self.line_plc_ip.setText(clean_ip)
+        self._config["plc_ip"] = clean_ip
+        msg = f"Updated Main HMI PLC IP from USB: {clean_ip}"
+        self.statusbar.showMessage(msg)
+        _ui_log.info(msg)
 
     @Slot()
     def _on_fins_diag_clicked(self) -> None:

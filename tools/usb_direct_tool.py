@@ -54,6 +54,10 @@ def run_cli(
     p_plc.add_argument("--backend", default="win32", choices=["win32", "pyusb", "mock"])
     p_plc.add_argument("--target", default="")
 
+    p_plc_ip = sub.add_parser("plc-ip")
+    p_plc_ip.add_argument("--backend", default="win32", choices=["win32", "pyusb", "mock"])
+    p_plc_ip.add_argument("--target", default="")
+
     p_cn1 = sub.add_parser("g5-disable-cn1")
     p_cn1.add_argument("--backend", default="win32", choices=["win32", "pyusb", "mock"])
     p_cn1.add_argument("--target", default="")
@@ -195,6 +199,12 @@ def run_cli(
             st = plc.read_cpu_status()
             clk = plc.read_clock()
             print(f"PLC Status: {st.status_name} | Mode: {st.mode_name} | Clock: {clk.iso_string()}")
+            return 0
+        if args.cmd == "plc-ip":
+            cfg = PlcUsbDirectClient(tr).read_ethernet_ip_config()
+            print(
+                f"PLC EtherNet/IP: {cfg.ip_address} | Subnet: {cfg.subnet_mask} | Gateway: {cfg.gateway}"
+            )
             return 0
         if args.cmd == "g5-disable-cn1":
             client = G5UsbDirectClient(tr, allow_hardware_writes=bool(args.unlock_hardware_writes))
