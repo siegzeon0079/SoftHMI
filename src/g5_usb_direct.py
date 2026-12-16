@@ -20,6 +20,7 @@ from g5_catalog import (
     G5_MAGIC_RESTORE_DEFAULTS,
     G5_MAGIC_SAVE_EEPROM,
     decode_unit_version,
+    lookup_coe_object,
     lookup_drive_by_product_code,
     validate_sdo_write,
 )
@@ -129,6 +130,62 @@ def build_factory_cn1_usb_plan() -> list[tuple[str, int, str]]:
     plan.append(("1010:01", G5_MAGIC_SAVE_EEPROM, "Save parameters to EEPROM"))
     plan.append(("4100:00", G5_MAGIC_CONFIG_APPLY, "Apply Attribute C Config"))
     return plan
+
+
+G5_IDENTITY_STRIP_KEYS: frozenset[str] = frozenset(
+    {
+        "1018:01",
+        "1018:02",
+        "1018:03",
+        "1018:04",
+        "1008:00",
+        "100A:00",
+        "2002:01",
+        "10F0:01",
+        "4000:00",
+        "4001:00",
+        "603F:00",
+        "6041:00",
+        "6064:00",
+        "606C:00",
+        "6077:00",
+        "60F4:00",
+        "60FD:00",
+    }
+)
+
+
+def sanitize_snapshot_for_clone(
+    source: DriveSnapshot,
+    *,
+    target_node_address: int = 2,
+) -> tuple[DriveSnapshot, list[str]]:
+    """Strip drive identity and read-only keys from ``source`` for multi-drive cloning."""
+    kept: dict[str, str] = {}
+    stripped: list[str] = []
+    for key, val in source.parameters.items():
+        try:
+            idx, sub = _resolve_param_index(key)
+            norm_coe = f"{idx:04X}:{sub:02X}"
+            spec = lookup_coe_object(idx, sub)
+            is_ro = spec is not None and spec.access.upper() == "RO"
+        except ValueError:
+            norm_coe = str(key).strip().upper()
+            is_ro = False
+        if norm_coe in G5_IDENTITY_STRIP_KEYS or is_ro:
+            stripped.append(key)
+        else:
+            kept[key] = val
+
+    sanitized = DriveSnapshot(
+        source="usb_clone",
+        project_name=source.project_name or "Drive Clone",
+        drive_model=source.drive_model,
+        firmware=source.firmware,
+        node_address=max(1, int(target_node_address)),
+        parameters=kept,
+    )
+    return sanitized, stripped
 
 
 def compute_g5_checksum(payload: bytes) -> int:
@@ -620,6 +677,85 @@ class G5UsbDirectClient:
             if progress_cb is not None:
                 progress_cb(total, total, "1010:01")
         return written
+
+    def clone_from_snapshot(
+        self,
+        source_snapshot: DriveSnapshot,
+        *,
+        target_backup_path: Path | None = None,
+        save_eeprom: bool = True,
+        allow_model_mismatch: bool = False,
+        servo_on: bool | None = None,
+        dry_run: bool = False,
+        progress_cb: Callable[[int, int, str], None] | None = None,
+        cancel_check: Callable[[], bool] | None = None,
+    ) -> dict[str, Any]:
+        """Clone tuning/I/O config from ``source_snapshot`` onto target drive with auto-backup."""
+        if cancel_check is not None and cancel_check():
+            raise UsbOperationCancelledError("G5 drive clone cancelled.")
+        sanitized, stripped = sanitize_snapshot_for_clone(
+            source_snapshot,
+            target_node_address=max(1, self._node_id or 2),
+        )
+        info = self.read_drive_info()
+        if (
+            not allow_model_mismatch
+            and source_snapshot.drive_model
+            and info.model != source_snapshot.drive_model
+        ):
+            raise UsbTransportError(
+                f"Drive model mismatch: source is '{source_snapshot.drive_model}', "
+                f"target is '{info.model}'."
+            )
+        backup_snap = self.dump_parameters(
+            param_codes=list(sanitized.parameters.keys()),
+            cancel_check=cancel_check,
+        )
+        saved_path = (
+            save_drive_snapshot(backup_snap, target_backup_path)
+            if target_backup_path is not None
+            else None
+        )
+        effective_servo_on = bool(info.statusword & 0x0004) if servo_on is None else bool(servo_on)
+
+        if dry_run:
+            return {
+                "applied": False,
+                "dry_run": True,
+                "source_model": source_snapshot.drive_model,
+                "target_model": info.model,
+                "stripped_keys": stripped,
+                "backup_snapshot": backup_snap,
+                "backup_path": str(saved_path) if saved_path else "",
+                "planned_keys": list(sanitized.parameters.keys()),
+                "written": [],
+            }
+
+        if not self.allow_hardware_writes:
+            raise UsbTransportError(
+                "G5 USB writes are disabled until Phase 13.6 hardware trace verification "
+                "(set allow_hardware_writes=True only after bench verification)."
+            )
+        if effective_servo_on:
+            raise UsbTransportError("Turn Servo OFF before cloning parameters to target drive.")
+
+        written = self.restore_snapshot(
+            sanitized,
+            save_eeprom=save_eeprom,
+            servo_on=effective_servo_on,
+            progress_cb=progress_cb,
+            cancel_check=cancel_check,
+        )
+        return {
+            "applied": True,
+            "dry_run": False,
+            "source_model": source_snapshot.drive_model,
+            "target_model": info.model,
+            "stripped_keys": stripped,
+            "backup_snapshot": backup_snap,
+            "backup_path": str(saved_path) if saved_path else "",
+            "written": written,
+        }
 
 
 def _resolve_param_index(param_code: str) -> tuple[int, int]:

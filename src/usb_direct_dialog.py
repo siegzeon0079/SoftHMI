@@ -40,7 +40,7 @@ from drive_snapshots import (
     summarize_snapshot_diff,
 )
 from g5_catalog import list_writable_g5_usb_params
-from g5_usb_direct import G5UsbDirectClient
+from g5_usb_direct import G5UsbDirectClient, sanitize_snapshot_for_clone
 from i18n import t
 from plc_usb_direct import PlcUsbDirectClient, probe_usb_device
 from usb_discovery import OmronUsbDevice, enumerate_omron_usb_devices
@@ -332,8 +332,10 @@ class UsbDirectDialog(QDialog):
         presets_row = QHBoxLayout()
         self.btn_torque_cap_30 = QPushButton(t("dlg.usb_direct.torque_cap_30"))
         self.btn_restore_cn1_defaults = QPushButton(t("dlg.usb_direct.restore_cn1_defaults"))
+        self.btn_clone_drive = QPushButton(t("dlg.usb_direct.clone_drive"))
         presets_row.addWidget(self.btn_torque_cap_30)
         presets_row.addWidget(self.btn_restore_cn1_defaults)
+        presets_row.addWidget(self.btn_clone_drive)
         presets_row.addStretch(1)
         dev_lay.addLayout(presets_row)
 
@@ -455,6 +457,7 @@ class UsbDirectDialog(QDialog):
         self.btn_compare_smc2.clicked.connect(self._on_compare_smc2_clicked)
         self.btn_torque_cap_30.clicked.connect(self._on_torque_cap_30_clicked)
         self.btn_restore_cn1_defaults.clicked.connect(self._on_restore_cn1_defaults_clicked)
+        self.btn_clone_drive.clicked.connect(self._on_clone_drive_clicked)
         self.line_pn_filter.textChanged.connect(self._filter_pn_editor_rows)
         self.cbo_pn_category.currentIndexChanged.connect(self._filter_pn_editor_rows)
         self.btn_pn_read_all.clicked.connect(self._on_pn_read_all_clicked)
@@ -489,6 +492,7 @@ class UsbDirectDialog(QDialog):
             self.btn_compare_smc2,
             self.btn_torque_cap_30,
             self.btn_restore_cn1_defaults,
+            self.btn_clone_drive,
             self.chk_widen_fe,
             self.chk_mock_bench,
             self.btn_pn_read_all,
@@ -1404,6 +1408,77 @@ class UsbDirectDialog(QDialog):
             self._start_async_op("G5 snapshot restore", _work, _done)
 
         self._start_async_op("Read current G5 parameters", _read_current, _after_read)
+
+    @Slot()
+    def _on_clone_drive_clicked(self) -> None:
+        dev = self._selected_device()
+        if dev is None:
+            self.txt_output.setPlainText("No Omron USB device selected.")
+            return
+        in_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select Source Drive 1 Snapshot / .smc2",
+            "",
+            "Drive Snapshots (*.json *.smc2);;JSON Files (*.json);;Sysmac Projects (*.smc2)",
+        )
+        if not in_path:
+            return
+        snap_path = Path(in_path)
+        try:
+            source_snap = load_drive_snapshot(snap_path)
+        except Exception as exc:
+            self.txt_output.setPlainText(f"Failed to load {snap_path.name}: {exc}")
+            return
+
+        sanitized_snap, stripped = sanitize_snapshot_for_clone(source_snap)
+        backup_path = writable_app_dir() / "logs" / "g5_clone_target_backup.json"
+
+        def _read_target(
+            progress_cb: Callable[[int, int, str], None], cancel_check: Callable[[], bool]
+        ) -> DriveSnapshot:
+            return self._read_current_snapshot_for_diff(dev, sanitized_snap, progress_cb, cancel_check)
+
+        def _after_read(current_snap: DriveSnapshot) -> None:
+            if not self._show_diff_dialog(
+                current_snap,
+                sanitized_snap,
+                target_label=f"Clone {snap_path.name}",
+                confirm_restore=True,
+            ):
+                return
+
+            def _work(
+                progress_cb: Callable[[int, int, str], None], cancel_check: Callable[[], bool]
+            ) -> dict[str, Any]:
+                tr: UsbDirectTransport | None = None
+                try:
+                    tr = self._open_device_transport(dev)
+                    client = G5UsbDirectClient(tr, allow_hardware_writes=self._effective_allow_writes(tr))
+                    return client.clone_from_snapshot(
+                        source_snap,
+                        target_backup_path=backup_path,
+                        save_eeprom=True,
+                        dry_run=False,
+                        progress_cb=progress_cb,
+                        cancel_check=cancel_check,
+                    )
+                finally:
+                    if tr is not None:
+                        tr.close()
+
+            def _done(res: dict[str, Any]) -> None:
+                self.g5_snapshot_captured.emit(res["backup_snapshot"])
+                lines = [
+                    f"Cloned {len(res['written'])} parameters from {snap_path.name} -> {res['target_model']} "
+                    f"(stripped {len(stripped)} identity/RO keys).",
+                    f"Target backup saved: {res['backup_path']}",
+                    t("dlg.usb_direct.cn1_power_cycle"),
+                ]
+                self.txt_output.setPlainText("\n".join(lines))
+
+            self._start_async_op("Clone G5 drive", _work, _done)
+
+        self._start_async_op("Read target G5 parameters", _read_target, _after_read)
 
     def closeEvent(self, event: QCloseEvent) -> None:
         self._hotplug_timer.stop()

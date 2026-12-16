@@ -944,3 +944,102 @@ def test_g5_usb_live_status_and_alarm_history_tab(qapp: Any, wait_until: Any) ->
         assert dlg.tbl_alarm_history.item(0, 1).text() == "E.27.7"
     finally:
         dlg.close()
+
+
+def test_g5_usb_three_drive_clone_workflow_and_cli(
+    qapp: Any, wait_until: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from PySide6.QtWidgets import QFileDialog
+    from drive_snapshots import DriveSnapshot, save_drive_snapshot
+    from g5_usb_direct import G5UsbDirectClient, sanitize_snapshot_for_clone
+    from tools.usb_direct_tool import run_cli
+    from usb_direct_dialog import UsbDirectDialog
+    from usb_transport import MockUsbBench
+
+    src = DriveSnapshot(
+        drive_model="R88D-KN02H-ECT",
+        node_address=1,
+        parameters={
+            "1018:04": "999999",
+            "4000:00": "516",
+            "6041:00": "592",
+            "Pn003": "19",
+            "Pn100": "550",
+            "3504:00": "1",
+        },
+    )
+    sanitized, stripped = sanitize_snapshot_for_clone(src, target_node_address=2)
+    assert set(stripped) == {"1018:04", "4000:00", "6041:00"}
+    assert set(sanitized.parameters) == {"Pn003", "Pn100", "3504:00"}
+    assert sanitized.node_address == 2
+
+    bench = MockUsbBench()
+    g5_dev = bench.devices()[0]
+    tr = bench.create_transport()
+    tr.open(g5_dev.interface_path)
+    unlocked = G5UsbDirectClient(tr, allow_hardware_writes=True)
+
+    # Model mismatch refused unless allow_model_mismatch=True
+    mismatch_src = DriveSnapshot(drive_model="R88D-KN04H-ECT", parameters={"Pn003": "19"})
+    with pytest.raises(UsbTransportError, match="mismatch"):
+        unlocked.clone_from_snapshot(mismatch_src)
+
+    # Clone applies sanitized params & auto-backs up target drive
+    tgt_backup = tmp_path / "target_backup.json"
+    res = unlocked.clone_from_snapshot(src, target_backup_path=tgt_backup, dry_run=False)
+    assert res["applied"] is True
+    assert tgt_backup.is_file()
+    assert bench.g5_params[(0x3003, 0)] == 19
+    assert bench.g5_params[(0x3100, 0)] == 550
+    assert bench.g5_params[(0x3504, 0)] == 1
+
+    # CLI g5-clone dry-run & apply
+    src_file = tmp_path / "drive1_src.json"
+    save_drive_snapshot(DriveSnapshot(drive_model="R88D-KN02H-ECT", parameters={"Pn003": "22", "1018:04": "111"}), src_file)
+    assert (
+        run_cli(
+            ["g5-clone", "--source", str(src_file), "--backend", "mock"],
+            enumerator=lambda: [g5_dev],
+            transport_factory=lambda _b: bench.create_transport(),
+        )
+        == 0
+    )
+    assert "[DRY-RUN]" in capsys.readouterr().out
+    assert (
+        run_cli(
+            [
+                "g5-clone",
+                "--source",
+                str(src_file),
+                "--backend",
+                "mock",
+                "--backup",
+                str(tmp_path / "cli_clone_bak.json"),
+                "--apply-writes",
+                "--unlock-hardware-writes",
+            ],
+            enumerator=lambda: [g5_dev],
+            transport_factory=lambda _b: bench.create_transport(),
+        )
+        == 0
+    )
+    assert bench.g5_params[(0x3003, 0)] == 22
+
+    # Dialog clone flow on Mock USB Bench
+    monkeypatch.setattr("usb_direct_dialog.writable_app_dir", lambda: tmp_path)
+    dlg_src = tmp_path / "dlg_drive1.json"
+    save_drive_snapshot(
+        DriveSnapshot(drive_model="R88D-KN02H-ECT", parameters={"Pn003": "24", "6041:00": "592"}),
+        dlg_src,
+    )
+    dlg = UsbDirectDialog(enumerator=lambda: [], mock_bench=True)
+    try:
+        dlg.tbl_devices.selectRow(0)
+        monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_args, **_kwargs: (str(dlg_src), "JSON"))
+        monkeypatch.setattr(dlg, "_show_diff_dialog", lambda _cur, _tgt, **_kw: True)
+        dlg._on_clone_drive_clicked()
+        assert wait_until(lambda: "Cloned 1 parameters" in dlg.txt_output.toPlainText() and dlg._worker is None)
+        assert dlg._mock_bench.g5_params[(0x3003, 0)] == 24
+        assert (tmp_path / "logs" / "g5_clone_target_backup.json").is_file()
+    finally:
+        dlg.close()
