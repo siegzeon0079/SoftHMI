@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import re
 import sys
+from typing import Any
 
 OMRON_VID = 0x0590
 PID_G5_SERVO = 0x0085
@@ -129,6 +130,93 @@ def build_omron_device_from_record(
     )
 
 
+def _resolve_interface_path(setupapi: Any, instance_id: str, pid: int) -> str:
+    """Resolve the Windows device interface symbolic path for a known Omron USB device."""
+    if pid != PID_G5_SERVO or not instance_id:
+        return ""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        import uuid
+
+        DIGCF_PRESENT = 0x00000002
+        DIGCF_DEVICEINTERFACE = 0x00000010
+        INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+
+        class _Guid(ctypes.Structure):
+            _fields_ = [
+                ("Data1", wintypes.DWORD),
+                ("Data2", wintypes.WORD),
+                ("Data3", wintypes.WORD),
+                ("Data4", ctypes.c_ubyte * 8),
+            ]
+
+        class _SpDevInterfaceData(ctypes.Structure):
+            _fields_ = [
+                ("cbSize", wintypes.DWORD),
+                ("InterfaceClassGuid", _Guid),
+                ("Flags", wintypes.DWORD),
+                ("Reserved", ctypes.c_size_t),
+            ]
+
+        u = uuid.UUID(G5_CLASS_GUID_STR)
+        guid = _Guid(
+            u.time_low,
+            u.time_mid,
+            u.time_hi_version,
+            (ctypes.c_ubyte * 8).from_buffer_copy(u.bytes[8:]),
+        )
+        setupapi.SetupDiEnumDeviceInterfaces.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            ctypes.POINTER(_Guid),
+            wintypes.DWORD,
+            ctypes.POINTER(_SpDevInterfaceData),
+        ]
+        setupapi.SetupDiEnumDeviceInterfaces.restype = wintypes.BOOL
+        setupapi.SetupDiGetDeviceInterfaceDetailW.argtypes = [
+            ctypes.c_void_p,
+            ctypes.POINTER(_SpDevInterfaceData),
+            ctypes.c_void_p,
+            wintypes.DWORD,
+            ctypes.POINTER(wintypes.DWORD),
+            ctypes.c_void_p,
+        ]
+        setupapi.SetupDiGetDeviceInterfaceDetailW.restype = wintypes.BOOL
+
+        h_if = setupapi.SetupDiGetClassDevsW(
+            ctypes.byref(guid), instance_id, None, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE
+        )
+        if not h_if or h_if == INVALID_HANDLE_VALUE:
+            return ""
+        try:
+            if_data = _SpDevInterfaceData()
+            if_data.cbSize = ctypes.sizeof(_SpDevInterfaceData)
+            if not setupapi.SetupDiEnumDeviceInterfaces(
+                h_if, None, ctypes.byref(guid), 0, ctypes.byref(if_data)
+            ):
+                return ""
+            req_size = wintypes.DWORD(0)
+            setupapi.SetupDiGetDeviceInterfaceDetailW(
+                h_if, ctypes.byref(if_data), None, 0, ctypes.byref(req_size), None
+            )
+            if req_size.value <= ctypes.sizeof(wintypes.DWORD):
+                return ""
+            buf = ctypes.create_string_buffer(req_size.value)
+            cb_detail = 8 if ctypes.sizeof(ctypes.c_void_p) == 8 else 6
+            ctypes.cast(buf, ctypes.POINTER(wintypes.DWORD))[0] = cb_detail
+            if not setupapi.SetupDiGetDeviceInterfaceDetailW(
+                h_if, ctypes.byref(if_data), buf, req_size.value, None, None
+            ):
+                return ""
+            path_offset = ctypes.sizeof(wintypes.DWORD)
+            return ctypes.wstring_at(ctypes.addressof(buf) + path_offset).strip()
+        finally:
+            setupapi.SetupDiDestroyDeviceInfoList(h_if)
+    except Exception:
+        return ""
+
+
 def enumerate_omron_usb_devices() -> list[OmronUsbDevice]:
     """Enumerate connected Omron ``VID_0590`` USB devices on Windows via SetupAPI."""
     if sys.platform != "win32":
@@ -245,11 +333,13 @@ def enumerate_omron_usb_devices() -> list[OmronUsbDevice]:
             )
             prob = int(problem_code.value) if cm_rc == 0 else 0
 
+            iface_path = _resolve_interface_path(setupapi, instance_id, parsed[1])
             dev = build_omron_device_from_record(
                 instance_id=instance_id,
                 friendly_name=friendly,
                 driver_service=service,
                 problem_code=prob,
+                interface_path=iface_path,
             )
             if dev is not None:
                 devices.append(dev)

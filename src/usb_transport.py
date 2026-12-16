@@ -72,6 +72,81 @@ class UsbDirectTransport(Protocol):
         ...
 
 
+def _get_win32_kernel32() -> tuple[Any, Any]:
+    """Return ``(kernel32, _Win32Overlapped)`` with explicit 64-bit-safe ctypes signatures."""
+    import ctypes
+    from ctypes import wintypes
+
+    class _Win32Overlapped(ctypes.Structure):
+        _fields_ = [
+            ("Internal", ctypes.c_size_t),
+            ("InternalHigh", ctypes.c_size_t),
+            ("Offset", wintypes.DWORD),
+            ("OffsetHigh", wintypes.DWORD),
+            ("hEvent", ctypes.c_void_p),
+        ]
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateFileW.argtypes = [
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        ctypes.c_void_p,
+    ]
+    kernel32.CreateFileW.restype = ctypes.c_void_p
+    kernel32.CreateEventW.argtypes = [
+        ctypes.c_void_p,
+        wintypes.BOOL,
+        wintypes.BOOL,
+        wintypes.LPCWSTR,
+    ]
+    kernel32.CreateEventW.restype = ctypes.c_void_p
+    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    kernel32.WaitForSingleObject.argtypes = [ctypes.c_void_p, wintypes.DWORD]
+    kernel32.WaitForSingleObject.restype = wintypes.DWORD
+    kernel32.CancelIoEx.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    kernel32.CancelIoEx.restype = wintypes.BOOL
+    kernel32.GetOverlappedResult.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.POINTER(wintypes.DWORD),
+        wintypes.BOOL,
+    ]
+    kernel32.GetOverlappedResult.restype = wintypes.BOOL
+    kernel32.WriteFile.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+        ctypes.c_void_p,
+    ]
+    kernel32.WriteFile.restype = wintypes.BOOL
+    kernel32.ReadFile.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+        ctypes.c_void_p,
+    ]
+    kernel32.ReadFile.restype = wintypes.BOOL
+    kernel32.DeviceIoControl.argtypes = [
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+        ctypes.c_void_p,
+    ]
+    kernel32.DeviceIoControl.restype = wintypes.BOOL
+    return kernel32, _Win32Overlapped
+
+
 class Win32DeviceHandleTransport:
     """Pure-Python Win32 overlapped ``CreateFileW`` / ``DeviceIoControl`` transport."""
 
@@ -89,7 +164,6 @@ class Win32DeviceHandleTransport:
             raise UsbDriverNotReadyError("Empty Windows device interface path.")
 
         import ctypes
-        from ctypes import wintypes
 
         GENERIC_READ = 0x80000000
         GENERIC_WRITE = 0x40000000
@@ -99,17 +173,7 @@ class Win32DeviceHandleTransport:
         FILE_FLAG_OVERLAPPED = 0x40000000
         INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
 
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel32.CreateFileW.argtypes = [
-            wintypes.LPCWSTR,
-            wintypes.DWORD,
-            wintypes.DWORD,
-            ctypes.c_void_p,
-            wintypes.DWORD,
-            wintypes.DWORD,
-            ctypes.c_void_p,
-        ]
-        kernel32.CreateFileW.restype = ctypes.c_void_p
+        kernel32, _ = _get_win32_kernel32()
 
         self.close()
         handle = kernel32.CreateFileW(
@@ -134,7 +198,7 @@ class Win32DeviceHandleTransport:
         if handle is not None and sys.platform == "win32":
             import ctypes
 
-            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel32, _ = _get_win32_kernel32()
             kernel32.CloseHandle(ctypes.c_void_p(handle))
 
     def is_open(self) -> bool:
@@ -146,11 +210,15 @@ class Win32DeviceHandleTransport:
 
         WAIT_OBJECT_0 = 0x00000000
         WAIT_TIMEOUT = 0x00000102
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32, _ = _get_win32_kernel32()
         ms = max(1, int(timeout_s * 1000.0))
         rc = kernel32.WaitForSingleObject(ov.hEvent, ms)
         if rc == WAIT_TIMEOUT:
             kernel32.CancelIoEx(ctypes.c_void_p(self._handle), ctypes.byref(ov))
+            drained = wintypes.DWORD(0)
+            kernel32.GetOverlappedResult(
+                ctypes.c_void_p(self._handle), ctypes.byref(ov), ctypes.byref(drained), True
+            )
             raise UsbTimeoutError(f"USB overlapped I/O timed out after {timeout_s:.2f}s.")
         if rc != WAIT_OBJECT_0:
             raise UsbTransportError(f"USB WaitForSingleObject failed (rc=0x{rc:08X}).")
@@ -168,19 +236,12 @@ class Win32DeviceHandleTransport:
         import ctypes
         from ctypes import wintypes
 
-        class _Overlapped(ctypes.Structure):
-            _fields_ = [
-                ("Internal", ctypes.c_size_t),
-                ("InternalHigh", ctypes.c_size_t),
-                ("Offset", wintypes.DWORD),
-                ("OffsetHigh", wintypes.DWORD),
-                ("hEvent", ctypes.c_void_p),
-            ]
-
         ERROR_IO_PENDING = 997
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32, overlapped_cls = _get_win32_kernel32()
         ev = kernel32.CreateEventW(None, True, False, None)
-        ov = _Overlapped(hEvent=ev)
+        if not ev:
+            raise UsbTransportError(f"CreateEventW failed (Win32 error {ctypes.get_last_error()}).")
+        ov = overlapped_cls(hEvent=ev)
         written = wintypes.DWORD(0)
         buf = (ctypes.c_ubyte * len(data)).from_buffer_copy(data)
         try:
@@ -202,19 +263,12 @@ class Win32DeviceHandleTransport:
         import ctypes
         from ctypes import wintypes
 
-        class _Overlapped(ctypes.Structure):
-            _fields_ = [
-                ("Internal", ctypes.c_size_t),
-                ("InternalHigh", ctypes.c_size_t),
-                ("Offset", wintypes.DWORD),
-                ("OffsetHigh", wintypes.DWORD),
-                ("hEvent", ctypes.c_void_p),
-            ]
-
         ERROR_IO_PENDING = 997
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32, overlapped_cls = _get_win32_kernel32()
         ev = kernel32.CreateEventW(None, True, False, None)
-        ov = _Overlapped(hEvent=ev)
+        if not ev:
+            raise UsbTransportError(f"CreateEventW failed (Win32 error {ctypes.get_last_error()}).")
+        ov = overlapped_cls(hEvent=ev)
         read_bytes = wintypes.DWORD(0)
         buf = (ctypes.c_ubyte * max(1, int(size)))()
         try:
@@ -247,19 +301,12 @@ class Win32DeviceHandleTransport:
         import ctypes
         from ctypes import wintypes
 
-        class _Overlapped(ctypes.Structure):
-            _fields_ = [
-                ("Internal", ctypes.c_size_t),
-                ("InternalHigh", ctypes.c_size_t),
-                ("Offset", wintypes.DWORD),
-                ("OffsetHigh", wintypes.DWORD),
-                ("hEvent", ctypes.c_void_p),
-            ]
-
         ERROR_IO_PENDING = 997
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32, overlapped_cls = _get_win32_kernel32()
         ev = kernel32.CreateEventW(None, True, False, None)
-        ov = _Overlapped(hEvent=ev)
+        if not ev:
+            raise UsbTransportError(f"CreateEventW failed (Win32 error {ctypes.get_last_error()}).")
+        ov = overlapped_cls(hEvent=ev)
         ret_bytes = wintypes.DWORD(0)
         in_buf = (ctypes.c_ubyte * len(in_data)).from_buffer_copy(in_data) if in_data else None
         out_buf = (ctypes.c_ubyte * max(1, int(out_size)))()
@@ -314,19 +361,26 @@ class PyUsbBulkTransport:
         if dev is None:
             raise UsbDriverNotReadyError(f"USB device 0x{vid:04X}:0x{pid:04X} not found via libusb.")
 
-        dev.set_configuration()
-        cfg = dev.get_active_configuration()
-        intf = cfg[(0, 0)]
-        ep_out = usb.util.find_descriptor(
-            intf,
-            custom_match=lambda e: usb.util.endpoint_direction(e.bEndpointAddress) == usb.util.ENDPOINT_OUT,
-        )
-        ep_in = usb.util.find_descriptor(
-            intf,
-            custom_match=lambda e: usb.util.endpoint_direction(e.bEndpointAddress) == usb.util.ENDPOINT_IN,
-        )
-        if ep_out is None or ep_in is None:
-            raise UsbDriverNotReadyError("Bulk IN/OUT endpoints not found on USB interface.")
+        try:
+            dev.set_configuration()
+            cfg = dev.get_active_configuration()
+            intf = cfg[(0, 0)]
+            ep_out = usb.util.find_descriptor(
+                intf,
+                custom_match=lambda e: usb.util.endpoint_direction(e.bEndpointAddress) == usb.util.ENDPOINT_OUT,
+            )
+            ep_in = usb.util.find_descriptor(
+                intf,
+                custom_match=lambda e: usb.util.endpoint_direction(e.bEndpointAddress) == usb.util.ENDPOINT_IN,
+            )
+            if ep_out is None or ep_in is None:
+                raise UsbDriverNotReadyError("Bulk IN/OUT endpoints not found on USB interface.")
+        except Exception:
+            try:
+                usb.util.dispose_resources(dev)
+            except Exception:
+                pass
+            raise
         self._dev = dev
         self._ep_out = ep_out
         self._ep_in = ep_in
