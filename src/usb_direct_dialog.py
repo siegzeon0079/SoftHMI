@@ -28,7 +28,14 @@ from PySide6.QtWidgets import (
 )
 
 from app_paths import writable_app_dir
-from drive_snapshots import load_drive_snapshot, save_drive_snapshot
+from drive_snapshots import (
+    DriveSnapshot,
+    diff_drive_snapshots,
+    export_diff_markdown,
+    load_drive_snapshot,
+    save_drive_snapshot,
+    summarize_snapshot_diff,
+)
 from g5_usb_direct import G5UsbDirectClient
 from i18n import t
 from plc_usb_direct import PlcUsbDirectClient, probe_usb_device
@@ -87,6 +94,143 @@ class _UsbOperationThread(QThread):
             self.finished_result.emit(
                 {"ok": False, "cancelled": False, "op": self._op_name, "error": str(exc)}
             )
+
+
+class UsbSnapshotDiffDialog(QDialog):
+    """Color-coded visual parameter diff preview for pre-restore and .smc2 comparison."""
+
+    _STATUS_COLORS: dict[str, tuple[str, str | None]] = {
+        "CHANGED": ("#fde68a", "#451a03"),
+        "ADDED": ("#93c5fd", "#172554"),
+        "REMOVED": ("#fca5a5", "#450a0a"),
+        "MATCH": ("#6ee7b7", None),
+    }
+
+    def __init__(
+        self,
+        current_snapshot: DriveSnapshot,
+        target_snapshot: DriveSnapshot,
+        *,
+        target_label: str = "",
+        confirm_restore: bool = False,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(t("dlg.usb_direct.diff_title"))
+        self.setMinimumSize(820, 480)
+        self._current_snapshot = current_snapshot
+        self._target_snapshot = target_snapshot
+        self._target_label = target_label or target_snapshot.project_name or target_snapshot.drive_model
+        self._confirm_restore = bool(confirm_restore)
+        self._diff_rows = diff_drive_snapshots(current_snapshot, target_snapshot)
+        self._summary = summarize_snapshot_diff(self._diff_rows)
+
+        root = QVBoxLayout(self)
+        root.setSpacing(8)
+
+        self.lbl_summary = QLabel(
+            t(
+                "dlg.usb_direct.diff_summary",
+                target=self._target_label,
+                changed=self._summary["changed"],
+                added=self._summary["added"],
+                removed=self._summary["removed"],
+                match=self._summary["match"],
+            )
+        )
+        self.lbl_summary.setWordWrap(True)
+        self.lbl_summary.setStyleSheet("font-weight: 600; color: #e2e8f0;")
+        root.addWidget(self.lbl_summary)
+
+        filter_row = QHBoxLayout()
+        self.chk_changes_only = QCheckBox(t("dlg.usb_direct.diff_changes_only"))
+        filter_row.addWidget(self.chk_changes_only)
+        filter_row.addStretch(1)
+        root.addLayout(filter_row)
+
+        self.tbl_diff = QTableWidget(0, 6)
+        self.tbl_diff.setHorizontalHeaderLabels(
+            [
+                "Param",
+                "CoE",
+                "Description",
+                t("dlg.usb_direct.diff_col_current"),
+                t("dlg.usb_direct.diff_col_target"),
+                "Status",
+            ]
+        )
+        self.tbl_diff.setAlternatingRowColors(True)
+        self.tbl_diff.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.tbl_diff.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        hdr = self.tbl_diff.horizontalHeader()
+        for col in (0, 1, 3, 4, 5):
+            hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        root.addWidget(self.tbl_diff, 1)
+
+        footer = QHBoxLayout()
+        self.btn_export_diff = QPushButton(t("dlg.usb_direct.diff_export"))
+        footer.addWidget(self.btn_export_diff)
+        footer.addStretch(1)
+        if self._confirm_restore:
+            self.btn_confirm_restore = QPushButton(
+                t("dlg.usb_direct.diff_confirm_restore", count=len(target_snapshot.parameters))
+            )
+            self.btn_cancel = QPushButton(t("dlg.usb_direct.cancel"))
+            self.btn_confirm_restore.clicked.connect(self.accept)
+            self.btn_cancel.clicked.connect(self.reject)
+            footer.addWidget(self.btn_confirm_restore)
+            footer.addWidget(self.btn_cancel)
+        else:
+            self.btn_close = QPushButton(t("dlg.common.close"))
+            self.btn_close.clicked.connect(self.reject)
+            footer.addWidget(self.btn_close)
+        root.addLayout(footer)
+
+        self.chk_changes_only.toggled.connect(self._populate_table)
+        self.btn_export_diff.clicked.connect(self._on_export_clicked)
+        self._populate_table()
+
+    @Slot()
+    def _populate_table(self) -> None:
+        changes_only = self.chk_changes_only.isChecked()
+        rows = [r for r in self._diff_rows if not changes_only or r["status"] != "MATCH"]
+        self.tbl_diff.setRowCount(len(rows))
+        for row_idx, r in enumerate(rows):
+            status = str(r["status"])
+            fg_hex, bg_hex = self._STATUS_COLORS.get(status, ("#cbd5e1", None))
+            vals = (
+                str(r["key"]),
+                str(r["coe"]),
+                str(r["description"]),
+                str(r["baseline"] or "—"),
+                str(r["target"] or "—"),
+                status,
+            )
+            for col, text in enumerate(vals):
+                item = QTableWidgetItem(text)
+                item.setForeground(QColor(fg_hex))
+                if bg_hex is not None:
+                    item.setBackground(QColor(bg_hex))
+                self.tbl_diff.setItem(row_idx, col, item)
+
+    @Slot()
+    def _on_export_clicked(self) -> None:
+        out_path, _ = QFileDialog.getSaveFileName(
+            self,
+            t("dlg.usb_direct.diff_export"),
+            "g5_usb_diff.md",
+            "Markdown Files (*.md)",
+        )
+        if not out_path:
+            return
+        export_diff_markdown(
+            self._current_snapshot,
+            self._target_snapshot,
+            self._diff_rows,
+            Path(out_path),
+            changes_only=self.chk_changes_only.isChecked(),
+        )
 
 
 class UsbDirectDialog(QDialog):
@@ -170,8 +314,10 @@ class UsbDirectDialog(QDialog):
         self.chk_widen_fe = QCheckBox(t("dlg.usb_direct.widen_fe"))
         self.btn_disable_cn1 = QPushButton(t("dlg.usb_direct.disable_cn1"))
         self.btn_restore_snapshot = QPushButton(t("dlg.usb_direct.restore_snapshot"))
+        self.btn_compare_smc2 = QPushButton(t("dlg.usb_direct.compare_smc2"))
         cn1_row.addWidget(self.btn_disable_cn1)
         cn1_row.addWidget(self.btn_restore_snapshot)
+        cn1_row.addWidget(self.btn_compare_smc2)
         cn1_row.addWidget(self.chk_widen_fe)
         cn1_row.addStretch(1)
         root.addLayout(cn1_row)
@@ -202,6 +348,7 @@ class UsbDirectDialog(QDialog):
         self.btn_plc_status.clicked.connect(self._on_plc_status_clicked)
         self.btn_disable_cn1.clicked.connect(self._on_disable_cn1_clicked)
         self.btn_restore_snapshot.clicked.connect(self._on_restore_snapshot_clicked)
+        self.btn_compare_smc2.clicked.connect(self._on_compare_smc2_clicked)
         self.btn_cancel_op.clicked.connect(self._on_cancel_op_clicked)
         self.chk_auto_refresh.toggled.connect(self._on_auto_refresh_toggled)
         self.chk_mock_bench.toggled.connect(self._on_mock_bench_toggled)
@@ -225,6 +372,7 @@ class UsbDirectDialog(QDialog):
             self.btn_plc_status,
             self.btn_disable_cn1,
             self.btn_restore_snapshot,
+            self.btn_compare_smc2,
             self.chk_widen_fe,
             self.chk_mock_bench,
         ):
@@ -571,6 +719,106 @@ class UsbDirectDialog(QDialog):
 
         self._start_async_op("CN1 disable", _work, _done)
 
+    def _read_current_snapshot_for_diff(
+        self,
+        dev: OmronUsbDevice,
+        target_snap: DriveSnapshot,
+        progress_cb: Callable[[int, int, str], None],
+        cancel_check: Callable[[], bool],
+    ) -> DriveSnapshot:
+        codes = list(target_snap.parameters.keys())
+        tr: UsbDirectTransport | None = None
+        try:
+            tr = self._open_device_transport(dev)
+            client = G5UsbDirectClient(tr)
+            if cancel_check():
+                raise UsbOperationCancelledError("G5 parameter read cancelled.")
+            info = client.read_drive_info()
+            params: dict[str, str] = {}
+            total = len(codes)
+            for idx, code in enumerate(codes, start=1):
+                if cancel_check():
+                    raise UsbOperationCancelledError("G5 parameter read cancelled.")
+                try:
+                    params[code] = str(client.read_parameter(code))
+                except ValueError:
+                    pass
+                progress_cb(idx, total, code)
+            return DriveSnapshot(
+                source="usb_direct",
+                project_name="Current Drive (USB)",
+                drive_model=info.model,
+                firmware=info.firmware,
+                node_address=max(1, target_snap.node_address or 1),
+                parameters=params,
+            )
+        finally:
+            if tr is not None:
+                tr.close()
+
+    def _show_diff_dialog(
+        self,
+        current_snap: DriveSnapshot,
+        target_snap: DriveSnapshot,
+        *,
+        target_label: str,
+        confirm_restore: bool,
+    ) -> bool:
+        dlg = UsbSnapshotDiffDialog(
+            current_snap,
+            target_snap,
+            target_label=target_label,
+            confirm_restore=confirm_restore,
+            parent=self,
+        )
+        return dlg.exec() == QDialog.DialogCode.Accepted
+
+    @Slot()
+    def _on_compare_smc2_clicked(self) -> None:
+        dev = self._selected_device()
+        if dev is None:
+            self.txt_output.setPlainText("No Omron USB device selected.")
+            return
+        in_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select G5 Snapshot / .smc2",
+            "",
+            "Drive Snapshots (*.json *.smc2);;JSON Files (*.json);;Sysmac Projects (*.smc2)",
+        )
+        if not in_path:
+            return
+        snap_path = Path(in_path)
+        try:
+            target_snap = load_drive_snapshot(snap_path)
+        except Exception as exc:
+            self.txt_output.setPlainText(f"Failed to load {snap_path.name}: {exc}")
+            return
+
+        def _work(progress_cb: Callable[[int, int, str], None], cancel_check: Callable[[], bool]) -> DriveSnapshot:
+            return self._read_current_snapshot_for_diff(dev, target_snap, progress_cb, cancel_check)
+
+        def _done(current_snap: DriveSnapshot) -> None:
+            rows = diff_drive_snapshots(current_snap, target_snap)
+            summary = summarize_snapshot_diff(rows)
+            self.txt_output.setPlainText(
+                t(
+                    "dlg.usb_direct.diff_summary",
+                    target=snap_path.name,
+                    changed=summary["changed"],
+                    added=summary["added"],
+                    removed=summary["removed"],
+                    match=summary["match"],
+                )
+            )
+            self._show_diff_dialog(
+                current_snap,
+                target_snap,
+                target_label=snap_path.name,
+                confirm_restore=False,
+            )
+
+        self._start_async_op("Compare G5 snapshot", _work, _done)
+
     @Slot()
     def _on_restore_snapshot_clicked(self) -> None:
         dev = self._selected_device()
@@ -579,52 +827,64 @@ class UsbDirectDialog(QDialog):
             return
         in_path, _ = QFileDialog.getOpenFileName(
             self,
-            "Select G5 Snapshot JSON",
+            "Select G5 Snapshot / .smc2",
             "",
-            "JSON Files (*.json)",
+            "Drive Snapshots (*.json *.smc2);;JSON Files (*.json);;Sysmac Projects (*.smc2)",
         )
         if not in_path:
             return
         snap_path = Path(in_path)
-        snap = load_drive_snapshot(snap_path)
-        reply = QMessageBox.warning(
-            self,
-            t("dlg.usb_direct.restore_confirm_title"),
-            t("dlg.usb_direct.restore_confirm_body", count=len(snap.parameters), name=snap_path.name),
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-        if reply != QMessageBox.StandardButton.Yes:
+        try:
+            snap = load_drive_snapshot(snap_path)
+        except Exception as exc:
+            self.txt_output.setPlainText(f"Failed to load {snap_path.name}: {exc}")
             return
-
         use_mock_bench = self.chk_mock_bench.isChecked()
 
-        def _work(progress_cb: Callable[[int, int, str], None], cancel_check: Callable[[], bool]) -> list[str]:
-            tr: UsbDirectTransport | None = None
-            try:
-                tr = self._open_device_transport(dev)
-                allow_writes = self._allow_hardware_writes or (
-                    use_mock_bench and isinstance(tr, MockUsbTransport)
-                )
-                client = G5UsbDirectClient(tr, allow_hardware_writes=allow_writes)
-                return client.restore_snapshot(
-                    snap,
-                    save_eeprom=True,
-                    progress_cb=progress_cb,
-                    cancel_check=cancel_check,
-                )
-            finally:
-                if tr is not None:
-                    tr.close()
+        def _read_current(
+            progress_cb: Callable[[int, int, str], None], cancel_check: Callable[[], bool]
+        ) -> DriveSnapshot:
+            return self._read_current_snapshot_for_diff(dev, snap, progress_cb, cancel_check)
 
-        def _done(restored: list[str]) -> None:
-            lines = [
-                f"Restored {len(restored)} G5 parameters from {snap_path.name}.",
-                t("dlg.usb_direct.cn1_power_cycle"),
-            ]
-            self.txt_output.setPlainText("\n".join(lines))
+        def _after_read(current_snap: DriveSnapshot) -> None:
+            if not self._show_diff_dialog(
+                current_snap,
+                snap,
+                target_label=snap_path.name,
+                confirm_restore=True,
+            ):
+                return
 
-        self._start_async_op("G5 snapshot restore", _work, _done)
+            def _work(
+                progress_cb: Callable[[int, int, str], None], cancel_check: Callable[[], bool]
+            ) -> list[str]:
+                tr: UsbDirectTransport | None = None
+                try:
+                    tr = self._open_device_transport(dev)
+                    allow_writes = self._allow_hardware_writes or (
+                        use_mock_bench and isinstance(tr, MockUsbTransport)
+                    )
+                    client = G5UsbDirectClient(tr, allow_hardware_writes=allow_writes)
+                    return client.restore_snapshot(
+                        snap,
+                        save_eeprom=True,
+                        progress_cb=progress_cb,
+                        cancel_check=cancel_check,
+                    )
+                finally:
+                    if tr is not None:
+                        tr.close()
+
+            def _done(restored: list[str]) -> None:
+                lines = [
+                    f"Restored {len(restored)} G5 parameters from {snap_path.name}.",
+                    t("dlg.usb_direct.cn1_power_cycle"),
+                ]
+                self.txt_output.setPlainText("\n".join(lines))
+
+            self._start_async_op("G5 snapshot restore", _work, _done)
+
+        self._start_async_op("Read current G5 parameters", _read_current, _after_read)
 
     def closeEvent(self, event: QCloseEvent) -> None:
         self._hotplug_timer.stop()

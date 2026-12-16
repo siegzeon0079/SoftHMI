@@ -597,12 +597,19 @@ def test_usb_direct_mock_bench_toggle_and_safety(
         assert (tmp_path / "logs" / "g5_cn1_pre_backup.json").is_file()
         assert dlg._mock_bench.g5_params[(0x3504, 0)] == 0  # unchanged by dry-run
 
-        # Snapshot restore on Mock Bench updates synthetic G5 params in memory
+        # Snapshot restore on Mock Bench opens diff preview & updates synthetic G5 params when confirmed
         restore_file = tmp_path / "restore_target.json"
         save_drive_snapshot(DriveSnapshot(parameters={"Pn003": "18"}), restore_file)
         monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_args, **_kwargs: (str(restore_file), "JSON"))
+        diff_calls: list[bool] = []
+        monkeypatch.setattr(
+            dlg,
+            "_show_diff_dialog",
+            lambda _cur, _tgt, **_kw: diff_calls.append(True) or True,
+        )
         dlg._on_restore_snapshot_clicked()
         assert wait_until(lambda: "Restored 1 G5 parameters" in dlg.txt_output.toPlainText() and dlg._worker is None)
+        assert len(diff_calls) == 1
         assert dlg._mock_bench.g5_params[(0x3003, 0)] == 18
 
         # Turning Mock USB Bench OFF restores real enumerator & preserves allow_hardware_writes=False
@@ -614,5 +621,111 @@ def test_usb_direct_mock_bench_toggle_and_safety(
             G5UsbDirectClient(non_mock_tr, allow_hardware_writes=dlg._allow_hardware_writes).write_parameter(
                 "Pn003", 10, servo_on=False
             )
+    finally:
+        dlg.close()
+
+
+def test_usb_snapshot_diff_preview_and_smc2_compare(
+    qapp: Any, wait_until: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import zipfile
+    from PySide6.QtWidgets import QDialog, QFileDialog
+    from drive_snapshots import (
+        DriveSnapshot,
+        diff_drive_snapshots,
+        save_drive_snapshot,
+        summarize_snapshot_diff,
+    )
+    from usb_direct_dialog import UsbDirectDialog, UsbSnapshotDiffDialog
+
+    cur = DriveSnapshot(parameters={"Pn003": "12", "Pn100": "480", "Pn504": "0"})
+    tgt = DriveSnapshot(parameters={"Pn003": "20", "Pn100": "480", "Pn101": "270"})
+    rows = diff_drive_snapshots(cur, tgt)
+    summary = summarize_snapshot_diff(rows)
+    assert summary == {"total": 4, "changed": 1, "added": 1, "removed": 1, "match": 1}
+
+    # 1. Visual UsbSnapshotDiffDialog filtering, colors, export, and confirm/cancel buttons
+    diff_dlg = UsbSnapshotDiffDialog(cur, tgt, target_label="backup.json", confirm_restore=True)
+    try:
+        assert diff_dlg.tbl_diff.rowCount() == 4
+        assert "Changed: 1" in diff_dlg.lbl_summary.text()
+
+        # Find CHANGED row and verify foreground color
+        statuses = [diff_dlg.tbl_diff.item(r, 5).text() for r in range(diff_dlg.tbl_diff.rowCount())]
+        changed_idx = statuses.index("CHANGED")
+        assert diff_dlg.tbl_diff.item(changed_idx, 5).foreground().color().name() == "#fde68a"
+
+        # Changes-only filter hides MATCH row
+        diff_dlg.chk_changes_only.setChecked(True)
+        assert diff_dlg.tbl_diff.rowCount() == 3
+
+        md_out = tmp_path / "usb_diff.md"
+        monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_args, **_kwargs: (str(md_out), "Markdown"))
+        diff_dlg.btn_export_diff.click()
+        assert md_out.is_file()
+        assert "Pn003" in md_out.read_text(encoding="utf-8")
+
+        diff_dlg.btn_confirm_restore.click()
+        assert diff_dlg.result() == QDialog.DialogCode.Accepted
+    finally:
+        diff_dlg.close()
+
+    # 2. End-to-end .smc2 compare & pre-restore reject/accept on Mock USB Bench
+    smc2_path = tmp_path / "bench_ref.smc2"
+    servo_xml = (
+        "<Servo><Model>R88D-KN02H-ECT</Model><Family>R88D-KN</Family><Firmware>2.10</Firmware>"
+        '<DeviceName>E001</DeviceName><Address Value="1" />'
+        "<ParameterCollection>"
+        '<Parameter Index="Pn003" Value="20" />'
+        '<Parameter Index="Pn100" Value="480" />'
+        "</ParameterCollection></Servo>"
+    )
+    with zipfile.ZipFile(smc2_path, "w") as zf:
+        zf.writestr("sol/servo.xml", servo_xml)
+
+    dlg = UsbDirectDialog(enumerator=lambda: [], mock_bench=True)
+    try:
+        assert dlg.tbl_devices.rowCount() == 2
+        dlg.tbl_devices.selectRow(0)
+
+        shown_dialogs: list[tuple[bool, dict[str, int]]] = []
+
+        def _fake_show(
+            current_snap: DriveSnapshot,
+            target_snap: DriveSnapshot,
+            *,
+            target_label: str,
+            confirm_restore: bool,
+        ) -> bool:
+            del target_label
+            s = summarize_snapshot_diff(diff_drive_snapshots(current_snap, target_snap))
+            shown_dialogs.append((confirm_restore, s))
+            return False
+
+        monkeypatch.setattr(dlg, "_show_diff_dialog", _fake_show)
+        monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_args, **_kwargs: (str(smc2_path), "SMC2"))
+
+        dlg._on_compare_smc2_clicked()
+        assert wait_until(lambda: len(shown_dialogs) == 1 and dlg._worker is None)
+        assert shown_dialogs[0] == (False, {"total": 2, "changed": 1, "added": 0, "removed": 0, "match": 1})
+        assert "Changed: 1" in dlg.txt_output.toPlainText()
+
+        # Pre-restore cancelled at diff preview -> G5 Pn003 remains 12
+        restore_json = tmp_path / "restore_diff.json"
+        save_drive_snapshot(DriveSnapshot(parameters={"Pn003": "25"}), restore_json)
+        monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_args, **_kwargs: (str(restore_json), "JSON"))
+        dlg._on_restore_snapshot_clicked()
+        assert wait_until(lambda: len(shown_dialogs) == 2 and dlg._worker is None)
+        assert dlg._mock_bench.g5_params[(0x3003, 0)] == 12
+
+        # Pre-restore confirmed -> G5 Pn003 updated to 25
+        monkeypatch.setattr(
+            dlg,
+            "_show_diff_dialog",
+            lambda _cur, _tgt, **_kw: shown_dialogs.append((True, {})) or True,
+        )
+        dlg._on_restore_snapshot_clicked()
+        assert wait_until(lambda: "Restored 1 G5 parameters" in dlg.txt_output.toPlainText() and dlg._worker is None)
+        assert dlg._mock_bench.g5_params[(0x3003, 0)] == 25
     finally:
         dlg.close()

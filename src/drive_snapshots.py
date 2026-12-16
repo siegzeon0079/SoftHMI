@@ -142,6 +142,21 @@ def diff_drive_snapshots(baseline: DriveSnapshot, target: DriveSnapshot) -> list
     return rows
 
 
+def summarize_snapshot_diff(rows: list[dict[str, Any]]) -> dict[str, int]:
+    """Count total, changed, added, removed, and matching rows in a snapshot diff."""
+    changed = sum(1 for r in rows if r["status"] == "CHANGED")
+    added = sum(1 for r in rows if r["status"] == "ADDED")
+    removed = sum(1 for r in rows if r["status"] == "REMOVED")
+    match = sum(1 for r in rows if r["status"] == "MATCH")
+    return {
+        "total": len(rows),
+        "changed": changed,
+        "added": added,
+        "removed": removed,
+        "match": match,
+    }
+
+
 def export_diff_markdown(
     baseline: DriveSnapshot,
     target: DriveSnapshot,
@@ -154,10 +169,11 @@ def export_diff_markdown(
     out = Path(path)
     out.parent.mkdir(parents=True, exist_ok=True)
 
-    changed = sum(1 for r in rows if r["status"] == "CHANGED")
-    added = sum(1 for r in rows if r["status"] == "ADDED")
-    removed = sum(1 for r in rows if r["status"] == "REMOVED")
-    matching = sum(1 for r in rows if r["status"] == "MATCH")
+    counts = summarize_snapshot_diff(rows)
+    changed = counts["changed"]
+    added = counts["added"]
+    removed = counts["removed"]
+    matching = counts["match"]
 
     display_rows = [r for r in rows if not changes_only or r["status"] != "MATCH"]
 
