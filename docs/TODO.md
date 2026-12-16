@@ -524,15 +524,15 @@ See **Phase 11** below for the atomic, dependency-ordered tasks, target files, a
 
 ## Phase 16: v1.8.0 Backlog — USB Direct Tools Expansion (`UsbDirectDialog`, `G5UsbDirectClient`, `PlcUsbDirectClient`, `FinsDiagDialog`, `tools/usb_direct_tool.py`)
 
-### 16.1 Dialog UX, Async Worker & Offline Classroom Bench (`src/usb_direct_dialog.py`, `src/drive_snapshots.py`, `src/i18n.py`)
-- [ ] **Async `QThread` USB Worker & Progress/Cancel (`src/usb_direct_dialog.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
-  - [ ] Move USB probe, `Pn*` dump, preset write, and snapshot restore off the GUI thread into a cancellable `QThread` worker with progress bar so timeouts never freeze the HMI `[Model: Gemini Neon → Gemini Hydrogen]`
-- [ ] **USB Hot-Plug Auto-Refresh (`src/usb_direct_dialog.py`) `[Model: Gemini Hydrogen]`:**
-  - [ ] Refresh `tbl_devices` automatically on cable plug/unplug while the dialog is open (2 s active poll or Windows `WM_DEVICECHANGE`) `[Model: Gemini Hydrogen]`
-- [ ] **Offline "Mock USB Bench" Simulation Toggle (`src/usb_direct_dialog.py`, `src/usb_transport.py`, `src/i18n.py`) `[Model: Gemini Hydrogen]`:**
-  - [ ] Add a Simulation/Classroom toggle loading synthetic NJ301 (`NSX_CUSB`) + Accurax G5 (`PTUsbDrvS7`) devices backed by `MockUsbTransport` so students can practice USB probing, CN1-disable dry runs, and snapshot restore without hardware `[Model: Gemini Hydrogen]`
-- [ ] **Pre-Restore & `.smc2` Visual Parameter Diff Preview (`src/usb_direct_dialog.py`, `src/drive_snapshots.py`) `[Model: Gemini Hydrogen]`:**
-  - [ ] Display a color-coded *"Current Drive vs. Backup / `.smc2`"* diff table before committing `restore_snapshot()` or comparing a live CN7 USB dump against a Sysmac `.smc2` project `[Model: Gemini Hydrogen]`
+### 16.1 Dialog UX, Async Worker & Offline Classroom Bench (`src/usb_direct_dialog.py`, `src/drive_snapshots.py`, `src/i18n.py`) (Completed)
+- [x] **Async `QThread` USB Worker & Progress/Cancel (`src/usb_direct_dialog.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
+  - [x] Move USB probe, `Pn*` dump, preset write, and snapshot restore off the GUI thread into a cancellable `QThread` worker with progress bar so timeouts never freeze the HMI `[Model: Gemini Neon → Gemini Hydrogen]`
+- [x] **USB Hot-Plug Auto-Refresh (`src/usb_direct_dialog.py`) `[Model: Gemini Hydrogen]`:**
+  - [x] Refresh `tbl_devices` automatically on cable plug/unplug while the dialog is open (2 s active poll or Windows `WM_DEVICECHANGE`) `[Model: Gemini Hydrogen]`
+- [x] **Offline "Mock USB Bench" Simulation Toggle (`src/usb_direct_dialog.py`, `src/usb_transport.py`, `src/i18n.py`) `[Model: Gemini Hydrogen]`:**
+  - [x] Add a Simulation/Classroom toggle loading synthetic NJ301 (`NSX_CUSB`) + Accurax G5 (`PTUsbDrvS7`) devices backed by `MockUsbTransport` so students can practice USB probing, CN1-disable dry runs, and snapshot restore without hardware `[Model: Gemini Hydrogen]`
+- [x] **Pre-Restore & `.smc2` Visual Parameter Diff Preview (`src/usb_direct_dialog.py`, `src/drive_snapshots.py`) `[Model: Gemini Hydrogen]`:**
+  - [x] Display a color-coded *"Current Drive vs. Backup / `.smc2`"* diff table before committing `restore_snapshot()` or comparing a live CN7 USB dump against a Sysmac `.smc2` project `[Model: Gemini Hydrogen]`
 
 ### 16.2 Accurax G5 CN7 Standalone Commissioning (`src/g5_usb_direct.py`, `src/usb_direct_dialog.py`, `src/g5_catalog.py`, `tools/usb_direct_tool.py`)
 - [ ] **Searchable Full `Pn*` Parameter Editor (`src/usb_direct_dialog.py`, `src/g5_catalog.py`, `src/g5_usb_direct.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
