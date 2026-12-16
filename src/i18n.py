@@ -57,7 +57,6 @@ CATALOGS: dict[str, dict[str, str]] = {
         "btn.manage_axes": "Axes...",
         "btn.axis_overview": "All Axes...",
         "btn.stop_all_axes": "STOP ALL",
-        "btn.usb_direct": "USB Direct",
         # Motion Tab
         "grp.axis_power": "Axis Power & Safety Interlocks",
         "grp.jog_control": "Manual Jog (MC_MoveJog)",
@@ -352,8 +351,6 @@ CATALOGS: dict[str, dict[str, str]] = {
         "dlg.usb_direct.read_plc_ip": "Recover PLC IP",
         "dlg.usb_direct.copy_ip_hmi": "Copy IP to Main HMI",
         "dlg.usb_direct.ip_copied": "Copied PLC IP {ip} to Main HMI.",
-        "dlg.usb_direct.ip_copy_blocked_connected": "Disconnect from the PLC before copying IP to Main HMI.",
-        "dlg.usb_direct.ip_copy_blocked_role": "Switch to Instructor or Engineer role to update Main HMI PLC IP.",
         "dlg.usb_direct.trace_log": "Hex/IOCTL Trace Log",
         "dlg.usb_direct.trace_active": "USB trace logging to {path}",
         "dlg.usb_direct.trace_off": "USB trace logging disabled.",
@@ -413,7 +410,6 @@ CATALOGS: dict[str, dict[str, str]] = {
         "btn.manage_axes": "Ejes...",
         "btn.axis_overview": "Todos Ejes...",
         "btn.stop_all_axes": "PARAR TODOS",
-        "btn.usb_direct": "USB Directo",
         # Motion Tab
         "grp.axis_power": "Potencia del Eje e Interlocks",
         "grp.jog_control": "Jog Manual (MC_MoveJog)",
@@ -708,8 +704,6 @@ CATALOGS: dict[str, dict[str, str]] = {
         "dlg.usb_direct.read_plc_ip": "Recuperar IP PLC",
         "dlg.usb_direct.copy_ip_hmi": "Copiar IP al HMI Principal",
         "dlg.usb_direct.ip_copied": "IP del PLC {ip} copiada al HMI Principal.",
-        "dlg.usb_direct.ip_copy_blocked_connected": "Desconecte el PLC antes de copiar la IP al HMI Principal.",
-        "dlg.usb_direct.ip_copy_blocked_role": "Cambie al rol de Instructor o Ingeniero para actualizar la IP del HMI Principal.",
         "dlg.usb_direct.trace_log": "Registro Traza Hex/IOCTL",
         "dlg.usb_direct.trace_active": "Registrando traza USB en {path}",
         "dlg.usb_direct.trace_off": "Registro de traza USB deshabilitado.",

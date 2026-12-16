@@ -137,13 +137,23 @@ Copy-Item -Recurse (Join-Path $RepoRoot "sysmac_plc") (Join-Path $StagingDir "sy
 
 $ToolsDest = Join-Path $StagingDir "tools"
 New-Item -ItemType Directory -Path $ToolsDest -Force | Out-Null
-foreach ($ToolName in @("README.md", "plc_tag_checker.py", "smc2_tool.py", "fins_diag_tool.py", "usb_direct_tool.py")) {
+$ToolNames = if ($UsbBench) {
+    @("README.md", "smc2_tool.py", "fins_diag_tool.py", "usb_direct_tool.py")
+} else {
+    @("README.md", "plc_tag_checker.py", "smc2_tool.py", "fins_diag_tool.py", "usb_direct_tool.py")
+}
+foreach ($ToolName in $ToolNames) {
     $ToolPath = Join-Path $RepoRoot "tools\$ToolName"
     if (Test-Path $ToolPath) {
         Copy-Item $ToolPath (Join-Path $ToolsDest $ToolName)
     }
 }
-foreach ($ToolDep in @("app_paths.py", "tag_profiles.py", "aphyt_patch.py", "plc_transport.py", "native_cip.py", "fins_diag.py", "usb_discovery.py", "usb_transport.py", "g5_usb_direct.py", "plc_usb_direct.py", "smc2_reader.py", "g5_catalog.py", "drive_snapshots.py", "error_codes.py", "g5_decoders.py", "i18n.py")) {
+$ToolDeps = if ($UsbBench) {
+    @("app_paths.py", "tag_profiles.py", "fins_diag.py", "usb_discovery.py", "usb_transport.py", "g5_usb_direct.py", "plc_usb_direct.py", "smc2_reader.py", "g5_catalog.py", "drive_snapshots.py", "error_codes.py", "g5_decoders.py", "i18n.py")
+} else {
+    @("app_paths.py", "tag_profiles.py", "aphyt_patch.py", "plc_transport.py", "native_cip.py", "fins_diag.py", "usb_discovery.py", "usb_transport.py", "g5_usb_direct.py", "plc_usb_direct.py", "smc2_reader.py", "g5_catalog.py", "drive_snapshots.py", "error_codes.py", "g5_decoders.py", "i18n.py")
+}
+foreach ($ToolDep in $ToolDeps) {
     foreach ($SrcRoot in @("src", "src_usb")) {
         $DepPath = Join-Path $RepoRoot "$SrcRoot\$ToolDep"
         if (Test-Path $DepPath) {

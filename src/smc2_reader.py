@@ -9,14 +9,27 @@ from __future__ import annotations
 
 import html
 import re
-import xml.etree.ElementTree as ET
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from xml.etree.ElementTree import Element as XmlElement  # noqa: S405
+
+try:
+    import defusedxml.ElementTree as ET
+except ImportError:
+    import xml.etree.ElementTree as ET  # noqa: S405
+
 from i18n import G5_CATEGORY_ES, get_language, normalize_language
 from tag_profiles import DEFAULT_TAG_PROFILE, TAG_PROFILES
+
+
+def _safe_xml_fromstring(xml_text: str) -> XmlElement:
+    """Parse XML text safely, rejecting DOCTYPE/ENTITY declarations."""
+    if re.search(r"<!\s*(DOCTYPE|ENTITY)\b", xml_text, re.IGNORECASE):
+        raise ET.ParseError("XML DOCTYPE/ENTITY declarations are not permitted")
+    return ET.fromstring(xml_text)  # noqa: S314
 
 
 class Smc2ReadError(Exception):
@@ -282,7 +295,7 @@ def read_smc2(path: Path) -> Smc2Summary:
                     continue
 
             try:
-                root = ET.fromstring(text)
+                root = _safe_xml_fromstring(text)
             except ET.ParseError:
                 continue
 

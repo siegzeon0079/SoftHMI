@@ -2,6 +2,14 @@
 
 All notable changes to **SoftHMI** are documented in this file.
 
+## v1.8.0-beta.2 — 2026-12-16
+
+### Features & Architecture (Phase 18 — Feature Freeze & `SoftHMI-USB.exe` Spin-Out)
+- **Top-Bar Connection Mode Selector (`cbo_conn_mode`)** ([main.py](main.py), [ui_admin.py](src/ui_admin.py), [ui_customization.py](src/ui_customization.py), [i18n.py](src/i18n.py)): Replaced visible `chk_sim_mode` with a compact `cbo_conn_mode` dropdown (`Simulation`, `EtherNet/IP (Native)`, `EtherNet/IP (aphyt)`), keeping `chk_sim_mode` hidden and bi-directionally synced.
+- **Standalone `SoftHMI-USB.exe` & `src_usb/` Isolation** ([usb_bench_main.py](usb_bench_main.py), [src_usb/](src_usb/), [fins_diag_dialog.py](src/fins_diag_dialog.py), [SoftHMI-USB.spec](scripts/SoftHMI-USB.spec), [release.yml](.github/workflows/release.yml)): Spun out `UsbDirectDialog` and USB `FinsDiagDialog` into `SoftHMI-USB.exe` (zero `pyqtgraph`/`numpy`/CIP imports), moved all 5 USB modules into `src_usb/`, made USB imports optional in `FinsDiagDialog` so `SoftHMI.exe` is 100% USB-free, and added `-UsbBench` build/package/release targets.
+- **UI & Security Fixes:** Resolved Tab 2 `lbl_peak_stats` / `btn_reset_peaks` overlap ([main_window.ui](main_window.ui), [main.py](main.py)), added `Auto-Fit` scaling, scale bar, mouse-wheel zoom, and axis triad to `StageVisualizerDialog` ([stage_visualizer.py](src/stage_visualizer.py), [stage_visualizer_dialog.py](src/stage_visualizer_dialog.py)), and added explicit `permissions: contents: read` to [ci.yml](.github/workflows/ci.yml).
+- **Phase 17 Hardening (`v1.8.0-beta.1` Post-Merge Audit):** Hardened `QThread` close/`reject()` lifecycles, USB dead-man jog release, pre-jog STO interlocks, G5 `PnXYZ` ↔ CoE `0x3XYZ` hex indexing, Win32 overlapped `CancelIoEx` safety, typed `"RESTORE"` double-confirmation, atomic snapshot saves, and `1024×720` EN/ES layout coverage.
+
 ## v1.8.0-beta.1 — 2026-12-16
 
 ### Features (Phase 16 — USB Direct Tools Expansion)

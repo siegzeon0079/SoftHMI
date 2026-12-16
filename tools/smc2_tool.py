@@ -36,10 +36,24 @@ import html
 import re
 import sys
 import uuid
-import xml.etree.ElementTree as ET
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
+
+from xml.etree.ElementTree import Element as XmlElement  # noqa: S405
+
+try:
+    import defusedxml.ElementTree as ET
+except ImportError:
+    import xml.etree.ElementTree as ET  # noqa: S405
+
+
+def _safe_xml_fromstring(data: bytes | str) -> XmlElement:
+    """Parse XML bytes/text safely, rejecting DOCTYPE/ENTITY declarations."""
+    text = data.decode("utf-8-sig", errors="ignore") if isinstance(data, bytes) else data
+    if re.search(r"<!\s*(DOCTYPE|ENTITY)\b", text, re.IGNORECASE):
+        raise ET.ParseError("XML DOCTYPE/ENTITY declarations are not permitted")
+    return ET.fromstring(data)  # noqa: S314
 
 ELEMENTARY_TYPES = {
     "BOOL", "BYTE", "WORD", "DWORD", "LWORD", "SINT", "INT", "DINT", "LINT",
@@ -148,7 +162,7 @@ class Project:
 
     def _store(self, table: VarTable, text: str) -> None:
         try:
-            ET.fromstring(text.encode("utf-8"))
+            _safe_xml_fromstring(text.encode("utf-8"))
         except ET.ParseError as exc:
             raise Smc2Error(f"Refusing to write malformed XML for {table.entry}: {exc}") from exc
         self.edited[table.entry] = (b"\xef\xbb\xbf" if table.bom else b"") + text.encode("utf-8")
@@ -241,7 +255,8 @@ def _new_global_element(
         for key, value in updates.items():
             pattern = re.compile(rf'(\b{key}=")[^"]*(")')
             if pattern.search(elem):
-                elem = pattern.sub(lambda m, v=_attr(value): m.group(1) + v + m.group(2), elem, count=1)
+                val = _attr(value)
+                elem = pattern.sub(lambda m, v=val: m.group(1) + v + m.group(2), elem, count=1)
         return elem
     return (
         f'<Variable DataTypeName="{_attr(dtype)}" Name="{_attr(name)}" Address="" Length="" '
@@ -258,7 +273,8 @@ def _set_attrs(element: str, **changes: str) -> str:
         pattern = re.compile(rf'(\b{key}=")[^"]*(")')
         if not pattern.search(element):
             raise Smc2Error(f"Variable element has no {key} attribute: {element[:80]}")
-        element = pattern.sub(lambda m, v=_attr(value): m.group(1) + v + m.group(2), element, count=1)
+        val = _attr(value)
+        element = pattern.sub(lambda m, v=val: m.group(1) + v + m.group(2), element, count=1)
     return element
 
 
@@ -491,7 +507,7 @@ def op_fix_section0(proj: Project) -> list[str]:
             enc = "utf-8-sig" if raw_bytes.startswith(b"\xef\xbb\xbf") else "utf-8"
             out_bytes = updated.encode(enc)
             try:
-                ET.fromstring(out_bytes)
+                _safe_xml_fromstring(out_bytes)
             except ET.ParseError as exc:
                 raise Smc2Error(f"Edited ladder XML in {info.filename} failed XML parse: {exc}") from exc
             proj.edited[info.filename] = out_bytes
@@ -518,7 +534,7 @@ def verify_archive(path: Path) -> list[str]:
                     if not raw.strip() or raw.lstrip().startswith(b"[SLWD "):
                         continue
                     try:
-                        ET.fromstring(raw)
+                        _safe_xml_fromstring(raw)
                     except ET.ParseError as exc:
                         problems.append(f"malformed XML in {info.filename}: {exc}")
     except zipfile.BadZipFile as exc:
@@ -623,7 +639,7 @@ def audit_project(path: Path, motor_model: str = "R88M-K20030H-BS2") -> list[dic
             unsafe_hits.append("hard-coded 10M/100M motion literal found")
         if "<LadderDiagram" in raw_txt:
             try:
-                root = ET.fromstring(raw_bytes)
+                root = _safe_xml_fromstring(raw_bytes)
             except ET.ParseError:
                 continue
             for v_el in root.findall(".//Variable"):

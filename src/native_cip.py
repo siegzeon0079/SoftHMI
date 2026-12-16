@@ -633,7 +633,7 @@ class NativeCipTransport:
                         except TagNotFoundError:
                             continue
                     continue
-                for (name, _), sub_reply in zip(chunk, sub_replies):
+                for (name, _), sub_reply in zip(chunk, sub_replies, strict=True):
                     if sub_reply.general_status == CIP_STATUS_OK:
                         self._record_attr_all_type(name, sub_reply)
 
@@ -741,7 +741,7 @@ class NativeCipTransport:
                 continue
 
             sub_replies = self._execute_multiple_service([sub_req for _, sub_req, _ in chunk])
-            for (name, _, _), sub_reply in zip(chunk, sub_replies):
+            for (name, _, _), sub_reply in zip(chunk, sub_replies, strict=True):
                 if sub_reply.general_status == CIP_STATUS_OK:
                     type_code, val = decode_read_tag_reply(sub_reply.data)
                     self._cache_tag_type(name, type_code)

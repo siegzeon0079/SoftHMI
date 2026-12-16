@@ -189,8 +189,8 @@ class AxesConfigDialog(QDialog):
         collected: list[dict[str, Any]] = []
         seen_ids: set[str] = set()
         for r in range(rows):
-            def _cell(col: int) -> str:
-                it = self.tbl_axes.item(r, col)
+            def _cell(col: int, row: int = r) -> str:
+                it = self.tbl_axes.item(row, col)
                 return it.text().strip() if it is not None else ""
 
             axis_id = _cell(self.COL_AXIS_ID)

@@ -629,6 +629,16 @@ See **Phase 11** below for the atomic, dependency-ordered tasks, target files, a
 - [x] **18.2f Separate `src_usb/` Source Folder & Decouple `FinsDiagDialog` (`src_usb/`, `src/fins_diag_dialog.py`, `scripts/SoftHMI.spec`, `.github/workflows/release.yml`) `[Model: Gemini Neon]`:** Move the 5 USB modules into `src_usb/`, make USB imports optional in `src/fins_diag_dialog.py` so `SoftHMI.exe` is 100% USB-free, and build/publish `SoftHMI-USB.exe` in `release.yml`
 - [ ] **18.2e Hardware Trace Verification (`[Model: Manual / Hardware]`):** Capture and verify live `PTUsbDrvS7` & `NSX_CUSB` framing on physical NJ301 + `R88D-KN02H-ECT` hardware (Phase 13.6) before enabling live USB hardware writes
 
+### 18.3 Post-`v1.8.0-beta.2` Audit Remediation (Hygiene & Packaging) (Completed)
+*Derived from the post-`v1.8.0-beta.2` project audit (`658c829`). All subtasks are atomic and sized for `[Model: Gemini Hydrogen]` per the Task Decomposition & Model Rule.*
+- [x] **18.3a Update `CHANGELOG.md` for `v1.8.0-beta.2` (`CHANGELOG.md`) `[Model: Gemini Hydrogen]`:** Document Phase 17 hardening, Phase 18.1 (`cbo_conn_mode`), Phase 18.2 (`SoftHMI-USB.exe` & `src_usb/` split), Tab 2 peak-stats overlap fix, and Stage Visualizer auto-fit scaling
+- [x] **18.3b Upgrade GitHub Actions to Node 24-Compatible Versions (`.github/workflows/ci.yml`, `.github/workflows/release.yml`) `[Model: Gemini Hydrogen]`:** Bump `actions/checkout`, `actions/setup-python`, and `actions/upload-artifact` to Node 24-compatible major versions to eliminate runner deprecation annotations
+- [x] **18.3c Slim `-UsbBench` Release Zip (`scripts/package_release.ps1`) `[Model: Gemini Hydrogen]`:** Exclude non-USB CIP CLI tools (`plc_tag_checker.py`, `native_cip.py`, `plc_transport.py`, `aphyt_patch.py`) when packaging `-UsbBench` so `SoftHMI_USB_Release_*.zip` is strictly USB/FINS-focused
+- [x] **18.3d Prune Unused i18n Keys (`src/i18n.py`) `[Model: Gemini Hydrogen]`:** Remove `btn.usb_direct`, `dlg.usb_direct.ip_copy_blocked_connected`, and `dlg.usb_direct.ip_copy_blocked_role` left unused after spinning `UsbDirectDialog` out of the main HMI, preserving 100% EN↔ES parity
+- [x] **18.3e Extended Lint Cleanup (`src/axis_dialog.py`, `tools/smc2_tool.py`, `src/native_cip.py`, `src/ui_customization.py`) `[Model: Gemini Hydrogen]`:** Resolve `ruff --select B` warnings (`B023` loop-var binding in `axis_dialog.py`, `B008` default-arg call in `smc2_tool.py`, and `zip(..., strict=True)` `B905` in `native_cip.py`/`ui_customization.py`)
+- [x] **18.3f Optional `.smc2` XML Parser Hardening (`src/smc2_reader.py`, `tools/smc2_tool.py`, `requirements.txt`) `[Model: Gemini Hydrogen]`:** Switch `xml.etree.ElementTree` parsing to `defusedxml` (or add safe XML entity guards) if untrusted `.smc2` archives will be opened (`S314`)
+- *Note on Large Monoliths:* `src_usb/usb_direct_dialog.py` (1,980 lines), `main.py` (1,632 lines), and `src/plc_worker.py` (1,586 lines) are intentionally left unsplit under the Phase 18 feature freeze unless touched by future bugfixes.
+
 ---
 
 ## Qt `objectName` ↔ Sysmac Studio 1.30 Global Variable Mapping Table

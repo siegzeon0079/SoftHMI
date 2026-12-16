@@ -343,14 +343,18 @@ class CustomizationMixin:
             "grp_motion_status": self.grp_motion_status,
         }
         order = cfg.get("card_order", DEFAULT_CARD_ORDER)
-        if not isinstance(order, list) or set(order) != set(DEFAULT_CARD_ORDER):
+        if (
+            not isinstance(order, list)
+            or len(order) != len(DEFAULT_CARD_ORDER)
+            or set(order) != set(DEFAULT_CARD_ORDER)
+        ):
             order = list(DEFAULT_CARD_ORDER)
         grid = self.motion_grid_host.layout()
         if isinstance(grid, QGridLayout):
             positions = [(1, 0), (1, 1), (2, 0), (2, 1)]
             for key in DEFAULT_CARD_ORDER:
                 grid.removeWidget(card_map[key])
-            for key, (r, c) in zip(order, positions):
+            for key, (r, c) in zip(order, positions, strict=True):
                 grid.addWidget(card_map[key], r, c)
             grid.setColumnStretch(0, 1)
             grid.setColumnStretch(1, 1)
