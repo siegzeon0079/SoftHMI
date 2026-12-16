@@ -1102,3 +1102,84 @@ def test_g5_usb_bench_test_jog_safety_gates_and_mock_hold_to_run(qapp: Any, wait
         assert wait_until(lambda: dlg_mock._mock_bench.bench_jog_state == (0, 0, 0) and dlg_mock._worker is None)
     finally:
         dlg_mock.close()
+
+
+def test_plc_usb_ip_recovery_cli_and_copy_to_main_hmi(
+    qapp: Any, wait_until: Any, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import ipaddress
+    from fins_diag import FinsError, pack_fins_header, unpack_fins_header
+    from main import SoftHMIController
+    from plc_usb_direct import PlcUsbDirectClient
+    from tools.usb_direct_tool import run_cli
+    from usb_direct_dialog import UsbDirectDialog
+    from usb_transport import MockUsbBench
+    from user_roles import ROLE_ENGINEER, ROLE_OPERATOR
+
+    # 1. Client read_ethernet_ip_config parses custom IPv4 triple and rejects 0.0.0.0
+    bench = MockUsbBench()
+    bench.plc_ip_address = "192.168.250.77"
+    bench.plc_subnet_mask = "255.255.255.0"
+    bench.plc_gateway = "192.168.250.254"
+    tr = bench.create_transport()
+    tr.open("mock://usb/nj301_plc")
+    cfg = PlcUsbDirectClient(tr).read_ethernet_ip_config()
+    assert cfg.ip_address == "192.168.250.77"
+    assert cfg.subnet_mask == "255.255.255.0"
+    assert cfg.gateway == "192.168.250.254"
+    tr.close()
+
+    def _zero_ip_tx(req: bytes) -> bytes:
+        hdr = unpack_fins_header(req[:10])
+        rep_hdr = pack_fins_header(hdr["src_node"], hdr["dest_node"], hdr["sid"], icf=0xC0)
+        return rep_hdr + bytes((req[10], req[11], 0, 0)) + ipaddress.IPv4Address("0.0.0.0").packed * 3
+
+    tr_zero = MockUsbTransport(on_transact=_zero_ip_tx)
+    tr_zero.open("mock://zero")
+    with pytest.raises(FinsError, match="0.0.0.0"):
+        PlcUsbDirectClient(tr_zero).read_ethernet_ip_config()
+
+    # 2. CLI plc-ip subcommand
+    plc_dev = bench.devices()[1]
+    assert (
+        run_cli(
+            ["plc-ip", "--backend", "mock"],
+            enumerator=lambda: [plc_dev],
+            transport_factory=lambda _b: bench.create_transport(),
+        )
+        == 0
+    )
+    assert "192.168.250.77" in capsys.readouterr().out
+
+    # 3. Dialog Recover PLC IP -> Copy IP to Main HMI + role gate
+    ctrl = SoftHMIController(
+        save_on_exit=False,
+        config_path=tmp_path / "cfg.json",
+        alarm_history_path=tmp_path / "alarms.json",
+    )
+    dlg = UsbDirectDialog(enumerator=lambda: [], mock_bench=True)
+    try:
+        dlg._mock_bench.plc_ip_address = "192.168.250.88"
+        dlg.plc_ip_recovered.connect(ctrl._on_usb_plc_ip_recovered)
+        assert dlg.btn_copy_ip_hmi.isEnabled() is False
+
+        dlg.tbl_devices.selectRow(1)
+        dlg._on_read_plc_ip_clicked()
+        assert wait_until(lambda: dlg.btn_copy_ip_hmi.isEnabled() and dlg._worker is None)
+        assert "192.168.250.88" in dlg.txt_output.toPlainText()
+
+        # Operator cannot overwrite Main HMI IP
+        ctrl.set_user_role(ROLE_OPERATOR, persist=False)
+        ctrl.line_plc_ip.setText("192.168.250.1")
+        dlg._on_copy_ip_hmi_clicked()
+        assert ctrl.line_plc_ip.text() == "192.168.250.1"
+
+        # Engineer updates Main HMI IP & persisted config
+        ctrl.set_user_role(ROLE_ENGINEER, persist=False)
+        dlg._on_copy_ip_hmi_clicked()
+        assert ctrl.line_plc_ip.text() == "192.168.250.88"
+        assert ctrl._config["plc_ip"] == "192.168.250.88"
+    finally:
+        dlg.close()
+        ctrl.shutdown()
+        ctrl.window.close()

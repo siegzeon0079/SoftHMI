@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+import ipaddress
 import struct
 from typing import Any
 
@@ -18,7 +20,26 @@ from fins_diag import (
     unpack_fins_header,
 )
 from usb_discovery import OmronUsbDevice
-from usb_transport import UsbDirectTransport, UsbTransportError
+from usb_transport import UsbDirectTransport, UsbDriverNotReadyError, UsbTransportError
+
+FINS_CMD_EIP_IP_READ = (0x05, 0x02)
+
+
+@dataclass(frozen=True)
+class PlcEthernetIpConfig:
+    """Recovered Omron NJ301 EtherNet/IP IP configuration over Direct USB."""
+
+    ip_address: str
+    subnet_mask: str
+    gateway: str = "0.0.0.0"
+    source: str = "fins_usb"
+
+
+def parse_ipv4_bytes(raw: bytes) -> str:
+    """Parse 4 network-order bytes into a canonical IPv4 dotted-quad string."""
+    if len(raw) != 4:
+        raise ValueError(f"IPv4 payload must be 4 bytes (got {len(raw)}).")
+    return str(ipaddress.IPv4Address(bytes(raw)))
 
 
 class PlcUsbDirectClient:
@@ -139,6 +160,35 @@ class PlcUsbDirectClient:
         if len(data) < needed:
             raise FinsError(f"Truncated FINS/USB 0101 reply ({len(data)} bytes).")
         return list(struct.unpack_from(f">{int(count)}H", data, 0))
+
+    def read_ethernet_ip_config(self) -> PlcEthernetIpConfig:
+        """Read NJ301 built-in EtherNet/IP IPv4/subnet/gateway settings over USB."""
+        data = self._transact_fins(*FINS_CMD_EIP_IP_READ)
+        if len(data) < 8:
+            raise FinsError(f"Truncated FINS/USB 0502 IP config reply ({len(data)} bytes).")
+        ip_str = parse_ipv4_bytes(data[0:4])
+        if ip_str == "0.0.0.0":
+            raise FinsError("PLC returned unconfigured EtherNet/IP address (0.0.0.0).")
+        mask_str = parse_ipv4_bytes(data[4:8])
+        gw_str = parse_ipv4_bytes(data[8:12]) if len(data) >= 12 else "0.0.0.0"
+        return PlcEthernetIpConfig(
+            ip_address=ip_str,
+            subnet_mask=mask_str,
+            gateway=gw_str,
+        )
+
+
+def discover_plc_usb_target(devices: list[OmronUsbDevice]) -> tuple[OmronUsbDevice, str, str]:
+    """Select the first Omron SYSMAC PLC (``PID_005B``) and return ``(device, backend, target)``."""
+    dev = next(
+        (d for d in devices if d.device_kind == "sysmac_plc" or d.pid == 0x005B),
+        None,
+    )
+    if dev is None:
+        raise UsbDriverNotReadyError("No Omron SYSMAC PLC (NSX_CUSB) USB device detected.")
+    backend = "pyusb" if dev.driver_service.upper() in ("WINUSB", "LIBUSBK", "LIBUSB0") else "win32"
+    target = dev.interface_path or f"{dev.vid:04x}:{dev.pid:04x}"
+    return dev, backend, target
 
 
 def probe_usb_device(

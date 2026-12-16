@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from collections import deque
 from datetime import datetime
+import ipaddress
 import struct
 import sys
 import threading
@@ -523,6 +524,9 @@ class MockUsbBench:
         self.active_alarm: int = 0
         self.alarm_history: tuple[int, ...] = (0xF727, 0xF016)
         self.bench_jog_state: tuple[int, int, int] = (0, 0, 0)
+        self.plc_ip_address: str = "192.168.250.1"
+        self.plc_subnet_mask: str = "255.255.255.0"
+        self.plc_gateway: str = "0.0.0.0"
         self.g5_params: dict[tuple[int, int], int] = self._default_g5_params()
 
     def devices(self) -> list[Any]:
@@ -629,6 +633,13 @@ class MockUsbBench:
                 struct.pack(">H", ((addr + i) * 10 + 100) & 0xFFFF) for i in range(count)
             )
             return rep_hdr + bytes((mrc, src, 0, 0)) + words
+        if (mrc, src) == (0x05, 0x02):
+            ip_bytes = (
+                ipaddress.IPv4Address(self.plc_ip_address).packed
+                + ipaddress.IPv4Address(self.plc_subnet_mask).packed
+                + ipaddress.IPv4Address(self.plc_gateway).packed
+            )
+            return rep_hdr + bytes((mrc, src, 0, 0)) + ip_bytes
         return rep_hdr + bytes((mrc, src, 0x04, 0x01))
 
     def create_transport(self, backend: str = "mock") -> MockUsbTransport:

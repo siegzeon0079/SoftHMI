@@ -242,6 +242,7 @@ class UsbDirectDialog(QDialog):
     """Non-modal bench USB Direct tool for Omron SYSMAC PLC and Accurax G5 drives."""
 
     g5_snapshot_captured = Signal(object)
+    plc_ip_recovered = Signal(str)
 
     def __init__(
         self,
@@ -267,6 +268,7 @@ class UsbDirectDialog(QDialog):
         self._on_op_success: Callable[[Any], None] | None = None
         self._jog_active: bool = False
         self._pending_jog_stop: bool = False
+        self._last_recovered_plc_ip: str = ""
         self._mock_bench = MockUsbBench()
 
         root = QVBoxLayout(self)
@@ -317,7 +319,17 @@ class UsbDirectDialog(QDialog):
         self.btn_probe = QPushButton(t("dlg.usb_direct.probe"))
         self.btn_g5_dump = QPushButton("Dump G5 Snapshot...")
         self.btn_plc_status = QPushButton("Read PLC USB Status")
-        for b in (self.btn_refresh, self.btn_probe, self.btn_g5_dump, self.btn_plc_status):
+        self.btn_read_plc_ip = QPushButton(t("dlg.usb_direct.read_plc_ip"))
+        self.btn_copy_ip_hmi = QPushButton(t("dlg.usb_direct.copy_ip_hmi"))
+        self.btn_copy_ip_hmi.setEnabled(False)
+        for b in (
+            self.btn_refresh,
+            self.btn_probe,
+            self.btn_g5_dump,
+            self.btn_plc_status,
+            self.btn_read_plc_ip,
+            self.btn_copy_ip_hmi,
+        ):
             btn_row.addWidget(b)
         btn_row.addStretch(1)
         dev_lay.addLayout(btn_row)
@@ -501,6 +513,8 @@ class UsbDirectDialog(QDialog):
         self.btn_probe.clicked.connect(self._on_probe_clicked)
         self.btn_g5_dump.clicked.connect(self._on_g5_dump_clicked)
         self.btn_plc_status.clicked.connect(self._on_plc_status_clicked)
+        self.btn_read_plc_ip.clicked.connect(self._on_read_plc_ip_clicked)
+        self.btn_copy_ip_hmi.clicked.connect(self._on_copy_ip_hmi_clicked)
         self.btn_disable_cn1.clicked.connect(self._on_disable_cn1_clicked)
         self.btn_restore_snapshot.clicked.connect(self._on_restore_snapshot_clicked)
         self.btn_compare_smc2.clicked.connect(self._on_compare_smc2_clicked)
@@ -543,6 +557,7 @@ class UsbDirectDialog(QDialog):
             self.btn_probe,
             self.btn_g5_dump,
             self.btn_plc_status,
+            self.btn_read_plc_ip,
             self.btn_disable_cn1,
             self.btn_restore_snapshot,
             self.btn_compare_smc2,
@@ -559,6 +574,7 @@ class UsbDirectDialog(QDialog):
             self.btn_status_refresh,
         ):
             w.setEnabled(not busy)
+        self.btn_copy_ip_hmi.setEnabled((not busy) and bool(self._last_recovered_plc_ip))
         self.btn_cancel_op.setEnabled(busy)
         self.progress_bar.setVisible(busy)
         if not busy:
@@ -1269,6 +1285,47 @@ class UsbDirectDialog(QDialog):
             )
 
         self._start_async_op("PLC USB status", _work, _done)
+
+    @Slot()
+    def _on_read_plc_ip_clicked(self) -> None:
+        dev = self._selected_device()
+        if dev is None:
+            self.txt_output.setPlainText("No Omron USB device selected.")
+            return
+
+        def _work(progress_cb: Callable[[int, int, str], None], cancel_check: Callable[[], bool]) -> Any:
+            if cancel_check():
+                raise UsbOperationCancelledError("PLC IP read cancelled.")
+            tr: UsbDirectTransport | None = None
+            try:
+                tr = self._open_device_transport(dev)
+                progress_cb(1, 1, "FINS 0502")
+                return PlcUsbDirectClient(tr).read_ethernet_ip_config()
+            finally:
+                if tr is not None:
+                    tr.close()
+
+        def _done(cfg: Any) -> None:
+            self._last_recovered_plc_ip = str(cfg.ip_address)
+            self.btn_copy_ip_hmi.setEnabled(True)
+            msg = (
+                f"PLC EtherNet/IP: {cfg.ip_address}\n"
+                f"Subnet Mask: {cfg.subnet_mask}\n"
+                f"Gateway: {cfg.gateway}"
+            )
+            self.lbl_op_status.setText(f"Recovered PLC IP: {cfg.ip_address}")
+            self.txt_output.setPlainText(msg)
+
+        self._start_async_op("Recover PLC IP", _work, _done)
+
+    @Slot()
+    def _on_copy_ip_hmi_clicked(self) -> None:
+        if not self._last_recovered_plc_ip:
+            return
+        self.plc_ip_recovered.emit(self._last_recovered_plc_ip)
+        msg = t("dlg.usb_direct.ip_copied", ip=self._last_recovered_plc_ip)
+        self.lbl_op_status.setText(msg)
+        self.txt_output.setPlainText(msg)
 
     @Slot()
     def _on_disable_cn1_clicked(self) -> None:

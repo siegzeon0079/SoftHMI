@@ -239,3 +239,65 @@ def test_fins_diag_dialog_sim_live_and_1024x720(qapp: Any, tmp_path: Path) -> No
         ctrl.apply_language("en", persist=False)
         ctrl.shutdown()
         ctrl.window.close()
+
+
+def test_fins_diag_dialog_direct_usb_transport(qapp: Any, wait_until: Any) -> None:
+    from fins_diag_dialog import FinsDiagDialog
+    from usb_transport import MockUsbBench
+
+    bench = MockUsbBench()
+
+    # 1. Transport selector toggles line_ip / spin_port and Sim USB mode exercises FINS-over-USB
+    dlg_sim = FinsDiagDialog("192.168.250.1", sim_mode=True)
+    try:
+        idx_usb = dlg_sim.cbo_transport.findData("usb")
+        idx_udp = dlg_sim.cbo_transport.findData("udp")
+        assert idx_usb >= 0 and idx_udp >= 0
+
+        dlg_sim.cbo_transport.setCurrentIndex(idx_usb)
+        assert dlg_sim.line_ip.isEnabled() is False
+        assert dlg_sim.spin_port.isEnabled() is False
+        dlg_sim.run_query(read_memory=True)
+        assert "RUN | RUN" in dlg_sim.lbl_mode_pill.text()
+        assert "[SIM USB]" in dlg_sim.lbl_clock_status.text()
+        assert dlg_sim.tbl_memory.rowCount() == 8
+
+        dlg_sim.cbo_transport.setCurrentIndex(idx_udp)
+        assert dlg_sim.line_ip.isEnabled() is True
+        assert dlg_sim.spin_port.isEnabled() is True
+    finally:
+        dlg_sim.close()
+
+    # 2. Live Direct USB (NSX_CUSB) via background _FinsQueryThread
+    dlg_usb = FinsDiagDialog(
+        "192.168.250.1",
+        sim_mode=False,
+        transport_mode="usb",
+        usb_enumerator=bench.devices,
+        usb_transport_factory=bench.create_transport,
+    )
+    try:
+        assert wait_until(lambda: "RUN | RUN" in dlg_usb.lbl_mode_pill.text() and dlg_usb.cbo_transport.isEnabled())
+        assert "[USB]" in dlg_usb.lbl_clock_status.text()
+        dlg_usb.spin_addr.setValue(100)
+        dlg_usb.spin_count.setValue(3)
+        dlg_usb.run_query(read_memory=True)
+        assert wait_until(lambda: dlg_usb.tbl_memory.rowCount() == 3 and dlg_usb.cbo_transport.isEnabled())
+        assert dlg_usb.tbl_memory.item(0, 0).text() == "DM100"
+        assert dlg_usb.tbl_memory.item(0, 1).text() == "0x044C"
+    finally:
+        dlg_usb.close()
+
+    # 3. Missing PLC USB device reports MODE: ERROR cleanly
+    dlg_err = FinsDiagDialog(
+        "192.168.250.1",
+        sim_mode=False,
+        transport_mode="usb",
+        usb_enumerator=lambda: [],
+        usb_transport_factory=bench.create_transport,
+    )
+    try:
+        assert wait_until(lambda: "MODE: ERROR" in dlg_err.lbl_mode_pill.text() and dlg_err.cbo_transport.isEnabled())
+        assert "NSX_CUSB" in dlg_err.lbl_status.text()
+    finally:
+        dlg_err.close()
