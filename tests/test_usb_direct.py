@@ -1183,3 +1183,88 @@ def test_plc_usb_ip_recovery_cli_and_copy_to_main_hmi(
         dlg.close()
         ctrl.shutdown()
         ctrl.window.close()
+
+
+def test_usb_hex_ioctl_trace_logger_cli_and_dialog(
+    qapp: Any,
+    wait_until: Any,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from PySide6.QtWidgets import QFileDialog
+    from drive_snapshots import DriveSnapshot, save_drive_snapshot
+    from tools.usb_direct_tool import run_cli
+    from usb_direct_dialog import UsbDirectDialog
+    from usb_transport import (
+        MockUsbBench,
+        TracingUsbTransport,
+        UsbTraceLogger,
+        unwrap_usb_transport,
+    )
+
+    # 1. TracingUsbTransport logs OPEN, TX, RX, IOCTL_TX, IOCTL_RX, CLOSE, and ERR hex lines
+    trace_file = tmp_path / "unit_trace.log"
+    logger = UsbTraceLogger(trace_file)
+    inner = MockUsbTransport(
+        on_transact=lambda req: b"\xAA\xBB" + req,
+        on_ioctl=lambda code, data: bytes((code & 0xFF,)) + data,
+    )
+    traced = create_usb_transport("mock", trace_logger=logger)
+    assert isinstance(traced, TracingUsbTransport)
+    assert isinstance(unwrap_usb_transport(traced), MockUsbTransport)
+
+    wrapped = TracingUsbTransport(inner, logger)
+    assert unwrap_usb_transport(wrapped) is inner
+    wrapped.open("mock://usb/trace_test", timeout=1.5)
+    assert wrapped.transact(b"\x01\x02\x03") == b"\xAA\xBB\x01\x02\x03"
+    assert wrapped.ioctl(0x00222004, b"\xDE\xAD") == b"\x04\xDE\xAD"
+    inner.inject_error = "mock fault"
+    with pytest.raises(UsbTransportError, match="mock fault"):
+        wrapped.read(16)
+    wrapped.close()
+
+    trace_text = trace_file.read_text(encoding="utf-8")
+    for token in ("OPEN", "TX", "RX", "01 02 03", "AA BB 01 02 03", "IOCTL_TX", "0x00222004", "DE AD", "ERR", "CLOSE"):
+        assert token in trace_text
+
+    # 2. CLI --trace --trace-file writes G5 frames & prints [TRACE]
+    bench = MockUsbBench()
+    g5_dev = bench.devices()[0]
+    cli_trace = tmp_path / "cli_usb.log"
+    assert (
+        run_cli(
+            ["g5-info", "--backend", "mock", "--trace", "--trace-file", str(cli_trace)],
+            enumerator=lambda: [g5_dev],
+            transport_factory=lambda _b: bench.create_transport(),
+        )
+        == 0
+    )
+    assert "[TRACE]" in capsys.readouterr().out
+    assert cli_trace.is_file() and "TX" in cli_trace.read_text(encoding="utf-8")
+
+    # 3. Dialog chk_trace_log logs PLC status & Mock Bench restore without breaking Mock Bench detection
+    monkeypatch.setattr("usb_direct_dialog.writable_app_dir", lambda: tmp_path)
+    dlg = UsbDirectDialog(enumerator=lambda: [], mock_bench=True)
+    try:
+        dlg.chk_trace_log.setChecked(True)
+        assert dlg.trace_log_path is not None
+        assert "usb_trace_" in dlg.trace_log_path.name
+
+        dlg.tbl_devices.selectRow(1)
+        dlg._on_plc_status_clicked()
+        assert wait_until(lambda: "PLC Status: RUN" in dlg.txt_output.toPlainText() and dlg._worker is None)
+
+        restore_file = tmp_path / "trace_restore.json"
+        save_drive_snapshot(DriveSnapshot(parameters={"Pn003": "16"}), restore_file)
+        monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_args, **_kwargs: (str(restore_file), "JSON"))
+        monkeypatch.setattr(dlg, "_show_diff_dialog", lambda _cur, _tgt, **_kw: True)
+        dlg.tbl_devices.selectRow(0)
+        dlg._on_restore_snapshot_clicked()
+        assert wait_until(lambda: "Restored 1 G5 parameters" in dlg.txt_output.toPlainText() and dlg._worker is None)
+        assert dlg._mock_bench.g5_params[(0x3003, 0)] == 16
+
+        dlg_trace = dlg.trace_log_path.read_text(encoding="utf-8")
+        assert "TX" in dlg_trace and "RX" in dlg_trace and "CLOSE" in dlg_trace
+    finally:
+        dlg.close()

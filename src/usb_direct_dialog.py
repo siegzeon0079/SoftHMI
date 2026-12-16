@@ -48,9 +48,13 @@ from usb_discovery import OmronUsbDevice, enumerate_omron_usb_devices
 from usb_transport import (
     MockUsbBench,
     MockUsbTransport,
+    TracingUsbTransport,
     UsbDirectTransport,
     UsbOperationCancelledError,
+    UsbTraceLogger,
     create_usb_transport,
+    make_usb_trace_path,
+    unwrap_usb_transport,
 )
 
 
@@ -269,6 +273,7 @@ class UsbDirectDialog(QDialog):
         self._jog_active: bool = False
         self._pending_jog_stop: bool = False
         self._last_recovered_plc_ip: str = ""
+        self._trace_logger: UsbTraceLogger | None = None
         self._mock_bench = MockUsbBench()
 
         root = QVBoxLayout(self)
@@ -287,8 +292,10 @@ class UsbDirectDialog(QDialog):
         self.chk_auto_refresh.setChecked(True)
         self.chk_mock_bench = QCheckBox(t("dlg.usb_direct.mock_bench"))
         self.chk_mock_bench.setChecked(bool(mock_bench))
+        self.chk_trace_log = QCheckBox(t("dlg.usb_direct.trace_log"))
         options_row.addWidget(self.chk_auto_refresh)
         options_row.addWidget(self.chk_mock_bench)
+        options_row.addWidget(self.chk_trace_log)
         options_row.addStretch(1)
         root.addLayout(options_row)
 
@@ -538,6 +545,7 @@ class UsbDirectDialog(QDialog):
         self.btn_cancel_op.clicked.connect(self._on_cancel_op_clicked)
         self.chk_auto_refresh.toggled.connect(self._on_auto_refresh_toggled)
         self.chk_mock_bench.toggled.connect(self._on_mock_bench_toggled)
+        self.chk_trace_log.toggled.connect(self._on_trace_log_toggled)
         self.btn_close.clicked.connect(self.close)
 
         self.refresh_devices()
@@ -566,6 +574,7 @@ class UsbDirectDialog(QDialog):
             self.btn_clone_drive,
             self.chk_widen_fe,
             self.chk_mock_bench,
+            self.chk_trace_log,
             self.btn_pn_read_all,
             self.btn_pn_write_edited,
             self.btn_pn_save_eeprom,
@@ -646,8 +655,22 @@ class UsbDirectDialog(QDialog):
 
     def _effective_allow_writes(self, tr: UsbDirectTransport) -> bool:
         return self._allow_hardware_writes or (
-            self.chk_mock_bench.isChecked() and isinstance(tr, MockUsbTransport)
+            self.chk_mock_bench.isChecked() and isinstance(unwrap_usb_transport(tr), MockUsbTransport)
         )
+
+    @property
+    def trace_log_path(self) -> Path | None:
+        return self._trace_logger.path if self._trace_logger is not None else None
+
+    @Slot(bool)
+    def _on_trace_log_toggled(self, checked: bool) -> None:
+        if checked:
+            path = make_usb_trace_path(writable_app_dir() / "logs")
+            self._trace_logger = UsbTraceLogger(path)
+            self.lbl_op_status.setText(t("dlg.usb_direct.trace_active", path=path.name))
+        else:
+            self._trace_logger = None
+            self.lbl_op_status.setText(t("dlg.usb_direct.trace_off"))
 
     def _populate_pn_editor_rows(self) -> None:
         self.tbl_pn_editor.setRowCount(len(self._pn_entries))
@@ -1072,7 +1095,7 @@ class UsbDirectDialog(QDialog):
             tr: UsbDirectTransport | None = None
             try:
                 tr = self._open_device_transport(dev)
-                is_mock_tr = use_mock and isinstance(tr, MockUsbTransport)
+                is_mock_tr = use_mock and isinstance(unwrap_usb_transport(tr), MockUsbTransport)
                 client = G5UsbDirectClient(
                     tr,
                     allow_hardware_writes=self._allow_hardware_writes or is_mock_tr,
@@ -1123,7 +1146,7 @@ class UsbDirectDialog(QDialog):
             tr: UsbDirectTransport | None = None
             try:
                 tr = self._open_device_transport(dev)
-                is_mock_tr = use_mock and isinstance(tr, MockUsbTransport)
+                is_mock_tr = use_mock and isinstance(unwrap_usb_transport(tr), MockUsbTransport)
                 client = G5UsbDirectClient(
                     tr,
                     allow_hardware_writes=self._allow_hardware_writes or is_mock_tr,
@@ -1183,9 +1206,13 @@ class UsbDirectDialog(QDialog):
 
     def _create_device_transport(self, dev: OmronUsbDevice) -> UsbDirectTransport:
         if self.chk_mock_bench.isChecked():
-            return self._mock_bench.create_transport("mock")
-        backend = "pyusb" if dev.driver_service.upper() in ("WINUSB", "LIBUSBK", "LIBUSB0") else "win32"
-        return self._transport_factory(backend)
+            tr: UsbDirectTransport = self._mock_bench.create_transport("mock")
+        else:
+            backend = "pyusb" if dev.driver_service.upper() in ("WINUSB", "LIBUSBK", "LIBUSB0") else "win32"
+            tr = self._transport_factory(backend)
+        if self._trace_logger is not None:
+            return TracingUsbTransport(tr, self._trace_logger)
+        return tr
 
     def _open_device_transport(self, dev: OmronUsbDevice) -> UsbDirectTransport:
         tr = self._create_device_transport(dev)
@@ -1614,7 +1641,7 @@ class UsbDirectDialog(QDialog):
                 try:
                     tr = self._open_device_transport(dev)
                     allow_writes = self._allow_hardware_writes or (
-                        use_mock_bench and isinstance(tr, MockUsbTransport)
+                        use_mock_bench and isinstance(unwrap_usb_transport(tr), MockUsbTransport)
                     )
                     client = G5UsbDirectClient(tr, allow_hardware_writes=allow_writes)
                     return client.restore_snapshot(

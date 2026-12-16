@@ -30,6 +30,7 @@ Run any tool from the repository root with `.venv\Scripts\python.exe` (or `pytho
 # 4. Direct USB discovery, driver health, and G5 snapshot backup
 .venv\Scripts\python.exe tools\usb_direct_tool.py scan
 .venv\Scripts\python.exe tools\usb_direct_tool.py driver-check
+.venv\Scripts\python.exe tools\usb_direct_tool.py probe --trace
 .venv\Scripts\python.exe tools\usb_direct_tool.py plc-ip
 .venv\Scripts\python.exe tools\usb_direct_tool.py g5-dump -o g5_usb_backup.json
 .venv\Scripts\python.exe tools\usb_direct_tool.py g5-disable-cn1 --widen-following-error --backup g5_pre_cn1.json

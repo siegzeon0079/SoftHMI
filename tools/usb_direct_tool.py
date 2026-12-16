@@ -19,11 +19,18 @@ for _p in (ROOT_DIR / "src", ROOT_DIR):
     if _p.is_dir() and str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
+from app_paths import writable_app_dir
 from drive_snapshots import load_drive_snapshot, save_drive_snapshot
 from g5_usb_direct import G5UsbDirectClient
 from plc_usb_direct import PlcUsbDirectClient, probe_usb_device
 from usb_discovery import OmronUsbDevice, enumerate_omron_usb_devices
-from usb_transport import UsbDirectTransport, create_usb_transport
+from usb_transport import (
+    TracingUsbTransport,
+    UsbDirectTransport,
+    UsbTraceLogger,
+    create_usb_transport,
+    make_usb_trace_path,
+)
 
 
 def run_cli(
@@ -33,6 +40,8 @@ def run_cli(
     transport_factory: Callable[[str], UsbDirectTransport] = create_usb_transport,
 ) -> int:
     parser = argparse.ArgumentParser(description="Omron USB Direct bench tool (PLC & Accurax G5).")
+    parser.add_argument("--trace", action="store_true", help="Log raw USB hex frames and IOCTLs to a trace file")
+    parser.add_argument("--trace-file", default="", help="Explicit USB trace log file path (implies --trace)")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     for name in ("scan", "driver-check"):
@@ -119,7 +128,33 @@ def run_cli(
         help="Explicitly unlock USB writes (only after Phase 13.6 trace verification)",
     )
 
+    for p_sub in (p_probe, p_g5_info, p_g5_dump, p_plc, p_plc_ip, p_cn1, p_restore, p_tcap, p_f_cn1, p_clone):
+        p_sub.add_argument(
+            "--trace",
+            action="store_true",
+            default=argparse.SUPPRESS,
+            help="Log raw USB hex frames and IOCTLs to a trace file",
+        )
+        p_sub.add_argument(
+            "--trace-file",
+            default=argparse.SUPPRESS,
+            help="Explicit USB trace log file path (implies --trace)",
+        )
+
     args = parser.parse_args(argv)
+    trace_file_str = str(getattr(args, "trace_file", "") or "").strip()
+    trace_enabled = bool(getattr(args, "trace", False) or trace_file_str)
+    active_factory = transport_factory
+    if trace_enabled:
+        trace_path = Path(trace_file_str) if trace_file_str else make_usb_trace_path(writable_app_dir() / "logs")
+        trace_logger = UsbTraceLogger(trace_path)
+        print(f"[TRACE] Logging raw USB frames & IOCTLs to: {trace_logger.path}")
+
+        def _traced_factory(backend: str) -> UsbDirectTransport:
+            return TracingUsbTransport(transport_factory(backend), trace_logger)
+
+        active_factory = _traced_factory
+
     devices = enumerator()
 
     if args.cmd == "scan":
@@ -150,7 +185,7 @@ def run_cli(
         if not devices:
             print("No Omron (VID_0590) USB devices detected.")
             return 1
-        tr = transport_factory(args.backend)
+        tr = active_factory(args.backend)
         for d in devices:
             info = probe_usb_device(d, tr)
             print(
@@ -179,7 +214,7 @@ def run_cli(
             return 1
         target = dev.interface_path or f"{dev.vid:04x}:{dev.pid:04x}"
 
-    tr = transport_factory(args.backend)
+    tr = active_factory(args.backend)
     try:
         tr.open(target, timeout=2.0)
         if args.cmd == "g5-info":

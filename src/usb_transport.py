@@ -10,8 +10,9 @@ Provides :class:`UsbDirectTransport` with:
 from __future__ import annotations
 
 from collections import deque
-from datetime import datetime
+from datetime import datetime, timezone
 import ipaddress
+from pathlib import Path
 import struct
 import sys
 import threading
@@ -457,16 +458,169 @@ class MockUsbTransport:
         self.read_queue.clear()
 
 
-def create_usb_transport(backend: str = "win32", **kwargs: Any) -> UsbDirectTransport:
+def make_usb_trace_path(log_dir: Path, *, prefix: str = "usb_trace") -> Path:
+    """Return a timestamped UTC log file path for raw USB frame/IOCTL tracing."""
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    return Path(log_dir) / f"{prefix}_{stamp}.log"
+
+
+class UsbTraceLogger:
+    """Thread-safe file & bounded ring logger for raw USB hex frames and Win32 IOCTLs."""
+
+    def __init__(
+        self,
+        path: Path,
+        *,
+        on_line: Callable[[str], None] | None = None,
+        max_memory_lines: int = 200,
+    ) -> None:
+        self.path = Path(path)
+        self._on_line = on_line
+        self._lock = threading.Lock()
+        self._lines: deque[str] = deque(maxlen=max(1, int(max_memory_lines)))
+
+    @staticmethod
+    def _format_hex(data: bytes) -> str:
+        return " ".join(f"{b:02X}" for b in data)
+
+    def record(
+        self,
+        direction: str,
+        backend: str,
+        detail: str = "",
+        data: bytes = b"",
+        *,
+        error: str = "",
+    ) -> str:
+        ts = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+        parts = [ts, direction.upper(), f"backend={backend}"]
+        if detail:
+            parts.append(detail)
+        if data:
+            parts.append(f"len={len(data)}")
+            parts.append(f"hex=[{self._format_hex(data)}]")
+        if error:
+            parts.append(f"err={error}")
+        line = " | ".join(parts)
+        with self._lock:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with self.path.open("a", encoding="utf-8") as fh:
+                fh.write(line + "\n")
+            self._lines.append(line)
+        if self._on_line is not None:
+            self._on_line(line)
+        return line
+
+    def recent_lines(self) -> list[str]:
+        with self._lock:
+            return list(self._lines)
+
+
+class TracingUsbTransport:
+    """``UsbDirectTransport`` wrapper logging every open/close/TX/RX/IOCTL/error."""
+
+    def __init__(self, inner: UsbDirectTransport, logger: UsbTraceLogger) -> None:
+        self.inner = inner
+        self.logger = logger
+        self.backend_name = getattr(inner, "backend_name", "unknown")
+
+    def open(self, target: str, timeout: float = 2.0) -> None:
+        try:
+            self.inner.open(target, timeout=timeout)
+            self.logger.record("OPEN", self.backend_name, f"target={target} timeout={timeout:.2f}s")
+        except Exception as exc:
+            self.logger.record("ERR", self.backend_name, f"open target={target}", error=str(exc))
+            raise
+
+    def close(self) -> None:
+        was_open = self.inner.is_open()
+        try:
+            self.inner.close()
+        finally:
+            if was_open:
+                self.logger.record("CLOSE", self.backend_name)
+
+    def is_open(self) -> bool:
+        return self.inner.is_open()
+
+    def write(self, data: bytes, timeout: float | None = None) -> int:
+        payload = bytes(data)
+        self.logger.record("TX", self.backend_name, "write", payload)
+        try:
+            return self.inner.write(payload, timeout=timeout)
+        except Exception as exc:
+            self.logger.record("ERR", self.backend_name, "write", error=str(exc))
+            raise
+
+    def read(self, size: int, timeout: float | None = None) -> bytes:
+        try:
+            rep = self.inner.read(size, timeout=timeout)
+            self.logger.record("RX", self.backend_name, f"read_req={size}", rep)
+            return rep
+        except Exception as exc:
+            self.logger.record("ERR", self.backend_name, f"read_req={size}", error=str(exc))
+            raise
+
+    def transact(self, data: bytes, read_size: int = 512, timeout: float | None = None) -> bytes:
+        payload = bytes(data)
+        self.logger.record("TX", self.backend_name, f"transact read_size={read_size}", payload)
+        try:
+            rep = self.inner.transact(payload, read_size=read_size, timeout=timeout)
+            self.logger.record("RX", self.backend_name, "transact_reply", rep)
+            return rep
+        except Exception as exc:
+            self.logger.record("ERR", self.backend_name, "transact", error=str(exc))
+            raise
+
+    def ioctl(
+        self,
+        code: int,
+        in_data: bytes = b"",
+        out_size: int = 512,
+        timeout: float | None = None,
+    ) -> bytes:
+        in_bytes = bytes(in_data)
+        self.logger.record("IOCTL_TX", self.backend_name, f"code=0x{int(code):08X} out_size={out_size}", in_bytes)
+        try:
+            out = self.inner.ioctl(code, in_bytes, out_size=out_size, timeout=timeout)
+            self.logger.record("IOCTL_RX", self.backend_name, f"code=0x{int(code):08X}", out)
+            return out
+        except Exception as exc:
+            self.logger.record("ERR", self.backend_name, f"ioctl code=0x{int(code):08X}", error=str(exc))
+            raise
+
+    def reset_pipes(self) -> None:
+        self.logger.record("RESET", self.backend_name, "reset_pipes")
+        self.inner.reset_pipes()
+
+
+def unwrap_usb_transport(transport: UsbDirectTransport) -> UsbDirectTransport:
+    """Return the innermost wrapped transport (handles ``TracingUsbTransport``)."""
+    cur: Any = transport
+    while isinstance(cur, TracingUsbTransport):
+        cur = cur.inner
+    return cur
+
+
+def create_usb_transport(
+    backend: str = "win32",
+    *,
+    trace_logger: UsbTraceLogger | None = None,
+    **kwargs: Any,
+) -> UsbDirectTransport:
     """Instantiate a :class:`UsbDirectTransport` for ``win32``, ``pyusb``, or ``mock``."""
     key = str(backend or "win32").strip().lower()
     if key == "win32":
-        return Win32DeviceHandleTransport()
-    if key == "pyusb":
-        return PyUsbBulkTransport()
-    if key == "mock":
-        return MockUsbTransport(**kwargs)
-    raise ValueError(f"Unknown USB transport backend '{backend}'. Valid: win32, pyusb, mock")
+        tr: UsbDirectTransport = Win32DeviceHandleTransport()
+    elif key == "pyusb":
+        tr = PyUsbBulkTransport()
+    elif key == "mock":
+        tr = MockUsbTransport(**kwargs)
+    else:
+        raise ValueError(f"Unknown USB transport backend '{backend}'. Valid: win32, pyusb, mock")
+    if trace_logger is not None:
+        return TracingUsbTransport(tr, trace_logger)
+    return tr
 
 
 def _g5_checksum(payload: bytes) -> int:
