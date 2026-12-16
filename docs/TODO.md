@@ -553,8 +553,8 @@ See **Phase 11** below for the atomic, dependency-ordered tasks, target files, a
   - [x] Read the NJ301's configured EtherNet/IP IP address over USB and offer a one-click **"Copy IP to Main HMI"** action `[Model: Gemini Neon → Gemini Hydrogen]`
 
 ### 16.4 Live Bench Bring-Up Trace Logger (Phase 13.6 Aid) (`src/usb_transport.py`, `tools/usb_direct_tool.py`, `src/usb_direct_dialog.py`)
-- [ ] **Built-in Hex Frame & Win32 IOCTL Trace Logger (`src/usb_transport.py`, `tools/usb_direct_tool.py`, `src/usb_direct_dialog.py`) `[Model: Gemini Hydrogen]`:**
-  - [ ] Add `--trace` CLI flag and toggleable hex trace log in `UsbDirectDialog` writing raw TX/RX frames and Win32 IOCTL results to `logs/usb_trace_*.log` `[Model: Gemini Hydrogen]`
+- [x] **Built-in Hex Frame & Win32 IOCTL Trace Logger (`src/usb_transport.py`, `tools/usb_direct_tool.py`, `src/usb_direct_dialog.py`) `[Model: Gemini Hydrogen]`:**
+  - [x] Add `--trace` CLI flag and toggleable hex trace log in `UsbDirectDialog` writing raw TX/RX frames and Win32 IOCTL results to `logs/usb_trace_*.log` `[Model: Gemini Hydrogen]`
 - [ ] **Physical NJ301 + Accurax G5 USB Trace Verification (`[Model: Manual / Hardware]`)**:
   - [ ] Capture and verify live `PTUsbDrvS7` & `NSX_CUSB` framing on physical bench hardware before unlocking `allow_hardware_writes=True` `[Model: Manual / Hardware]`
 
