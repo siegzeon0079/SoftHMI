@@ -2,6 +2,14 @@
 
 All notable changes to **SoftHMI** are documented in this file.
 
+## v1.8.0-beta.1 — 2026-12-16
+
+### Features (Phase 16 — USB Direct Tools Expansion)
+- **USB Direct Dialog UX & Offline Classroom Bench (Phase 16.1)** ([usb_direct_dialog.py](src/usb_direct_dialog.py), [usb_transport.py](src/usb_transport.py), [drive_snapshots.py](src/drive_snapshots.py), [i18n.py](src/i18n.py)): Moved USB probe, `Pn*` dump, preset writes, and snapshot restore into a cancellable `QThread` worker with progress reporting; added 2 s USB hot-plug auto-refresh; added an offline **Mock USB Bench** simulation toggle (`NSX_CUSB` + `PTUsbDrvS7` over `MockUsbTransport`); and added a color-coded pre-restore and `.smc2` visual parameter diff preview.
+- **Accurax G5 CN7 Standalone Commissioning (Phase 16.2)** ([g5_usb_direct.py](src/g5_usb_direct.py), [usb_direct_dialog.py](src/usb_direct_dialog.py), [g5_catalog.py](src/g5_catalog.py), [error_codes.py](src/error_codes.py), [tools/usb_direct_tool.py](tools/usb_direct_tool.py)): Added a searchable full `Pn*` parameter editor with Servo-OFF / `allow_hardware_writes` interlocks and EEPROM Save (`1010:01`), Config Apply (`4100:00`), and Factory Restore (`1011:01`) actions; added **Safe Bench Torque Cap (30%)** and **Restore Factory CN1 I/O Defaults** presets; added a live G5 CN7 Status, STO/CN1 I/O & Alarm History (`0x20`) tab; added a 3-drive USB clone workflow with identity stripping and automatic target backup; and added a Phase 13.6-gated low-speed (`≤ 100 RPM`), torque-capped (`≤ 30%`) hold-to-run USB bench test jog.
+- **NJ301 PLC Direct USB FINS & IP Recovery (Phase 16.3)** ([fins_diag_dialog.py](src/fins_diag_dialog.py), [plc_usb_direct.py](src/plc_usb_direct.py), [usb_direct_dialog.py](src/usb_direct_dialog.py), [ui_diagnostics.py](src/ui_diagnostics.py)): Unified `FinsDiagDialog` with a transport selector (`Ethernet FINS/UDP` vs. `Direct USB NSX_CUSB`) for tagless CPU status, clock, error log, and memory inspection over USB, and added NJ301 EtherNet/IP IP recovery over USB with one-click **Copy IP to Main HMI**.
+- **USB Hex Frame & Win32 IOCTL Trace Logger (Phase 16.4)** ([usb_transport.py](src/usb_transport.py), [tools/usb_direct_tool.py](tools/usb_direct_tool.py), [usb_direct_dialog.py](src/usb_direct_dialog.py)): Added `--trace` CLI support and a toggleable hex frame / Win32 IOCTL trace logger (`logs/usb_trace_*.log`) to support physical bench bring-up. Hardware USB writes remain locked OFF by default until physical NJ301 + Accurax G5 trace verification completes.
+
 ## v1.7.0-beta.1 — 2026-12-15
 
 ### Features, Cross-Platform CI & Public Release Preparation
