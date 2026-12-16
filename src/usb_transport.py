@@ -485,12 +485,9 @@ def _to_bcd(val: int) -> int:
 class MockUsbBench:
     """Thread-safe offline classroom bench simulating NJ301 (NSX_CUSB) + G5 (PTUsbDrvS7)."""
 
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self.statusword: int = 0x0250  # CiA 402 Switch-On Disabled (Servo OFF)
-        self.active_alarm: int = 0
-        self.alarm_history: tuple[int, ...] = (0x2707, 0x1600)
-        self.g5_params: dict[tuple[int, int], int] = {
+    @staticmethod
+    def _default_g5_params() -> dict[tuple[int, int], int]:
+        return {
             (0x3000, 0): 1,
             (0x3001, 0): 0,
             (0x3002, 0): 2,
@@ -513,10 +510,19 @@ class MockUsbBench:
             (0x3406, 0): 0x20,
             (0x3407, 0): 0x2E,
             (0x3410, 0): 0x03,
+            (0x4000, 0): 0x0204,  # CMDRDY | ZSP
             (0x6065, 0): 100_000,
             (0x60E0, 0): 1000,
             (0x60E1, 0): 1000,
+            (0x60FD, 0): (1 << 27) | (1 << 28),  # SF1 | SF2 healthy CN8 STO
         }
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.statusword: int = 0x0250  # CiA 402 Switch-On Disabled (Servo OFF)
+        self.active_alarm: int = 0
+        self.alarm_history: tuple[int, ...] = (0xF727, 0xF016)
+        self.g5_params: dict[tuple[int, int], int] = self._default_g5_params()
 
     def devices(self) -> list[Any]:
         """Return synthetic ready-state Accurax G5 and NJ301-1100 USB device records."""
@@ -573,7 +579,9 @@ class MockUsbBench:
                 return _pack_g5_reply(node, mode, cmd, struct.pack("<i", int(val)))
             if cmd == 0x11:  # G5_USB_CMD_WRITE_PARAM
                 idx, sub, raw_u32 = struct.unpack_from("<HBI", data, 0)
-                if idx not in (0x1010, 0x1011, 0x4100):
+                if (idx, sub) == (0x1011, 1) and raw_u32 == 0x64616F6C:
+                    self.g5_params = self._default_g5_params()
+                elif idx not in (0x1010, 0x1011, 0x4100):
                     signed_val = struct.unpack("<i", struct.pack("<I", raw_u32))[0]
                     self.g5_params[(idx, sub)] = int(signed_val)
                 return _pack_g5_reply(node, mode, cmd, b"\x00")

@@ -729,3 +729,81 @@ def test_usb_snapshot_diff_preview_and_smc2_compare(
         assert dlg._mock_bench.g5_params[(0x3003, 0)] == 25
     finally:
         dlg.close()
+
+
+def test_g5_usb_pn_editor_eeprom_config_and_factory_restore(
+    qapp: Any, wait_until: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+    from g5_catalog import list_writable_g5_usb_params
+    from g5_usb_direct import G5UsbDirectClient
+    from usb_direct_dialog import UsbDirectDialog
+    from usb_transport import MockUsbBench
+
+    entries = list_writable_g5_usb_params()
+    codes = [c for c, _ in entries]
+    assert "Pn000" in codes and "Pn003" in codes and "Pn100" in codes and "Pn504" in codes
+    assert "60E0:00" in codes and "60E1:00" in codes
+    # RO and magic commands must not appear in editor list
+    assert "1010:01" not in codes and "1011:01" not in codes and "6041:00" not in codes
+
+    # Client safety gates (hardware write lock + Servo ON)
+    bench = MockUsbBench()
+    tr = bench.create_transport()
+    tr.open("mock://usb/g5_kn02h")
+    locked = G5UsbDirectClient(tr, allow_hardware_writes=False)
+    with pytest.raises(UsbTransportError, match="Phase 13.6"):
+        locked.write_parameters({"Pn003": 15})
+    with pytest.raises(UsbTransportError, match="Phase 13.6"):
+        locked.save_eeprom()
+    with pytest.raises(UsbTransportError, match="Phase 13.6"):
+        locked.apply_config()
+    with pytest.raises(UsbTransportError, match="Phase 13.6"):
+        locked.restore_factory_defaults()
+
+    unlocked = G5UsbDirectClient(tr, allow_hardware_writes=True)
+    bench.statusword = 0x0237  # Servo ON
+    with pytest.raises(UsbTransportError, match="Servo OFF"):
+        unlocked.restore_factory_defaults()
+    bench.statusword = 0x0250  # Servo OFF
+
+    # Dialog Tab 1 search/filter, read all, edit Pn003, write, EEPROM/config, and factory restore
+    dlg = UsbDirectDialog(enumerator=lambda: [], mock_bench=True)
+    try:
+        assert dlg.tab_usb.count() >= 2
+        dlg.tbl_devices.selectRow(0)
+
+        dlg.line_pn_filter.setText("Pn003")
+        visible = [
+            dlg.tbl_pn_editor.item(r, 0).text()
+            for r in range(dlg.tbl_pn_editor.rowCount())
+            if not dlg.tbl_pn_editor.isRowHidden(r)
+        ]
+        assert visible == ["Pn003"]
+        dlg.line_pn_filter.clear()
+
+        dlg._on_pn_read_all_clicked()
+        assert wait_until(lambda: "Read " in dlg.txt_output.toPlainText() and dlg._worker is None)
+
+        pn003_row = next(
+            r for r in range(dlg.tbl_pn_editor.rowCount()) if dlg.tbl_pn_editor.item(r, 0).text() == "Pn003"
+        )
+        assert dlg.tbl_pn_editor.item(pn003_row, 4).text() == "12"
+        dlg.tbl_pn_editor.item(pn003_row, 5).setText("21")
+        dlg._on_pn_write_edited_clicked()
+        assert wait_until(lambda: "Wrote 1 G5 parameter(s)" in dlg.txt_output.toPlainText() and dlg._worker is None)
+        assert dlg._mock_bench.g5_params[(0x3003, 0)] == 21
+        assert dlg.tbl_pn_editor.item(pn003_row, 4).text() == "21"
+
+        dlg._on_pn_save_eeprom_clicked()
+        assert wait_until(lambda: "EEPROM" in dlg.txt_output.toPlainText() and dlg._worker is None)
+
+        dlg._on_pn_apply_config_clicked()
+        assert wait_until(lambda: "4100:00" in dlg.txt_output.toPlainText() and dlg._worker is None)
+
+        monkeypatch.setattr(QMessageBox, "warning", lambda *_args, **_kwargs: QMessageBox.StandardButton.Yes)
+        dlg._on_pn_factory_restore_clicked()
+        assert wait_until(lambda: "Factory defaults restored" in dlg.txt_output.toPlainText() and dlg._worker is None)
+        assert dlg._mock_bench.g5_params[(0x3003, 0)] == 12
+    finally:
+        dlg.close()

@@ -172,13 +172,17 @@ _OBJ_SPECS: tuple[G5ObjectSpec, ...] = (
     G5ObjectSpec(0x2200, 0, "Communications Error Setting", "U8", "RW", "C", unit="times", min_val=0, max_val=15, category="Communication"),
     # Manufacturer Specific Area 2 / Servo Parameters (3000–5FFF)
     G5ObjectSpec(0x3000, 0, "Pn000 Rotation Direction Selection", "INT16", "RW", "C", min_val=0, max_val=1, category="Basic"),
+    G5ObjectSpec(0x3001, 0, "Pn001 Control Mode Selection", "INT16", "RW", "C", min_val=0, max_val=6, category="Basic"),
     G5ObjectSpec(0x3002, 0, "Pn002 Real-Time Auto-Tuning Mode", "INT16", "RW", "A", min_val=0, max_val=6, category="Tuning"),
     G5ObjectSpec(0x3003, 0, "Pn003 Real-Time Auto-Tuning Machine Rigidity", "INT16", "RW", "A", min_val=0, max_val=31, category="Tuning"),
     G5ObjectSpec(0x3004, 0, "Pn004 Inertia Ratio", "INT16", "RW", "A", unit="%", min_val=0, max_val=10000, category="Tuning"),
     G5ObjectSpec(0x3013, 0, "Pn019 External Torque Limit 1", "INT16", "RW", "A", unit="%", min_val=0, max_val=500, category="Torque"),
+    G5ObjectSpec(0x3014, 0, "Pn014 Over-Travel Sequence", "INT16", "RW", "C", min_val=0, max_val=2, category="I/O"),
     G5ObjectSpec(0x3100, 0, "Pn100 Position Loop Gain 1", "INT16", "RW", "A", unit="0.1/s", min_val=0, max_val=30000, category="Gain"),
     G5ObjectSpec(0x3101, 0, "Pn101 Speed Loop Gain 1", "INT16", "RW", "A", unit="0.1 Hz", min_val=10, max_val=32767, category="Gain"),
     G5ObjectSpec(0x3102, 0, "Pn102 Speed Loop Integration Time 1", "INT16", "RW", "A", unit="0.1 ms", min_val=1, max_val=10000, category="Gain"),
+    G5ObjectSpec(0x3110, 0, "Pn110 Position Command Filter", "INT16", "RW", "A", unit="0.1 ms", min_val=0, max_val=10000, category="Gain"),
+    G5ObjectSpec(0x3312, 0, "Pn312 Soft Start Acceleration Time", "INT16", "RW", "A", unit="ms", min_val=0, max_val=10000, category="Basic"),
     G5ObjectSpec(0x3200, 0, "Adaptive Filter Selection", "INT16", "RW", "B", min_val=0, max_val=4, category="Tuning"),
     G5ObjectSpec(0x3201, 0, "Notch 1 Frequency Setting", "INT16", "RW", "B", unit="Hz", min_val=50, max_val=5000, category="Tuning"),
     G5ObjectSpec(0x3202, 0, "Notch 1 Width Setting", "INT16", "RW", "B", min_val=0, max_val=20, category="Tuning"),
@@ -530,3 +534,22 @@ def validate_homing_method(method: int) -> tuple[bool, str]:
         False,
         f"Unsupported homing method {m} (G5 Error 91.1); valid: 8, 12, 19, 20, 33, 34, 35.",
     )
+
+
+_USB_EDITOR_EXCLUDED_INDICES: frozenset[int] = frozenset({0x10F0, 0x10F3, 0x6040, 0x607A, 0x60FF})
+
+
+def list_writable_g5_usb_params() -> list[tuple[str, G5ObjectSpec]]:
+    """Return sorted writable G5 CoE/Pn* parameters suitable for the CN7 USB editor."""
+    items: list[tuple[str, G5ObjectSpec]] = []
+    for (idx, sub), spec in sorted(G5_OBJECT_DICTIONARY.items()):
+        if spec.access.upper() != "RW":
+            continue
+        if (idx, sub) in _MAGIC_COMMAND_VALUES or idx in _USB_EDITOR_EXCLUDED_INDICES:
+            continue
+        if 0x3000 <= idx <= 0x3FFF and sub == 0 and (idx & 0xFF) < 100:
+            code = f"Pn{(idx - 0x3000) // 0x100}{(idx & 0xFF):02d}"
+        else:
+            code = f"{idx:04X}:{sub:02X}"
+        items.append((code, spec))
+    return items

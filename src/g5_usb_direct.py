@@ -17,6 +17,7 @@ from drive_snapshots import DriveSnapshot, save_drive_snapshot
 from error_codes import decode_g5_sub_error
 from g5_catalog import (
     G5_MAGIC_CONFIG_APPLY,
+    G5_MAGIC_RESTORE_DEFAULTS,
     G5_MAGIC_SAVE_EEPROM,
     decode_unit_version,
     lookup_drive_by_product_code,
@@ -362,6 +363,88 @@ class G5UsbDirectClient:
                 if progress_cb is not None:
                     progress_cb(step, total, magic_code)
         return restored
+
+    def _resolve_effective_servo_on(self, servo_on: bool | None) -> bool:
+        if servo_on is not None:
+            return bool(servo_on)
+        info = self.read_drive_info()
+        return bool(info.statusword & 0x0004)
+
+    def save_eeprom(self, *, servo_on: bool | None = None) -> None:
+        """Persist current drive RAM parameters to EEPROM (``1010:01 = 0x65766173``)."""
+        if not self.allow_hardware_writes:
+            raise UsbTransportError(
+                "G5 USB writes are disabled until Phase 13.6 hardware trace verification "
+                "(set allow_hardware_writes=True only after bench verification)."
+            )
+        effective_servo_on = self._resolve_effective_servo_on(servo_on)
+        self.write_parameter("1010:01", G5_MAGIC_SAVE_EEPROM, servo_on=effective_servo_on)
+
+    def apply_config(self, *, servo_on: bool | None = None) -> None:
+        """Apply Attribute C parameter changes (``4100:00 = 0x666E6F63``)."""
+        if not self.allow_hardware_writes:
+            raise UsbTransportError(
+                "G5 USB writes are disabled until Phase 13.6 hardware trace verification "
+                "(set allow_hardware_writes=True only after bench verification)."
+            )
+        effective_servo_on = self._resolve_effective_servo_on(servo_on)
+        self.write_parameter("4100:00", G5_MAGIC_CONFIG_APPLY, servo_on=effective_servo_on)
+
+    def restore_factory_defaults(
+        self,
+        *,
+        save_eeprom: bool = True,
+        servo_on: bool | None = None,
+    ) -> None:
+        """Restore factory defaults (``1011:01 = 0x64616F6C``, Servo OFF required)."""
+        if not self.allow_hardware_writes:
+            raise UsbTransportError(
+                "G5 USB writes are disabled until Phase 13.6 hardware trace verification "
+                "(set allow_hardware_writes=True only after bench verification)."
+            )
+        effective_servo_on = self._resolve_effective_servo_on(servo_on)
+        if effective_servo_on:
+            raise UsbTransportError("Turn Servo OFF before restoring default parameters (1011:01).")
+        self.write_parameter("1011:01", G5_MAGIC_RESTORE_DEFAULTS, servo_on=effective_servo_on)
+        if save_eeprom:
+            self.write_parameter("1010:01", G5_MAGIC_SAVE_EEPROM, servo_on=effective_servo_on)
+
+    def write_parameters(
+        self,
+        updates: dict[str, int],
+        *,
+        save_eeprom: bool = False,
+        servo_on: bool | None = None,
+        progress_cb: Callable[[int, int, str], None] | None = None,
+        cancel_check: Callable[[], bool] | None = None,
+    ) -> list[tuple[str, int]]:
+        """Write multiple ``Pn*`` / CoE parameters over USB with Servo-OFF & attribute checks."""
+        if not self.allow_hardware_writes:
+            raise UsbTransportError(
+                "G5 USB writes are disabled until Phase 13.6 hardware trace verification "
+                "(set allow_hardware_writes=True only after bench verification)."
+            )
+        if cancel_check is not None and cancel_check():
+            raise UsbOperationCancelledError("G5 parameter write cancelled.")
+        effective_servo_on = self._resolve_effective_servo_on(servo_on)
+        items = list(updates.items())
+        total = len(items) + (1 if save_eeprom else 0)
+        written: list[tuple[str, int]] = []
+        for step, (code, val) in enumerate(items, start=1):
+            if cancel_check is not None and cancel_check():
+                raise UsbOperationCancelledError("G5 parameter write cancelled.")
+            int_val = int(val)
+            self.write_parameter(code, int_val, servo_on=effective_servo_on)
+            written.append((code, int_val))
+            if progress_cb is not None:
+                progress_cb(step, total, code)
+        if save_eeprom:
+            if cancel_check is not None and cancel_check():
+                raise UsbOperationCancelledError("G5 parameter write cancelled.")
+            self.save_eeprom(servo_on=effective_servo_on)
+            if progress_cb is not None:
+                progress_cb(total, total, "1010:01")
+        return written
 
 
 def _resolve_param_index(param_code: str) -> tuple[int, int]:
