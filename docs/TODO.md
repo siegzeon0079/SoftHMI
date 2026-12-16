@@ -546,11 +546,11 @@ See **Phase 11** below for the atomic, dependency-ordered tasks, target files, a
 - [x] **Low-Speed, Torque-Capped USB Bench Test Run / Jog *(Phase 13.6+)* (`src/g5_usb_direct.py`, `src/usb_direct_dialog.py`) `[Model: Gemini Neon]`:**
   - [x] Add optional hold-to-run CN7 USB test jog capped at `≤ 30%` torque and `≤ 100 RPM` to verify `U/V/W` phasing, encoder direction, and 24 VDC brake release before EtherCAT wiring *(gated behind `[Model: Manual / Hardware]` live trace verification)* `[Model: Gemini Neon]`
 
-### 16.3 NJ301 PLC Direct USB (`NSX_CUSB`) Expansions (`src/fins_diag_dialog.py`, `src/plc_usb_direct.py`, `src/usb_direct_dialog.py`)
-- [ ] **Unify `FinsDiagDialog` with `Direct USB (NSX_CUSB)` Transport (`src/fins_diag_dialog.py`, `src/plc_usb_direct.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
-  - [ ] Add a transport selector (`Ethernet FINS/UDP` vs. `Direct USB NSX_CUSB`) so `FinsDiagDialog` can read CPU status (`0601`), PLC clock (`0701`), error log (`2102`), and `DM`/`CIO`/`WR`/`HR` memory over the front-panel USB cable `[Model: Gemini Neon → Gemini Hydrogen]`
-- [ ] **PLC EtherNet/IP IP Recovery & Auto-Fill (`src/plc_usb_direct.py`, `src/usb_direct_dialog.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
-  - [ ] Read the NJ301's configured EtherNet/IP IP address over USB and offer a one-click **"Copy IP to Main HMI"** action `[Model: Gemini Neon → Gemini Hydrogen]`
+### 16.3 NJ301 PLC Direct USB (`NSX_CUSB`) Expansions (`src/fins_diag_dialog.py`, `src/plc_usb_direct.py`, `src/usb_direct_dialog.py`) (Completed)
+- [x] **Unify `FinsDiagDialog` with `Direct USB (NSX_CUSB)` Transport (`src/fins_diag_dialog.py`, `src/plc_usb_direct.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
+  - [x] Add a transport selector (`Ethernet FINS/UDP` vs. `Direct USB NSX_CUSB`) so `FinsDiagDialog` can read CPU status (`0601`), PLC clock (`0701`), error log (`2102`), and `DM`/`CIO`/`WR`/`HR` memory over the front-panel USB cable `[Model: Gemini Neon → Gemini Hydrogen]`
+- [x] **PLC EtherNet/IP IP Recovery & Auto-Fill (`src/plc_usb_direct.py`, `src/usb_direct_dialog.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
+  - [x] Read the NJ301's configured EtherNet/IP IP address over USB and offer a one-click **"Copy IP to Main HMI"** action `[Model: Gemini Neon → Gemini Hydrogen]`
 
 ### 16.4 Live Bench Bring-Up Trace Logger (Phase 13.6 Aid) (`src/usb_transport.py`, `tools/usb_direct_tool.py`, `src/usb_direct_dialog.py`)
 - [ ] **Built-in Hex Frame & Win32 IOCTL Trace Logger (`src/usb_transport.py`, `tools/usb_direct_tool.py`, `src/usb_direct_dialog.py`) `[Model: Gemini Hydrogen]`:**
