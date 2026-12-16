@@ -107,6 +107,8 @@ class CustomizationMixin:
             clean_backend = str(connection_backend).strip().lower()
             if clean_backend in VALID_BACKENDS:
                 self._config["connection_backend"] = clean_backend
+                if hasattr(self, "_sync_conn_mode_combo"):
+                    self._sync_conn_mode_combo()
         self.apply_ui_customization(cfg, persist=True)
 
     @Slot()
@@ -240,6 +242,11 @@ class CustomizationMixin:
         self.btn_connect.setText(
             t("btn.disconnect", lang=clean_lang) if self.worker is not None else t("btn.connect", lang=clean_lang)
         )
+        if hasattr(self, "cbo_conn_mode"):
+            self.cbo_conn_mode.setItemText(0, t("conn_mode.sim", lang=clean_lang))
+            self.cbo_conn_mode.setItemText(1, t("conn_mode.native_cip", lang=clean_lang))
+            self.cbo_conn_mode.setItemText(2, t("conn_mode.aphyt", lang=clean_lang))
+            self.cbo_conn_mode.setToolTip(t("conn_mode.tooltip", lang=clean_lang))
         self.btn_record_csv.setText(
             t("btn.stop_recording", lang=clean_lang) if self._csv_file is not None else t("btn.record_csv", lang=clean_lang)
         )

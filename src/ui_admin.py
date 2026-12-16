@@ -209,6 +209,8 @@ class AdminMixin:
 
         self.cbo_tag_profile.setEnabled(perms.can_edit_tag_profile and is_idle)
         self.chk_sim_mode.setEnabled(perms.can_edit_connection and is_idle)
+        if hasattr(self, "cbo_conn_mode"):
+            self.cbo_conn_mode.setEnabled(perms.can_edit_connection and is_idle)
         self.line_plc_ip.setEnabled(
             perms.can_edit_connection and is_idle and (not self.chk_sim_mode.isChecked())
         )

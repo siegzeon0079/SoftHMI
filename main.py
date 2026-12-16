@@ -61,7 +61,7 @@ from hmi_designer import generate_theme_qss
 from hmi_widgets import AxisTravelBarWidget, HardwareTopologyWidget, ServoMotorGaugeWidget
 from i18n import t
 from lab_exercises import LabSessionTracker
-from plc_transport import DEFAULT_BACKEND
+from plc_transport import BACKEND_APHYT, BACKEND_NATIVE_CIP, DEFAULT_BACKEND
 from plc_worker import DEFAULT_TAG_PROFILE, MotionSimulator, PlcWorker, TelemetrySnapshot
 from sequence_runner import (
     DEFAULT_SEQUENCE,
@@ -301,6 +301,25 @@ class SoftHMIController(
         self.cbo_tag_profile = self._get(QComboBox, "cbo_tag_profile")
         self.line_plc_ip = self._get(QLineEdit, "line_plc_ip")
         self.chk_sim_mode = self._get(QCheckBox, "chk_sim_mode")
+        self.chk_sim_mode.setVisible(False)
+        self.cbo_conn_mode = QComboBox(self.chk_sim_mode.parentWidget())
+        self.cbo_conn_mode.setObjectName("cbo_conn_mode")
+        self.cbo_conn_mode.setMaximumWidth(168)
+        self.cbo_conn_mode.setToolTip(t("conn_mode.tooltip"))
+        self.cbo_conn_mode.addItem(t("conn_mode.sim"), "sim")
+        self.cbo_conn_mode.addItem(t("conn_mode.native_cip"), BACKEND_NATIVE_CIP)
+        self.cbo_conn_mode.addItem(t("conn_mode.aphyt"), BACKEND_APHYT)
+        header_lay = (
+            self.chk_sim_mode.parentWidget().layout()
+            if self.chk_sim_mode.parentWidget() is not None
+            else None
+        )
+        if header_lay is not None:
+            idx_sim = header_lay.indexOf(self.chk_sim_mode)
+            if idx_sim >= 0:
+                header_lay.insertWidget(idx_sim, self.cbo_conn_mode)
+            else:
+                header_lay.addWidget(self.cbo_conn_mode)
         self.btn_connect = self._get(QPushButton, "btn_connect")
         self.lbl_conn_status = self._get(QLabel, "lbl_conn_status")
         self.lbl_fault_banner = self._get(QLabel, "lbl_fault_banner")
@@ -682,6 +701,7 @@ class SoftHMIController(
     def _load_config_into_ui(self) -> None:
         self.line_plc_ip.setText(str(self._config.get("plc_ip", "192.168.250.1")))
         self.chk_sim_mode.setChecked(bool(self._config.get("sim_mode", True)))
+        self._sync_conn_mode_combo()
 
         profile = str(self._config.get("tag_profile", DEFAULT_TAG_PROFILE))
         idx = self.cbo_tag_profile.findText(profile)
@@ -767,6 +787,7 @@ class SoftHMIController(
         self.btn_stop_all_axes.clicked.connect(self._on_stop_all_axes_clicked)
         self.btn_manage_axes.clicked.connect(self._on_manage_axes_clicked)
         self.chk_sim_mode.toggled.connect(self._on_sim_mode_toggled)
+        self.cbo_conn_mode.currentIndexChanged.connect(self._on_conn_mode_changed)
         self.btn_connect.clicked.connect(self._on_connect_clicked)
 
         # Use clicked (not toggled) so programmatic feedback updates don't re-write the PLC
@@ -832,10 +853,40 @@ class SoftHMIController(
         self.btn_sim_toggle_ecat.clicked.connect(self._on_sim_toggle_ecat_clicked)
         self.btn_sim_toggle_estop.clicked.connect(self._on_sim_toggle_estop_clicked)
 
+    def _sync_conn_mode_combo(self) -> None:
+        """Align ``cbo_conn_mode`` with ``chk_sim_mode`` and ``connection_backend``."""
+        if not hasattr(self, "cbo_conn_mode"):
+            return
+        if self.chk_sim_mode.isChecked():
+            target = "sim"
+        else:
+            target = str(self._config.get("connection_backend", DEFAULT_BACKEND)).strip().lower()
+        idx = self.cbo_conn_mode.findData(target)
+        if idx < 0:
+            idx = self.cbo_conn_mode.findData(DEFAULT_BACKEND)
+        self.cbo_conn_mode.blockSignals(True)
+        if idx >= 0:
+            self.cbo_conn_mode.setCurrentIndex(idx)
+        self.cbo_conn_mode.blockSignals(False)
+
+    @Slot(int)
+    def _on_conn_mode_changed(self, _index: int) -> None:
+        mode = str(self.cbo_conn_mode.currentData() or "sim").strip().lower()
+        if self.worker is not None:
+            self._disconnect()
+        is_sim = mode == "sim"
+        if not is_sim:
+            self._config["connection_backend"] = mode
+        self.chk_sim_mode.blockSignals(True)
+        self.chk_sim_mode.setChecked(is_sim)
+        self.chk_sim_mode.blockSignals(False)
+        self._sync_sim_mode_ui(is_sim)
+
     @Slot(bool)
     def _on_sim_mode_toggled(self, checked: bool) -> None:
         if self.worker is not None:
             self._disconnect()
+        self._sync_conn_mode_combo()
         self._sync_sim_mode_ui(checked)
 
     def _sync_sim_mode_ui(self, sim_enabled: bool) -> None:
@@ -843,7 +894,12 @@ class SoftHMIController(
         self.line_plc_ip.setEnabled(
             perms.can_edit_connection and self.worker is None and (not sim_enabled)
         )
-        mode_label = "Simulation Mode" if sim_enabled else f"Live PLC ({self.line_plc_ip.text().strip()})"
+        backend = str(self._config.get("connection_backend", DEFAULT_BACKEND))
+        mode_label = (
+            "Simulation Mode"
+            if sim_enabled
+            else f"Live PLC ({self.line_plc_ip.text().strip()}, {backend})"
+        )
         self.statusbar.showMessage(f"Mode selected: {mode_label}")
 
     @Slot()
@@ -904,6 +960,7 @@ class SoftHMIController(
         self.btn_connect.setChecked(True)
         self.btn_connect.setText(t("btn.disconnect"))
         self.chk_sim_mode.setEnabled(False)
+        self.cbo_conn_mode.setEnabled(False)
         self.cbo_tag_profile.setEnabled(False)
         self.line_plc_ip.setEnabled(False)
         self.worker.start()
@@ -952,6 +1009,7 @@ class SoftHMIController(
         self.btn_connect.setText(t("btn.connect"))
         perms = get_permissions(self._active_role)
         self.chk_sim_mode.setEnabled(perms.can_edit_connection)
+        self.cbo_conn_mode.setEnabled(perms.can_edit_connection)
         self.cbo_tag_profile.setEnabled(perms.can_edit_tag_profile)
         self._sync_sim_mode_ui(self.chk_sim_mode.isChecked())
         self._set_status_pill("disconnected", t("conn.disconnected"))
@@ -983,6 +1041,7 @@ class SoftHMIController(
             self.btn_connect.setText(t("btn.connect"))
             perms = get_permissions(self._active_role)
             self.chk_sim_mode.setEnabled(perms.can_edit_connection)
+            self.cbo_conn_mode.setEnabled(perms.can_edit_connection)
             self.cbo_tag_profile.setEnabled(perms.can_edit_tag_profile)
             self._sync_sim_mode_ui(self.chk_sim_mode.isChecked())
             self._reset_lamps()

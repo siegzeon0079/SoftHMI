@@ -411,3 +411,80 @@ def test_live_axis_status_updates_do_not_shift_layout_and_escape_groupbox_ampers
     finally:
         ctrl.shutdown()
         ctrl.window.close()
+
+
+def test_connection_mode_selector_sync_roles_i18n_and_1024x720(qapp: Any, tmp_path: Path) -> None:
+    """cbo_conn_mode syncs with chk_sim_mode, backend config, roles, i18n, and 1024x720 header."""
+    from i18n import t
+    from main import SoftHMIController
+    from plc_transport import BACKEND_APHYT, BACKEND_NATIVE_CIP
+
+    ctrl = SoftHMIController(
+        save_on_exit=False,
+        config_path=tmp_path / "cfg.json",
+        alarm_history_path=tmp_path / "alarms.json",
+    )
+    try:
+        ctrl.window.resize(1024, 720)
+        ctrl.show()
+        qapp.processEvents()
+
+        # 1. chk_sim_mode hidden; cbo_conn_mode visible with 3 options
+        assert not ctrl.chk_sim_mode.isVisible()
+        assert ctrl.cbo_conn_mode.isVisible()
+        assert [ctrl.cbo_conn_mode.itemData(i) for i in range(ctrl.cbo_conn_mode.count())] == [
+            "sim",
+            BACKEND_NATIVE_CIP,
+            BACKEND_APHYT,
+        ]
+        assert ctrl.cbo_conn_mode.currentData() == "sim"
+
+        # 2. Selecting live backends updates chk_sim_mode, line_plc_ip, and connection_backend
+        ctrl.set_user_role("engineer", persist=False)
+        ctrl.cbo_conn_mode.setCurrentIndex(1)
+        assert not ctrl.chk_sim_mode.isChecked()
+        assert ctrl._config["connection_backend"] == BACKEND_NATIVE_CIP
+        assert ctrl.line_plc_ip.isEnabled()
+
+        ctrl.cbo_conn_mode.setCurrentIndex(2)
+        assert not ctrl.chk_sim_mode.isChecked()
+        assert ctrl._config["connection_backend"] == BACKEND_APHYT
+        assert ctrl.line_plc_ip.isEnabled()
+
+        ctrl.cbo_conn_mode.setCurrentIndex(0)
+        assert ctrl.chk_sim_mode.isChecked()
+        assert not ctrl.line_plc_ip.isEnabled()
+
+        # 3. Programmatic chk_sim_mode toggles stay synced with cbo_conn_mode
+        ctrl.chk_sim_mode.setChecked(False)
+        assert ctrl.cbo_conn_mode.currentData() == BACKEND_APHYT
+        ctrl.chk_sim_mode.setChecked(True)
+        assert ctrl.cbo_conn_mode.currentData() == "sim"
+
+        # 4. Role gating & connect/disconnect lock
+        ctrl.set_user_role("operator", persist=False)
+        assert not ctrl.cbo_conn_mode.isEnabled()
+        ctrl.set_user_role("engineer", persist=False)
+        assert ctrl.cbo_conn_mode.isEnabled()
+
+        ctrl.btn_connect.click()
+        qapp.processEvents()
+        assert not ctrl.cbo_conn_mode.isEnabled()
+        ctrl.btn_connect.click()
+        qapp.processEvents()
+        assert ctrl.cbo_conn_mode.isEnabled()
+
+        # 5. Live EN/ES retranslation & 1024x720 top-bar clearance
+        for lang in ("es", "en"):
+            ctrl.apply_language(lang, persist=False)
+            qapp.processEvents()
+            assert ctrl.cbo_conn_mode.itemText(0) == t("conn_mode.sim", lang=lang)
+            assert ctrl.cbo_conn_mode.itemText(1) == t("conn_mode.native_cip", lang=lang)
+            assert ctrl.cbo_conn_mode.itemText(2) == t("conn_mode.aphyt", lang=lang)
+            assert ctrl.cbo_conn_mode.width() > 0
+            assert not ctrl.cbo_conn_mode.geometry().intersects(ctrl.line_plc_ip.geometry())
+            assert not ctrl.cbo_conn_mode.geometry().intersects(ctrl.btn_connect.geometry())
+    finally:
+        ctrl.apply_language("en", persist=False)
+        ctrl.shutdown()
+        ctrl.window.close()

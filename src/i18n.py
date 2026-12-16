@@ -383,6 +383,10 @@ CATALOGS: dict[str, dict[str, str]] = {
         "btn.stage_view": "Stage View...",
         "dlg.stage_viz.title": "3-Axis Stage & Trajectory Visualizer",
         "dlg.stage_viz.clear_trail": "Clear Trail",
+        "conn_mode.sim": "Simulation",
+        "conn_mode.native_cip": "EtherNet/IP (Native)",
+        "conn_mode.aphyt": "EtherNet/IP (aphyt)",
+        "conn_mode.tooltip": "Connection Mode: Offline Simulation or Live Omron NJ301 EtherNet/IP CIP driver",
     },
     "es": {
         # Tabs
@@ -729,6 +733,10 @@ CATALOGS: dict[str, dict[str, str]] = {
         "btn.stage_view": "Vista Ejes...",
         "dlg.stage_viz.title": "Visualizador 3 Ejes y Trayectoria",
         "dlg.stage_viz.clear_trail": "Limpiar Traza",
+        "conn_mode.sim": "Simulación",
+        "conn_mode.native_cip": "EtherNet/IP (Nativo)",
+        "conn_mode.aphyt": "EtherNet/IP (aphyt)",
+        "conn_mode.tooltip": "Modo de Conexión: Simulación Offline o driver EtherNet/IP CIP en vivo para Omron NJ301",
     },
 }
 
