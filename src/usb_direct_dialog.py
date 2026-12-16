@@ -385,6 +385,45 @@ class UsbDirectDialog(QDialog):
         pn_btn_row.addStretch(1)
         pn_lay.addLayout(pn_btn_row)
         self.tab_usb.addTab(tab_pn, t("dlg.usb_direct.tab_pn_editor"))
+
+        tab_status = QWidget()
+        st_lay = QVBoxLayout(tab_status)
+        st_top = QHBoxLayout()
+        self.btn_status_refresh = QPushButton(t("dlg.usb_direct.status_refresh"))
+        self.lbl_g5_identity = QLabel("G5 Identity: —")
+        self.lbl_g5_identity.setStyleSheet("font-weight: 600; color: #e2e8f0;")
+        st_top.addWidget(self.btn_status_refresh)
+        st_top.addWidget(self.lbl_g5_identity, 1)
+        st_lay.addLayout(st_top)
+
+        self.lbl_g5_fault_banner = QLabel(t("dlg.usb_direct.status_normal"))
+        self.lbl_g5_fault_banner.setWordWrap(True)
+        self.lbl_g5_fault_banner.setStyleSheet(
+            "padding: 6px 10px; border-radius: 4px; background: #064e3b; color: #6ee7b7; font-weight: 600;"
+        )
+        st_lay.addWidget(self.lbl_g5_fault_banner)
+
+        self.lbl_g5_cia402 = QLabel("CiA 402 (6041h): — | Statusword 1 (4000h): —")
+        self.lbl_g5_cia402.setWordWrap(True)
+        st_lay.addWidget(self.lbl_g5_cia402)
+
+        self.lbl_g5_sto_io = QLabel("CN8 STO / CN1 I/O (60FDh): —")
+        self.lbl_g5_sto_io.setWordWrap(True)
+        st_lay.addWidget(self.lbl_g5_sto_io)
+
+        self.tbl_alarm_history = QTableWidget(0, 4)
+        self.tbl_alarm_history.setHorizontalHeaderLabels(["Slot", "Code", "Fault", "Corrective Action"])
+        self.tbl_alarm_history.setAlternatingRowColors(True)
+        self.tbl_alarm_history.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.tbl_alarm_history.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        st_hdr = self.tbl_alarm_history.horizontalHeader()
+        st_hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        st_hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        st_hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        st_hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        st_lay.addWidget(self.tbl_alarm_history, 1)
+        self.tab_usb.addTab(tab_status, t("dlg.usb_direct.tab_status"))
+
         root.addWidget(self.tab_usb, 1)
 
         progress_row = QHBoxLayout()
@@ -423,6 +462,7 @@ class UsbDirectDialog(QDialog):
         self.btn_pn_save_eeprom.clicked.connect(self._on_pn_save_eeprom_clicked)
         self.btn_pn_apply_config.clicked.connect(self._on_pn_apply_config_clicked)
         self.btn_pn_factory_restore.clicked.connect(self._on_pn_factory_restore_clicked)
+        self.btn_status_refresh.clicked.connect(self._on_status_refresh_clicked)
         self.btn_cancel_op.clicked.connect(self._on_cancel_op_clicked)
         self.chk_auto_refresh.toggled.connect(self._on_auto_refresh_toggled)
         self.chk_mock_bench.toggled.connect(self._on_mock_bench_toggled)
@@ -456,6 +496,7 @@ class UsbDirectDialog(QDialog):
             self.btn_pn_save_eeprom,
             self.btn_pn_apply_config,
             self.btn_pn_factory_restore,
+            self.btn_status_refresh,
         ):
             w.setEnabled(not busy)
         self.btn_cancel_op.setEnabled(busy)
@@ -764,6 +805,70 @@ class UsbDirectDialog(QDialog):
             self.txt_output.setPlainText(msg)
 
         self._start_async_op("Factory Restore", _work, _done)
+
+    @Slot()
+    def _on_status_refresh_clicked(self) -> None:
+        dev = self._selected_device()
+        if dev is None:
+            self.txt_output.setPlainText("No Omron USB device selected.")
+            return
+
+        def _work(progress_cb: Callable[[int, int, str], None], cancel_check: Callable[[], bool]) -> Any:
+            if cancel_check():
+                raise UsbOperationCancelledError("G5 status read cancelled.")
+            tr: UsbDirectTransport | None = None
+            try:
+                tr = self._open_device_transport(dev)
+                progress_cb(1, 1, "Read G5 Status & Alarms")
+                return G5UsbDirectClient(tr).read_live_status()
+            finally:
+                if tr is not None:
+                    tr.close()
+
+        def _done(st: Any) -> None:
+            info = st.info
+            self.lbl_g5_identity.setText(
+                f"{info.model} | FW: {info.firmware} | Unit Ver: {info.unit_version} | Serial: 0x{info.serial_number:08X}"
+            )
+            if info.active_alarm_code:
+                fault_msg = f"[{st.active_alarm_code_str}] {st.active_alarm_name}"
+                if st.active_alarm_action:
+                    fault_msg += f" — {st.active_alarm_action}"
+                self.lbl_g5_fault_banner.setText(fault_msg)
+                self.lbl_g5_fault_banner.setStyleSheet(
+                    "padding: 6px 10px; border-radius: 4px; background: #7f1d1d; color: #fecaca; font-weight: 700;"
+                )
+            else:
+                self.lbl_g5_fault_banner.setText(t("dlg.usb_direct.status_normal"))
+                self.lbl_g5_fault_banner.setStyleSheet(
+                    "padding: 6px 10px; border-radius: 4px; background: #064e3b; color: #6ee7b7; font-weight: 600;"
+                )
+
+            flags = ", ".join(st.statusword1.active_flags()) or "None"
+            self.lbl_g5_cia402.setText(
+                f"CiA 402 (6041h=0x{st.cia402.raw:04X}): {st.cia402.state_name} | "
+                f"Statusword 1 (4000h=0x{st.statusword1.raw:04X}): {flags}"
+            )
+            di = st.digital_inputs
+            sto_txt = "STO ACTIVE (SF1/SF2 Open)" if di.sto_active else "STO OK (SF1+SF2 Closed)"
+            self.lbl_g5_sto_io.setText(
+                f"CN8 STO: {sto_txt} (SF1={int(di.sf1)}, SF2={int(di.sf2)}, EDM={int(di.edm)}) | "
+                f"CN1: POT={int(di.pot_in)}, NOT={int(di.not_in)}, HOME={int(di.home_dec)}, STOP={int(di.stop_in)}, BKIR={int(di.bkir)}"
+            )
+            hist = st.alarm_history
+            self.tbl_alarm_history.setRowCount(len(hist))
+            for r, entry in enumerate(hist):
+                vals = (
+                    str(entry["slot"]),
+                    str(entry.get("code_str", f"0x{entry['code']:04X}")),
+                    str(entry["name"]),
+                    str(entry.get("action", "")),
+                )
+                for c, txt in enumerate(vals):
+                    self.tbl_alarm_history.setItem(r, c, QTableWidgetItem(txt))
+            self.lbl_op_status.setText(f"G5 status updated ({len(hist)} history entries).")
+
+        self._start_async_op("Read G5 Status & Alarms", _work, _done)
 
     @staticmethod
     def _device_signature(devices: list[OmronUsbDevice]) -> list[tuple[Any, ...]]:

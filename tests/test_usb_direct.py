@@ -893,3 +893,54 @@ def test_g5_usb_torque_cap_and_factory_cn1_presets_and_cli(
         assert (tmp_path / "logs" / "g5_factory_cn1_pre_backup.json").is_file()
     finally:
         dlg.close()
+
+
+def test_g5_usb_live_status_and_alarm_history_tab(qapp: Any, wait_until: Any) -> None:
+    from error_codes import format_g5_alarm_code
+    from g5_usb_direct import G5UsbDirectClient
+    from i18n import set_language
+    from usb_direct_dialog import UsbDirectDialog
+    from usb_transport import MockUsbBench
+
+    assert format_g5_alarm_code(0) == "Normal"
+    assert format_g5_alarm_code(0xF727) == "E.27.7"
+    assert format_g5_alarm_code(0xF016) == "E.16.0"
+    assert format_g5_alarm_code(0x2707) == "0x2707"
+
+    bench = MockUsbBench()
+    bench.active_alarm = 0xF727
+    bench.g5_params[(0x60FD, 0)] = 0  # SF1/SF2 open -> STO ACTIVE
+    tr = bench.create_transport()
+    tr.open("mock://usb/g5_kn02h")
+    client = G5UsbDirectClient(tr)
+
+    try:
+        set_language("en")
+        st_en = client.read_live_status()
+        assert st_en.active_alarm_code_str == "E.27.7"
+        assert "Error 27.7" in st_en.active_alarm_name
+        assert st_en.active_alarm_action != ""
+        assert st_en.digital_inputs.sto_active is True
+        assert st_en.alarm_history[0]["code_str"] == "E.27.7"
+
+        set_language("es")
+        st_es = client.read_live_status()
+        assert "Error G5 27.7" in st_es.active_alarm_name
+        assert "alimentación" in st_es.active_alarm_action
+    finally:
+        set_language("en")
+
+    # Dialog Tab 2 refresh populates identity, fault banner, CiA 402, STO I/O, and alarm history
+    dlg = UsbDirectDialog(enumerator=lambda: [], mock_bench=True)
+    try:
+        dlg._mock_bench.active_alarm = 0xF016
+        dlg._mock_bench.g5_params[(0x60FD, 0)] = (1 << 27) | (1 << 28)  # STO OK
+        dlg.tbl_devices.selectRow(0)
+        dlg._on_status_refresh_clicked()
+        assert wait_until(lambda: dlg.tbl_alarm_history.rowCount() == 2 and dlg._worker is None)
+        assert "E.16.0" in dlg.lbl_g5_fault_banner.text()
+        assert "STO OK" in dlg.lbl_g5_sto_io.text()
+        assert "Switch ON Disabled" in dlg.lbl_g5_cia402.text()
+        assert dlg.tbl_alarm_history.item(0, 1).text() == "E.27.7"
+    finally:
+        dlg.close()

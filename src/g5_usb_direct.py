@@ -14,7 +14,7 @@ import struct
 from typing import Any, Callable
 
 from drive_snapshots import DriveSnapshot, save_drive_snapshot
-from error_codes import decode_g5_sub_error
+from error_codes import decode_g5_sub_error, format_g5_alarm_code
 from g5_catalog import (
     G5_MAGIC_CONFIG_APPLY,
     G5_MAGIC_RESTORE_DEFAULTS,
@@ -22,6 +22,14 @@ from g5_catalog import (
     decode_unit_version,
     lookup_drive_by_product_code,
     validate_sdo_write,
+)
+from g5_decoders import (
+    CiA402Status,
+    G5DigitalInputs,
+    G5Statusword1,
+    decode_cia402_statusword,
+    decode_g5_digital_inputs,
+    decode_g5_statusword1,
 )
 from smc2_reader import pn_to_coe
 from usb_transport import UsbDirectTransport, UsbOperationCancelledError, UsbTransportError
@@ -164,6 +172,20 @@ class G5UsbDriveInfo:
     alarm_text: str
 
 
+@dataclass(frozen=True)
+class G5UsbLiveStatus:
+    """Live CN7 USB drive identity, decoded CiA 402/STO I/O status, and alarm history."""
+
+    info: G5UsbDriveInfo
+    cia402: CiA402Status
+    statusword1: G5Statusword1
+    digital_inputs: G5DigitalInputs
+    active_alarm_code_str: str
+    active_alarm_name: str
+    active_alarm_action: str
+    alarm_history: list[dict[str, Any]]
+
+
 class G5UsbDirectClient:
     """Standalone Accurax G5 CN7 USB client over :class:`~usb_transport.UsbDirectTransport`."""
 
@@ -270,11 +292,38 @@ class G5UsbDirectClient:
                 {
                     "slot": slot,
                     "code": code,
+                    "code_str": format_g5_alarm_code(code),
                     "name": decoded.name if decoded else f"0x{code:04X}",
                     "action": decoded.action if decoded else "",
                 }
             )
         return entries
+
+    def read_live_status(self) -> G5UsbLiveStatus:
+        """Read drive info, ``4000h``/``60FDh`` statuswords, and decoded alarm history over USB."""
+        info = self.read_drive_info()
+        sw1_raw = self.read_parameter("4000:00")
+        di_raw = self.read_parameter("60FD:00")
+        history = self.read_alarm_history()
+
+        cia402 = decode_cia402_statusword(info.statusword)
+        sw1 = decode_g5_statusword1(sw1_raw)
+        di = decode_g5_digital_inputs(di_raw)
+
+        alarm_info = decode_g5_sub_error(info.active_alarm_code) if info.active_alarm_code else None
+        code_str = format_g5_alarm_code(info.active_alarm_code)
+        alarm_name = alarm_info.name if alarm_info is not None else info.alarm_text
+        alarm_action = alarm_info.action if alarm_info is not None else ""
+        return G5UsbLiveStatus(
+            info=info,
+            cia402=cia402,
+            statusword1=sw1,
+            digital_inputs=di,
+            active_alarm_code_str=code_str,
+            active_alarm_name=alarm_name,
+            active_alarm_action=alarm_action,
+            alarm_history=history,
+        )
 
     def write_parameter(self, param_code: str, value: int, *, servo_on: bool = False) -> None:
         """Write a G5 parameter over USB (blocked unless ``allow_hardware_writes=True`` and Servo OFF)."""
