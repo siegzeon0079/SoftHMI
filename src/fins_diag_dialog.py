@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+import threading
 from typing import Any, Callable
 
 from PySide6.QtCore import QThread, Signal, Slot
@@ -22,6 +23,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+import shiboken6
 
 from fins_diag import FINS_AREA_CODES, FINS_DEFAULT_PORT, FinsDiagnosticClient
 from i18n import t
@@ -117,6 +119,13 @@ class _FinsQueryThread(QThread):
         self._addr = int(addr)
         self._count = int(count)
         self._read_memory = bool(read_memory)
+        self._cancel_event = threading.Event()
+
+    def request_cancel(self) -> None:
+        self._cancel_event.set()
+
+    def is_cancelled(self) -> bool:
+        return self._cancel_event.is_set()
 
     def run(self) -> None:
         try:
@@ -145,9 +154,11 @@ class _FinsQueryThread(QThread):
                         self._count,
                         read_memory=self._read_memory,
                     )
-            self.finished_result.emit(res)
+            if not self._cancel_event.is_set():
+                self.finished_result.emit(res)
         except Exception as exc:
-            self.finished_result.emit({"ok": False, "error": str(exc)})
+            if not self._cancel_event.is_set():
+                self.finished_result.emit({"ok": False, "error": str(exc)})
 
 
 class FinsDiagDialog(QDialog):
@@ -171,6 +182,8 @@ class FinsDiagDialog(QDialog):
         self._usb_enumerator = usb_enumerator
         self._usb_transport_factory = usb_transport_factory
         self._thread: _FinsQueryThread | None = None
+        self._detached_threads: list[_FinsQueryThread] = []
+        self._closing: bool = False
 
         root = QVBoxLayout(self)
         root.setSpacing(10)
@@ -343,6 +356,9 @@ class FinsDiagDialog(QDialog):
 
     @Slot(dict)
     def _on_thread_finished(self, res: dict[str, Any]) -> None:
+        self._thread = None
+        if self._closing or not shiboken6.isValid(self):
+            return
         self.cbo_transport.setEnabled(True)
         self.btn_refresh.setEnabled(True)
         self.btn_read_mem.setEnabled(True)
@@ -400,7 +416,31 @@ class FinsDiagDialog(QDialog):
                 self.tbl_memory.setItem(i, 3, QTableWidgetItem(str(i16)))
         self.lbl_status.setText("FINS diagnostics updated." + sim_tag)
 
+    def _shutdown_thread(self) -> None:
+        self._closing = True
+        th = self._thread
+        if th is not None:
+            try:
+                th.finished_result.disconnect(self._on_thread_finished)
+            except Exception:
+                pass
+            if th.isRunning():
+                th.request_cancel()
+                if not th.wait(2500):
+                    th.setParent(None)
+                    self._detached_threads.append(th)
+                    th.finished.connect(
+                        lambda t=th: (
+                            self._detached_threads.remove(t) if t in self._detached_threads else None,
+                            t.deleteLater(),
+                        )
+                    )
+            self._thread = None
+
+    def reject(self) -> None:
+        self._shutdown_thread()
+        super().reject()
+
     def closeEvent(self, event: QCloseEvent) -> None:
-        if self._thread is not None and self._thread.isRunning():
-            self._thread.wait(2500)
+        self._shutdown_thread()
         super().closeEvent(event)

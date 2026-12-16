@@ -821,6 +821,20 @@ class G5UsbDirectClient:
         torque_tenths = max(1, min(300, int(round(torque * 10.0))))
         rpm_int = 0 if dir_int == 0 else max(1, min(100, int(round(rpm))))
 
+        if dir_int != 0:
+            info = self.read_drive_info()
+            cia = decode_cia402_statusword(info.statusword)
+            if info.active_alarm_code != 0 or cia.fault:
+                raise UsbTransportError(
+                    f"Refusing USB bench jog: drive has active fault ({info.alarm_text})."
+                )
+            di_raw = self.read_parameter("60FD:00")
+            di = decode_g5_digital_inputs(di_raw)
+            if di.sto_active:
+                raise UsbTransportError(
+                    "Refusing USB bench jog: CN8 STO safety input is active (SF1/SF2 open)."
+                )
+
         # Enforce torque cap in 60E0h / 60E1h before issuing the bench jog command
         self.write_parameter("60E0:00", torque_tenths, servo_on=False)
         self.write_parameter("60E1:00", torque_tenths, servo_on=False)

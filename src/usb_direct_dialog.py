@@ -7,7 +7,7 @@ import sys
 import threading
 from typing import Any, Callable
 
-from PySide6.QtCore import Qt, QThread, QTimer, Signal, Slot
+from PySide6.QtCore import QEvent, QObject, Qt, QThread, QTimer, Signal, Slot
 from PySide6.QtGui import QCloseEvent, QColor, QHideEvent, QShowEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+import shiboken6
 
 from app_paths import writable_app_dir
 from drive_snapshots import (
@@ -269,6 +270,9 @@ class UsbDirectDialog(QDialog):
         self._devices: list[OmronUsbDevice] = []
         self._last_device_sig: list[tuple[Any, ...]] | None = None
         self._worker: _UsbOperationThread | None = None
+        self._detached_workers: list[_UsbOperationThread] = []
+        self._closing: bool = False
+        self._op_use_mock: bool = bool(mock_bench)
         self._on_op_success: Callable[[Any], None] | None = None
         self._jog_active: bool = False
         self._pending_jog_stop: bool = False
@@ -547,6 +551,10 @@ class UsbDirectDialog(QDialog):
         self.chk_mock_bench.toggled.connect(self._on_mock_bench_toggled)
         self.chk_trace_log.toggled.connect(self._on_trace_log_toggled)
         self.btn_close.clicked.connect(self.close)
+        self.tab_usb.currentChanged.connect(self._on_tab_changed)
+        self.installEventFilter(self)
+        self.btn_usb_jog_rev.installEventFilter(self)
+        self.btn_usb_jog_fwd.installEventFilter(self)
 
         self.refresh_devices()
         self._sync_usb_jog_controls()
@@ -583,6 +591,11 @@ class UsbDirectDialog(QDialog):
             self.btn_status_refresh,
         ):
             w.setEnabled(not busy)
+        if busy:
+            self.btn_usb_jog_rev.setEnabled(False)
+            self.btn_usb_jog_fwd.setEnabled(False)
+        else:
+            self._sync_usb_jog_controls()
         self.btn_copy_ip_hmi.setEnabled((not busy) and bool(self._last_recovered_plc_ip))
         self.btn_cancel_op.setEnabled(busy)
         self.progress_bar.setVisible(busy)
@@ -596,8 +609,11 @@ class UsbDirectDialog(QDialog):
         work_fn: Callable[[Callable[[int, int, str], None], Callable[[], bool]], Any],
         on_success: Callable[[Any], None],
     ) -> bool:
+        if self._closing or not shiboken6.isValid(self):
+            return False
         if self._worker is not None and self._worker.isRunning():
             return False
+        self._op_use_mock = bool(self.chk_mock_bench.isChecked())
         self._on_op_success = on_success
         self._set_busy(True)
         self.progress_bar.setRange(0, 0)
@@ -612,6 +628,8 @@ class UsbDirectDialog(QDialog):
 
     @Slot(int, int, str)
     def _on_worker_progress(self, current: int, total: int, label: str) -> None:
+        if self._closing or not shiboken6.isValid(self):
+            return
         if total > 0:
             self.progress_bar.setRange(0, total)
             self.progress_bar.setValue(min(current, total))
@@ -624,11 +642,16 @@ class UsbDirectDialog(QDialog):
         on_success = self._on_op_success
         self._on_op_success = None
         self._worker = None
+        if self._closing or not shiboken6.isValid(self):
+            return
         self._set_busy(False)
         if res.get("cancelled"):
             msg = t("dlg.usb_direct.op_cancelled")
             self.lbl_op_status.setText(msg)
             self.txt_output.setPlainText(msg)
+            if self._pending_jog_stop:
+                self._pending_jog_stop = False
+                self._on_usb_jog_stop_clicked()
             return
         if not res.get("ok"):
             err = str(res.get("error", "USB operation failed."))
@@ -655,7 +678,7 @@ class UsbDirectDialog(QDialog):
 
     def _effective_allow_writes(self, tr: UsbDirectTransport) -> bool:
         return self._allow_hardware_writes or (
-            self.chk_mock_bench.isChecked() and isinstance(unwrap_usb_transport(tr), MockUsbTransport)
+            self._op_use_mock and isinstance(unwrap_usb_transport(tr), MockUsbTransport)
         )
 
     @property
@@ -1054,6 +1077,7 @@ class UsbDirectDialog(QDialog):
 
     @Slot(bool)
     def _on_mock_bench_toggled(self, checked: bool) -> None:
+        self._op_use_mock = bool(checked)
         self._last_device_sig = None
         self.refresh_devices()
         self._sync_usb_jog_controls()
@@ -1087,7 +1111,6 @@ class UsbDirectDialog(QDialog):
         rpm = float(self.spin_usb_jog_rpm.value())
         torque = float(self.spin_usb_jog_torque.value())
         use_mock = self.chk_mock_bench.isChecked()
-        self._jog_active = True
 
         def _work(progress_cb: Callable[[int, int, str], None], cancel_check: Callable[[], bool]) -> dict[str, Any]:
             if cancel_check():
@@ -1119,7 +1142,8 @@ class UsbDirectDialog(QDialog):
             self.lbl_op_status.setText(msg)
             self.txt_output.setPlainText(msg)
 
-        self._start_async_op("USB Bench Jog", _work, _done)
+        if self._start_async_op("USB Bench Jog", _work, _done):
+            self._jog_active = True
 
     @Slot()
     def _on_usb_jog_released(self) -> None:
@@ -1178,11 +1202,68 @@ class UsbDirectDialog(QDialog):
         if self.chk_auto_refresh.isChecked():
             self._hotplug_timer.start()
 
-    def hideEvent(self, event: QHideEvent) -> None:
-        self._hotplug_timer.stop()
+    @Slot(int)
+    def _on_tab_changed(self, _index: int) -> None:
         if self._jog_active:
             self._on_usb_jog_stop_clicked()
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if self._jog_active:
+            etype = event.type()
+            if watched is self and etype in (
+                QEvent.Type.WindowDeactivate,
+                QEvent.Type.FocusOut,
+                QEvent.Type.Hide,
+            ):
+                self._on_usb_jog_released()
+            elif watched in (self.btn_usb_jog_rev, self.btn_usb_jog_fwd) and etype in (
+                QEvent.Type.FocusOut,
+                QEvent.Type.Leave,
+                QEvent.Type.Hide,
+            ):
+                self._on_usb_jog_released()
+        return super().eventFilter(watched, event)
+
+    def _send_sync_jog_stop(self) -> None:
+        self._jog_active = False
+        self._pending_jog_stop = False
+        dev = self._selected_device()
+        if dev is None:
+            return
+        tr: UsbDirectTransport | None = None
+        try:
+            tr = self._open_device_transport(dev)
+            is_mock_tr = self._op_use_mock and isinstance(unwrap_usb_transport(tr), MockUsbTransport)
+            client = G5UsbDirectClient(
+                tr,
+                allow_hardware_writes=self._allow_hardware_writes or is_mock_tr,
+            )
+            client.bench_test_jog_stop(
+                hardware_trace_verified=self._hardware_trace_verified or is_mock_tr,
+            )
+        except Exception:
+            pass
+        finally:
+            if tr is not None:
+                try:
+                    tr.close()
+                except Exception:
+                    pass
+
+    def hideEvent(self, event: QHideEvent) -> None:
+        self._hotplug_timer.stop()
+        if not self._closing and self._jog_active:
+            self._on_usb_jog_stop_clicked()
         super().hideEvent(event)
+
+    def _on_hotplug_native_refresh(self) -> None:
+        if (
+            not self._closing
+            and shiboken6.isValid(self)
+            and self.isVisible()
+            and (self._worker is None or not self._worker.isRunning())
+        ):
+            self.refresh_devices(silent=True)
 
     def nativeEvent(self, eventType: Any, message: Any) -> tuple[bool, int]:
         if sys.platform == "win32" and self.chk_auto_refresh.isChecked():
@@ -1199,13 +1280,13 @@ class UsbDirectDialog(QDialog):
                     DBT_DEVICEARRIVAL,
                     DBT_DEVICEREMOVECOMPLETE,
                 ):
-                    QTimer.singleShot(150, lambda: self.refresh_devices(silent=True))
+                    QTimer.singleShot(150, self, self._on_hotplug_native_refresh)
             except Exception:
                 pass
         return super().nativeEvent(eventType, message)
 
     def _create_device_transport(self, dev: OmronUsbDevice) -> UsbDirectTransport:
-        if self.chk_mock_bench.isChecked():
+        if self._op_use_mock:
             tr: UsbDirectTransport = self._mock_bench.create_transport("mock")
         else:
             backend = "pyusb" if dev.driver_service.upper() in ("WINUSB", "LIBUSBK", "LIBUSB0") else "win32"
@@ -1736,11 +1817,39 @@ class UsbDirectDialog(QDialog):
 
         self._start_async_op("Read target G5 parameters", _read_target, _after_read)
 
-    def closeEvent(self, event: QCloseEvent) -> None:
+    def _shutdown_dialog(self) -> None:
+        self._closing = True
         self._hotplug_timer.stop()
-        if self._jog_active:
-            self._on_usb_jog_stop_clicked()
-        if self._worker is not None and self._worker.isRunning():
-            self._worker.request_cancel()
-            self._worker.wait(2500)
+        worker = self._worker
+        if worker is not None:
+            try:
+                worker.progress.disconnect(self._on_worker_progress)
+            except Exception:
+                pass
+            try:
+                worker.finished_result.disconnect(self._on_worker_finished)
+            except Exception:
+                pass
+            if worker.isRunning():
+                worker.request_cancel()
+                if not worker.wait(2500):
+                    worker.setParent(None)
+                    self._detached_workers.append(worker)
+                    worker.finished.connect(
+                        lambda w=worker: (
+                            self._detached_workers.remove(w) if w in self._detached_workers else None,
+                            w.deleteLater(),
+                        )
+                    )
+            self._worker = None
+        self._on_op_success = None
+        if self._jog_active or self._pending_jog_stop:
+            self._send_sync_jog_stop()
+
+    def reject(self) -> None:
+        self._shutdown_dialog()
+        super().reject()
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        self._shutdown_dialog()
         super().closeEvent(event)
