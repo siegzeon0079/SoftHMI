@@ -18,7 +18,7 @@ from fins_diag import (
     unpack_fins_header,
 )
 from usb_discovery import OmronUsbDevice
-from usb_transport import UsbDirectTransport, UsbTransportError
+from usb_transport import UsbDirectTransport, UsbDriverNotReadyError, UsbTransportError
 
 
 class PlcUsbDirectClient:
@@ -139,6 +139,19 @@ class PlcUsbDirectClient:
         if len(data) < needed:
             raise FinsError(f"Truncated FINS/USB 0101 reply ({len(data)} bytes).")
         return list(struct.unpack_from(f">{int(count)}H", data, 0))
+
+
+def discover_plc_usb_target(devices: list[OmronUsbDevice]) -> tuple[OmronUsbDevice, str, str]:
+    """Select the first Omron SYSMAC PLC (``PID_005B``) and return ``(device, backend, target)``."""
+    dev = next(
+        (d for d in devices if d.device_kind == "sysmac_plc" or d.pid == 0x005B),
+        None,
+    )
+    if dev is None:
+        raise UsbDriverNotReadyError("No Omron SYSMAC PLC (NSX_CUSB) USB device detected.")
+    backend = "pyusb" if dev.driver_service.upper() in ("WINUSB", "LIBUSBK", "LIBUSB0") else "win32"
+    target = dev.interface_path or f"{dev.vid:04x}:{dev.pid:04x}"
+    return dev, backend, target
 
 
 def probe_usb_device(

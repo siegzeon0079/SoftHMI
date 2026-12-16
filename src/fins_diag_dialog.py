@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Callable
 
 from PySide6.QtCore import QThread, Signal, Slot
 from PySide6.QtGui import QCloseEvent
@@ -25,6 +25,9 @@ from PySide6.QtWidgets import (
 
 from fins_diag import FINS_AREA_CODES, FINS_DEFAULT_PORT, FinsDiagnosticClient
 from i18n import t
+from plc_usb_direct import PlcUsbDirectClient, discover_plc_usb_target
+from usb_discovery import OmronUsbDevice, enumerate_omron_usb_devices
+from usb_transport import MockUsbBench, UsbDirectTransport, create_usb_transport
 
 
 def _build_sim_fins_result(
@@ -51,8 +54,42 @@ def _build_sim_fins_result(
     }
 
 
+def _query_fins_via_client(
+    client: Any,
+    area: str,
+    addr: int,
+    count: int,
+    *,
+    read_memory: bool,
+) -> dict[str, Any]:
+    st = client.read_cpu_status()
+    clk = client.read_clock()
+    errs = client.read_error_log(count=10)
+    words = client.read_memory_words(area, addr, count) if read_memory else []
+    return {
+        "ok": True,
+        "error": "",
+        "mode_name": st.mode_name,
+        "status_name": st.status_name,
+        "fatal_flags": st.fatal_error_flags,
+        "non_fatal_flags": st.non_fatal_error_flags,
+        "clock_str": clk.iso_string(),
+        "errors": [
+            {
+                "code": f"0x{e.error_code:04X}",
+                "detail": f"0x{e.detail:04X}",
+                "timestamp": e.timestamp,
+            }
+            for e in errs
+        ],
+        "area": area,
+        "addr": addr,
+        "words": words,
+    }
+
+
 class _FinsQueryThread(QThread):
-    """Background worker for non-blocking FINS/UDP diagnostic queries."""
+    """Background worker for non-blocking FINS/UDP or FINS-over-USB diagnostic queries."""
 
     finished_result = Signal(dict)
 
@@ -61,6 +98,9 @@ class _FinsQueryThread(QThread):
         ip: str,
         port: int,
         *,
+        transport_mode: str = "udp",
+        usb_enumerator: Callable[[], list[OmronUsbDevice]] = enumerate_omron_usb_devices,
+        usb_transport_factory: Callable[[str], UsbDirectTransport] = create_usb_transport,
         area: str = "DM",
         addr: int = 0,
         count: int = 8,
@@ -70,6 +110,9 @@ class _FinsQueryThread(QThread):
         super().__init__(parent)
         self._ip = ip
         self._port = int(port)
+        self._transport_mode = str(transport_mode or "udp").strip().lower()
+        self._usb_enumerator = usb_enumerator
+        self._usb_transport_factory = usb_transport_factory
         self._area = area
         self._addr = int(addr)
         self._count = int(count)
@@ -77,43 +120,38 @@ class _FinsQueryThread(QThread):
 
     def run(self) -> None:
         try:
-            with FinsDiagnosticClient(self._ip, port=self._port, timeout=2.0) as client:
-                st = client.read_cpu_status()
-                clk = client.read_clock()
-                errs = client.read_error_log(count=10)
-                words = (
-                    client.read_memory_words(self._area, self._addr, self._count)
-                    if self._read_memory
-                    else []
-                )
-            self.finished_result.emit(
-                {
-                    "ok": True,
-                    "error": "",
-                    "mode_name": st.mode_name,
-                    "status_name": st.status_name,
-                    "fatal_flags": st.fatal_error_flags,
-                    "non_fatal_flags": st.non_fatal_error_flags,
-                    "clock_str": clk.iso_string(),
-                    "errors": [
-                        {
-                            "code": f"0x{e.error_code:04X}",
-                            "detail": f"0x{e.detail:04X}",
-                            "timestamp": e.timestamp,
-                        }
-                        for e in errs
-                    ],
-                    "area": self._area,
-                    "addr": self._addr,
-                    "words": words,
-                }
-            )
+            if self._transport_mode == "usb":
+                _dev, backend, target = discover_plc_usb_target(list(self._usb_enumerator()))
+                tr: UsbDirectTransport | None = None
+                try:
+                    tr = self._usb_transport_factory(backend)
+                    tr.open(target, timeout=2.0)
+                    res = _query_fins_via_client(
+                        PlcUsbDirectClient(tr),
+                        self._area,
+                        self._addr,
+                        self._count,
+                        read_memory=self._read_memory,
+                    )
+                finally:
+                    if tr is not None:
+                        tr.close()
+            else:
+                with FinsDiagnosticClient(self._ip, port=self._port, timeout=2.0) as client:
+                    res = _query_fins_via_client(
+                        client,
+                        self._area,
+                        self._addr,
+                        self._count,
+                        read_memory=self._read_memory,
+                    )
+            self.finished_result.emit(res)
         except Exception as exc:
             self.finished_result.emit({"ok": False, "error": str(exc)})
 
 
 class FinsDiagDialog(QDialog):
-    """Non-modal Omron FINS/UDP (9600/UDP) diagnostic & memory viewer dialog."""
+    """Non-modal Omron FINS/UDP (9600/UDP) & Direct USB (NSX_CUSB) diagnostic dialog."""
 
     def __init__(
         self,
@@ -121,21 +159,35 @@ class FinsDiagDialog(QDialog):
         *,
         sim_mode: bool = True,
         port: int = FINS_DEFAULT_PORT,
+        transport_mode: str = "udp",
+        usb_enumerator: Callable[[], list[OmronUsbDevice]] = enumerate_omron_usb_devices,
+        usb_transport_factory: Callable[[str], UsbDirectTransport] = create_usb_transport,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle(t("dlg.fins_diag.title"))
-        self.setMinimumSize(720, 480)
+        self.setMinimumSize(780, 480)
         self._sim_mode = bool(sim_mode)
+        self._usb_enumerator = usb_enumerator
+        self._usb_transport_factory = usb_transport_factory
         self._thread: _FinsQueryThread | None = None
 
         root = QVBoxLayout(self)
         root.setSpacing(10)
 
         top_bar = QHBoxLayout()
+        top_bar.addWidget(QLabel(t("dlg.fins_diag.transport")))
+        self.cbo_transport = QComboBox()
+        self.cbo_transport.addItem(t("dlg.fins_diag.transport_udp"), "udp")
+        self.cbo_transport.addItem(t("dlg.fins_diag.transport_usb"), "usb")
+        idx_mode = self.cbo_transport.findData(str(transport_mode or "udp").strip().lower())
+        if idx_mode >= 0:
+            self.cbo_transport.setCurrentIndex(idx_mode)
+        top_bar.addWidget(self.cbo_transport)
+
         top_bar.addWidget(QLabel("PLC IP:"))
         self.line_ip = QLineEdit(str(ip_address or "192.168.250.1").strip())
-        self.line_ip.setMinimumWidth(140)
+        self.line_ip.setMinimumWidth(130)
         top_bar.addWidget(self.line_ip)
 
         top_bar.addWidget(QLabel("Port:"))
@@ -216,10 +268,18 @@ class FinsDiagDialog(QDialog):
         footer.addWidget(self.btn_close)
         root.addLayout(footer)
 
+        self.cbo_transport.currentIndexChanged.connect(self._on_transport_changed)
         self.btn_refresh.clicked.connect(lambda: self.run_query(read_memory=False))
         self.btn_read_mem.clicked.connect(lambda: self.run_query(read_memory=True))
 
+        self._on_transport_changed()
         self.run_query(read_memory=False)
+
+    @Slot()
+    def _on_transport_changed(self) -> None:
+        is_usb = self.cbo_transport.currentData() == "usb"
+        self.line_ip.setEnabled(not is_usb)
+        self.spin_port.setEnabled(not is_usb)
 
     def set_connection_context(self, ip_address: str, sim_mode: bool) -> None:
         """Update target PLC IP and simulation mode flag."""
@@ -233,21 +293,44 @@ class FinsDiagDialog(QDialog):
         area = str(self.cbo_area.currentData() or "DM")
         addr = int(self.spin_addr.value())
         count = int(self.spin_count.value())
+        mode = str(self.cbo_transport.currentData() or "udp")
 
         if self._sim_mode:
-            self._apply_result(_build_sim_fins_result(area, addr, count, read_memory=read_memory))
+            if mode == "usb":
+                bench = MockUsbBench()
+                tr = bench.create_transport("mock")
+                try:
+                    tr.open("mock://usb/nj301_plc", timeout=1.0)
+                    res = _query_fins_via_client(
+                        PlcUsbDirectClient(tr),
+                        area,
+                        addr,
+                        count,
+                        read_memory=read_memory,
+                    )
+                finally:
+                    tr.close()
+                self._apply_result(res)
+            else:
+                self._apply_result(_build_sim_fins_result(area, addr, count, read_memory=read_memory))
             return
 
         if self._thread is not None and self._thread.isRunning():
             return
+        self.cbo_transport.setEnabled(False)
         self.btn_refresh.setEnabled(False)
         self.btn_read_mem.setEnabled(False)
-        self.lbl_status.setText("Querying FINS/UDP...")
+        self.lbl_status.setText(
+            "Querying FINS over USB (NSX_CUSB)..." if mode == "usb" else "Querying FINS/UDP..."
+        )
         raw_ip = self.line_ip.text().strip() or "192.168.250.1"
         host = raw_ip.rsplit(":", 1)[0] if ":" in raw_ip else raw_ip
         th = _FinsQueryThread(
             host,
             self.spin_port.value(),
+            transport_mode=mode,
+            usb_enumerator=self._usb_enumerator,
+            usb_transport_factory=self._usb_transport_factory,
             area=area,
             addr=addr,
             count=count,
@@ -260,6 +343,7 @@ class FinsDiagDialog(QDialog):
 
     @Slot(dict)
     def _on_thread_finished(self, res: dict[str, Any]) -> None:
+        self.cbo_transport.setEnabled(True)
         self.btn_refresh.setEnabled(True)
         self.btn_read_mem.setEnabled(True)
         self._apply_result(res)
@@ -285,7 +369,11 @@ class FinsDiagDialog(QDialog):
             pill_css = "background: #7f1d1d; color: #fecaca;"
         self.lbl_mode_pill.setStyleSheet(f"padding: 4px 10px; border-radius: 4px; font-weight: 700; {pill_css}")
 
-        sim_tag = " [SIM]" if self._sim_mode else ""
+        is_usb = self.cbo_transport.currentData() == "usb"
+        if self._sim_mode:
+            sim_tag = " [SIM USB]" if is_usb else " [SIM]"
+        else:
+            sim_tag = " [USB]" if is_usb else ""
         self.lbl_clock_status.setText(f"Clock: {res.get('clock_str', '--')}{sim_tag}")
         self.lbl_flags.setText(
             f"Fatal: 0x{int(res.get('fatal_flags', 0)):04X} | Non-Fatal: 0x{int(res.get('non_fatal_flags', 0)):04X}"
