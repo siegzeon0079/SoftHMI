@@ -83,15 +83,14 @@ def pn_to_coe(pn_index: str) -> tuple[int, int] | None:
     """Map an Omron Accurax G5 ``PnXYZ[.sub]`` code to ``(CoE_Index, SubIndex)``.
 
     Per Omron Accurax G5 EtherCAT Manual (I576): ``PnXYZ`` maps to
-    ``0x3000 + X * 0x100 + YZ_dec``.
+    ``0x3000 + int(XYZ, 16)`` (e.g. ``Pn410`` -> ``0x3410``).
     """
     m = _PN_RE.match(pn_index.strip())
     if not m:
         return None
-    group = int(m.group(1))
-    num_dec = int(m.group(2))
+    coe = 0x3000 + int(f"{m.group(1)}{m.group(2)}", 16)
     sub = int(m.group(3)) if m.group(3) is not None else 0
-    return (0x3000 + group * 0x100 + num_dec, sub)
+    return (coe, sub)
 
 
 def lookup_g5_param(index: str, lang: str | None = None) -> tuple[str, str, str]:

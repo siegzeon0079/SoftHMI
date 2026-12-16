@@ -84,7 +84,10 @@ def test_pn_to_coe_and_catalog() -> None:
     assert pn_to_coe("Pn000") == (0x3000, 0)
     assert pn_to_coe("Pn100") == (0x3100, 0)
     assert pn_to_coe("Pn400.2") == (0x3400, 2)
-    assert pn_to_coe("Pn739") == (0x3727, 0)
+    assert pn_to_coe("Pn014") == (0x3014, 0)
+    assert pn_to_coe("Pn312") == (0x3312, 0)
+    assert pn_to_coe("Pn410") == (0x3410, 0)
+    assert pn_to_coe("Pn739") == (0x3739, 0)
     assert pn_to_coe("invalid") is None
     desc, unit, cat = lookup_g5_param("Pn100")
     assert "Position" in desc and cat == "Gain"

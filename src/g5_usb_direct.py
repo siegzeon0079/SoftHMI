@@ -81,11 +81,6 @@ G5_BENCH_FOLLOWING_ERROR_WINDOW: tuple[str, int, str] = (
     "Pn739 Following Error Window (8 rev on 20-bit encoder)",
 )
 
-G5_SAFE_TORQUE_CAP_30_PRESET: tuple[tuple[str, int, str], ...] = (
-    ("60E0:00", 300, "Positive Torque Limit Value (30.0%)"),
-    ("60E1:00", 300, "Negative Torque Limit Value (30.0%)"),
-)
-
 G5_FACTORY_CN1_DEFAULTS_PRESET: tuple[tuple[str, int, str], ...] = (
     ("3504:00", 0, "Pn504 Drive Prohibition Input Selection (POT/NOT enabled)"),
     ("3400:00", 0x94, "Pn400 Input Signal Selection 1 (default 0x94)"),
@@ -200,7 +195,9 @@ def compute_g5_checksum(payload: bytes) -> int:
 
 def pack_g5_frame(node_id: int, mode: int, cmd: int, data: bytes = b"") -> bytes:
     """Pack a G5 CN7 USB command frame: ``[len, node_id, mode, cmd, data..., chk]``."""
-    body = bytes((len(data) & 0xFF, node_id & 0xFF, mode & 0xFF, cmd & 0xFF)) + data
+    if len(data) > 255:
+        raise ValueError(f"G5 USB frame payload too large ({len(data)} > 255 bytes).")
+    body = bytes((len(data), node_id & 0xFF, mode & 0xFF, cmd & 0xFF)) + data
     return body + bytes((compute_g5_checksum(body),))
 
 
@@ -265,7 +262,15 @@ class G5UsbDirectClient:
     def _transact_cmd(self, cmd: int, data: bytes = b"", mode: int = 0x00) -> bytes:
         req = pack_g5_frame(self._node_id, mode, cmd, data)
         rep_raw = self._tr.transact(req, read_size=512)
-        _, _, rep_cmd, rep_data = unpack_g5_frame(rep_raw)
+        rep_node, rep_mode, rep_cmd, rep_data = unpack_g5_frame(rep_raw)
+        if rep_node != self._node_id:
+            raise UsbTransportError(
+                f"G5 USB node ID mismatch: expected {self._node_id}, got {rep_node}."
+            )
+        if rep_mode & 0x80:
+            raise UsbTransportError(
+                f"G5 USB command 0x{cmd:02X} returned error mode 0x{rep_mode:02X}."
+            )
         if rep_cmd != (cmd & 0xFF):
             raise UsbTransportError(
                 f"G5 USB command echo mismatch: expected 0x{cmd:02X}, got 0x{rep_cmd:02X}."
@@ -304,6 +309,19 @@ class G5UsbDirectClient:
         rep = self._transact_cmd(G5_USB_CMD_READ_PARAM, req_data)
         if len(rep) < 4:
             raise UsbTransportError(f"Truncated G5 parameter reply for {param_code}.")
+        spec = lookup_coe_object(coe_idx, sub)
+        if spec is not None and spec.data_type.upper() in (
+            "U32",
+            "UINT32",
+            "UDINT",
+            "U16",
+            "UINT16",
+            "UINT",
+            "U8",
+            "UINT8",
+            "USINT",
+        ):
+            return struct.unpack_from("<I", rep, 0)[0]
         return struct.unpack_from("<i", rep, 0)[0]
 
     def dump_parameters(

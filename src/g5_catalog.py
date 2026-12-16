@@ -176,7 +176,7 @@ _OBJ_SPECS: tuple[G5ObjectSpec, ...] = (
     G5ObjectSpec(0x3002, 0, "Pn002 Real-Time Auto-Tuning Mode", "INT16", "RW", "A", min_val=0, max_val=6, category="Tuning"),
     G5ObjectSpec(0x3003, 0, "Pn003 Real-Time Auto-Tuning Machine Rigidity", "INT16", "RW", "A", min_val=0, max_val=31, category="Tuning"),
     G5ObjectSpec(0x3004, 0, "Pn004 Inertia Ratio", "INT16", "RW", "A", unit="%", min_val=0, max_val=10000, category="Tuning"),
-    G5ObjectSpec(0x3013, 0, "Pn019 External Torque Limit 1", "INT16", "RW", "A", unit="%", min_val=0, max_val=500, category="Torque"),
+    G5ObjectSpec(0x3013, 0, "Pn013 External Torque Limit 1", "INT16", "RW", "A", unit="%", min_val=0, max_val=500, category="Torque"),
     G5ObjectSpec(0x3014, 0, "Pn014 Over-Travel Sequence", "INT16", "RW", "C", min_val=0, max_val=2, category="I/O"),
     G5ObjectSpec(0x3100, 0, "Pn100 Position Loop Gain 1", "INT16", "RW", "A", unit="0.1/s", min_val=0, max_val=30000, category="Gain"),
     G5ObjectSpec(0x3101, 0, "Pn101 Speed Loop Gain 1", "INT16", "RW", "A", unit="0.1 Hz", min_val=10, max_val=32767, category="Gain"),
@@ -547,8 +547,15 @@ def list_writable_g5_usb_params() -> list[tuple[str, G5ObjectSpec]]:
             continue
         if (idx, sub) in _MAGIC_COMMAND_VALUES or idx in _USB_EDITOR_EXCLUDED_INDICES:
             continue
-        if 0x3000 <= idx <= 0x3FFF and sub == 0 and (idx & 0xFF) < 100:
-            code = f"Pn{(idx - 0x3000) // 0x100}{(idx & 0xFF):02d}"
+        offset = idx - 0x3000
+        if (
+            0x3000 <= idx <= 0x3999
+            and sub == 0
+            and ((offset >> 8) & 0xF) <= 9
+            and ((offset >> 4) & 0xF) <= 9
+            and (offset & 0xF) <= 9
+        ):
+            code = f"Pn{offset:03X}"
         else:
             code = f"{idx:04X}:{sub:02X}"
         items.append((code, spec))
