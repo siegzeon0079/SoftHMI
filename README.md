@@ -32,8 +32,8 @@ Standalone PySide6 + PyQtGraph desktop HMI designed as an open-source alternativ
 
 ## 1. Quick Start
 
-### Option A — Standalone Windows Executable (No Python Required)
-Run **`dist\SoftHMI.exe`** directly.
+### Option A — Standalone Windows Executables (No Python Required)
+Run **`dist\SoftHMI.exe`** directly (or **`dist\SoftHMI-Lite.exe`** without bundled Qt Designer) for the main operator HMI, and **`dist\SoftHMI-USB.exe`** for standalone USB Direct & FINS-over-USB bench diagnostics.
 - Place an edited `main_window.ui` or `styles.qss` in the same folder as `SoftHMI.exe` to customize the UI without rebuilding.
 - Settings and motion presets are saved automatically to `softhmi_config.json` next to `SoftHMI.exe`.
 - Recorded CSV telemetry logs are saved in `logs\telemetry_*.csv`.
@@ -43,7 +43,8 @@ Run **`dist\SoftHMI.exe`** directly.
 python -m venv .venv
 .venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-python main.py
+python main.py             # Main Operator HMI (Simulation / EtherNet/IP / FINS/UDP)
+python usb_bench_main.py   # Standalone USB Direct & FINS-over-USB Bench Utility
 ```
 
 Edit the layout visually in Qt Designer:
@@ -57,7 +58,7 @@ Edit the layout visually in Qt Designer:
 - **Two Tag Profiles:**
   - `Test Ladder (Section0)` *(default)* — matches Sysmac Studio `Section0` ladder variables (`mc_en`, `startpg`, `Lock1`, `pwr_Status`, `Pwr_Bsy`, `pwr_homed`, `Hm_D`, `mv_D`, etc.).
   - `Standard (HMI_*)` — structured `HMI_Cmd_*` / `HMI_Param_*` / `HMI_Act_*` / `HMI_Sts_*` naming.
-- **Simulation Mode (`chk_sim_mode`):** Full offline motion physics (`MC_Power`, `MC_Home`, `MC_Stop`, `MC_MoveJog`, `MC_MoveRelative`, torque estimation, and fault injection buttons on Tab 3).
+- **Connection Mode Selector (`cbo_conn_mode`) & Simulation Mode:** Switch between `Simulation`, `EtherNet/IP (Native)`, and `EtherNet/IP (aphyt)` directly from the top toolbar (`chk_sim_mode` remains synced internally for backwards compatibility). Simulation Mode provides full offline motion physics (`MC_Power`, `MC_Home`, `MC_Stop`, `MC_MoveJog`, `MC_MoveRelative`, torque estimation, and fault injection buttons on Tab 3).
 - **Motion Presets (`cbo_preset` / `btn_save_preset`):** Built-in presets including `Section0 Test (500k pls)` (`500000` distance, `500000` velocity = `3,000 RPM` cap, `500` accel/decel, `0` jerk).
 - **Engineering Unit Scaling & 3,000 RPM Safety Cap:** Display and command in `pls`, `mm`, `deg`, or `rev` (default `1.0 pls/unit`, saved per unit in `softhmi_config.json`) while always transmitting native `pls` to the NJ301. Live equivalent **RPM** readouts appear next to Target Velocity (`lbl_target_vel_rpm`) and Actual Velocity (`lbl_actual_vel_rpm`) based on `Motor pls/rev` (`10,000` default), with a hard **3,000 RPM** velocity clamp for the `R88M-K20030H-BS2` motor.
 - **Responsive Non-Fullscreen Layout:** Tab 1 uses a scrollable `QScrollArea` (`scroll_motion`) so controls never overlap in compact or non-fullscreen windows (`1024×720`) or Touchscreen Mode.
@@ -75,7 +76,7 @@ Edit the layout visually in Qt Designer:
   - **Classroom Lab Exercises & Auto-Grader (`lab_exercises_dialog.py`):** 5 structured labs with live objective grading (`PASS` / `PENDING`) and EN/ES Markdown/HTML export.
   - **Pre-Transfer `.smc2` Safety Audit (`smc2_dialog.py` / `tools/smc2_tool.py audit`):** Checks archive XML integrity (including Sysmac v1.60 `[SLWD` entries), published globals, unsafe `100000000.0` literals, `Hm_D` / `HMI_Cmd_*` rung hazards, swapped `mv_Actv`/`mv_Bsy` pins, and motor-drive pairing.
 - **Dynamic Multi-Axis Support (`MC_Axis000..N`):** Switch active axis via `cbo_active_axis`, open **All Axes...** (`MultiAxisOverviewDialog`) for simultaneous multi-axis live cards + **STOP ALL** / **SERVO OFF ALL**, inspect live 2D/3D paths in **Stage View...** (`StageVisualizerDialog`, `Top X-Y` / `Side X-Z` / `Isometric 3D` with planned sequence waypoints), and run multi-axis `SequenceStep(axis_id=...)` recipes.
-- **In-App FINS Diagnostics (`FinsDiagDialog`):** Query NJ301 CPU mode (`RUN`/`MONITOR`/`PROGRAM`), PLC clock, error log, and `DM`/`CIO`/`WR`/`HR` memory over **Ethernet FINS/UDP** or **Direct USB (`NSX_CUSB`)** from Tab 3 (`FINS Info`) without blocking the UI.
+- **In-App FINS Diagnostics (`FinsDiagDialog`):** Query NJ301 CPU mode (`RUN`/`MONITOR`/`PROGRAM`), PLC clock, error log, and `DM`/`CIO`/`WR`/`HR` memory over **Ethernet FINS/UDP** (`9600/UDP`) from Tab 3 (`FINS Info`) in `SoftHMI.exe` without blocking the UI. For **Direct USB (`NSX_CUSB`)** FINS diagnostics, use the standalone `SoftHMI-USB.exe` utility (`usb_bench_main.py`), keeping `SoftHMI.exe` 100% USB-free.
 - **USB Direct Bench Utility (`SoftHMI-USB.exe` / `usb_bench_main.py` / `tools/usb_direct_tool.py`):** Standalone Windows SetupAPI/CfgMgr32 discovery (`VID_0590`), driver health check (`PTUDS7`, `NSX_CUSB`, `WinUSB`), hot-plug auto-refresh, offline **Mock USB Bench** simulation, searchable G5 `Pn*` editor, live G5 CN7 status/alarm history, visual `.smc2`/backup diff preview, CN1-disable & 30% torque-cap bench presets, 3-drive clone workflow, PLC EtherNet/IP IP recovery + USB FINS (`NSX_CUSB`) diagnostics, and hex/IOCTL trace logging (`--trace`). Proprietary Omron USB drivers are installed separately from Omron and never bundled.
 - **Persistent Alarm History & Acknowledge Workflow:** Persists alarms to `logs/alarm_history.json` (`alarm_manager.py`), exports CSV/JSON, and enforces **`Require Ack`** before `MC_Reset` when enabled.
 - **User Roles & Release Packaging:** Switch between **`Operator`**, **`Instructor`**, and **`Engineer`** roles via the toolbar role button (`user_roles.py`, Instructor/Engineer PINs configurable in **HMI Designer**). Use **Export Setup...** / **Import Setup...** in **HMI Designer** to copy configs between lab PCs, or run `.\scripts\package_release.ps1` to generate `release\SoftHMI_Release_<date>.zip`.
@@ -96,9 +97,9 @@ Edit the layout visually in Qt Designer:
 
 ---
 
-## 3b. Editing Sysmac project files offline (`tools/smc2_tool.py`)
+## 3b. Offline & Diagnostic CLI Tools (`tools/`)
 
-`.smc2` projects are ZIP archives of XML. The tool edits only the **variable tables** and never touches the source file:
+See [tools/README.md](tools/README.md) for the full command reference. `.smc2` projects are ZIP archives of XML; `smc2_tool.py` edits only the **variable tables** and never touches the source file:
 
 ```powershell
 .venv\Scripts\python.exe tools\smc2_tool.py info   project.smc2
@@ -127,6 +128,11 @@ $env:QT_QPA_PLATFORM='offscreen'
 .\scripts\build_exe.ps1
 .\scripts\build_exe.ps1 -Lite
 .\scripts\build_exe.ps1 -UsbBench
+
+# Package tested release archives into release\
+.\scripts\package_release.ps1
+.\scripts\package_release.ps1 -Lite
+.\scripts\package_release.ps1 -UsbBench
 ```
 
 ---
@@ -138,7 +144,7 @@ $env:QT_QPA_PLATFORM='offscreen'
 - [`src_usb/`](src_usb/) — isolated USB Direct & G5 CN7 / `NSX_CUSB` bench modules (`usb_discovery.py`, `usb_transport.py`, `g5_usb_direct.py`, `plc_usb_direct.py`, `usb_direct_dialog.py`)
 - [`tools/`](tools/README.md) — standalone CLI tools (`plc_tag_checker.py`, `smc2_tool.py`, `fins_diag_tool.py`, `usb_direct_tool.py`)
 - [`sysmac_plc/`](sysmac_plc/README.md) — Sysmac Studio Ladder/ST guides and `Publish Only` Global Variable TSVs
-- [`scripts/`](scripts/build_exe.ps1) — Windows PyInstaller build (`SoftHMI.spec`, `build_exe.ps1`) and release packager (`package_release.ps1`)
+- [`scripts/`](scripts/build_exe.ps1) — Windows PyInstaller build (`SoftHMI.spec`, `SoftHMI-USB.spec`, `build_exe.ps1`) and release packager (`package_release.ps1`)
 - [`docs/`](docs/HARDWARE_RESEARCH.md) — hardware notes (`HARDWARE_RESEARCH.md`) and roadmap (`TODO.md`)
 - `tests/` — offline `pytest` suite (Simulation Mode + loopback CIP/FINS/USB mocks)
 - [CONTRIBUTING.md](CONTRIBUTING.md) — contributor setup and PR checklist

@@ -19,7 +19,7 @@ This document summarizes the licenses of third-party dependencies and excluded v
 
 ## Excluded Vendor Materials
 
-- **Omron USB Drivers (`Drivers/`, `*.sys`, `*.cat`, `*.inf`):** Proprietary Omron / Panasonic USB driver packages are excluded via `.gitignore` and never redistributed in this repository or in `SoftHMI.exe` releases. Install official drivers directly from Omron (CX-Drive / Sysmac Studio) when using live hardware over USB.
+- **Omron USB Drivers (`Drivers/`, `*.sys`, `*.cat`, `*.inf`):** Proprietary Omron / Panasonic USB driver packages are excluded via `.gitignore` and never redistributed in this repository or in `SoftHMI.exe` / `SoftHMI-USB.exe` releases. Install official drivers directly from Omron (CX-Drive / Sysmac Studio) when using live hardware over USB.
 - **Omron User Manuals (`*.pdf`):** Proprietary Omron documentation (e.g., *i576*, *w508*) is excluded via `.gitignore` and not redistributed.
 - **Sysmac Studio Project Archives (`*.smc2`):** Site-specific `.smc2` project archives are excluded via `.gitignore`.
 
@@ -29,12 +29,12 @@ This document summarizes the licenses of third-party dependencies and excluded v
 |---|---|---|
 | `ruff` | **MIT** | Linting and static checks. |
 | `pytest` | **MIT** | Automated offline test suite. |
-| `PyInstaller` | **GPLv2 with Bootloader Exception** | Build-time packager only (`scripts/build_exe.ps1` / `scripts/SoftHMI.spec`). |
+| `PyInstaller` | **GPLv2 with Bootloader Exception** | Build-time packager only (`scripts/build_exe.ps1`, `scripts/SoftHMI.spec`, `scripts/SoftHMI-USB.spec`). |
 
 ## Reference Projects & Standards Acknowledgements
 
-- **`aphyt` (`aphytcomm`, Joseph Ryan):** Optional legacy EtherNet/IP CIP library for Omron NJ/NX controllers (`requirements-aphyt.txt`, GNU GPLv2), also referenced for Omron CIP compatibility analysis. SoftHMI's default `NativeCipTransport` (`native_cip.py`) is an independent, clean-room pure-Python implementation built on Python's standard-library `socket` and `struct` modules.
-- **Open Industrial Protocols & Standards:** ODVA EtherNet/IP™ and Common Industrial Protocol (CIP™), CiA 402 (CANopen over EtherCAT® drives and motion control profile), PLCopen Motion Control function blocks, and Omron FINS protocol (referenced for read-only diagnostics in `fins_diag.py` and `plc_usb_direct.py`).
+- **`aphyt` (`aphytcomm`, Joseph Ryan):** Optional legacy EtherNet/IP CIP library for Omron NJ/NX controllers (`requirements-aphyt.txt`, GNU GPLv2), also referenced for Omron CIP compatibility analysis. SoftHMI's default `NativeCipTransport` (`src/native_cip.py`) is an independent, clean-room pure-Python implementation built on Python's standard-library `socket` and `struct` modules.
+- **Open Industrial Protocols & Standards:** ODVA EtherNet/IP™ and Common Industrial Protocol (CIP™), CiA 402 (CANopen over EtherCAT® drives and motion control profile), PLCopen Motion Control function blocks, and Omron FINS protocol (referenced for read-only diagnostics in `src/fins_diag.py` and `src_usb/plc_usb_direct.py`).
 - **Vendor Technical Documentation (Reference Only, Not Redistributed):** Omron *W508 NJ/NX-series Motion Control Instructions Reference Manual* and Omron *I576 Accurax G5 Servomotors/Drives with EtherCAT® Control User's Manual*, cited strictly for technical interoperability, object dictionary metadata, and fault code lookup.
 
 ## AI-Assisted Development Notice

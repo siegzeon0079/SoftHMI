@@ -32,8 +32,8 @@ HMI de escritorio independiente con PySide6 + PyQtGraph diseñada como alternati
 
 ## 1. Inicio Rápido
 
-### Opción A — Ejecutable Independiente para Windows (Sin Python)
-Ejecute **`dist\SoftHMI.exe`** directamente.
+### Opción A — Ejecutables Independientes para Windows (Sin Python)
+Ejecute **`dist\SoftHMI.exe`** directamente (o **`dist\SoftHMI-Lite.exe`** sin Qt Designer incluido) para la HMI principal, y **`dist\SoftHMI-USB.exe`** para diagnóstico independiente USB Directo y FINS por USB.
 - Coloque un archivo `main_window.ui` o `styles.qss` editado en la misma carpeta que `SoftHMI.exe` para personalizar la interfaz sin recompilar.
 - La configuración y los presets de movimiento se guardan automáticamente en `softhmi_config.json` junto a `SoftHMI.exe`.
 - Los registros CSV de telemetría se guardan en `logs\telemetry_*.csv`.
@@ -43,7 +43,8 @@ Ejecute **`dist\SoftHMI.exe`** directamente.
 python -m venv .venv
 .venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-python main.py
+python main.py             # HMI Principal (Simulación / EtherNet/IP / FINS/UDP)
+python usb_bench_main.py   # Utilidad Independiente USB Directo y FINS por USB
 ```
 
 Edite el diseño visualmente en Qt Designer:
@@ -57,7 +58,7 @@ Edite el diseño visualmente en Qt Designer:
 - **Dos Perfiles de Tags:**
   - `Test Ladder (Section0)` *(predeterminado)* — coincide con las variables de la escalera `Section0` en Sysmac Studio (`mc_en`, `startpg`, `Lock1`, `pwr_Status`, `Pwr_Bsy`, `pwr_homed`, `Hm_D`, `mv_D`, etc.).
   - `Standard (HMI_*)` — nomenclatura estructurada `HMI_Cmd_*` / `HMI_Param_*` / `HMI_Act_*` / `HMI_Sts_*`.
-- **Modo Simulación (`chk_sim_mode`):** Física completa de movimiento sin conexión (`MC_Power`, `MC_Home`, `MC_Stop`, `MC_MoveJog`, `MC_MoveRelative`, estimación de torque y botones de inyección de fallas en la Pestaña 3).
+- **Selector de Modo de Conexión (`cbo_conn_mode`) y Modo Simulación:** Alterne entre `Simulation`, `EtherNet/IP (Native)` y `EtherNet/IP (aphyt)` directamente desde la barra superior (`chk_sim_mode` se mantiene sincronizado internamente por compatibilidad). El Modo Simulación ofrece física completa de movimiento sin conexión (`MC_Power`, `MC_Home`, `MC_Stop`, `MC_MoveJog`, `MC_MoveRelative`, estimación de torque y botones de inyección de fallas en la Pestaña 3).
 - **Presets de Movimiento (`cbo_preset` / `btn_save_preset`):** Presets integrados incluyendo `Section0 Test (500k pls)` (`500000` distancia, `500000` velocidad = límite de `3,000 RPM`, `500` acel/decel, `0` jerk).
 - **Escalamiento de Unidades de Ingeniería y Tope de Seguridad de 3,000 RPM:** Visualice y comande en `pls`, `mm`, `deg` o `rev` (predeterminado `1.0 pls/unit`, guardado por unidad en `softhmi_config.json`) transmitiendo siempre `pls` nativos al NJ301. Lecturas equivalentes en **RPM** junto a Velocidad Objetivo (`lbl_target_vel_rpm`) y Velocidad Actual (`lbl_actual_vel_rpm`) basadas en `Motor pls/rev` (`10,000` por defecto), con tope estricto de **3,000 RPM** para el motor `R88M-K20030H-BS2`.
 - **Diseño Responsivo Sin Pantalla Completa:** La Pestaña 1 usa un `QScrollArea` (`scroll_motion`) para que los controles nunca se traslapen en ventanas compactas (`1024×720`) o en Modo Táctil.
@@ -75,7 +76,7 @@ Edite el diseño visualmente en Qt Designer:
   - **Prácticas de Laboratorio y Auto-Evaluador (`lab_exercises_dialog.py`):** 5 prácticas guiadas con evaluación en vivo (`PASS` / `PENDING`) y exportación EN/ES en Markdown/HTML.
   - **Auditoría de Seguridad `.smc2` Pre-Transferencia (`smc2_dialog.py` / `tools/smc2_tool.py audit`):** Verifica integridad XML (incluyendo entradas `[SLWD` de Sysmac v1.60), variables globales publicadas, literales inseguros `100000000.0`, riesgos `Hm_D` / `HMI_Cmd_*`, pines `mv_Actv`/`mv_Bsy` intercambiados y compatibilidad motor-drive.
 - **Soporte Multi-Eje Dinámico (`MC_Axis000..N`):** Cambie de eje mediante `cbo_active_axis`, abra **All Axes...** (`MultiAxisOverviewDialog`) para ver tarjetas simultáneas de todos los ejes + **STOP ALL** / **SERVO OFF ALL**, visualice trayectorias en **Stage View...** (`StageVisualizerDialog`, vistas `Top X-Y` / `Side X-Z` / `Isometric 3D` con trayectoria planeada) y ejecute recetas multi-eje `SequenceStep(axis_id=...)`.
-- **Diagnóstico FINS Integrado (`FinsDiagDialog`):** Consulte el modo CPU del NJ301 (`RUN`/`MONITOR`/`PROGRAM`), reloj del PLC, historial de errores y memoria `DM`/`CIO`/`WR`/`HR` por **Ethernet FINS/UDP** o **USB Directo (`NSX_CUSB`)** desde la Pestaña 3 (`FINS PLC`) sin bloquear la interfaz.
+- **Diagnóstico FINS Integrado (`FinsDiagDialog`):** Consulte el modo CPU del NJ301 (`RUN`/`MONITOR`/`PROGRAM`), reloj del PLC, historial de errores y memoria `DM`/`CIO`/`WR`/`HR` por **Ethernet FINS/UDP** (`9600/UDP`) desde la Pestaña 3 (`FINS PLC`) en `SoftHMI.exe` sin bloquear la interfaz. Para diagnóstico FINS por **USB Directo (`NSX_CUSB`)**, utilice la utilidad independiente `SoftHMI-USB.exe` (`usb_bench_main.py`), manteniendo `SoftHMI.exe` 100% libre de USB.
 - **Utilidad USB Directa (`SoftHMI-USB.exe` / `usb_bench_main.py` / `tools/usb_direct_tool.py`):** Aplicación independiente con descubrimiento en Windows vía SetupAPI/CfgMgr32 (`VID_0590`), verificación de salud de drivers (`PTUDS7`, `NSX_CUSB`, `WinUSB`), refresco automático hot-plug, **Banco USB Simulado** sin hardware, editor filtrable de `Pn*` G5, estado y alarmas G5 CN7 en vivo, vista previa visual de diferencias `.smc2`/respaldo, presets de banco (deshabilitar CN1, límite de torque 30%), clonación de 3 drives, recuperación de IP del PLC + diagnóstico FINS por USB (`NSX_CUSB`) y registro de traza hex/IOCTL (`--trace`). Los drivers propietarios de Omron se instalan por separado desde Omron y nunca se incluyen en el repositorio.
 - **Historial Persistente de Alarmas y Reconocimiento:** Guarda alarmas en `logs/alarm_history.json` (`alarm_manager.py`), exporta CSV/JSON y exige **`Require Ack`** antes de `MC_Reset` cuando está habilitado.
 - **Roles de Usuario y Empaquetado:** Alterne entre **`Operator`**, **`Instructor`** y **`Engineer`** desde la barra de herramientas (`user_roles.py`, con PINs configurables en **HMI Designer**). Use **Export Setup...** / **Import Setup...** para copiar configuraciones entre PCs de laboratorio, o ejecute `.\scripts\package_release.ps1` para generar `release\SoftHMI_Release_<fecha>.zip`.
@@ -96,9 +97,9 @@ Edite el diseño visualmente en Qt Designer:
 
 ---
 
-## 3b. Edición de proyectos Sysmac sin conexión (`tools/smc2_tool.py`)
+## 3b. Herramientas CLI sin Conexión y de Diagnóstico (`tools/`)
 
-Los proyectos `.smc2` son archivos ZIP de XML. La herramienta edita únicamente las **tablas de variables** y nunca modifica el archivo origen:
+Consulte [tools/README.md](tools/README.md) para la referencia completa de comandos. Los proyectos `.smc2` son archivos ZIP de XML; `smc2_tool.py` edita únicamente las **tablas de variables** y nunca modifica el archivo origen:
 
 ```powershell
 .venv\Scripts\python.exe tools\smc2_tool.py info   project.smc2
@@ -126,6 +127,11 @@ $env:QT_QPA_PLATFORM='offscreen'
 .\scripts\build_exe.ps1
 .\scripts\build_exe.ps1 -Lite
 .\scripts\build_exe.ps1 -UsbBench
+
+# Empaquetar archivos de lanzamiento verificados en release\
+.\scripts\package_release.ps1
+.\scripts\package_release.ps1 -Lite
+.\scripts\package_release.ps1 -UsbBench
 ```
 
 ---
@@ -137,7 +143,7 @@ $env:QT_QPA_PLATFORM='offscreen'
 - [`src_usb/`](src_usb/) — módulos aislados USB Directo / G5 CN7 / `NSX_CUSB` (`usb_discovery.py`, `usb_transport.py`, `g5_usb_direct.py`, `plc_usb_direct.py`, `usb_direct_dialog.py`)
 - [`tools/`](tools/README.md) — utilidades CLI independientes (`plc_tag_checker.py`, `smc2_tool.py`, `fins_diag_tool.py`, `usb_direct_tool.py`)
 - [`sysmac_plc/`](sysmac_plc/README.md) — guías Ladder/ST de Sysmac Studio y tablas TSV `Publish Only`
-- [`scripts/`](scripts/build_exe.ps1) — scripts de compilación PyInstaller (`SoftHMI.spec`, `build_exe.ps1`) y empaquetado (`package_release.ps1`)
+- [`scripts/`](scripts/build_exe.ps1) — scripts de compilación PyInstaller (`SoftHMI.spec`, `SoftHMI-USB.spec`, `build_exe.ps1`) y empaquetado (`package_release.ps1`)
 - [`docs/`](docs/HARDWARE_RESEARCH.md) — notas de hardware (`HARDWARE_RESEARCH.md`) y hoja de ruta (`TODO.md`)
 - `tests/` — suite `pytest` sin conexión (Modo Simulación + servidores locales simulados CIP/FINS/USB)
 - [CONTRIBUTING.md](CONTRIBUTING.md) — guía de contribución y verificación PR

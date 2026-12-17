@@ -6,7 +6,7 @@
 
 - Always rely on **hardwired safety circuits** (CN8 Safe Torque Off `SF1`/`SF2`, physical E-Stop buttons, and hardware overtravel limits) independent of this software.
 - Never run servo motors unattended or without physical guarding and safe torque limits (`60E0h` / `60E1h`).
-- Direct USB hardware writes in `g5_usb_direct.py` are gated behind `allow_hardware_writes=False` until live hardware trace verification is completed.
+- Direct USB hardware writes in [`src_usb/g5_usb_direct.py`](src_usb/g5_usb_direct.py) are gated behind `allow_hardware_writes=False` until live hardware trace verification is completed.
 
 ## Reporting Security or Safety Vulnerabilities
 

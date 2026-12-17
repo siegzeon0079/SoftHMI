@@ -57,7 +57,7 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](../sysmac_p
 - [x] Confirm PC Ethernet NIC is on the same subnet as NJ301-1100 Built-in EtherNet/IP Port (default `192.168.250.1` / `255.255.255.0`) *(verified PC `192.168.250.52` ↔ PLC `192.168.250.1`, 1 ms RTT)*
 - [ ] Verify EtherCAT ring status for `R88D-KN02H-ECT` + `R88M-K20030H-BS2` is `OP` (Operational) in Sysmac Studio
 - [x] Run read-only CIP pre-flight check: `.venv\Scripts\python.exe tools\plc_tag_checker.py --ip 192.168.250.1 --profile "Test Ladder (Section0)"` (verified **`48/48`** live!)
-- [ ] Uncheck `chk_sim_mode`, enter NJ301 IP in `line_plc_ip`, click `btn_connect`
+- [ ] Select `EtherNet/IP (Native)` in `cbo_conn_mode`, enter NJ301 IP in `line_plc_ip`, click `btn_connect`
 - [ ] Verify `lbl_conn_status` turns green (`● CONNECTED`) and live `Act.Pos` / `Act.Vel` / `Act.Torque` stream at 100 ms
 - [ ] Perform low-speed (`<= 60 RPM` / `10,000 pls/s`) jog & relative move test with physical E-Stop within reach
 
@@ -599,7 +599,7 @@ See **Phase 11** below for the atomic, dependency-ordered tasks, target files, a
 - [x] **B.6 Tab 3 Toolbar Placement & `1024×720` Dialog Wrapping (`main.py`, `src/usb_direct_dialog.py`, `src/fins_diag_dialog.py`) (`H7`) `[Model: Gemini Hydrogen]`:**
   - [x] Insert `btn_usb_direct` and `btn_fins_diag` into `layout_plc_tools_bar` (not `grp_alarm_log`'s outer `QVBoxLayout`) in [main.py](../main.py), and wrap wide button rows in `UsbDirectDialog` & `FinsDiagDialog` so zero widgets clip or overlap at `1024×720` in EN & ES
 - [x] **B.7 CLI Dead-Code & Dialog Helper Deduplication (`tools/usb_direct_tool.py`, `src/usb_direct_dialog.py`) (`M`) `[Model: Gemini Hydrogen]`:**
-  - [x] Remove duplicate unreachable `if args.cmd == "g5-clone":` block in [tools/usb_direct_tool.py](../tools/usb_direct_tool.py) and extract shared device-selection / transport-context helpers in [src/usb_direct_dialog.py](../src/usb_direct_dialog.py)
+  - [x] Remove duplicate unreachable `if args.cmd == "g5-clone":` block in [tools/usb_direct_tool.py](../tools/usb_direct_tool.py) and extract shared device-selection / transport-context helpers in [src_usb/usb_direct_dialog.py](../src_usb/usb_direct_dialog.py)
 
 ### Wave C — i18n, Docs & Hardening Tests (All `[Model: Gemini Hydrogen]`) (Completed)
 - [x] **C.1 Externalize Hardcoded Strings & Fix i18n Keys (`src/i18n.py`, `src/usb_direct_dialog.py`, `src/fins_diag_dialog.py`, `src/ui_diagnostics.py`) (`M`) `[Model: Gemini Hydrogen]`:**
@@ -639,6 +639,142 @@ See **Phase 11** below for the atomic, dependency-ordered tasks, target files, a
 - [x] **18.3f Optional `.smc2` XML Parser Hardening (`src/smc2_reader.py`, `tools/smc2_tool.py`, `requirements.txt`) `[Model: Gemini Hydrogen]`:** Switch `xml.etree.ElementTree` parsing to `defusedxml` (or add safe XML entity guards) if untrusted `.smc2` archives will be opened (`S314`)
 - *Note on Large Monoliths:* `src_usb/usb_direct_dialog.py` (1,980 lines), `main.py` (1,632 lines), and `src/plc_worker.py` (1,586 lines) are intentionally left unsplit under the Phase 18 feature freeze unless touched by future bugfixes.
 
+
+## Phase 19: v1.8.x Post-Audit Remediation — Motion Safety, Protocol Integrity & System Hardening
+
+*Feature freeze remains in effect (no new HMI features; large monoliths remain unsplit). Merged from the post-Phase-18.3 source, protocol, and security audits (`8e9cdf9`). Optimized for `[Model: Gemini Hydrogen]` (20 subtasks), reserving `[Model: Gemini Neon]` strictly for `PlcWorker` queue concurrency (`A.2a`) and independent raw-byte CIP fixture authoring (`D.1a`).*
+
+### Phase 19 Implementation Authorization Gate
+
+- **Unblocked Pre-Bench Safety Fixes (may proceed before expanded hardware testing):** Confirmed hardware-independent safety and memory defects (`A.1a`–`A.1c`, `A.2a`–`A.2b`, `A.3`, `A.4`, `C.4`, `C.5`) and non-hardware hygiene (`D.3a`–`D.5b`) may be fixed and unit-tested prior to energizing expanded hardware tests so known hazards are not carried onto the bench.
+- **Hardware-Gated Protocol & PLC Changes (`A.5`, `Wave B`, `C.1`–`C.3`, `D.1a`–`D.2`):** May begin only after:
+  - [ ] Expanded hardware-testing coverage has been completed on physical NJ301 / Accurax G5 hardware.
+  - [ ] Observed hardware behavior and live CIP/USB traces have been documented.
+  - [ ] Existing safety behavior (E-Stop, STO, watchdog, limits) has been evaluated against physical hardware.
+  - [ ] Hardware-specific firmware quirks have been distinguished from confirmed software defects.
+  - [ ] The Phase 19 backlog has been reviewed against hardware findings and explicitly authorized.
+
+Until the hardware gate is met:
+- All hardware-gated Phase 19 tasks (`A.5`, `Wave B`, `C.1`–`C.3`, `D.1a`–`D.2`) remain `[ ]` and their source files are not modified under this phase.
+- No hardware-dependent or Wave E item is marked completed based on simulation or emulator results.
+- Passing the authorization gate permits implementation; it does not establish hardware readiness or production safety.
+
+### Wave A — Motion Safety, PLC Watchdog & Sequence Correctness
+
+#### A.1 Multi-Axis Command Routing (`C7`)
+- [ ] **A.1a Worker Strict Axis Lookup (`src/plc_worker.py`) `[Model: Gemini Hydrogen]`:** Remove `self.tags` fallback in `__WRITE_AXIS_KEY__`, `__PULSE_AXIS_KEY__`, and `__EXEC_MOVE_AXIS__`; reject unknown `axis_id` with an explicit error log and no write.
+- [ ] **A.1b Sequence Missing-Axis Fault (`src/sequence_runner.py`) `[Model: Gemini Hydrogen]`:** Remove primary-axis telemetry fallback when an explicit `step.axis_id` is missing; raise an axis-specific sequence fault and abort execution.
+- [ ] **A.1c Multi-Axis Safety Regression Tests (`tests/test_wave4_safety.py`) `[Model: Gemini Hydrogen]`:** Add tests proving an invalid `MC_Axis002` command or sequence step never writes to `MC_Axis000` (`NotificationTimeoutSeconds=60`).
+
+**Acceptance:** An invalid `MC_Axis002` request must never generate a command targeting `MC_Axis000` or another configured axis.
+
+#### A.2 Priority Stop & Jog-Clear Preemption (`M17`)
+- [ ] **A.2a `PlcWorker` Priority Queue & Stop Flush (`src/plc_worker.py`) `[Model: Gemini Neon]`:** Replace FIFO `self._write_queue` (`queue.Queue`) with `queue.PriorityQueue` using a monotonic tie-breaker so `cmd_stop`, jog clears (`cmd_jog_fwd`/`cmd_jog_rev` `False`), `__STOP_ALL_AXES__`, and `__SERVO_OFF_ALL_AXES__` run at priority `0` ahead of routine writes (priority `1`), and flush queued `__EXEC_MOVE__`/`__EXEC_MOVE_AXIS__`/`__START_JOG__` items on stop while preserving `_interruptible_sleep` and `_scheduled_resets` safety.
+- [ ] **A.2b Stop Preemption Regression Tests (`tests/test_wave1_safety.py`, `tests/test_wave4_safety.py`) `[Model: Gemini Hydrogen]`:** Add unit tests proving a queued stop preempts pending parameter/move writes and prevents queued moves from firing after stop (`NotificationTimeoutSeconds=60`).
+
+**Acceptance:** `MC_Stop` and jog-release commands must preempt pending routine writes and cancel queued moves.
+
+#### A.3 Numeric Condition Evaluation (`src/sequence_runner.py`, `tests/test_sequence_and_readback.py`) (`H21`) `[Model: Gemini Hydrogen]`
+- [ ] Fix `evaluate_condition()` so numeric values are not converted into Booleans during comparison (preserve Boolean semantics for actual Boolean tags; support `0`, `1`, negative, and float values across `==`, `!=`, `>`, `>=`, `<`, `<=`) and add tests (`NotificationTimeoutSeconds=60`).
+
+**Acceptance:** `5000 >= 0` and `2 > 1` must evaluate `True` without breaking Boolean tag conditions.
+
+#### A.4 Sequence Jump Watchdog (`src/sequence_runner.py`, `tests/test_sequence_and_readback.py`) (`H22`) `[Model: Gemini Hydrogen]`
+- [ ] Add a maximum consecutive `JumpIf` count and a sequence-wide elapsed-time watchdog not reset by `_begin_step()`, reset only on `start()`, faulting and safely aborting on expiration; add tests (`NotificationTimeoutSeconds=60`).
+
+**Acceptance:** An unconditional or permanently true jump loop must terminate deterministically with a sequence fault.
+
+#### A.5 PLC Watchdog Latch & `startpg` Interlock (`sysmac_plc/HMI_Interface.st`, `sysmac_plc/FB_HMI_Axis.st`, `sysmac_plc/Section0_Ladder_Guide.md`) (`M18`) `[Model: Gemini Hydrogen]` *(Hardware-Gated)*
+- [ ] Latch `wd_trip` until `HMI_Cmd_Reset` is pulsed (keeping `fbStop` active) and clear `startpg` on `wd_trip` or explicitly document `startpg` as a hardware-maintained selector; mirror in `FB_HMI_Axis.st` where applicable.
+
+**Acceptance:** A heartbeat timeout leaves the axis stopped and requires explicit operator reset before motion can resume.
+
+### Wave B — Native CIP Protocol Integrity *(Hardware-Gated)*
+
+#### B.1 EtherNet/IP Response Correlation (`src/native_cip.py`, `tests/test_native_cip.py`) (`H23`) `[Model: Gemini Hydrogen]`
+- [ ] Validate encapsulation `reply_cmd`, `reply_session` (handling `RegisterSession`), `sender_context`, and `reply_status` in `_transact_eip()`; reject mismatches with `TransportError` and add mismatch tests (`NotificationTimeoutSeconds=60`).
+
+**Acceptance:** No unexpected EtherNet/IP encapsulation response may be accepted as a successful transaction.
+
+#### B.2 CIP Service Response Validation (`src/native_cip.py`, `tests/test_native_cip.py`) (`H24`) `[Model: Gemini Hydrogen]`
+- [ ] Validate `reply.reply_service == (request_service | 0x80)` in `_execute_cip()`, preserving embedded service error (`0x1E`) handling; add mismatched service tests (`NotificationTimeoutSeconds=60`).
+
+**Acceptance:** A CIP response with an unexpected service code must not be treated as a successful response.
+
+#### B.3 Strict STRING Payload Validation (`src/native_cip.py`, `tests/test_native_cip.py`) (`H25`) `[Model: Gemini Hydrogen]`
+- [ ] Verify `len(payload) >= 2 + str_len` in `decode_cip_value()` for `CIP_STRING`, validate UTF-8 decoding behavior, and add zero-length, max-length, truncated, and malformed string tests (`NotificationTimeoutSeconds=60`).
+
+**Acceptance:** Invalid or truncated strings must never silently produce apparently valid diagnostic values.
+
+### Wave C — Discovery, Parser & Memory/Bounds Hardening
+
+#### C.1 Tag Discovery Integrity (`src/native_cip.py`, `tests/test_native_cip.py`) (`M13`) `[Model: Gemini Hydrogen]` *(Hardware-Gated)*
+- [ ] Reject short Tag Name Server responses, detect incomplete symbol enumeration, preserve the previous valid symbol dictionary until a full refresh succeeds, and add interrupted-discovery tests (`NotificationTimeoutSeconds=60`).
+
+**Acceptance:** Incomplete discovery must fail cleanly without overwriting a previously valid symbol dictionary.
+
+#### C.2 Multiple Service Packet Offset Validation (`src/native_cip.py`, `tests/test_native_cip.py`) (`M14`) `[Model: Gemini Hydrogen]` *(Hardware-Gated)*
+- [ ] Validate all MSP offsets against the offset-table boundary (`>= 2 + 2 * reply_count` and `<= len(reply.data)`), require strictly ascending non-overlapping offsets, validate each embedded response boundary, and add malformed-packet tests (`NotificationTimeoutSeconds=60`).
+
+**Acceptance:** Malformed Multiple Service Packet responses must be rejected without interpreting unrelated bytes as valid CIP responses.
+
+#### C.3 Symbolic Tag Path Validation (`src/native_cip.py`, `tests/test_native_cip.py`) (`M15`) `[Model: Gemini Hydrogen]` *(Hardware-Gated)*
+- [ ] Replace permissive `re.split(r"\[|\]|\.", clean)` in `build_symbolic_path()` with strict grammar validation rejecting unmatched brackets, empty segments, trailing chars after array indexes, and non-numeric indexes while preserving valid nested struct/array paths; add tests (`NotificationTimeoutSeconds=60`).
+
+**Acceptance:** Invalid user-provided tag paths must be rejected before generating CIP packets.
+
+#### C.4 Win32 `DeviceIoControl` `out_size` Guard & IRP Drain (`src_usb/usb_transport.py`, `tests/test_usb_direct.py`) (`M19`) `[Model: Gemini Hydrogen]`
+- [ ] Reject negative `out_size` (`ValueError`) in `Win32DeviceHandleTransport.ioctl()` before passing `nOutBufferSize` to `DeviceIoControl`, call `CancelIoEx` + blocking `GetOverlappedResult(..., True)` on any non-`WAIT_OBJECT_0` exit in `_wait_overlapped()`, and add mocked-`kernel32` tests (`NotificationTimeoutSeconds=60`).
+
+**Acceptance:** Negative `out_size` cannot wrap to an unsigned `DWORD` buffer overflow, and failed waits always drain pending IRPs before freeing buffers.
+
+#### C.5 Bounded `.smc2` ZIP Decompression & `defusedxml` Pin (`src/smc2_reader.py`, `tools/smc2_tool.py`, `requirements.txt`, `tests/test_smc2_import_and_sdo.py`, `tests/test_smc2_tool.py`) (`M20`) `[Model: Gemini Hydrogen]`
+- [ ] Enforce per-entry (`25 MB`) and cumulative (`100 MB`) uncompressed size caps on `.xml` members before `zf.read()` in `src/smc2_reader.py` and `tools/smc2_tool.py`, pin `defusedxml` in `requirements.txt`, and add oversized-member tests (`NotificationTimeoutSeconds=60`).
+
+**Acceptance:** Malformed or high-ratio `.smc2` archives fail with `Smc2ReadError` instead of exhausting memory.
+
+### Wave D — Independent Verification, Auth & Release Hygiene
+
+#### D.1 Independent CIP Protocol Fixtures (`M16`) *(Hardware-Gated)*
+- [ ] **D.1a Author Independent Golden Wire Fixtures (`tests/fixtures/native_cip/`) `[Model: Gemini Neon]`:** Construct raw-byte EtherNet/IP encapsulation, Omron Read/Write Tag, STRING/numeric, MSP, and malformed/truncated fixtures from spec and live NJ301 captures without using `native_cip.py` encoders.
+- [ ] **D.1b Wire Fixture Parametrization Tests (`tests/test_native_cip.py`) `[Model: Gemini Hydrogen]`:** Load and assert all golden and malformed fixtures in pytest (`NotificationTimeoutSeconds=60`).
+
+**Acceptance:** Codec tests must detect shared encoder/decoder mistakes that the loopback emulator could conceal.
+
+#### D.2 Protocol Conformance Documentation (`docs/NATIVE_CIP_CONFORMANCE.md`, `docs/TODO.md`) (`L7`) `[Model: Gemini Hydrogen]` *(Hardware-Gated)*
+- [ ] Document supported CIP services, datatype mappings, NJ301 limitations, fixture provenance, and emulator vs. physical PLC verification status.
+
+**Acceptance:** Protocol capabilities and verification status are clearly distinguished from unverified hardware assumptions.
+
+#### D.3 Auth & Setup Bundle Hardening (`L8`)
+- [ ] **D.3a PBKDF2 Iteration Cap & 600k Default (`src/user_roles.py`, `tests/test_user_roles.py`) `[Model: Gemini Hydrogen]`:** Enforce `10_000 <= iters <= 2_000_000` in `verify_pin()`, bump `PIN_PBKDF2_ITERATIONS` to `600_000` for new hashes (keeping existing `100_000` hashes valid), and add tests (`NotificationTimeoutSeconds=60`).
+- [ ] **D.3b Setup Bundle PIN Import Guard (`src/ui_admin.py`, `tests/test_wave2_security_lifecycle.py`) `[Model: Gemini Hydrogen]`:** Preserve local PINs unless explicitly confirmed when importing a setup bundle in `import_setup_bundle()`, and add regression tests (`NotificationTimeoutSeconds=60`).
+
+**Acceptance:** Tampered iteration counts cannot hang login, new hashes meet OWASP PBKDF2 guidance, and imported bundles do not silently overwrite local PINs.
+
+#### D.4 SDO Mailbox Reset Failure Logging (`src/sdo_mailbox.py`, `tests/test_sdo_write.py`) (`L9`) `[Model: Gemini Hydrogen]`
+- [ ] Replace the 10 silent `except Exception: pass` blocks in `src/sdo_mailbox.py` with `log.debug(...)` / `log.warning(...)` and verify in tests (`NotificationTimeoutSeconds=60`).
+
+**Acceptance:** Failed SDO mailbox resets are logged to `logs/softhmi.log` rather than silently discarded.
+
+#### D.5 Supply-Chain Action Pinning & Release Checksums (`L10`)
+- [ ] **D.5a Pin GitHub Actions to Commit SHAs (`.github/workflows/ci.yml`, `.github/workflows/release.yml`) `[Model: Gemini Hydrogen]`:** Pin `actions/checkout`, `actions/setup-python`, `actions/upload-artifact`, and `softprops/action-gh-release` to full commit SHAs with `# vX` comments.
+- [ ] **D.5b Build Pinning & Release Checksums (`scripts/build_exe.ps1`, `scripts/package_release.ps1`, `.github/workflows/release.yml`) `[Model: Gemini Hydrogen]`:** Install `pyinstaller` from `requirements-dev.txt` in `build_exe.ps1`, and generate/publish `SHA256SUMS.txt` in `package_release.ps1` and `release.yml`.
+
+**Acceptance:** CI/release workflows use immutable action SHAs, builds use pinned PyInstaller, and every release publishes verifiable SHA-256 checksums.
+
+### Wave E — Hardware Verification Gate *(Tracked in Phases 2, 3, 13.6 & 18.2e — `[Model: Manual / Hardware]`)*
+
+Open physical commissioning items remain mandatory release gates and must not be marked complete from simulation or loopback tests alone:
+- [ ] Native CIP live verification against NJ301 (Phase 3)
+- [ ] EtherCAT `OP` state, physical E-Stop/STO feedback mapping, PLC watchdog/ladder commissioning, and real axis travel/velocity limits (Phases 2–3)
+- [ ] Accurax G5 SDO mailbox live verification & physical `PTUsbDrvS7`/`NSX_CUSB` USB trace verification before enabling `allow_hardware_writes=True` (Phases 13.6, 16.4 & 18.2e)
+
+### Phase 19 Completion Criteria
+- [ ] All Wave A–D regression tests and independent CIP protocol fixtures pass (`NotificationTimeoutSeconds=60` per targeted run).
+- [ ] `ruff check .` and full `python -m pytest -q` pass (`NotificationTimeoutSeconds=180`; inspect log and terminate if teardown stalls after the final `passed`/`skipped` summary).
+- [ ] No regressions in Simulation Mode or single-axis operation, and documentation accurately separates emulator vs. physical hardware verification.
+- [ ] **Release policy:** No production hardware-readiness claim may be made until the Wave E physical commissioning and safety verification tasks are completed with documented test results.
 ---
 
 ## Qt `objectName` ↔ Sysmac Studio 1.30 Global Variable Mapping Table
@@ -647,9 +783,10 @@ See **Phase 11** below for the atomic, dependency-ordered tasks, target files, a
 |---|---|---|---|---|---|---|
 | `line_plc_ip` | `QLineEdit` | HMI Local | *(N/A — EIP Target IP)* | — | — | NJ301 Built-in EtherNet/IP Port IP (e.g. `192.168.250.1`) |
 | `btn_connect` | `QPushButton` | HMI Local | *(N/A — Session Control)* | — | — | Opens/closes CIP session (`AphytCipTransport` or `NativeCipTransport`) |
-| `cbo_connection_backend` | `QComboBox` | HMI Local | *(N/A — Driver Selector)* | — | — | Selects `aphyt` or `native_cip` in `HmiDesignerDialog` (Engineer-gated) |
+| `cbo_conn_mode` | `QComboBox` | HMI Local | *(N/A — Connection Mode)* | — | — | Top-bar selector: `Simulation`, `EtherNet/IP (Native)`, or `EtherNet/IP (aphyt)` |
+| `cbo_connection_backend` | `QComboBox` | HMI Local | *(N/A — Driver Selector)* | — | — | Selects `native_cip` (default) or `aphyt` in `HmiDesignerDialog` (synced with `cbo_conn_mode`) |
 | `lbl_conn_status` | `QLabel` | HMI Local | *(N/A — Worker State)* | — | — | Displays `DISCONNECTED` / `SIMULATION MODE` / `CONNECTED` |
-| `chk_sim_mode` | `QCheckBox` | HMI Local | *(N/A — Mode Toggle)* | — | — | Switches between `MotionSimulator` and live NJ301 |
+| `chk_sim_mode` | `QCheckBox` | HMI Local | *(N/A — Hidden/Synced)* | — | — | Hidden compatibility checkbox kept bi-directionally synced with `cbo_conn_mode` |
 | *(no widget)* | — | HMI → PLC | `HMI_Heartbeat` | `UDINT` | `Publish Only` | PLC watchdog input (incremented every 100 ms by `PlcWorker`) |
 | `tbl_alarm_log` (WDOG rows) | `QTableWidget` | PLC → HMI | `HMI_Sts_WdTrip`, `HMI_Sts_TravelBlocked` | `BOOL`, `BOOL` | `Publish Only` | PLC watchdog trip / travel-clamp refusal flags |
 | `lbl_fault_banner` | `QLabel` | PLC → HMI | `HMI_Sts_AxisError`, `HMI_Sts_DriveFault`, `HMI_Sts_ErrorID` | `BOOL`, `BOOL`, `WORD` | `Publish Only` | `MC_Axis000.MFaultLvl.Active`, `MC_Axis000.DrvStatus.DrvAlarm`, `MC_Axis000.MFaultLvl.Code` |
@@ -695,3 +832,5 @@ See **Phase 11** below for the atomic, dependency-ordered tasks, target files, a
 | `btn_profile_preview` | `QPushButton` | HMI Local | *(Motion Profile Preview)* | — | — | Opens [profile_dialog.py](../src/profile_dialog.py) to preview Trapezoidal/S-Curve RPM & torque |
 | `btn_commissioning_wizard` | `QPushButton` | HMI ↔ PLC | `HMI_SDO_*` *(optional)* | — | — | Opens [commissioning_dialog.py](../src/commissioning_dialog.py) 9-step bench commissioning checklist |
 | `btn_lab_exercises` | `QPushButton` | HMI Local | *(Classroom Auto-Grader)* | — | — | Opens [lab_exercises_dialog.py](../src/lab_exercises_dialog.py) 5-lab live objective tracker & export |
+| `btn_fins_diag` | `QPushButton` | HMI Local | *(Read-Only FINS/UDP)* | — | — | Opens [fins_diag_dialog.py](../src/fins_diag_dialog.py) for tagless NJ301 CPU status, clock, error log, and `DM`/`CIO`/`WR`/`HR` reads |
+| `btn_stage_view` | `QPushButton` | HMI Local | *(3-Axis Trajectory Canvas)* | — | — | Opens [stage_visualizer_dialog.py](../src/stage_visualizer_dialog.py) (`Top X-Y` / `Side X-Z` / `Isometric 3D`, auto-fit scaling, planned waypoints) from `MultiAxisOverviewDialog` |

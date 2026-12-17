@@ -1,6 +1,6 @@
 # SoftHMI — First-Connection Commissioning Checklist
 
-**Station:** Omron NJ301-1100 (Sysmac Studio v1.30) + Accurax G5 (`R88D-KN02H-ECT`) + `R88M-K20030H-BS2` (max **3,000 RPM**)  
+**Station:** Omron NJ301-1100 (Sysmac Studio v1.30 / v1.60) + Accurax G5 (`R88D-KN02H-ECT`) + `R88M-K20030H-BS2` (max **3,000 RPM**)  
 **HMI:** `dist\SoftHMI.exe` (or `.venv\Scripts\python.exe main.py`)
 
 ---
@@ -36,7 +36,7 @@ Run the tag auditor before opening SoftHMI:
 ## 5. First Live Connection in SoftHMI
 - [ ] Launch `dist\SoftHMI.exe` (or `python main.py`).
 - [ ] Confirm **Tag Profile** = `Test Ladder (Section0)` and **PLC IP** = `192.168.250.1`.
-- [ ] Uncheck **`Simulation Mode`**, then click **`Connect`**.
+- [ ] Select **`EtherNet/IP (Native)`** (or `EtherNet/IP (aphyt)` if installed) in the top-bar **Connection Mode** dropdown (`cbo_conn_mode`), then click **`Connect`**.
 - [ ] Verify header status badge turns green (**`● CONNECTED`**) and fault banner reads **`SYSTEM NORMAL — NO ACTIVE FAULTS`**.
 - [ ] Verify **Hardware Status Mimic** (`frame_hw_status`):
   - NJ301: `PWR`, `RUN`, `EIP` green; `ERR` off
