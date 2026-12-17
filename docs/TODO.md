@@ -37,18 +37,18 @@
 ## Phase 2: Sysmac Studio v1.30 PLC Setup
 - [x] *(Optional shortcut)* Pre-stage the 48 globals in your project offline: `python tools/smc2_tool.py sync project.smc2 --tsv sysmac_plc/TestLadder_GlobalVariables.tsv -o project_synced.smc2`, then open it in Sysmac Studio (verified in Sysmac Studio v1.30)
 - [ ] **Option A (Keep `Section0` Ladder):** Follow [sysmac_plc/Section0_Ladder_Guide.md](../sysmac_plc/Section0_Ladder_Guide.md) and import all 48 Global Variables from [sysmac_plc/TestLadder_GlobalVariables.tsv](../sysmac_plc/TestLadder_GlobalVariables.tsv) (`Network Publish = Publish Only`)
-- [ ] **Option B (Structured Text POU):** Import [sysmac_plc/GlobalVariables_Sysmac.tsv](../sysmac_plc/GlobalVariables_Sysmac.tsv) (or [sysmac_plc/TestLadder_GlobalVariables.tsv](../sysmac_plc/TestLadder_GlobalVariables.tsv)) into **Sysmac Studio v1.30 -> Programming -> Data -> Global Variables**
-- [x] Confirm **Network Publish** = `Publish Only` on every published variable so CIP can discover them via `update_variable_dictionary()` *(verified `61` published globals on live NJ301 `192.168.250.1` and in synced `.smc2` bench project)*
-- [ ] Create an `HMI_Interface` Structured Text POU in the Primary Periodic Task using [sysmac_plc/HMI_Interface.st](../sysmac_plc/HMI_Interface.st) (or update `Section0` per [sysmac_plc/Section0_Ladder_Guide.md](../sysmac_plc/Section0_Ladder_Guide.md)):
-  - [ ] Wire `MC_Power` (`Enable := HMI_Cmd_ServoOn AND NOT MC_Axis000.MFaultLvl.Active AND NOT MC_Axis000.DrvStatus.DrvAlarm`)
-  - [ ] Wire `MC_Reset` (`Execute := HMI_Cmd_Reset`)
-  - [ ] Wire `MC_Home` (`Execute := HMI_Cmd_Home`)
-  - [ ] Wire `MC_Stop` (`Execute := HMI_Cmd_Stop`)
-  - [ ] Wire `MC_MoveJog` (`PositiveEnable := HMI_Cmd_JogFwd`, `NegativeEnable := HMI_Cmd_JogRev`, `Velocity := MIN(500000.0, ABS(HMI_Param_TargetVel))`)
-  - [ ] Wire `MC_MoveRelative` (`Execute := HMI_Cmd_MoveRel`, `Distance := HMI_Param_TargetPos`, `Velocity := MIN(500000.0, ABS(HMI_Param_TargetVel))`)
-  - [ ] Map axis feedback members (`MC_Axis000.Act.Pos`, `MC_Axis000.Act.Vel`, `MC_Axis000.Act.Trq`, `MC_Axis000.DrvStatus.ServoOn`, `MC_Axis000.Details.Homed`, `MC_Axis000.Status.Discrete OR MC_Axis000.Status.Continuous OR MC_Axis000.Details.Homing`, `MC_Axis000.MFaultLvl.Active`, `MC_Axis000.MFaultLvl.Code`) to `HMI_Act_*` and `HMI_Sts_*`
-  - [ ] Map G5 Drive alarm (`MC_Axis000.DrvStatus.DrvAlarm`) to `HMI_Sts_DriveFault`
-- [ ] Build (`F7` -> 0 Errors), Transfer to NJ301-1100, and switch PLC to **RUN** mode
+- [x] **Option B (Structured Text POU):** Import [sysmac_plc/GlobalVariables_Sysmac.tsv](../sysmac_plc/GlobalVariables_Sysmac.tsv) (or [sysmac_plc/TestLadder_GlobalVariables.tsv](../sysmac_plc/TestLadder_GlobalVariables.tsv)) into **Sysmac Studio v1.30 -> Programming -> Data -> Global Variables** *(verified `TestLadder_GlobalVariables.tsv` + `SDO_Mailbox_GlobalVariables.tsv` in `pruebaplc_softhmi_ready.smc2`, 2026-12-17)*
+- [x] Confirm **Network Publish** = `Publish Only` on every published variable so CIP can discover them via `update_variable_dictionary()` *(verified `63` published globals on live NJ301 `192.168.250.1` and in synced `.smc2` bench project)*
+- [x] Create an `HMI_Interface` Structured Text POU in the Primary Periodic Task using [sysmac_plc/HMI_Interface.st](../sysmac_plc/HMI_Interface.st) (or update `Section0` per [sysmac_plc/Section0_Ladder_Guide.md](../sysmac_plc/Section0_Ladder_Guide.md)):
+  - [x] Wire `MC_Power` (`Enable := HMI_Cmd_ServoOn AND NOT MC_Axis000.MFaultLvl.Active AND NOT MC_Axis000.DrvStatus.DrvAlarm`)
+  - [x] Wire `MC_Reset` (`Execute := HMI_Cmd_Reset`)
+  - [x] Wire `MC_Home` (`Execute := HMI_Cmd_Home`)
+  - [x] Wire `MC_Stop` (`Execute := HMI_Cmd_Stop`)
+  - [x] Wire `MC_MoveJog` (`PositiveEnable := HMI_Cmd_JogFwd`, `NegativeEnable := HMI_Cmd_JogRev`, `Velocity := MIN(500000.0, ABS(HMI_Param_TargetVel))`)
+  - [x] Wire `MC_MoveRelative` (`Execute := HMI_Cmd_MoveRel`, `Distance := HMI_Param_TargetPos`, `Velocity := MIN(500000.0, ABS(HMI_Param_TargetVel))`)
+  - [x] Map axis feedback members (`MC_Axis000.Act.Pos`, `MC_Axis000.Act.Vel`, `MC_Axis000.Act.Trq`, `MC_Axis000.DrvStatus.ServoOn`, `MC_Axis000.Details.Homed`, `MC_Axis000.Status.Discrete OR MC_Axis000.Status.Continuous OR Hm_bsy`, `MC_Axis000.MFaultLvl.Active`, `MC_Axis000.MFaultLvl.Code`) to `HMI_Act_*` and `HMI_Sts_*`
+  - [x] Map G5 Drive alarm (`MC_Axis000.DrvStatus.DrvAlarm`) to `HMI_Sts_DriveFault`
+- [x] Build (`F7` -> 0 Errors), Transfer to NJ301-1100, and switch PLC to **RUN** mode *(verified 0 Errors, transferred to `192.168.250.1`, `RUN` mode active, 2026-12-17)*
 
 ---
 
@@ -135,7 +135,7 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](../sysmac_p
 - [x] **Multi-Axis Support (`MC_Axis000..N`):** Added [axis_manager.py](../src/axis_manager.py), [axis_dialog.py](../src/axis_dialog.py), [ui_axis.py](../src/ui_axis.py), `MultiAxisSimulator` + `PlcWorker.select_axis()` in [plc_worker.py](../src/plc_worker.py), `frame_axis_bar` (`cbo_active_axis`, `lbl_axis_summary`, `btn_manage_axes`), `.smc2` multi-axis auto-import, and [tests/test_multi_axis.py](../tests/test_multi_axis.py) (`ruff` clean, `40/40` pytest passed)
   - [ ] Verify multi-axis prefixed tags (`HMI_Ax1_*` / `Ax1_*`) on live NJ301 PLC
 - [x] **Live PLC Tag Watch & Symbol Browser:** Discover published CIP tags (`update_variable_dictionary()`), live watch table with filtering, and Engineer-gated test writes/toggles ([tag_watch_dialog.py](../src/tag_watch_dialog.py), `PlcWorker.request_symbol_list()`, `btn_tag_watch`, [tests/test_tag_watch.py](../tests/test_tag_watch.py))
-  - [ ] Verify CIP symbol discovery (`update_variable_dictionary()`) and Engineer writes on live NJ301 PLC
+  - [ ] Verify CIP symbol discovery (`update_variable_dictionary()`) and Engineer writes on live NJ301 PLC *(`63`-tag symbol discovery verified live on `192.168.250.1` via `NativeCipTransport`, 2026-12-17; Engineer Tag Watch write still pending)*
 - [x] **Drive Parameter Snapshots & Diff:** Save/compare G5 `Pn*` snapshots across `.smc2` files and live reads, filter by group/changes, and export a commissioning diff report ([drive_snapshots.py](../src/drive_snapshots.py), `DriveParamsDialog` in [smc2_dialog.py](../src/smc2_dialog.py), [tests/test_drive_snapshots.py](../tests/test_drive_snapshots.py))
 - [x] **One-Click Lab Report Generator:** Export an HTML/Markdown lab report combining `.smc2` hardware info, trend chart snapshot, peak metrics, sequence steps, and alarm history ([lab_report.py](../src/lab_report.py), `btn_export_report` in [ui_telemetry.py](../src/ui_telemetry.py), [tests/test_lab_report.py](../tests/test_lab_report.py))
 - [x] **v1.1.0 Release Packaging:** Tagged `v1.1.0` (`cdd7c2a`), Windows CI green (`49296937396`, `47/47` pytest, `ruff` clean), built & smoke-tested `SoftHMI.exe` (`66.53 MB`), `SoftHMI-Lite.exe` (`62.41 MB`), and `SoftHMI_Release_20261214.zip` (`66.16 MB`), and published GitHub Release `v1.1.0`
@@ -386,8 +386,8 @@ See **Phase 11** below for the atomic, dependency-ordered tasks, target files, a
 
 ### 11.6 Live NJ301-1100 Hardware Verification & Rollout
 - [ ] **Bench Verification on `192.168.250.1` `[Model: Manual / Hardware]`:**
-  - [ ] Run `tools/plc_tag_checker.py --ip 192.168.250.1 --backend native_cip` and confirm `48/48` `Test Ladder (Section0)` tags + `HMI_Sts_EStop` discovery
-  - [ ] Benchmark poll cycle latency (`poll_ms`) of `NativeCipTransport` (`0x0A` batching) vs `AphytCipTransport` over 5+ minutes of jog/move/SDO operations and verify clean disconnect/reconnect on Ethernet cable pull
+  - [x] Run `tools/plc_tag_checker.py --ip 192.168.250.1 --backend native_cip` and confirm `48/48` `Test Ladder (Section0)` tags + `HMI_Sts_EStop` discovery *(verified `48/48` + `HMI_Sts_EStop` + `63` globals + `0x0A` batching, 2026-12-17)*
+  - [ ] Benchmark poll cycle latency (`poll_ms`) of `NativeCipTransport` (`0x0A` batching) vs `AphytCipTransport` over 5+ minutes of jog/move/SDO operations and verify clean disconnect/reconnect on Ethernet cable pull *(`32.0 ms` avg poll observed on `NativeCipTransport` across 349+ polls, 2026-12-17; 5-min `AphytCipTransport` comparison & cable-pull test pending)*
 
 ---
 
@@ -463,7 +463,7 @@ See **Phase 11** below for the atomic, dependency-ordered tasks, target files, a
 
 ### 13.6 Live Hardware Bench Capture & Verification
 - [ ] **Capture Physical USB Descriptors & Wire Traces `[Model: Manual / Hardware]`:**
-  - [ ] Connect physical NJ301-1100 and `R88D-KN02H-ECT` (CN7) via USB, run `tools/usb_direct_tool.py scan` and `probe`, and record exact NJ301 PID and driver bindings `[Model: Manual / Hardware]`
+  - [ ] Connect physical NJ301-1100 and `R88D-KN02H-ECT` (CN7) via USB, run `tools/usb_direct_tool.py scan` and `probe`, and record exact NJ301 PID and driver bindings `[Model: Manual / Hardware]` *(2026-12-17 partial scan: NJ301 `VID=0x0590 PID=0x0088` `usbser` `COM9` recorded; G5 `VID=0x0590 PID=0x0085` `PTUDS7` blocked by Windows Code 39 driver load failure — `probe` pending)*
   - [ ] Capture read-only Wireshark/USBPcap traces during CX-Drive (`PTUsbDrvS7.sys`) and Sysmac Studio (`NSX_CUSB.sys`) sessions to confirm exact IOCTL codes and handshake bytes `[Model: Manual / Hardware]`
 - [ ] **Bench Read-Only Validation Before Enabling Writes `[Model: Manual / Hardware]`:**
   - [ ] Verify `tools/usb_direct_tool.py g5-dump` matches `.smc2` / live CoE SDO parameter values 100% on `R88D-KN02H-ECT` `[Model: Manual / Hardware]`
