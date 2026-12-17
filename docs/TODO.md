@@ -639,10 +639,11 @@ See **Phase 11** below for the atomic, dependency-ordered tasks, target files, a
 - [x] **18.3f Optional `.smc2` XML Parser Hardening (`src/smc2_reader.py`, `tools/smc2_tool.py`, `requirements.txt`) `[Model: Gemini Hydrogen]`:** Switch `xml.etree.ElementTree` parsing to `defusedxml` (or add safe XML entity guards) if untrusted `.smc2` archives will be opened (`S314`)
 - *Note on Large Monoliths:* `src_usb/usb_direct_dialog.py` (1,980 lines), `main.py` (1,632 lines), and `src/plc_worker.py` (1,586 lines) are intentionally left unsplit under the Phase 18 feature freeze unless touched by future bugfixes.
 
+---
 
 ## Phase 19: v1.8.x Post-Audit Remediation — Motion Safety, Protocol Integrity & System Hardening
 
-*Feature freeze remains in effect (no new HMI features; large monoliths remain unsplit). Merged from the post-Phase-18.3 source, protocol, and security audits (`8e9cdf9`). Optimized for `[Model: Gemini Hydrogen]` (20 subtasks), reserving `[Model: Gemini Neon]` strictly for `PlcWorker` queue concurrency (`A.2a`) and independent raw-byte CIP fixture authoring (`D.1a`).*
+*Feature freeze remains in effect (no new HMI features; large monoliths remain unsplit). Merged from the post-Phase-18.3 source, protocol, and security audits (`8e9cdf9`). Optimized for `[Model: Gemini Hydrogen]` (22 subtasks), reserving `[Model: Gemini Neon]` strictly for `PlcWorker` queue concurrency (`A.2a`) and independent raw-byte CIP fixture authoring (`D.1a`).*
 
 ### Phase 19 Implementation Authorization Gate
 
@@ -728,8 +729,8 @@ Until the hardware gate is met:
 
 **Acceptance:** Negative `out_size` cannot wrap to an unsigned `DWORD` buffer overflow, and failed waits always drain pending IRPs before freeing buffers.
 
-#### C.5 Bounded `.smc2` ZIP Decompression & `defusedxml` Pin (`src/smc2_reader.py`, `tools/smc2_tool.py`, `requirements.txt`, `tests/test_smc2_import_and_sdo.py`, `tests/test_smc2_tool.py`) (`M20`) `[Model: Gemini Hydrogen]`
-- [ ] Enforce per-entry (`25 MB`) and cumulative (`100 MB`) uncompressed size caps on `.xml` members before `zf.read()` in `src/smc2_reader.py` and `tools/smc2_tool.py`, pin `defusedxml` in `requirements.txt`, and add oversized-member tests (`NotificationTimeoutSeconds=60`).
+#### C.5 Bounded `.smc2` ZIP Decompression & `defusedxml` Pin (`src/smc2_reader.py`, `tools/smc2_tool.py`, `requirements.txt`, `THIRD_PARTY_NOTICES.md`, `tests/test_smc2_import_and_sdo.py`, `tests/test_smc2_tool.py`) (`M20`) `[Model: Gemini Hydrogen]`
+- [ ] Enforce per-entry (`25 MB`) and cumulative (`100 MB`) uncompressed size caps on `.xml` members before `zf.read()` in `src/smc2_reader.py` and `tools/smc2_tool.py`, pin `defusedxml` in `requirements.txt` (and document in `THIRD_PARTY_NOTICES.md`), and add oversized-member tests (`NotificationTimeoutSeconds=60`).
 
 **Acceptance:** Malformed or high-ratio `.smc2` archives fail with `Smc2ReadError` instead of exhausting memory.
 
@@ -775,6 +776,7 @@ Open physical commissioning items remain mandatory release gates and must not be
 - [ ] `ruff check .` and full `python -m pytest -q` pass (`NotificationTimeoutSeconds=180`; inspect log and terminate if teardown stalls after the final `passed`/`skipped` summary).
 - [ ] No regressions in Simulation Mode or single-axis operation, and documentation accurately separates emulator vs. physical hardware verification.
 - [ ] **Release policy:** No production hardware-readiness claim may be made until the Wave E physical commissioning and safety verification tasks are completed with documented test results.
+
 ---
 
 ## Qt `objectName` ↔ Sysmac Studio 1.30 Global Variable Mapping Table
