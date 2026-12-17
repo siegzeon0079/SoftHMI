@@ -16,6 +16,7 @@ from typing import Any
 OMRON_VID = 0x0590
 PID_G5_SERVO = 0x0085
 PID_SYSMAC_PLC = 0x005B
+PID_NJ_PLC_CDC = 0x0088
 PID_NS_HMI = 0x004E
 
 G5_CLASS_GUID_STR = "{1EB03B55-83D1-43ff-952B-8997FD50E0C1}"
@@ -23,10 +24,12 @@ G5_CLASS_GUID_STR = "{1EB03B55-83D1-43ff-952B-8997FD50E0C1}"
 KNOWN_OMRON_PIDS: dict[int, tuple[str, str, str]] = {
     PID_G5_SERVO: ("g5_servo", "OMRON Accurax G5 Servo (CN7 USB)", "PTUDS7"),
     PID_SYSMAC_PLC: ("sysmac_plc", "OMRON SYSMAC PLC Device", "NSX_CUSB"),
+    PID_NJ_PLC_CDC: ("sysmac_plc", "OMRON NJ/NX-Series PLC (USB CDC)", "usbser"),
     PID_NS_HMI: ("ns_hmi", "OMRON NS Device", "NSX_CUSB"),
 }
 
 _VID_PID_RE = re.compile(r"VID_([0-9A-Fa-f]{4})&PID_([0-9A-Fa-f]{4})")
+_COM_PORT_RE = re.compile(r"\((COM\d+)\)", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -114,7 +117,13 @@ def build_omron_device_from_record(
     else:
         kind, default_name = "omron_usb_unknown", f"OMRON USB Device (PID_0x{pid:04X})"
 
-    ready, note = evaluate_driver_health(pid, driver_service, problem_code, interface_path)
+    resolved_if_path = str(interface_path or "").strip()
+    if not resolved_if_path and str(driver_service or "").strip().lower() == "usbser":
+        com_m = _COM_PORT_RE.search(str(friendly_name or ""))
+        if com_m:
+            resolved_if_path = rf"\\.\{com_m.group(1).upper()}"
+
+    ready, note = evaluate_driver_health(pid, driver_service, problem_code, resolved_if_path)
     return OmronUsbDevice(
         vid=vid,
         pid=pid,
@@ -124,7 +133,7 @@ def build_omron_device_from_record(
         driver_service=str(driver_service or "").strip(),
         driver_version=str(driver_version or "").strip(),
         problem_code=int(problem_code),
-        interface_path=str(interface_path or "").strip(),
+        interface_path=resolved_if_path,
         ready=ready,
         health_note=note,
     )

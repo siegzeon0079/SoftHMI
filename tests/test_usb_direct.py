@@ -51,9 +51,17 @@ def test_parse_vid_pid_and_omron_device_classification() -> None:
     assert g5.device_kind == "g5_servo"
     assert g5.ready is True
 
-    # SYSMAC PLC (NSX_CUSB) & NS HMI
+    # SYSMAC PLC (NSX_CUSB & NJ/NX USB CDC) & NS HMI
     plc = build_omron_device_from_record(r"USB\VID_0590&PID_005B\002", driver_service="NSX_CUSB")
     assert plc is not None and plc.device_kind == "sysmac_plc" and plc.ready is True
+
+    nj_cdc = build_omron_device_from_record(
+        r"USB\VID_0590&PID_0088\5&361D03EF&0&11",
+        friendly_name="Dispositivo serie USB (COM9)",
+        driver_service="usbser",
+    )
+    assert nj_cdc is not None and nj_cdc.device_kind == "sysmac_plc" and nj_cdc.ready is True
+    assert nj_cdc.interface_path == r"\\.\COM9"
 
     hmi = build_omron_device_from_record(r"USB\VID_0590&PID_004E\003", driver_service="NSX_CUSB")
     assert hmi is not None and hmi.pid == PID_NS_HMI and hmi.device_kind == "ns_hmi" and hmi.ready is True
