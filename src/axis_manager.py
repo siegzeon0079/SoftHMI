@@ -289,7 +289,7 @@ def axis_configs_from_smc2(summary: Any) -> list[AxisConfig]:
         if unit_label != "pls":
             scales[unit_label] = max(1e-6, float(ax.pulses_per_unit))
 
-        if idx == 0 and int(ax.axis_number) == 0:
+        if idx == 0:
             prefix = ""
         else:
             num = int(ax.axis_number) if int(ax.axis_number) > 0 else idx

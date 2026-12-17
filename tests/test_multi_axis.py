@@ -367,3 +367,25 @@ def test_controller_two_axis_smc2_import_switch_and_dialog(tmp_path: Path) -> No
         assert len(dlg.result_axes()) == 2
     finally:
         ctrl.shutdown()
+
+
+def test_smc2_primary_axis_nonzero_number_remains_unprefixed() -> None:
+    from types import SimpleNamespace
+    from axis_manager import axis_configs_from_smc2
+
+    ax = SimpleNamespace(
+        axis_name="MC_Axis000",
+        axis_number=2,
+        ecat_node=2,
+        unit_label="mm",
+        pulses_per_rev=10000.0,
+        pulses_per_unit=1.0,
+        soft_limit_enabled=False,
+        soft_limit_pos=0.0,
+        soft_limit_neg=0.0,
+    )
+    summary = SimpleNamespace(axes=[ax], drives=[])
+    configs = axis_configs_from_smc2(summary)
+    assert len(configs) == 1
+    assert configs[0].axis_id == "MC_Axis000"
+    assert configs[0].tag_prefix == ""

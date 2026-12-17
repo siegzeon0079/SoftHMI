@@ -39,6 +39,8 @@ HMI_Act_FollowErr	LREAL	FALSE	SoftHMI: Following error (Cmd.Pos - Act.Pos)
 HMI_Sts_DrvReady	BOOL	FALSE	SoftHMI: MC_Axis000.DrvStatus.Ready
 HMI_Sts_PLCRun	BOOL	FALSE	SoftHMI: NJ301 PLC CPU RUN status
 HMI_Sts_ECATOk	BOOL	FALSE	SoftHMI: EtherCAT slave ring OP status
+_EC_PDActive	BOOL	TRUE	NJ301 system global: EtherCAT process data active
+_EC_ErrSta	WORD	TRUE	NJ301 system global: EtherCAT error status word (0 = OK)
 HMI_Sts_DrvMainPwr	BOOL	FALSE	SoftHMI: MC_Axis000.DrvStatus.MainPower
 HMI_Sts_DrvPOT	BOOL	FALSE	SoftHMI: MC_Axis000.DrvStatus.P_OT
 HMI_Sts_DrvNOT	BOOL	FALSE	SoftHMI: MC_Axis000.DrvStatus.N_OT

@@ -118,8 +118,8 @@ fbReset(
 fbStop(
     Axis         := Axis,
     Execute      := Cmd_Stop OR WdTrip OR EStop,
-    Deceleration := MAX(1000.0, ABS(Param_Decel) * 2.0),
-    Jerk         := 0.0,
+    Deceleration := MAX(LREAL#1000.0, ABS(Param_Decel) * LREAL#2.0),
+    Jerk         := LREAL#0.0,
     BufferMode   := _eMC_BUFFER_MODE#_mcAborting
 );
 
@@ -137,9 +137,9 @@ fbJog(
     Axis           := Axis,
     PositiveEnable := Cmd_JogFwd AND NOT Cmd_JogRev AND Sts_ServoOn AND cmdOk AND (Axis.Act.Pos < TravelLimit),
     NegativeEnable := Cmd_JogRev AND NOT Cmd_JogFwd AND Sts_ServoOn AND cmdOk AND (Axis.Act.Pos > -TravelLimit),
-    Velocity       := LIMIT(1.0, ABS(Param_TargetVel), MaxVel),
-    Acceleration   := MAX(1.0, ABS(Param_Accel)),
-    Deceleration   := MAX(1.0, ABS(Param_Decel))
+    Velocity       := LIMIT(LREAL#1.0, ABS(Param_TargetVel), MaxVel),
+    Acceleration   := MAX(LREAL#1.0, ABS(Param_Accel)),
+    Deceleration   := MAX(LREAL#1.0, ABS(Param_Decel))
 );
 
 fbMoveRel(
@@ -147,10 +147,10 @@ fbMoveRel(
     Execute        := rtMoveRel.Q AND Sts_ServoOn AND cmdOk
                       AND (ABS(Axis.Act.Pos + Param_TargetPos) <= TravelLimit),
     Distance       := Param_TargetPos,
-    Velocity       := LIMIT(1.0, ABS(Param_TargetVel), MaxVel),
-    Acceleration   := MAX(1.0, ABS(Param_Accel)),
-    Deceleration   := MAX(1.0, ABS(Param_Decel)),
-    Jerk           := MAX(0.0, Param_Jerk),
+    Velocity       := LIMIT(LREAL#1.0, ABS(Param_TargetVel), MaxVel),
+    Acceleration   := MAX(LREAL#1.0, ABS(Param_Accel)),
+    Deceleration   := MAX(LREAL#1.0, ABS(Param_Decel)),
+    Jerk           := MAX(LREAL#0.0, Param_Jerk),
     BufferMode     := _eMC_BUFFER_MODE#_mcAborting,
     Done           => mvrDone,
     Busy           => mvrBusy,
@@ -165,10 +165,10 @@ fbMoveAbs(
     Execute        := rtMoveAbs.Q AND Sts_ServoOn AND Sts_Homed AND cmdOk
                       AND (ABS(Param_TargetPos) <= TravelLimit),
     Position       := Param_TargetPos,
-    Velocity       := LIMIT(1.0, ABS(Param_TargetVel), MaxVel),
-    Acceleration   := MAX(1.0, ABS(Param_Accel)),
-    Deceleration   := MAX(1.0, ABS(Param_Decel)),
-    Jerk           := MAX(0.0, Param_Jerk),
+    Velocity       := LIMIT(LREAL#1.0, ABS(Param_TargetVel), MaxVel),
+    Acceleration   := MAX(LREAL#1.0, ABS(Param_Accel)),
+    Deceleration   := MAX(LREAL#1.0, ABS(Param_Decel)),
+    Jerk           := MAX(LREAL#0.0, Param_Jerk),
     Direction      := _eMC_DIRECTION#_mcNoDirection,
     BufferMode     := _eMC_BUFFER_MODE#_mcAborting,
     Done           => mvaDone,
@@ -185,7 +185,7 @@ Act_Torque    := Axis.Act.Trq;
 Act_FollowErr := Axis.Cmd.Pos - Axis.Act.Pos;
 
 Sts_Homed      := Axis.Details.Homed;
-Sts_Busy       := Axis.Status.Discrete OR Axis.Status.Continuous OR Axis.Details.Homing;
+Sts_Busy       := Axis.Status.Discrete OR Axis.Status.Continuous OR fbHome.Busy;
 Sts_AxisError  := Axis.MFaultLvl.Active;
 Sts_DriveFault := Axis.DrvStatus.DrvAlarm;
 Sts_ErrorID    := Axis.MFaultLvl.Code;

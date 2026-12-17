@@ -55,11 +55,11 @@
 ## Phase 3: Hardware Commissioning
 Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](../sysmac_plc/Commissioning_Checklist.md):
 - [x] Confirm PC Ethernet NIC is on the same subnet as NJ301-1100 Built-in EtherNet/IP Port (default `192.168.250.1` / `255.255.255.0`) *(verified PC `192.168.250.52` ↔ PLC `192.168.250.1`, 1 ms RTT)*
-- [ ] Verify EtherCAT ring status for `R88D-KN02H-ECT` + `R88M-K20030H-BS2` is `OP` (Operational) in Sysmac Studio
+- [x] Verify EtherCAT ring status for `R88D-KN02H-ECT` + `R88M-K20030H-BS2` is `OP` (Operational) in Sysmac Studio *(verified live `ECAT OP` + `SERVO ON` + `HOMED` on Node 2, 2026-12-17)*
 - [x] Run read-only CIP pre-flight check: `.venv\Scripts\python.exe tools\plc_tag_checker.py --ip 192.168.250.1 --profile "Test Ladder (Section0)"` (verified **`48/48`** live!)
-- [ ] Select `EtherNet/IP (Native)` in `cbo_conn_mode`, enter NJ301 IP in `line_plc_ip`, click `btn_connect`
-- [ ] Verify `lbl_conn_status` turns green (`● CONNECTED`) and live `Act.Pos` / `Act.Vel` / `Act.Torque` stream at 100 ms
-- [ ] Perform low-speed (`<= 60 RPM` / `10,000 pls/s`) jog & relative move test with physical E-Stop within reach
+- [x] Select `EtherNet/IP (Native)` in `cbo_conn_mode`, enter NJ301 IP in `line_plc_ip`, click `btn_connect` *(verified live via `NativeCipTransport`, 2026-12-17)*
+- [x] Verify `lbl_conn_status` turns green (`● CONNECTED`) and live `Act.Pos` / `Act.Vel` / `Act.Torque` stream at 100 ms *(verified live `32 ms` avg poll, `63` published globals, `0x0A` batching, and FINS/UDP `RUN`, 2026-12-17)*
+- [ ] Perform low-speed (`<= 60 RPM`) jog & relative move test with physical E-Stop within reach *(initial shaft motion verified 2026-12-17; update `pls/rev = 262,144` for 20-bit `R88M-K20030H-BS2` encoder so reported RPM & distance match 1:1)*
 
 ---
 
@@ -767,9 +767,9 @@ Until the hardware gate is met:
 ### Wave E — Hardware Verification Gate *(Tracked in Phases 2, 3, 13.6 & 18.2e — `[Model: Manual / Hardware]`)*
 
 Open physical commissioning items remain mandatory release gates and must not be marked complete from simulation or loopback tests alone:
-- [ ] Native CIP live verification against NJ301 (Phase 3)
-- [ ] EtherCAT `OP` state, physical E-Stop/STO feedback mapping, PLC watchdog/ladder commissioning, and real axis travel/velocity limits (Phases 2–3)
-- [ ] Accurax G5 SDO mailbox live verification & physical `PTUsbDrvS7`/`NSX_CUSB` USB trace verification before enabling `allow_hardware_writes=True` (Phases 13.6, 16.4 & 18.2e)
+- [x] Native CIP live verification against NJ301 (Phase 3) *(verified 2026-12-17: `NativeCipTransport` `48/48` tags, `63` globals, `0x0A` batching, 50-transaction wire capture, FINS/UDP `RUN`, `HMI_Interface.st` Sysmac build fixes, `axis_configs_from_smc2` primary-axis prefix fix, and live `R88D-KN02H-ECT` Node 2 `ECAT OP` / `SERVO ON` / motion; noted 20-bit `262,144 pls/rev` scaling)*
+- [ ] EtherCAT `OP` state, physical E-Stop/STO feedback mapping, PLC watchdog/ladder commissioning, and real axis travel/velocity limits (Phases 2–3) *(`ECAT OP` & `SERVO ON` verified 2026-12-17; E-Stop mapping, watchdog trip test, and 20-bit `262,144 pls/rev` limit verification remaining)*
+- [ ] Accurax G5 SDO mailbox live verification & physical `PTUsbDrvS7`/`NSX_CUSB` USB trace verification before enabling `allow_hardware_writes=True` (Phases 13.6, 16.4 & 18.2e) *(2026-12-17 bench notes: NJ301 front USB `PID=0x0088` enumerates as `usbser` COM port and does not speak `NSX_CUSB` FINS; G5 `PID=0x0085` `PTUDS7` currently reports Windows Code 39 driver load failure)*
 
 ### Phase 19 Completion Criteria
 - [ ] All Wave A–D regression tests and independent CIP protocol fixtures pass (`NotificationTimeoutSeconds=60` per targeted run).
