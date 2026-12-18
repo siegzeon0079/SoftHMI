@@ -36,6 +36,48 @@ class Smc2ReadError(Exception):
     """Raised when an ``.smc2`` archive cannot be opened or parsed."""
 
 
+MAX_SMC2_XML_ENTRY_BYTES: int = 25 * 1024 * 1024
+MAX_SMC2_TOTAL_BYTES: int = 100 * 1024 * 1024
+
+
+def _read_zip_member_bounded(
+    zf: zipfile.ZipFile,
+    info: zipfile.ZipInfo,
+    *,
+    max_entry_bytes: int = MAX_SMC2_XML_ENTRY_BYTES,
+    remaining_total_bytes: int = MAX_SMC2_TOTAL_BYTES,
+) -> bytes:
+    """Read a ZIP member while enforcing per-entry and cumulative uncompressed byte caps."""
+    if info.file_size > max_entry_bytes:
+        raise Smc2ReadError(
+            f"Archive member '{info.filename}' exceeds {max_entry_bytes // (1024 * 1024)} MB limit "
+            f"({info.file_size} bytes)."
+        )
+    if info.file_size > remaining_total_bytes:
+        raise Smc2ReadError(
+            f"Archive uncompressed XML total exceeds {MAX_SMC2_TOTAL_BYTES // (1024 * 1024)} MB limit."
+        )
+    chunks: list[bytes] = []
+    read_bytes = 0
+    limit = min(max_entry_bytes, remaining_total_bytes)
+    with zf.open(info, "r") as handle:
+        while True:
+            chunk = handle.read(65536)
+            if not chunk:
+                break
+            read_bytes += len(chunk)
+            if read_bytes > max_entry_bytes:
+                raise Smc2ReadError(
+                    f"Archive member '{info.filename}' exceeds {max_entry_bytes // (1024 * 1024)} MB limit."
+                )
+            if read_bytes > limit:
+                raise Smc2ReadError(
+                    f"Archive uncompressed XML total exceeds {MAX_SMC2_TOTAL_BYTES // (1024 * 1024)} MB limit."
+                )
+            chunks.append(chunk)
+    return b"".join(chunks)
+
+
 # Omron Accurax G5 (R88D-KN-ECT) parameter catalog:
 # Pn index -> (description, unit, category)
 G5_PARAM_CATALOG: dict[str, tuple[str, str, str]] = {
@@ -260,12 +302,20 @@ def read_smc2(path: Path) -> Smc2Summary:
     local_names: list[str] = []
     local_lower: set[str] = set()
 
+    total_xml_bytes = 0
     with zf:
         for info in zf.infolist():
             if not info.filename.lower().endswith(".xml"):
                 continue
+            raw_bytes = _read_zip_member_bounded(
+                zf,
+                info,
+                max_entry_bytes=MAX_SMC2_XML_ENTRY_BYTES,
+                remaining_total_bytes=MAX_SMC2_TOTAL_BYTES - total_xml_bytes,
+            )
+            total_xml_bytes += len(raw_bytes)
             try:
-                text = zf.read(info.filename).decode("utf-8-sig")
+                text = raw_bytes.decode("utf-8-sig")
             except UnicodeDecodeError:
                 continue
 

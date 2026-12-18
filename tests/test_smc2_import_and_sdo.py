@@ -290,3 +290,26 @@ def test_live_sdo_mailbox_with_mocked_aphyt() -> None:
                 sys.modules[name] = mod
             else:
                 sys.modules.pop(name, None)
+
+
+def test_read_smc2_rejects_oversized_entry_and_cumulative_total(tmp_path: Path) -> None:
+    """C.5: Enforce 25 MB per-entry and 100 MB cumulative uncompressed XML caps."""
+    import zipfile
+
+    from smc2_reader import Smc2ReadError, read_smc2
+
+    # 1. Single XML entry > 25 MB
+    big_entry = tmp_path / "oversized_entry.smc2"
+    with zipfile.ZipFile(big_entry, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("huge.xml", b"<root>" + (b"A" * (26 * 1024 * 1024)) + b"</root>")
+    with pytest.raises(Smc2ReadError, match="25 MB"):
+        read_smc2(big_entry)
+
+    # 2. Cumulative XML total > 100 MB (each entry < 25 MB)
+    big_total = tmp_path / "oversized_total.smc2"
+    chunk = b"<root>" + (b"B" * (21 * 1024 * 1024)) + b"</root>"
+    with zipfile.ZipFile(big_total, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for idx in range(5):
+            zf.writestr(f"part_{idx}.xml", chunk)
+    with pytest.raises(Smc2ReadError, match="100 MB"):
+        read_smc2(big_total)

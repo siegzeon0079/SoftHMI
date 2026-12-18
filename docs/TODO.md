@@ -730,7 +730,7 @@ Until the hardware gate is met:
 **Acceptance:** Negative `out_size` cannot wrap to an unsigned `DWORD` buffer overflow, and failed waits always drain pending IRPs before freeing buffers.
 
 #### C.5 Bounded `.smc2` ZIP Decompression & `defusedxml` Pin (`src/smc2_reader.py`, `tools/smc2_tool.py`, `requirements.txt`, `THIRD_PARTY_NOTICES.md`, `tests/test_smc2_import_and_sdo.py`, `tests/test_smc2_tool.py`) (`M20`) `[Model: Gemini Hydrogen]`
-- [ ] Enforce per-entry (`25 MB`) and cumulative (`100 MB`) uncompressed size caps on `.xml` members before `zf.read()` in `src/smc2_reader.py` and `tools/smc2_tool.py`, pin `defusedxml` in `requirements.txt` (and document in `THIRD_PARTY_NOTICES.md`), and add oversized-member tests (`NotificationTimeoutSeconds=60`).
+- [x] Enforce per-entry (`25 MB`) and cumulative (`100 MB`) uncompressed size caps on `.xml` members before `zf.read()` in `src/smc2_reader.py` and `tools/smc2_tool.py`, pin `defusedxml` in `requirements.txt` (and document in `THIRD_PARTY_NOTICES.md`), and add oversized-member tests (`NotificationTimeoutSeconds=60`).
 
 **Acceptance:** Malformed or high-ratio `.smc2` archives fail with `Smc2ReadError` instead of exhausting memory.
 

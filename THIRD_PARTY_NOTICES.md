@@ -10,6 +10,7 @@ This document summarizes the licenses of third-party dependencies and excluded v
 | `PySide6` (Qt for Python) | **LGPLv3** / GPLv3 / Commercial | Dynamically linked Qt shared libraries (`Qt6*.dll` / `PySide6`). |
 | `pyqtgraph` | **MIT** | Live telemetry plotting. |
 | `numpy` | **BSD-3-Clause** | Numerical arrays for motion profiles and plotting. |
+| `defusedxml` | **PSF-2.0** | Hardened XML parsing for `.smc2` Sysmac Studio archives (`src/smc2_reader.py`, `tools/smc2_tool.py`). |
 
 ## Optional Legacy Backend (`requirements-aphyt.txt`)
 

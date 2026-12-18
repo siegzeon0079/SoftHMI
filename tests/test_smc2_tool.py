@@ -178,3 +178,28 @@ def test_gen_multiaxis_tsv_and_sync_into_smc2(project: Path, tmp_path: Path) -> 
     assert st.verify_archive(synced) == []
     published = [v for v in st.Project(synced).global_table().vars if v.publication != "NoPublication"]
     assert len(published) >= len(names)
+
+
+def test_smc2_tool_rejects_oversized_xml_members(tmp_path: Path) -> None:
+    """C.5: Project() and verify_archive() reject >25 MB entry and >100 MB cumulative XML."""
+    import zipfile
+
+    # 1. Single XML entry > 25 MB
+    big_entry = tmp_path / "oversized_entry.smc2"
+    with zipfile.ZipFile(big_entry, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("huge.xml", b"<root>" + (b"A" * (26 * 1024 * 1024)) + b"</root>")
+    with pytest.raises(st.Smc2Error, match="25 MB"):
+        st.Project(big_entry)
+    problems = st.verify_archive(big_entry)
+    assert len(problems) == 1 and "25 MB" in problems[0]
+
+    # 2. Cumulative XML total > 100 MB
+    big_total = tmp_path / "oversized_total.smc2"
+    chunk = b"<root>" + (b"B" * (21 * 1024 * 1024)) + b"</root>"
+    with zipfile.ZipFile(big_total, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for idx in range(5):
+            zf.writestr(f"part_{idx}.xml", chunk)
+    with pytest.raises(st.Smc2Error, match="100 MB"):
+        st.Project(big_total)
+    problems_total = st.verify_archive(big_total)
+    assert len(problems_total) == 1 and "100 MB" in problems_total[0]

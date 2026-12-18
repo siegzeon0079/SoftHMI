@@ -71,6 +71,48 @@ class Smc2Error(Exception):
     """Raised for any user-facing problem (bad input, unsafe operation)."""
 
 
+MAX_SMC2_XML_ENTRY_BYTES: int = 25 * 1024 * 1024
+MAX_SMC2_TOTAL_BYTES: int = 100 * 1024 * 1024
+
+
+def _read_zip_member_bounded(
+    zf: zipfile.ZipFile,
+    info: zipfile.ZipInfo,
+    *,
+    max_entry_bytes: int = MAX_SMC2_XML_ENTRY_BYTES,
+    remaining_total_bytes: int = MAX_SMC2_TOTAL_BYTES,
+) -> bytes:
+    """Read a ZIP member while enforcing per-entry and cumulative uncompressed byte caps."""
+    if info.file_size > max_entry_bytes:
+        raise Smc2Error(
+            f"Archive member '{info.filename}' exceeds {max_entry_bytes // (1024 * 1024)} MB limit "
+            f"({info.file_size} bytes)."
+        )
+    if info.file_size > remaining_total_bytes:
+        raise Smc2Error(
+            f"Archive uncompressed total exceeds {MAX_SMC2_TOTAL_BYTES // (1024 * 1024)} MB limit."
+        )
+    chunks: list[bytes] = []
+    read_bytes = 0
+    limit = min(max_entry_bytes, remaining_total_bytes)
+    with zf.open(info, "r") as handle:
+        while True:
+            chunk = handle.read(65536)
+            if not chunk:
+                break
+            read_bytes += len(chunk)
+            if read_bytes > max_entry_bytes:
+                raise Smc2Error(
+                    f"Archive member '{info.filename}' exceeds {max_entry_bytes // (1024 * 1024)} MB limit."
+                )
+            if read_bytes > limit:
+                raise Smc2Error(
+                    f"Archive uncompressed total exceeds {MAX_SMC2_TOTAL_BYTES // (1024 * 1024)} MB limit."
+                )
+            chunks.append(chunk)
+    return b"".join(chunks)
+
+
 @dataclass
 class Var:
     name: str
@@ -124,7 +166,25 @@ class Project:
         try:
             with zipfile.ZipFile(path) as zf:
                 self.infos = zf.infolist()
-                self.data = {i.filename: zf.read(i.filename) for i in self.infos}
+                self.data = {}
+                total_bytes = 0
+                for i in self.infos:
+                    if i.filename.lower().endswith(".xml"):
+                        raw = _read_zip_member_bounded(
+                            zf,
+                            i,
+                            max_entry_bytes=MAX_SMC2_XML_ENTRY_BYTES,
+                            remaining_total_bytes=MAX_SMC2_TOTAL_BYTES - total_bytes,
+                        )
+                    else:
+                        raw = _read_zip_member_bounded(
+                            zf,
+                            i,
+                            max_entry_bytes=MAX_SMC2_TOTAL_BYTES,
+                            remaining_total_bytes=MAX_SMC2_TOTAL_BYTES - total_bytes,
+                        )
+                    total_bytes += len(raw)
+                    self.data[i.filename] = raw
         except zipfile.BadZipFile as exc:
             raise Smc2Error(f"{path} is not a valid .smc2 (zip) archive: {exc}") from exc
         self.edited: dict[str, bytes] = {}
@@ -527,9 +587,19 @@ def verify_archive(path: Path) -> list[str]:
             bad = zf.testzip()
             if bad:
                 problems.append(f"corrupt entry: {bad}")
+            total_xml_bytes = 0
             for info in zf.infolist():
                 if info.filename.lower().endswith(".xml"):
-                    raw = zf.read(info.filename)
+                    try:
+                        raw = _read_zip_member_bounded(
+                            zf,
+                            info,
+                            max_entry_bytes=MAX_SMC2_XML_ENTRY_BYTES,
+                            remaining_total_bytes=MAX_SMC2_TOTAL_BYTES - total_xml_bytes,
+                        )
+                    except Smc2Error as exc:
+                        return [str(exc)]
+                    total_xml_bytes += len(raw)
                     # Sysmac Studio v1.60 stores ProjectShortcut entities as plain-text [SLWD ...]
                     if not raw.strip() or raw.lstrip().startswith(b"[SLWD "):
                         continue
