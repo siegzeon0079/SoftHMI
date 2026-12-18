@@ -643,12 +643,12 @@ See **Phase 11** below for the atomic, dependency-ordered tasks, target files, a
 
 ## Phase 19: v1.8.x Post-Audit Remediation — Motion Safety, Protocol Integrity & System Hardening
 
-*Feature freeze remains in effect (no new HMI features; large monoliths remain unsplit). Merged from the post-Phase-18.3 source, protocol, and security audits (`8e9cdf9`). Optimized for `[Model: Gemini Hydrogen]` (22 subtasks), reserving `[Model: Gemini Neon]` strictly for `PlcWorker` queue concurrency (`A.2a`) and independent raw-byte CIP fixture authoring (`D.1a`).*
+*Feature freeze remains in effect (no new HMI features; large monoliths remain unsplit). Merged from the post-Phase-18.3 source, protocol, and security audits (`8e9cdf9`). Optimized for `[Model: Gemini Hydrogen]` (26 subtasks across Waves A–D & F), reserving `[Model: Gemini Neon]` strictly for `PlcWorker` queue concurrency (`A.2a`) and independent raw-byte CIP fixture authoring (`D.1a`).*
 
 ### Phase 19 Implementation Authorization Gate
 
-- **Unblocked Pre-Bench Safety Fixes (may proceed before expanded hardware testing):** Confirmed hardware-independent safety and memory defects (`A.1a`–`A.1c`, `A.2a`–`A.2b`, `A.3`, `A.4`, `C.4`, `C.5`) and non-hardware hygiene (`D.3a`–`D.5b`) may be fixed and unit-tested prior to energizing expanded hardware tests so known hazards are not carried onto the bench.
-- **Hardware-Gated Protocol & PLC Changes (`A.5`, `Wave B`, `C.1`–`C.3`, `D.1a`–`D.2`):** May begin only after:
+- **Unblocked Pre-Bench Safety Fixes (may proceed before expanded hardware testing):** Confirmed hardware-independent safety and memory defects (`A.1a`–`A.1c`, `A.2a`–`A.2b`, `A.3`, `A.4`, `C.4`, `C.5`), WinUSB userspace transport (`F.1`–`F.4`), and non-hardware hygiene (`D.3a`–`D.5b`) may be fixed and unit-tested prior to energizing expanded hardware tests so known hazards are not carried onto the bench.
+- **Hardware-Gated Protocol & PLC Changes (`A.5`, `Wave B`, `C.1`–`C.3`, `D.1a`–`D.2`, `F.5`):** May begin only after:
   - [ ] Expanded hardware-testing coverage has been completed on physical NJ301 / Accurax G5 hardware. *(2026-12-17 CIP/EtherCAT bench done: `NativeCipTransport` `48/48` + `63` globals, `ECAT OP`, `SERVO ON`, `HOMED`, `EC_CoESDORead` on Node 2; remaining: `EC_CoESDOWrite`, 1 s watchdog trip, `262,144 pls/rev` 1:1 move, and G5 USB via WinUSB)*
   - [ ] Observed hardware behavior and live CIP/USB traces have been documented. *(2026-12-17: 50-transaction live CIP wire capture `logs/cip_wire_capture_20261217.txt`, `26.94 ms` vs `98.21 ms` benchmark, and NJ301 `PID=0x0088` `usbser` trace documented; G5 USB trace pending WinUSB)*
   - [ ] Existing safety behavior (E-Stop, STO, watchdog, limits) has been evaluated against physical hardware.
@@ -656,7 +656,7 @@ See **Phase 11** below for the atomic, dependency-ordered tasks, target files, a
   - [ ] The Phase 19 backlog has been reviewed against hardware findings and explicitly authorized.
 
 Until the hardware gate is met:
-- All hardware-gated Phase 19 tasks (`A.5`, `Wave B`, `C.1`–`C.3`, `D.1a`–`D.2`) remain `[ ]` and their source files are not modified under this phase.
+- All hardware-gated Phase 19 tasks (`A.5`, `Wave B`, `C.1`–`C.3`, `D.1a`–`D.2`, `F.5`) remain `[ ]` and their source files are not modified under this phase.
 - No hardware-dependent or Wave E item is marked completed based on simulation or emulator results.
 - Passing the authorization gate permits implementation; it does not establish hardware readiness or production safety.
 
@@ -771,28 +771,43 @@ Open physical commissioning items remain mandatory release gates and must not be
 - [ ] EtherCAT `OP` state, physical E-Stop/STO feedback mapping, PLC watchdog/ladder commissioning, and real axis travel/velocity limits (Phases 2–3) *(`ECAT OP` & `SERVO ON` verified 2026-12-17; E-Stop mapping, watchdog trip test, and 20-bit `262,144 pls/rev` limit verification remaining)*
 - [ ] Accurax G5 SDO mailbox live verification & physical `PTUsbDrvS7`/`NSX_CUSB` USB trace verification before enabling `allow_hardware_writes=True` (Phases 13.6, 16.4 & 18.2e) *(2026-12-17 bench notes: `EC_CoESDORead` readback verified live on Node 2 `R88D-KN02H-ECT` Ver `2.1`; `EC_CoESDOWrite` & `1010:01` EEPROM write pending; NJ301 front USB `PID=0x0088` enumerates as `usbser` COM port and does not speak `NSX_CUSB` FINS; G5 `PID=0x0085` `PTUDS7` currently reports Windows Code 39 driver load failure)*
 
-### 19.x Windows Core Isolation (WinUSB + `pyusb` Userspace Transport)
+### Wave F — Windows Core Isolation (`WinUSB` + `pyusb` Userspace Transport)
+
 *Replaces dependency on legacy Omron kernel drivers (`PTUsbDrvS7.sys`, `NSX_CUSB.sys`) blocked by Windows 11 Core Isolation (HVCI). Uses Microsoft's inbox `WinUSB.sys` + `PyUsbBulkTransport` (`pyusb`/`libusb`), laying the exact foundation needed for Linux (`usbfs`) next. Hardware writes remain gated behind `allow_hardware_writes=False` until live read-only verification passes.*
 
-- [ ] **W.1 Core-Isolation Diagnostics & Zadig WinUSB Guide (`src_usb/usb_discovery.py`, `docs/WINUSB_SETUP.md`, `tests/test_usb_direct.py`) `[Model: Gemini Hydrogen]`:**
-  - [ ] Update `evaluate_driver_health()` in `src_usb/usb_discovery.py` to detect HVCI/driver-load problem codes (e.g., `CM_PROB_FAILED_START` / code `39` & `52`) and recommend binding `WinUSB` via Zadig rather than reinstalling legacy Omron `.sys` drivers.
-  - [ ] Add `docs/WINUSB_SETUP.md` documenting step-by-step Zadig `WinUSB` binding for `VID_0590&PID_0085` (G5 `CN7`) and `PID_005B` (NJ301), how to revert in Device Manager when CX-Drive / Sysmac Studio is needed, and the NJ301 Ethernet (`NativeCipTransport`) zero-driver alternative.
-- [ ] **W.2 Auto-Route `WINUSB` Devices to `PyUsbBulkTransport` (`src_usb/usb_transport.py`, `src_usb/usb_direct_dialog.py`, `tools/usb_direct_tool.py`, `tests/test_usb_direct.py`) `[Model: Gemini Hydrogen]`:**
-  - [ ] Route discovered devices with `driver_service` in `("WINUSB", "LIBUSBK", "LIBUSB0")` automatically to `PyUsbBulkTransport` (`f"{vid:04X}:{pid:04X}"`) instead of `Win32DeviceHandleTransport` (`CreateFileW`), since `WinUSB` requires `libusb` / `WinUsb_*` calls rather than raw `ReadFile`/`WriteFile`.
-  - [ ] Add unit tests verifying automatic `pyusb` routing vs. `win32` routing (`NotificationTimeoutSeconds=60`).
-- [ ] **W.3 `PyUsbBulkTransport` Hardening & Endpoint Inspector (`src_usb/usb_transport.py`, `tools/usb_direct_tool.py`, `tests/test_usb_direct.py`) `[Model: Gemini Hydrogen]`:**
-  - [ ] Resolve bundled `libusb-1.0.dll` explicitly via `usb.backend.libusb1.get_backend(find_library=...)` (checking `sys._MEIPASS` in frozen `SoftHMI-USB.exe`).
-  - [ ] Add `control_transfer()` and `describe_endpoints()` (read-only interface/endpoint dump for bench bring-up), support optional `VID:PID@bus:addr` targeting for multi-drive benches, and replace `self._dev.reset()` in `reset_pipes()` with targeted `clear_halt()` on `ep_in`/`ep_out`.
-  - [ ] Add mocked-`pyusb` unit tests (`NotificationTimeoutSeconds=60`).
-- [ ] **W.4 `SoftHMI-USB.exe` Packaging & License Notices (`requirements-usb.txt`, `scripts/SoftHMI-USB.spec`, `scripts/build_exe.ps1`, `THIRD_PARTY_NOTICES.md`) `[Model: Gemini Hydrogen]`:**
-  - [ ] Create `requirements-usb.txt` pinning `pyusb` (BSD-3) and `libusb-package` (MIT wrapper shipping LGPLv2.1 `libusb-1.0.dll`) so the main `SoftHMI.exe` build stays 100% USB-free.
-  - [ ] Bundle `libusb-1.0.dll` dynamically in `scripts/SoftHMI-USB.spec` and document `pyusb` / `libusb` licenses in `THIRD_PARTY_NOTICES.md`; verify `SoftHMI-USB.exe --smoke-test` (`NotificationTimeoutSeconds=60`).
-- [ ] **W.5 Live Windows WinUSB Read-Only Bench Verification (`[Model: Manual / Hardware]`):**
-  - [ ] With Windows Core Isolation **ON**, bind `VID_0590&PID_0085` (Accurax G5 `CN7`) to `WinUSB` via Zadig and run `tools/usb_direct_tool.py scan` and `probe --trace` to capture exact bulk IN/OUT endpoints and any required control-transfer init sequence.
-  - [ ] Verify `tools/usb_direct_tool.py g5-dump` matches `.smc2` / live EtherCAT CoE SDO values 100% before considering `allow_hardware_writes=True`.
+#### F.1 Core-Isolation Diagnostics & Zadig WinUSB Guide (`src_usb/usb_discovery.py`, `docs/WINUSB_SETUP.md`, `tests/test_usb_direct.py`) `[Model: Gemini Hydrogen]`
+- [ ] Update `evaluate_driver_health()` in `src_usb/usb_discovery.py` to detect HVCI/driver-load problem codes (e.g., `CM_PROB_FAILED_START` / code `39` & `52`) and recommend binding `WinUSB` via Zadig rather than reinstalling legacy Omron `.sys` drivers.
+- [ ] Add `docs/WINUSB_SETUP.md` documenting step-by-step Zadig `WinUSB` binding for `VID_0590&PID_0085` (G5 `CN7`) and `PID_005B` (NJ301), how to revert in Device Manager when CX-Drive / Sysmac Studio is needed, and the NJ301 Ethernet (`NativeCipTransport`) zero-driver alternative.
+
+**Acceptance:** Code `39`/`52` driver failures report actionable `WinUSB` guidance, and `docs/WINUSB_SETUP.md` covers binding, reverting, and Ethernet fallback.
+
+#### F.2 Auto-Route `WINUSB` Devices to `PyUsbBulkTransport` (`src_usb/usb_transport.py`, `src_usb/usb_direct_dialog.py`, `tools/usb_direct_tool.py`, `tests/test_usb_direct.py`) `[Model: Gemini Hydrogen]`
+- [ ] Route discovered devices with `driver_service` in `("WINUSB", "LIBUSBK", "LIBUSB0")` automatically to `PyUsbBulkTransport` (`f"{vid:04X}:{pid:04X}"`) instead of `Win32DeviceHandleTransport` (`CreateFileW`), since `WinUSB` requires `libusb` / `WinUsb_*` calls rather than raw `ReadFile`/`WriteFile`.
+- [ ] Add unit tests verifying automatic `pyusb` routing vs. `win32` routing (`NotificationTimeoutSeconds=60`).
+
+**Acceptance:** Devices bound to `WinUSB`/`libusbK`/`libusb0` never attempt raw `CreateFileW` opens and route to `PyUsbBulkTransport`.
+
+#### F.3 `PyUsbBulkTransport` Hardening & Endpoint Inspector (`src_usb/usb_transport.py`, `tools/usb_direct_tool.py`, `tests/test_usb_direct.py`) `[Model: Gemini Hydrogen]`
+- [ ] Resolve bundled `libusb-1.0.dll` explicitly via `usb.backend.libusb1.get_backend(find_library=...)` (checking `sys._MEIPASS` in frozen `SoftHMI-USB.exe`).
+- [ ] Add `control_transfer()` and `describe_endpoints()` (read-only interface/endpoint dump for bench bring-up), support optional `VID:PID@bus:addr` targeting for multi-drive benches, and replace `self._dev.reset()` in `reset_pipes()` with targeted `clear_halt()` on `ep_in`/`ep_out`.
+- [ ] Add mocked-`pyusb` unit tests (`NotificationTimeoutSeconds=60`).
+
+**Acceptance:** `PyUsbBulkTransport` locates `libusb-1.0.dll` in dev and frozen builds, inspects endpoints read-only, and clears pipe halts without resetting the USB device.
+
+#### F.4 `SoftHMI-USB.exe` Packaging & License Notices (`requirements-usb.txt`, `scripts/SoftHMI-USB.spec`, `scripts/build_exe.ps1`, `THIRD_PARTY_NOTICES.md`) `[Model: Gemini Hydrogen]`
+- [ ] Create `requirements-usb.txt` pinning `pyusb` (BSD-3) and `libusb-package` (MIT wrapper shipping LGPLv2.1 `libusb-1.0.dll`) so the main `SoftHMI.exe` build stays 100% USB-free.
+- [ ] Bundle `libusb-1.0.dll` dynamically in `scripts/SoftHMI-USB.spec` and document `pyusb` / `libusb` licenses in `THIRD_PARTY_NOTICES.md`; verify `SoftHMI-USB.exe --smoke-test` (`NotificationTimeoutSeconds=60`).
+
+**Acceptance:** `SoftHMI.exe` remains 100% free of USB/libusb dependencies while `SoftHMI-USB.exe` bundles `libusb-1.0.dll` with compliant notices.
+
+#### F.5 Live Windows WinUSB Read-Only Bench Verification `[Model: Manual / Hardware]` *(Hardware-Gated)*
+- [ ] With Windows Core Isolation **ON**, bind `VID_0590&PID_0085` (Accurax G5 `CN7`) to `WinUSB` via Zadig and run `tools/usb_direct_tool.py scan` and `probe --trace` to capture exact bulk IN/OUT endpoints and any required control-transfer init sequence.
+- [ ] Verify `tools/usb_direct_tool.py g5-dump` matches `.smc2` / live EtherCAT CoE SDO values 100% before considering `allow_hardware_writes=True`.
+
+**Acceptance:** Live read-only `g5-dump` over `WinUSB` matches `.smc2` and EtherCAT SDO readback 100% with Core Isolation enabled.
 
 ### Phase 19 Completion Criteria
-- [ ] All Wave A–D regression tests and independent CIP protocol fixtures pass (`NotificationTimeoutSeconds=60` per targeted run).
+- [ ] All Wave A–D & F (`F.1`–`F.4`) regression tests and independent CIP protocol fixtures pass (`NotificationTimeoutSeconds=60` per targeted run).
 - [ ] `ruff check .` and full `python -m pytest -q` pass (`NotificationTimeoutSeconds=180`; inspect log and terminate if teardown stalls after the final `passed`/`skipped` summary).
 - [ ] No regressions in Simulation Mode or single-axis operation, and documentation accurately separates emulator vs. physical hardware verification.
 - [ ] **Release policy:** No production hardware-readiness claim may be made until the Wave E physical commissioning and safety verification tasks are completed with documented test results.
