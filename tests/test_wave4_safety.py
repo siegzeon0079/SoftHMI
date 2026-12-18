@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import sys
+from typing import Any
 from unittest.mock import MagicMock
 
 _ROOT = Path(__file__).resolve().parents[1]
@@ -121,3 +122,46 @@ def test_sequence_runner_faults_when_explicit_axis_id_is_missing() -> None:
     assert cmd2 is None
     assert runner2.state == "FAULTED"
     assert "MC_Axis002" in runner2.status_message
+
+
+def test_multiaxis_stop_preempts_pending_writes_and_scopes_move_flush() -> None:
+    """A.2b: Per-axis stop flushes only that axis's moves; stop_all_axes flushes all."""
+    axes = [default_axis_config(0).to_dict(), default_axis_config(1).to_dict()]
+    worker = PlcWorker(
+        ip_address="192.168.250.1",
+        tag_profile="Test Ladder (Section0)",
+        sim_mode=False,
+        axes=axes,
+        active_axis_id="MC_Axis000",
+    )
+    writes: list[tuple[str, Any]] = []
+    worker._write_single = lambda tag, val: writes.append((tag, val)) or True  # type: ignore[method-assign]
+
+    ax0_move_rel = worker._axis_tags["MC_Axis000"]["cmd_move_rel"]
+    ax1_move_rel = worker._axis_tags["MC_Axis001"]["cmd_move_rel"]
+    ax1_stop = worker._axis_tags["MC_Axis001"]["cmd_stop"]
+
+    # Per-axis stop on MC_Axis001 preempts routine writes and flushes MC_Axis001's move, not MC_Axis000's
+    worker.enqueue_write("param_target_pos", 1234.0)
+    worker.enqueue_move_relative_for_axis("MC_Axis000", 500.0, 2000.0)
+    worker.enqueue_move_relative_for_axis("MC_Axis001", 500.0, 2000.0)
+    worker.enqueue_pulse_for_axis("MC_Axis001", "cmd_stop", 0.30)
+    worker._drain_write_queue()
+
+    assert writes[0] == (ax1_stop, True)
+    assert (ax0_move_rel, True) in writes
+    assert not any(tag == ax1_move_rel for tag, _ in writes)
+
+    # stop_all_axes preempts routine writes and flushes all queued moves
+    writes.clear()
+    worker.enqueue_write("param_target_vel", 3000.0)
+    worker.enqueue_move_relative_for_axis("MC_Axis000", 500.0, 2000.0)
+    worker.enqueue_move_relative_for_axis("MC_Axis001", 500.0, 2000.0)
+    worker.stop_all_axes()
+    worker._drain_write_queue()
+
+    assert writes[0][1] is False or writes[0][0].endswith("Stop")
+    stop_indices = [i for i, (t, v) in enumerate(writes) if t.endswith("Stop") and v is True]
+    vel_indices = [i for i, (t, _) in enumerate(writes) if t == worker.tags["param_target_vel"]]
+    assert stop_indices and vel_indices and max(stop_indices) < min(vel_indices)
+    assert not any(tag in (ax0_move_rel, ax1_move_rel) for tag, _ in writes)

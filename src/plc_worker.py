@@ -10,6 +10,7 @@ Supports two EtherNet/IP CIP tag profiles:
 
 from __future__ import annotations
 
+import itertools
 import logging
 import math
 import queue
@@ -81,6 +82,10 @@ class PlcWorker(SdoMailboxMixin, QThread):
     RECONNECT_INITIAL_S = 1.0
     RECONNECT_MAX_S = 10.0
 
+    _PRIORITY_SAFETY = 0
+    _PRIORITY_NORMAL = 1
+    _MOTION_FLUSH_COMMANDS = frozenset({"__EXEC_MOVE__", "__EXEC_MOVE_AXIS__", "__START_JOG__"})
+
     def __init__(
         self,
         ip_address: str,
@@ -106,7 +111,9 @@ class PlcWorker(SdoMailboxMixin, QThread):
         self.tags = self._axis_tags[self._active_axis_id]
         self._running = True
         self._sim_lock = threading.RLock()
-        self._write_queue: queue.Queue[tuple[str, Any]] = queue.Queue()
+        self._write_queue_lock = threading.Lock()
+        self._write_seq = itertools.count()
+        self._write_queue: queue.PriorityQueue[tuple[int, int, str, Any]] = queue.PriorityQueue()
         self._scheduled_resets: list[tuple[float, str, Any, int]] = []
         self._simulator = (
             MultiAxisSimulator(self._axis_tags, self._active_axis_id, axis_meta=self._axis_meta)
@@ -216,38 +223,196 @@ class PlcWorker(SdoMailboxMixin, QThread):
             maps[ax0.axis_id] = resolve_axis_tags(self._base_tags, ax0.tag_prefix)
         return maps
 
+    def _is_stop_tag(self, tag_key_or_name: str, axis_id: str | None = None) -> bool:
+        """Return True if ``tag_key_or_name`` resolves to an ``MC_Stop`` command tag."""
+        if tag_key_or_name == "cmd_stop":
+            return True
+        if axis_id is not None:
+            tmap = self._axis_tags.get(str(axis_id))
+            return bool(tmap and tag_key_or_name == tmap.get("cmd_stop"))
+        if tag_key_or_name == self.tags.get("cmd_stop"):
+            return True
+        return any(tag_key_or_name == tmap.get("cmd_stop") for tmap in self._axis_tags.values())
+
+    def _jog_direction_for_tag(self, tag_key_or_name: str, axis_id: str | None = None) -> str | None:
+        """Return ``'fwd'`` or ``'rev'`` if ``tag_key_or_name`` is a jog command tag, else ``None``."""
+        if tag_key_or_name == "cmd_jog_fwd":
+            return "fwd"
+        if tag_key_or_name == "cmd_jog_rev":
+            return "rev"
+        tmap = self._axis_tags.get(str(axis_id)) if axis_id is not None else self.tags
+        if tmap:
+            if tag_key_or_name == tmap.get("cmd_jog_fwd"):
+                return "fwd"
+            if tag_key_or_name == tmap.get("cmd_jog_rev"):
+                return "rev"
+        return None
+
+    def _flush_queued_motion_locked(self, axis_id: str | None = None) -> int:
+        """Remove queued motion commands from ``_write_queue`` (caller holds ``_write_queue_lock``)."""
+        kept: list[tuple[int, int, str, Any]] = []
+        flushed = 0
+        while True:
+            try:
+                item = self._write_queue.get_nowait()
+            except queue.Empty:
+                break
+            _prio, _seq, cmd, payload = item
+            drop = False
+            if cmd in self._MOTION_FLUSH_COMMANDS:
+                if axis_id is None:
+                    drop = True
+                elif cmd == "__EXEC_MOVE_AXIS__":
+                    drop = isinstance(payload, dict) and str(payload.get("axis_id", "")) == axis_id
+                elif axis_id == self._active_axis_id:
+                    drop = True
+            if drop:
+                flushed += 1
+            else:
+                kept.append(item)
+        for item in kept:
+            self._write_queue.put(item)
+        if flushed:
+            cmd_log.debug("Flushed %d queued motion command(s) on stop (axis=%s)", flushed, axis_id or "ALL")
+        return flushed
+
+    def _flush_queued_jog_locked(self, direction: str, axis_id: str | None = None) -> int:
+        """Remove queued jog-start commands for ``direction`` (caller holds ``_write_queue_lock``)."""
+        if axis_id is not None and axis_id != self._active_axis_id:
+            return 0
+        jog_key = "cmd_jog_fwd" if direction == "fwd" else "cmd_jog_rev"
+        jog_tag = self.tags.get(jog_key)
+        kept: list[tuple[int, int, str, Any]] = []
+        flushed = 0
+        while True:
+            try:
+                item = self._write_queue.get_nowait()
+            except queue.Empty:
+                break
+            _prio, _seq, cmd, payload = item
+            drop = False
+            if cmd == "__START_JOG__" and isinstance(payload, dict) and payload.get("direction") == direction:
+                drop = True
+            elif cmd == "__WRITE_KEY__" and isinstance(payload, tuple) and len(payload) == 2:
+                key_or_raw, val = payload
+                if bool(val) and (key_or_raw == jog_key or (jog_tag is not None and key_or_raw == jog_tag)):
+                    drop = True
+            if drop:
+                flushed += 1
+            else:
+                kept.append(item)
+        for item in kept:
+            self._write_queue.put(item)
+        if flushed:
+            cmd_log.debug("Flushed %d queued jog-%s command(s) on jog release", flushed, direction)
+        return flushed
+
+    def _put_write(
+        self,
+        tag_name: str,
+        payload: Any,
+        *,
+        priority: int = _PRIORITY_NORMAL,
+        flush_motion: bool = False,
+        flush_axis_id: str | None = None,
+        flush_jog_dir: str | None = None,
+    ) -> None:
+        """Thread-safe priority enqueue with monotonic tie-breaker and optional motion flush."""
+        with self._write_queue_lock:
+            if flush_motion:
+                self._flush_queued_motion_locked(axis_id=flush_axis_id)
+            if flush_jog_dir is not None:
+                self._flush_queued_jog_locked(flush_jog_dir, axis_id=flush_axis_id)
+            seq = next(self._write_seq)
+            self._write_queue.put((priority, seq, tag_name, payload))
+
     def select_axis(self, axis_id: str) -> None:
         """Thread-safe switch of the active PLC axis."""
-        self._write_queue.put(("__SELECT_AXIS__", str(axis_id)))
+        self._put_write("__SELECT_AXIS__", str(axis_id))
 
     def update_axes(self, axes: list[dict[str, Any]], active_axis_id: str) -> None:
         """Thread-safe update of configured axes and active axis selection."""
-        self._write_queue.put(("__UPDATE_AXES__", (list(axes), str(active_axis_id))))
+        self._put_write("__UPDATE_AXES__", (list(axes), str(active_axis_id)))
 
     def set_extra_read_tags(self, tags: list[str]) -> None:
         """Thread-safe update of custom PLC tags to poll every 100 ms."""
         clean = list(dict.fromkeys(t.strip() for t in tags if t and t.strip()))
-        self._write_queue.put(("__SET_EXTRA_TAGS__", clean))
+        self._put_write("__SET_EXTRA_TAGS__", clean)
 
     def request_symbol_list(self) -> None:
         """Thread-safe request to enumerate all available PLC/simulator symbols."""
-        self._write_queue.put(("__LIST_SYMBOLS__", None))
+        self._put_write("__LIST_SYMBOLS__", None)
 
     def enqueue_write(self, tag_key_or_name: str, value: Any) -> None:
         """Thread-safe enqueue of a tag write (accepts profile key or raw PLC tag)."""
-        self._write_queue.put(("__WRITE_KEY__", (tag_key_or_name, value)))
+        if self._is_stop_tag(tag_key_or_name) and bool(value):
+            self._put_write(
+                "__WRITE_KEY__",
+                (tag_key_or_name, value),
+                priority=self._PRIORITY_SAFETY,
+                flush_motion=True,
+            )
+            return
+        jog_dir = self._jog_direction_for_tag(tag_key_or_name)
+        if jog_dir is not None and not bool(value):
+            self._put_write(
+                "__WRITE_KEY__",
+                (tag_key_or_name, value),
+                priority=self._PRIORITY_SAFETY,
+                flush_jog_dir=jog_dir,
+            )
+            return
+        self._put_write("__WRITE_KEY__", (tag_key_or_name, value))
 
     def enqueue_pulse(self, tag_key_or_name: str, duration_s: float = 0.30) -> None:
         """Set a BOOL tag True immediately and schedule False after ``duration_s``."""
-        self._write_queue.put(("__PULSE_KEY__", (tag_key_or_name, float(duration_s))))
+        if self._is_stop_tag(tag_key_or_name):
+            self._put_write(
+                "__PULSE_KEY__",
+                (tag_key_or_name, float(duration_s)),
+                priority=self._PRIORITY_SAFETY,
+                flush_motion=True,
+            )
+            return
+        self._put_write("__PULSE_KEY__", (tag_key_or_name, float(duration_s)))
 
     def enqueue_write_for_axis(self, axis_id: str, tag_key_or_name: str, value: Any) -> None:
         """Thread-safe write targeting a specific configured axis without switching active axis."""
-        self._write_queue.put(("__WRITE_AXIS_KEY__", (str(axis_id), tag_key_or_name, value)))
+        aid = str(axis_id)
+        if self._is_stop_tag(tag_key_or_name, axis_id=aid) and bool(value):
+            self._put_write(
+                "__WRITE_AXIS_KEY__",
+                (aid, tag_key_or_name, value),
+                priority=self._PRIORITY_SAFETY,
+                flush_motion=aid in self._axis_tags,
+                flush_axis_id=aid,
+            )
+            return
+        jog_dir = self._jog_direction_for_tag(tag_key_or_name, axis_id=aid)
+        if jog_dir is not None and not bool(value):
+            self._put_write(
+                "__WRITE_AXIS_KEY__",
+                (aid, tag_key_or_name, value),
+                priority=self._PRIORITY_SAFETY,
+                flush_axis_id=aid,
+                flush_jog_dir=jog_dir if aid in self._axis_tags else None,
+            )
+            return
+        self._put_write("__WRITE_AXIS_KEY__", (aid, tag_key_or_name, value))
 
     def enqueue_pulse_for_axis(self, axis_id: str, tag_key_or_name: str, duration_s: float = 0.30) -> None:
         """Thread-safe BOOL pulse targeting a specific configured axis."""
-        self._write_queue.put(("__PULSE_AXIS_KEY__", (str(axis_id), tag_key_or_name, float(duration_s))))
+        aid = str(axis_id)
+        if self._is_stop_tag(tag_key_or_name, axis_id=aid):
+            self._put_write(
+                "__PULSE_AXIS_KEY__",
+                (aid, tag_key_or_name, float(duration_s)),
+                priority=self._PRIORITY_SAFETY,
+                flush_motion=aid in self._axis_tags,
+                flush_axis_id=aid,
+            )
+            return
+        self._put_write("__PULSE_AXIS_KEY__", (aid, tag_key_or_name, float(duration_s)))
 
     def enqueue_move_relative_for_axis(
         self,
@@ -259,29 +424,37 @@ class PlcWorker(SdoMailboxMixin, QThread):
         jerk: float = 0.0,
     ) -> None:
         """Atomically write motion profile parameters and pulse MC_MoveRelative for ``axis_id``."""
-        self._write_queue.put(
-            (
-                "__EXEC_MOVE_AXIS__",
-                {
-                    "axis_id": str(axis_id),
-                    "cmd_key": "cmd_move_rel",
-                    "target": float(distance),
-                    "vel": float(velocity),
-                    "accel": float(accel),
-                    "decel": float(decel),
-                    "jerk": float(jerk),
-                    "duration_s": 0.30,
-                },
-            )
+        self._put_write(
+            "__EXEC_MOVE_AXIS__",
+            {
+                "axis_id": str(axis_id),
+                "cmd_key": "cmd_move_rel",
+                "target": float(distance),
+                "vel": float(velocity),
+                "accel": float(accel),
+                "decel": float(decel),
+                "jerk": float(jerk),
+                "duration_s": 0.30,
+            },
         )
 
     def stop_all_axes(self) -> None:
         """Clear jogs and pulse MC_Stop across all configured axes."""
-        self._write_queue.put(("__STOP_ALL_AXES__", None))
+        self._put_write(
+            "__STOP_ALL_AXES__",
+            None,
+            priority=self._PRIORITY_SAFETY,
+            flush_motion=True,
+        )
 
     def servo_off_all_axes(self) -> None:
         """Disable MC_Power and clear jogs across all configured axes."""
-        self._write_queue.put(("__SERVO_OFF_ALL_AXES__", None))
+        self._put_write(
+            "__SERVO_OFF_ALL_AXES__",
+            None,
+            priority=self._PRIORITY_SAFETY,
+            flush_motion=True,
+        )
 
     def enqueue_move_relative(
         self,
@@ -292,19 +465,17 @@ class PlcWorker(SdoMailboxMixin, QThread):
         jerk: float = 0.0,
     ) -> None:
         """Atomically write motion profile parameters and pulse MC_MoveRelative execute."""
-        self._write_queue.put(
-            (
-                "__EXEC_MOVE__",
-                {
-                    "cmd_key": "cmd_move_rel",
-                    "target": float(distance),
-                    "vel": float(velocity),
-                    "accel": float(accel),
-                    "decel": float(decel),
-                    "jerk": float(jerk),
-                    "duration_s": 0.30,
-                },
-            )
+        self._put_write(
+            "__EXEC_MOVE__",
+            {
+                "cmd_key": "cmd_move_rel",
+                "target": float(distance),
+                "vel": float(velocity),
+                "accel": float(accel),
+                "decel": float(decel),
+                "jerk": float(jerk),
+                "duration_s": 0.30,
+            },
         )
 
     def enqueue_move_absolute(
@@ -316,19 +487,17 @@ class PlcWorker(SdoMailboxMixin, QThread):
         jerk: float = 0.0,
     ) -> None:
         """Atomically write motion profile parameters and pulse MC_MoveAbsolute execute."""
-        self._write_queue.put(
-            (
-                "__EXEC_MOVE__",
-                {
-                    "cmd_key": "cmd_move_abs",
-                    "target": float(position),
-                    "vel": float(velocity),
-                    "accel": float(accel),
-                    "decel": float(decel),
-                    "jerk": float(jerk),
-                    "duration_s": 0.30,
-                },
-            )
+        self._put_write(
+            "__EXEC_MOVE__",
+            {
+                "cmd_key": "cmd_move_abs",
+                "target": float(position),
+                "vel": float(velocity),
+                "accel": float(accel),
+                "decel": float(decel),
+                "jerk": float(jerk),
+                "duration_s": 0.30,
+            },
         )
 
     def enqueue_jog_start(
@@ -340,46 +509,44 @@ class PlcWorker(SdoMailboxMixin, QThread):
         jerk: float = 0.0,
     ) -> None:
         """Atomically write profile parameters and assert JogFwd or JogRev."""
-        self._write_queue.put(
-            (
-                "__START_JOG__",
-                {
-                    "direction": "fwd" if direction == "fwd" else "rev",
-                    "vel": float(velocity),
-                    "accel": float(accel),
-                    "decel": float(decel),
-                    "jerk": float(jerk),
-                },
-            )
+        self._put_write(
+            "__START_JOG__",
+            {
+                "direction": "fwd" if direction == "fwd" else "rev",
+                "vel": float(velocity),
+                "accel": float(accel),
+                "decel": float(decel),
+                "jerk": float(jerk),
+            },
         )
 
     def inject_sim_fault(self, error_id: int, drive_fault: bool = False) -> None:
         """Thread-safe request to inject a fault into Simulation Mode."""
         if self.sim_mode:
-            self._write_queue.put(("__SIM_INJECT_FAULT__", (int(error_id), bool(drive_fault))))
+            self._put_write("__SIM_INJECT_FAULT__", (int(error_id), bool(drive_fault)))
 
     def toggle_sim_drv_ready(self) -> None:
         """Thread-safe request to toggle simulated DrvStatus.Ready."""
         if self.sim_mode:
-            self._write_queue.put(("__SIM_TOGGLE_DRV_READY__", None))
+            self._put_write("__SIM_TOGGLE_DRV_READY__", None)
 
     def toggle_sim_ecat(self) -> None:
         """Thread-safe request to toggle simulated EtherCAT link health."""
         if self.sim_mode:
-            self._write_queue.put(("__SIM_TOGGLE_ECAT__", None))
+            self._put_write("__SIM_TOGGLE_ECAT__", None)
 
     def toggle_sim_estop(self) -> None:
         """Thread-safe request to toggle simulated hardwired E-Stop."""
         if self.sim_mode:
-            self._write_queue.put(("__SIM_TOGGLE_ESTOP__", None))
+            self._put_write("__SIM_TOGGLE_ESTOP__", None)
 
     def enqueue_sdo_reads(self, node_adr: int, items: list[dict[str, Any]]) -> None:
         """Queue CoE SDO parameter reads (``[{key, index, subindex}, ...]``)."""
-        self._write_queue.put(("__ENQUEUE_SDO__", (int(node_adr), list(items))))
+        self._put_write("__ENQUEUE_SDO__", (int(node_adr), list(items)))
 
     def enqueue_sdo_writes(self, node_adr: int, items: list[dict[str, Any]]) -> None:
         """Queue CoE SDO parameter writes (``[{key, index, subindex, value, verify?}, ...]``)."""
-        self._write_queue.put(("__ENQUEUE_SDO_WRITE__", (int(node_adr), list(items))))
+        self._put_write("__ENQUEUE_SDO_WRITE__", (int(node_adr), list(items)))
 
     def enqueue_drive_scan(
         self,
@@ -389,38 +556,38 @@ class PlcWorker(SdoMailboxMixin, QThread):
         """Queue a non-blocking EtherCAT drive identity scan across ``node_addresses``."""
         clean_nodes = sorted({max(1, min(99, int(n))) for n in node_addresses})
         exp = {int(k): int(v) for k, v in (expected_serials or {}).items()}
-        self._write_queue.put(("__SCAN_DRIVES__", (clean_nodes, exp)))
+        self._put_write("__SCAN_DRIVES__", (clean_nodes, exp))
 
     def cancel_drive_scan(self) -> None:
         """Cancel any active EtherCAT drive scan."""
-        self._write_queue.put(("__CANCEL_SCAN_DRIVES__", None))
+        self._put_write("__CANCEL_SCAN_DRIVES__", None)
 
     def refresh_drive_io_status(self, node_adr: int = 1) -> None:
         """Queue a read of ``6041``, ``4000``, ``60FD``, and ``2002:01`` for ``node_adr``."""
-        self._write_queue.put(("__REFRESH_DRIVE_IO__", int(node_adr)))
+        self._put_write("__REFRESH_DRIVE_IO__", int(node_adr))
 
     def enqueue_diag_history_read(self, node_adr: int = 1) -> None:
         """Queue a read of ``603F``, ``4001``, ``2002:01``, and ``10F3:01..13``."""
-        self._write_queue.put(("__READ_DIAG_HISTORY__", int(node_adr)))
+        self._put_write("__READ_DIAG_HISTORY__", int(node_adr))
 
     def inject_sim_warning(self, warning_code: int) -> None:
         """Thread-safe request to inject a simulated G5 warning (e.g. ``0xFFA0``)."""
         if self.sim_mode:
-            self._write_queue.put(("__SIM_INJECT_WARNING__", int(warning_code)))
+            self._put_write("__SIM_INJECT_WARNING__", int(warning_code))
 
     def trigger_sim_touch_probe(self, probe: int = 1, edge: str = "pos") -> None:
         """Simulate a Touch Probe latch capture and emit updated probe values."""
         if self.sim_mode:
-            self._write_queue.put(("__SIM_TRIGGER_PROBE__", (int(probe), str(edge))))
+            self._put_write("__SIM_TRIGGER_PROBE__", (int(probe), str(edge)))
 
     def read_touch_probe_status(self, node_adr: int = 1) -> None:
         """Queue a read of ``60B8``, ``60B9``, and ``60BA``–``60BD``."""
-        self._write_queue.put(("__READ_PROBE__", int(node_adr)))
+        self._put_write("__READ_PROBE__", int(node_adr))
 
     def seed_sim_sdo(self, values: dict[tuple[int, int], Any], axis_id: str | None = None) -> None:
         """Thread-safe update of simulated CoE SDO values (e.g., from ``.smc2``)."""
         if self.sim_mode:
-            self._write_queue.put(("__SIM_SEED_SDO__", (dict(values), axis_id)))
+            self._put_write("__SIM_SEED_SDO__", (dict(values), axis_id))
 
     def get_sim_tags_snapshot(self) -> dict[str, Any] | None:
         """Return a thread-safe shallow copy of the simulated PLC tag dictionary."""
@@ -507,11 +674,12 @@ class PlcWorker(SdoMailboxMixin, QThread):
 
     def _clear_transient_queues(self) -> None:
         """Discard all queued writes, scheduled resets, and pending SDO/diag requests."""
-        while True:
-            try:
-                self._write_queue.get_nowait()
-            except queue.Empty:
-                break
+        with self._write_queue_lock:
+            while True:
+                try:
+                    self._write_queue.get_nowait()
+                except queue.Empty:
+                    break
         self._scheduled_resets.clear()
         self._sdo_queue.clear()
         self._sdo_active = None
@@ -597,23 +765,31 @@ class PlcWorker(SdoMailboxMixin, QThread):
         return tmap
 
     def _drain_write_queue(self) -> None:
-        jog_clear_tags = {self.tags[k] for k in ("cmd_jog_fwd", "cmd_jog_rev") if k in self.tags}
         while True:
             try:
-                tag_name, payload = self._write_queue.get_nowait()
+                with self._write_queue_lock:
+                    _priority, _seq, tag_name, payload = self._write_queue.get_nowait()
             except queue.Empty:
                 break
 
             if tag_name == "__WRITE_KEY__":
                 key_or_raw, val = payload
                 resolved_tag = self.tags.get(key_or_raw, key_or_raw)
+                if self._is_stop_tag(key_or_raw) and bool(val):
+                    with self._write_queue_lock:
+                        self._flush_queued_motion_locked()
                 ok = self._write_single(resolved_tag, val)
+                jog_clear_tags = {self.tags[k] for k in ("cmd_jog_fwd", "cmd_jog_rev") if k in self.tags}
                 if not ok and resolved_tag in jog_clear_tags and val is False:
                     self._schedule_dedup_reset(time.monotonic() + 0.05, resolved_tag, False, retries=1)
             elif tag_name == "__PULSE_KEY__":
                 key_or_raw, duration_s = payload
                 resolved_tag = self.tags.get(key_or_raw, key_or_raw)
-                if resolved_tag != self.tags.get("cmd_stop") and any(
+                is_stop = self._is_stop_tag(key_or_raw)
+                if is_stop:
+                    with self._write_queue_lock:
+                        self._flush_queued_motion_locked()
+                if not is_stop and any(
                     r[1] == resolved_tag for r in self._scheduled_resets
                 ):
                     cmd_log.debug("Ignored duplicate in-flight pulse for %s", resolved_tag)
@@ -801,6 +977,8 @@ class PlcWorker(SdoMailboxMixin, QThread):
                             pass
                     self.drive_scan_finished.emit(results)
             elif tag_name == "__STOP_ALL_AXES__":
+                with self._write_queue_lock:
+                    self._flush_queued_motion_locked()
                 if self.sim_mode and self._simulator is not None:
                     with self._sim_lock:
                         for sim in self._simulator._sims.values():
@@ -820,6 +998,8 @@ class PlcWorker(SdoMailboxMixin, QThread):
                             if self._write_single(s_tag, True):
                                 self._schedule_dedup_reset(time.monotonic() + 0.30, s_tag, False, retries=0)
             elif tag_name == "__SERVO_OFF_ALL_AXES__":
+                with self._write_queue_lock:
+                    self._flush_queued_motion_locked()
                 if self.sim_mode and self._simulator is not None:
                     with self._sim_lock:
                         for sim in self._simulator._sims.values():
@@ -836,6 +1016,9 @@ class PlcWorker(SdoMailboxMixin, QThread):
                 tmap = self._resolve_axis_tmap(axis_id, "__WRITE_AXIS_KEY__")
                 if tmap is None:
                     continue
+                if self._is_stop_tag(key_or_raw, axis_id=str(axis_id)) and bool(val):
+                    with self._write_queue_lock:
+                        self._flush_queued_motion_locked(axis_id=str(axis_id))
                 resolved_tag = tmap.get(key_or_raw, key_or_raw)
                 if self.sim_mode and self._simulator is not None:
                     sim = self._simulator._sims.get(str(axis_id))
@@ -849,6 +1032,9 @@ class PlcWorker(SdoMailboxMixin, QThread):
                 tmap = self._resolve_axis_tmap(axis_id, "__PULSE_AXIS_KEY__")
                 if tmap is None:
                     continue
+                if self._is_stop_tag(key_or_raw, axis_id=str(axis_id)):
+                    with self._write_queue_lock:
+                        self._flush_queued_motion_locked(axis_id=str(axis_id))
                 resolved_tag = tmap.get(key_or_raw, key_or_raw)
                 if self.sim_mode and self._simulator is not None:
                     sim = self._simulator._sims.get(str(axis_id))

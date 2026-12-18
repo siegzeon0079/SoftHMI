@@ -18,7 +18,13 @@ from PySide6.QtWidgets import QApplication
 
 from main import SoftHMIController
 from plc_worker import PlcWorker, TelemetrySnapshot
-from sequence_runner import SequenceRunner, SequenceStep, load_sequence_json, save_sequence_json
+from sequence_runner import (
+    SequenceRunner,
+    SequenceStep,
+    evaluate_condition,
+    load_sequence_json,
+    save_sequence_json,
+)
 
 
 def _snap(**kwargs) -> TelemetrySnapshot:
@@ -212,3 +218,60 @@ def test_param_write_readback_mismatch_sim_and_mocked_live(tmp_path: Path) -> No
                 sys.modules[name] = mod
             else:
                 sys.modules.pop(name, None)
+
+
+def test_evaluate_condition_numeric_and_boolean_semantics() -> None:
+    """A.3: Numeric comparisons must not coerce numbers to bool; Boolean tags keep bool semantics."""
+    # Numeric comparisons against 0, 1, negative, and float values across all operators
+    assert evaluate_condition(5000.0, ">=", "0") is True
+    assert evaluate_condition(2.0, ">", "1") is True
+    assert evaluate_condition(-5.5, "<", "0") is True
+    assert evaluate_condition(-5.5, "<=", "-5.5") is True
+    assert evaluate_condition(0.0, "==", "0") is True
+    assert evaluate_condition(0.0, "!=", "1") is True
+    assert evaluate_condition(1.0, "==", "1") is True
+    assert evaluate_condition(1.5, ">", "1.0") is True
+    assert evaluate_condition(0.0, ">", "0") is False
+    assert evaluate_condition(-1, ">=", "0") is False
+
+    # Actual Boolean tag semantics preserved (including "0"/"1" and "TRUE"/"FALSE")
+    assert evaluate_condition(True, "==", "TRUE") is True
+    assert evaluate_condition(True, "==", "1") is True
+    assert evaluate_condition(False, "==", "FALSE") is True
+    assert evaluate_condition(False, "==", "0") is True
+    assert evaluate_condition(True, "!=", "0") is True
+    assert evaluate_condition(True, ">", "0") is False
+    assert evaluate_condition(5000.0, "==", "TRUE") is False
+
+
+def test_sequence_jump_if_consecutive_and_duration_watchdog() -> None:
+    """A.4: Unconditional/permanently true JumpIf loops fault deterministically."""
+    # 1. Consecutive JumpIf limit
+    runner = SequenceRunner(max_consecutive_jumps=5, max_sequence_duration_s=60.0)
+    steps = [SequenceStep("JumpIf", io_tag="actual_pos", condition_op=">=", condition_value="0", jump_target=1)]
+    runner.start(steps, now=10.0)
+    for tick_idx in range(6):
+        cmd = runner.tick(_snap(actual_pos=5000.0), now=10.0 + tick_idx * 0.1)
+        assert cmd is None
+    assert runner.state == "FAULTED"
+    assert "JumpIf" in runner.status_message
+
+    # Restarting resets consecutive jump counter and sequence watchdog
+    runner.start(steps, now=20.0)
+    assert runner.state == "RUNNING"
+    runner.tick(_snap(actual_pos=5000.0), now=20.1)
+    assert runner.state == "RUNNING"
+
+    # 2. Sequence-wide elapsed-time watchdog (not reset by _begin_step on Dwell/JumpIf)
+    runner2 = SequenceRunner(max_consecutive_jumps=100, max_sequence_duration_s=1.0)
+    loop_steps = [
+        SequenceStep("Dwell", dwell_s=0.4),
+        SequenceStep("JumpIf", io_tag="actual_pos", condition_op=">=", condition_value="0", jump_target=1),
+    ]
+    runner2.start(loop_steps, now=100.0)
+    runner2.tick(_snap(actual_pos=0.0), now=100.5)  # Dwell completes -> JumpIf
+    runner2.tick(_snap(actual_pos=0.0), now=100.6)  # JumpIf -> Dwell (_begin_step)
+    assert runner2.state == "RUNNING"
+    runner2.tick(_snap(actual_pos=0.0), now=101.2)  # Exceeds 1.0s sequence-wide watchdog
+    assert runner2.state == "FAULTED"
+    assert "watchdog" in runner2.status_message.lower()

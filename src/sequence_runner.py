@@ -14,6 +14,8 @@ if TYPE_CHECKING:
 STEP_TYPES: tuple[str, ...] = ("MoveRelative", "Home", "Dwell", "WaitTag", "JumpIf")
 CONDITION_OPS: tuple[str, ...] = ("==", "!=", ">", ">=", "<", "<=")
 STEP_TIMEOUT_S: float = 120.0
+MAX_CONSECUTIVE_JUMPS: int = 100
+MAX_SEQUENCE_DURATION_S: float = 3600.0
 
 BUILTIN_SNAPSHOT_ALIASES: dict[str, str] = {
     "homed": "homed",
@@ -46,9 +48,9 @@ def _coerce_bool_or_float(val: Any) -> tuple[str, Any]:
         return ("num", float(val))
     s = str(val).strip()
     low = s.lower()
-    if low in ("true", "1", "on", "yes"):
+    if low in ("true", "on", "yes"):
         return ("bool", True)
-    if low in ("false", "0", "off", "no"):
+    if low in ("false", "off", "no"):
         return ("bool", False)
     try:
         return ("num", float(s))
@@ -68,8 +70,8 @@ def evaluate_condition(actual: Any, op: str, expected_str: str) -> bool:
 
     if a_kind == "bool" and e_kind == "num" and e_val in (0.0, 1.0):
         e_kind, e_val = ("bool", bool(int(e_val)))
-    elif a_kind == "num" and e_kind == "bool":
-        a_kind, a_val = ("bool", bool(a_val))
+    elif a_kind == "num" and e_kind == "bool" and op in ("==", "!=") and a_val in (0.0, 1.0):
+        a_kind, a_val = ("bool", bool(int(a_val)))
 
     if a_kind != e_kind:
         if op == "==":
@@ -230,13 +232,21 @@ def get_builtin_demo_recipes(axis_ids: list[str] | None = None) -> dict[str, lis
 class SequenceRunner:
     """Deterministic state machine executing ``SequenceStep`` items against telemetry."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        max_consecutive_jumps: int = MAX_CONSECUTIVE_JUMPS,
+        max_sequence_duration_s: float = MAX_SEQUENCE_DURATION_S,
+    ) -> None:
         self.steps: list[SequenceStep] = []
         self.loop: bool = False
         self.state: str = "IDLE"
         self.current_index: int = -1
         self.cycle_count: int = 0
         self.status_message: str = "Sequence: IDLE"
+        self.max_consecutive_jumps: int = max(1, int(max_consecutive_jumps))
+        self.max_sequence_duration_s: float = max(0.0, float(max_sequence_duration_s))
+        self._sequence_started_at: float = 0.0
+        self._consecutive_jumps: int = 0
         self._step_started_at: float = 0.0
         self._dispatched: bool = False
         self._saw_busy: bool = False
@@ -256,7 +266,10 @@ class SequenceRunner:
         self.state = "RUNNING"
         self.current_index = 0
         self.cycle_count = 0
-        self._begin_step(time.monotonic() if now is None else now)
+        t_now = time.monotonic() if now is None else now
+        self._sequence_started_at = t_now
+        self._consecutive_jumps = 0
+        self._begin_step(t_now)
 
     def stop(self, reason: str = "Stopped by operator") -> None:
         """Halt sequence execution immediately."""
@@ -277,6 +290,7 @@ class SequenceRunner:
         )
 
     def _advance(self, now: float) -> None:
+        self._consecutive_jumps = 0
         if self.current_index + 1 < len(self.steps):
             self.current_index += 1
             self._begin_step(now)
@@ -299,6 +313,12 @@ class SequenceRunner:
         if getattr(snap, "estop_active", False):
             self.state = "FAULTED"
             self.status_message = "Sequence: FAULTED — Hardwired E-Stop active"
+            return None
+        if self.max_sequence_duration_s > 0.0 and (t_now - self._sequence_started_at) > self.max_sequence_duration_s:
+            self.state = "FAULTED"
+            self.status_message = (
+                f"Sequence: FAULTED — Sequence watchdog expired ({self.max_sequence_duration_s:.1f}s)"
+            )
             return None
         step = self.steps[self.current_index]
         all_axes = getattr(snap, "all_axes_status", None)
@@ -348,6 +368,13 @@ class SequenceRunner:
         if step.step_type == "JumpIf":
             actual = resolve_tag_value(snap, step.io_tag)
             if evaluate_condition(actual, step.condition_op, step.condition_value):
+                self._consecutive_jumps += 1
+                if self._consecutive_jumps > self.max_consecutive_jumps:
+                    self.state = "FAULTED"
+                    self.status_message = (
+                        f"Sequence: FAULTED — Consecutive JumpIf limit exceeded ({self.max_consecutive_jumps})"
+                    )
+                    return None
                 self.current_index = max(0, min(len(self.steps) - 1, step.jump_target - 1))
                 self._begin_step(t_now)
             else:

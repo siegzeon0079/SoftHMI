@@ -290,3 +290,35 @@ def test_hmi_interface_st_safety_hardening() -> None:
     assert "LIMIT(1.0, ABS(HMI_Param_TargetVel), MAX_VEL)" in st
     assert "sdoBuf := 0;" in st
     assert "NOT fbCoEWrite.Busy" in st and "NOT fbCoERead.Busy" in st
+
+
+def test_stop_and_jog_clear_preempt_routine_writes_and_flush_queued_moves() -> None:
+    """A.2b: Priority-0 stop/jog-clear preempts routine writes and flushes queued moves."""
+    QApplication.instance() or QApplication(sys.argv)
+    worker = PlcWorker(ip_address="192.168.250.1", sim_mode=False, tag_profile="Test Ladder (Section0)")
+    writes: list[tuple[str, Any]] = []
+    worker._write_single = lambda tag, val: writes.append((tag, val)) or True  # type: ignore[method-assign]
+
+    worker.enqueue_write("param_target_pos", 10_000.0)
+    worker.enqueue_move_relative(2_000.0, 5_000.0, 500.0, 500.0, 0.0)
+    worker.enqueue_move_absolute(3_000.0, 5_000.0, 500.0, 500.0, 0.0)
+    worker.enqueue_jog_start("fwd", 1_000.0)
+    worker.enqueue_pulse("cmd_stop", 0.30)
+    worker._drain_write_queue()
+
+    assert writes[0] == (worker.tags["cmd_stop"], True)
+    assert (worker.tags["param_target_pos"], 10_000.0) in writes
+    assert not any(tag == worker.tags["cmd_move_rel"] for tag, _ in writes)
+    assert not any(tag == worker.tags["cmd_move_abs"] for tag, _ in writes)
+    assert not any(tag == worker.tags["cmd_jog_fwd"] and val is True for tag, val in writes)
+    assert any(r[1] == worker.tags["cmd_stop"] for r in worker._scheduled_resets)
+
+    writes.clear()
+    worker.enqueue_write("param_target_vel", 4_000.0)
+    worker.enqueue_jog_start("rev", 1_000.0)
+    worker.enqueue_write("cmd_jog_rev", False)
+    worker._drain_write_queue()
+
+    assert writes[0] == (worker.tags["cmd_jog_rev"], False)
+    assert (worker.tags["param_target_vel"], 4_000.0) in writes
+    assert not any(tag == worker.tags["cmd_jog_rev"] and val is True for tag, val in writes)

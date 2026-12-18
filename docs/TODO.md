@@ -670,18 +670,18 @@ Until the hardware gate is met:
 **Acceptance:** An invalid `MC_Axis002` request must never generate a command targeting `MC_Axis000` or another configured axis.
 
 #### A.2 Priority Stop & Jog-Clear Preemption (`M17`)
-- [ ] **A.2a `PlcWorker` Priority Queue & Stop Flush (`src/plc_worker.py`) `[Model: Gemini Neon]`:** Replace FIFO `self._write_queue` (`queue.Queue`) with `queue.PriorityQueue` using a monotonic tie-breaker so `cmd_stop`, jog clears (`cmd_jog_fwd`/`cmd_jog_rev` `False`), `__STOP_ALL_AXES__`, and `__SERVO_OFF_ALL_AXES__` run at priority `0` ahead of routine writes (priority `1`), and flush queued `__EXEC_MOVE__`/`__EXEC_MOVE_AXIS__`/`__START_JOG__` items on stop while preserving `_interruptible_sleep` and `_scheduled_resets` safety.
-- [ ] **A.2b Stop Preemption Regression Tests (`tests/test_wave1_safety.py`, `tests/test_wave4_safety.py`) `[Model: Gemini Hydrogen]`:** Add unit tests proving a queued stop preempts pending parameter/move writes and prevents queued moves from firing after stop (`NotificationTimeoutSeconds=60`).
+- [x] **A.2a `PlcWorker` Priority Queue & Stop Flush (`src/plc_worker.py`) `[Model: Gemini Neon]`:** Replace FIFO `self._write_queue` (`queue.Queue`) with `queue.PriorityQueue` using a monotonic tie-breaker so `cmd_stop`, jog clears (`cmd_jog_fwd`/`cmd_jog_rev` `False`), `__STOP_ALL_AXES__`, and `__SERVO_OFF_ALL_AXES__` run at priority `0` ahead of routine writes (priority `1`), and flush queued `__EXEC_MOVE__`/`__EXEC_MOVE_AXIS__`/`__START_JOG__` items on stop while preserving `_interruptible_sleep` and `_scheduled_resets` safety.
+- [x] **A.2b Stop Preemption Regression Tests (`tests/test_wave1_safety.py`, `tests/test_wave4_safety.py`) `[Model: Gemini Hydrogen]`:** Add unit tests proving a queued stop preempts pending parameter/move writes and prevents queued moves from firing after stop (`NotificationTimeoutSeconds=60`).
 
 **Acceptance:** `MC_Stop` and jog-release commands must preempt pending routine writes and cancel queued moves.
 
 #### A.3 Numeric Condition Evaluation (`src/sequence_runner.py`, `tests/test_sequence_and_readback.py`) (`H21`) `[Model: Gemini Hydrogen]`
-- [ ] Fix `evaluate_condition()` so numeric values are not converted into Booleans during comparison (preserve Boolean semantics for actual Boolean tags; support `0`, `1`, negative, and float values across `==`, `!=`, `>`, `>=`, `<`, `<=`) and add tests (`NotificationTimeoutSeconds=60`).
+- [x] Fix `evaluate_condition()` so numeric values are not converted into Booleans during comparison (preserve Boolean semantics for actual Boolean tags; support `0`, `1`, negative, and float values across `==`, `!=`, `>`, `>=`, `<`, `<=`) and add tests (`NotificationTimeoutSeconds=60`).
 
 **Acceptance:** `5000 >= 0` and `2 > 1` must evaluate `True` without breaking Boolean tag conditions.
 
 #### A.4 Sequence Jump Watchdog (`src/sequence_runner.py`, `tests/test_sequence_and_readback.py`) (`H22`) `[Model: Gemini Hydrogen]`
-- [ ] Add a maximum consecutive `JumpIf` count and a sequence-wide elapsed-time watchdog not reset by `_begin_step()`, reset only on `start()`, faulting and safely aborting on expiration; add tests (`NotificationTimeoutSeconds=60`).
+- [x] Add a maximum consecutive `JumpIf` count and a sequence-wide elapsed-time watchdog not reset by `_begin_step()`, reset only on `start()`, faulting and safely aborting on expiration; add tests (`NotificationTimeoutSeconds=60`).
 
 **Acceptance:** An unconditional or permanently true jump loop must terminate deterministically with a sequence fault.
 
