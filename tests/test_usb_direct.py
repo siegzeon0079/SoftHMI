@@ -1459,3 +1459,186 @@ def test_win32_ioctl_negative_out_size_and_wait_overlapped_irp_drain(monkeypatch
         tr._wait_overlapped(ov, 0.25)
     fake_k32.CancelIoEx.assert_called_once()
     assert fake_k32.GetOverlappedResult.call_args[0][3] is True
+
+
+def test_wave_f1_core_isolation_driver_health_and_guide() -> None:
+    from usb_discovery import PID_G5_SERVO, PID_SYSMAC_PLC, evaluate_driver_health
+
+    for code in (39, 52):
+        ready, note = evaluate_driver_health(PID_G5_SERVO, "PTUDS7", code)
+        assert ready is False
+        assert f"code {code}" in note
+        assert "WinUSB" in note and "Zadig" in note
+        assert "Core Isolation" in note
+
+    ready_52, note_52 = evaluate_driver_health(PID_SYSMAC_PLC, "NSX_CUSB", 52)
+    assert ready_52 is False and "WinUSB" in note_52
+
+    guide_path = ROOT_DIR / "docs" / "WINUSB_SETUP.md"
+    assert guide_path.is_file()
+    guide_text = guide_path.read_text(encoding="utf-8")
+    assert "0085" in guide_text and "005B" in guide_text
+    assert "Device Manager" in guide_text and "NativeCipTransport" in guide_text
+
+
+def test_wave_f2_winusb_auto_routes_to_pyusb_and_not_win32() -> None:
+    from usb_discovery import build_omron_device_from_record
+    from usb_transport import MockUsbTransport, resolve_usb_backend_and_target
+    from tools import usb_direct_tool
+
+    for svc in ("WinUSB", "WINUSB", "libusbK", "libusb0"):
+        dev = build_omron_device_from_record(
+            r"USB\VID_0590&PID_0085\001",
+            driver_service=svc,
+            interface_path=r"\\?\usb#vid_0590&pid_0085#001",
+        )
+        assert dev is not None and dev.ready is True
+        backend, target = resolve_usb_backend_and_target(dev)
+        assert backend == "pyusb"
+        assert target == "0590:0085"
+        # Even if win32 was requested, WINUSB/LIBUSBK/LIBUSB0 must route to pyusb
+        backend_forced, target_forced = resolve_usb_backend_and_target(dev, "win32")
+        assert backend_forced == "pyusb" and target_forced == "0590:0085"
+
+    legacy = build_omron_device_from_record(
+        r"USB\VID_0590&PID_0085\001",
+        driver_service="PTUDS7",
+        interface_path=r"\\?\usb#vid_0590&pid_0085#001",
+    )
+    assert legacy is not None
+    assert resolve_usb_backend_and_target(legacy) == ("win32", r"\\?\usb#vid_0590&pid_0085#001")
+
+    seen_calls: list[tuple[str, str]] = []
+
+    def _factory(backend_name: str):
+        class _RecordingMock(MockUsbTransport):
+            def open(self, target: str, timeout: float = 2.0) -> None:
+                seen_calls.append((backend_name, target))
+                super().open(target, timeout=timeout)
+
+        return _RecordingMock()
+
+    winusb_dev = build_omron_device_from_record(
+        r"USB\VID_0590&PID_0085\001",
+        driver_service="WINUSB",
+        interface_path=r"\\?\usb#vid_0590&pid_0085#001",
+    )
+    assert winusb_dev is not None
+    rc = usb_direct_tool.run_cli(
+        ["probe"],
+        enumerator=lambda: [winusb_dev, legacy],
+        transport_factory=_factory,
+    )
+    assert rc == 0
+    assert seen_calls == [
+        ("pyusb", "0590:0085"),
+        ("win32", r"\\?\usb#vid_0590&pid_0085#001"),
+    ]
+
+
+def test_wave_f3_pyusb_hardening_meipass_endpoints_control_and_clear_halt(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import sys
+    import types
+    from unittest.mock import MagicMock
+    from usb_transport import PyUsbBulkTransport, UsbDriverNotReadyError, _find_libusb_library
+
+    # 1. _find_libusb_library checks sys._MEIPASS when frozen
+    fake_dll = tmp_path / "libusb-1.0.dll"
+    fake_dll.write_bytes(b"MZ")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
+    assert _find_libusb_library("libusb-1.0") == str(fake_dll)
+    monkeypatch.setattr(sys, "frozen", False, raising=False)
+
+    # 2. Mocked pyusb module tree
+    ep_out = MagicMock()
+    ep_out.bEndpointAddress = 0x02
+    ep_out.bmAttributes = 0x02
+    ep_out.wMaxPacketSize = 512
+    ep_out.write.return_value = 4
+
+    ep_in = MagicMock()
+    ep_in.bEndpointAddress = 0x81
+    ep_in.bmAttributes = 0x02
+    ep_in.wMaxPacketSize = 512
+    ep_in.read.return_value = bytearray(b"\x01\x02\x03")
+
+    class _FakeIntf(list):
+        bInterfaceNumber = 0
+        bAlternateSetting = 0
+        bInterfaceClass = 0xFF
+
+    intf = _FakeIntf([ep_out, ep_in])
+
+    class _FakeCfg(list):
+        def __getitem__(self, key):
+            if key == (0, 0):
+                return intf
+            return super().__getitem__(key)
+
+    cfg = _FakeCfg([intf])
+
+    fake_dev = MagicMock()
+    fake_dev.get_active_configuration.return_value = cfg
+    fake_dev.ctrl_transfer.return_value = bytearray(b"\xAA\xBB")
+
+    fake_core = types.SimpleNamespace(find=MagicMock(return_value=fake_dev))
+    fake_util = types.SimpleNamespace(
+        ENDPOINT_OUT=0x00,
+        ENDPOINT_IN=0x80,
+        endpoint_direction=lambda addr: addr & 0x80,
+        find_descriptor=lambda i, custom_match=None: next((e for e in i if custom_match(e)), None),
+        dispose_resources=MagicMock(),
+    )
+    fake_libusb1 = types.SimpleNamespace(get_backend=MagicMock(return_value="mock_backend"))
+    fake_backend = types.SimpleNamespace(libusb1=fake_libusb1)
+    fake_usb = types.SimpleNamespace(core=fake_core, util=fake_util, backend=fake_backend)
+
+    monkeypatch.setitem(sys.modules, "usb", fake_usb)
+    monkeypatch.setitem(sys.modules, "usb.core", fake_core)
+    monkeypatch.setitem(sys.modules, "usb.util", fake_util)
+    monkeypatch.setitem(sys.modules, "usb.backend", fake_backend)
+    monkeypatch.setitem(sys.modules, "usb.backend.libusb1", fake_libusb1)
+
+    tr = PyUsbBulkTransport()
+    with pytest.raises(UsbDriverNotReadyError):
+        tr.open("not-a-target")
+
+    tr.open("0590:0085@2:7", timeout=1.5)
+    assert tr.is_open()
+    fake_core.find.assert_called_once_with(
+        idVendor=0x0590, idProduct=0x0085, bus=2, address=7, backend="mock_backend"
+    )
+
+    eps = tr.describe_endpoints()
+    assert len(eps) == 2
+    assert eps[0]["endpoint_address"] == "0x02" and eps[0]["direction"] == "OUT"
+    assert eps[1]["endpoint_address"] == "0x81" and eps[1]["direction"] == "IN"
+
+    assert tr.control_transfer(0xC0, 0x01, 0, 0, 2) == b"\xAA\xBB"
+    assert tr.transact(b"PING") == b"\x01\x02\x03"
+
+    tr.reset_pipes()
+    fake_dev.reset.assert_not_called()
+    fake_dev.clear_halt.assert_any_call(0x81)
+    fake_dev.clear_halt.assert_any_call(0x02)
+
+    tr.close()
+    assert not tr.is_open()
+
+
+def test_wave_f4_usb_packaging_and_notices() -> None:
+    req_usb = (ROOT_DIR / "requirements-usb.txt").read_text(encoding="utf-8")
+    assert "pyusb==" in req_usb and "libusb-package==" in req_usb
+
+    main_spec = (ROOT_DIR / "scripts" / "SoftHMI.spec").read_text(encoding="utf-8")
+    assert '"usb"' in main_spec and '"libusb_package"' in main_spec
+
+    usb_spec = (ROOT_DIR / "scripts" / "SoftHMI-USB.spec").read_text(encoding="utf-8")
+    assert "libusb_package" in usb_spec and "libusb-1.0" in usb_spec
+
+    notices = (ROOT_DIR / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
+    assert "pyusb" in notices and "BSD-3-Clause" in notices
+    assert "libusb-package" in notices and "LGPLv2.1" in notices

@@ -12,6 +12,13 @@ This document summarizes the licenses of third-party dependencies and excluded v
 | `numpy` | **BSD-3-Clause** | Numerical arrays for motion profiles and plotting. |
 | `defusedxml` | **PSF-2.0** | Hardened XML parsing for `.smc2` Sysmac Studio archives (`src/smc2_reader.py`, `tools/smc2_tool.py`). |
 
+## Optional Userspace USB Dependencies (`requirements-usb.txt`, `SoftHMI-USB.exe`)
+
+| Package | License | Notes |
+|---|---|---|
+| `pyusb` (`1.3.1`) | **BSD-3-Clause** | Optional userspace USB bulk transport (`PyUsbBulkTransport`) for `WinUSB` / `libusb` devices under Windows Core Isolation (HVCI). Excluded from `SoftHMI.exe`. |
+| `libusb-package` (`1.0.30.1`) / `libusb-1.0.dll` | **MIT** (`libusb-package` wrapper) / **GNU LGPLv2.1** (`libusb-1.0.dll`) | Dynamically loaded `libusb-1.0.dll` shared library bundled only in `SoftHMI-USB.exe` (`scripts/SoftHMI-USB.spec`). Excluded from `SoftHMI.exe`. |
+
 ## Optional Legacy Backend (`requirements-aphyt.txt`)
 
 | Package | License | Notes |

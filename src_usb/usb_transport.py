@@ -337,6 +337,75 @@ class Win32DeviceHandleTransport:
         pass
 
 
+def _find_libusb_library(name: str = "libusb-1.0") -> str | None:
+    """Locate ``libusb-1.0.dll`` in frozen PyInstaller bundles or standard environments."""
+    candidates: list[Path] = []
+    if getattr(sys, "frozen", False):
+        meipass = getattr(sys, "_MEIPASS", "")
+        if meipass:
+            candidates.append(Path(meipass) / "libusb-1.0.dll")
+        candidates.append(Path(sys.executable).resolve().parent / "libusb-1.0.dll")
+    candidates.append(Path(__file__).resolve().parent.parent / "libusb-1.0.dll")
+
+    for cand in candidates:
+        if cand.is_file():
+            return str(cand)
+
+    try:
+        import libusb_package
+
+        found = libusb_package.find_library(name)
+        if found:
+            return str(found)
+    except Exception:
+        pass
+
+    import ctypes.util
+
+    return ctypes.util.find_library(name)
+
+
+def _get_libusb_backend() -> Any:
+    """Return a ``usb.backend.libusb1`` backend instance using :func:`_find_libusb_library`."""
+    try:
+        import usb.backend.libusb1 as libusb1
+
+        return libusb1.get_backend(find_library=_find_libusb_library)
+    except Exception:
+        return None
+
+
+def _parse_pyusb_target(target: str) -> tuple[int, int, int | None, int | None]:
+    """Parse ``VID:PID`` or ``VID:PID@bus:addr`` hex/decimal target for ``PyUsbBulkTransport``."""
+    raw = str(target or "").strip()
+    bus_val: int | None = None
+    addr_val: int | None = None
+    vid_pid_part = raw
+    if "@" in raw:
+        vid_pid_part, loc_part = raw.split("@", 1)
+        loc_bits = loc_part.strip().split(":")
+        if len(loc_bits) != 2:
+            raise UsbDriverNotReadyError(
+                f"PyUsbBulkTransport expects 'VID:PID' or 'VID:PID@bus:addr', got {target!r}."
+            )
+        try:
+            bus_val = int(loc_bits[0], 0)
+            addr_val = int(loc_bits[1], 0)
+        except ValueError as exc:
+            raise UsbDriverNotReadyError(f"Invalid bus:addr in target {target!r}: {exc}") from exc
+
+    parts = vid_pid_part.strip().split(":")
+    if len(parts) != 2:
+        raise UsbDriverNotReadyError(
+            f"PyUsbBulkTransport expects 'VID:PID' or 'VID:PID@bus:addr', got {target!r}."
+        )
+    try:
+        vid, pid = int(parts[0], 16), int(parts[1], 16)
+    except ValueError as exc:
+        raise UsbDriverNotReadyError(f"Invalid hex VID:PID in target {target!r}: {exc}") from exc
+    return vid, pid, bus_val, addr_val
+
+
 class PyUsbBulkTransport:
     """Optional ``pyusb`` / ``libusb`` bulk transport (when WinUSB is bound)."""
 
@@ -355,13 +424,20 @@ class PyUsbBulkTransport:
         except ImportError as exc:
             raise UsbDriverNotReadyError(f"pyusb is not installed: {exc}") from exc
 
-        parts = str(target or "").strip().split(":")
-        if len(parts) != 2:
-            raise UsbDriverNotReadyError(f"PyUsbBulkTransport expects 'VID:PID' hex target, got {target!r}.")
-        vid, pid = int(parts[0], 16), int(parts[1], 16)
-        dev = usb.core.find(idVendor=vid, idProduct=pid)
+        vid, pid, bus_val, addr_val = _parse_pyusb_target(target)
+        backend = _get_libusb_backend()
+        find_kwargs: dict[str, Any] = {"idVendor": vid, "idProduct": pid}
+        if bus_val is not None:
+            find_kwargs["bus"] = bus_val
+        if addr_val is not None:
+            find_kwargs["address"] = addr_val
+        if backend is not None:
+            find_kwargs["backend"] = backend
+
+        dev = usb.core.find(**find_kwargs)
         if dev is None:
-            raise UsbDriverNotReadyError(f"USB device 0x{vid:04X}:0x{pid:04X} not found via libusb.")
+            loc = f"@{bus_val}:{addr_val}" if bus_val is not None else ""
+            raise UsbDriverNotReadyError(f"USB device 0x{vid:04X}:0x{pid:04X}{loc} not found via libusb.")
 
         try:
             dev.set_configuration()
@@ -407,17 +483,82 @@ class PyUsbBulkTransport:
         if not self.is_open():
             raise UsbTransportError("PyUsbBulkTransport is not open.")
         ms = max(1, int((self._timeout if timeout is None else float(timeout)) * 1000.0))
-        return int(self._ep_out.write(data, timeout=ms))
+        try:
+            return int(self._ep_out.write(data, timeout=ms))
+        except Exception as exc:
+            if "timeout" in type(exc).__name__.lower() or "timed out" in str(exc).lower():
+                raise UsbTimeoutError(f"USB bulk write timed out: {exc}") from exc
+            raise UsbTransportError(f"USB bulk write failed: {exc}") from exc
 
     def read(self, size: int, timeout: float | None = None) -> bytes:
         if not self.is_open():
             raise UsbTransportError("PyUsbBulkTransport is not open.")
         ms = max(1, int((self._timeout if timeout is None else float(timeout)) * 1000.0))
-        return bytes(self._ep_in.read(size, timeout=ms))
+        try:
+            return bytes(self._ep_in.read(size, timeout=ms))
+        except Exception as exc:
+            if "timeout" in type(exc).__name__.lower() or "timed out" in str(exc).lower():
+                raise UsbTimeoutError(f"USB bulk read timed out: {exc}") from exc
+            raise UsbTransportError(f"USB bulk read failed: {exc}") from exc
 
     def transact(self, data: bytes, read_size: int = 512, timeout: float | None = None) -> bytes:
         self.write(data, timeout=timeout)
         return self.read(read_size, timeout=timeout)
+
+    def control_transfer(
+        self,
+        bmRequestType: int,
+        bRequest: int,
+        wValue: int = 0,
+        wIndex: int = 0,
+        data_or_wLength: bytes | int = 0,
+        timeout: float | None = None,
+    ) -> bytes | int:
+        """Issue a USB control transfer (EP0) on the open device."""
+        if self._dev is None:
+            raise UsbTransportError("PyUsbBulkTransport is not open.")
+        ms = max(1, int((self._timeout if timeout is None else float(timeout)) * 1000.0))
+        try:
+            res = self._dev.ctrl_transfer(
+                bmRequestType,
+                bRequest,
+                wValue,
+                wIndex,
+                data_or_wLength,
+                timeout=ms,
+            )
+        except Exception as exc:
+            if "timeout" in type(exc).__name__.lower() or "timed out" in str(exc).lower():
+                raise UsbTimeoutError(f"USB control transfer timed out: {exc}") from exc
+            raise UsbTransportError(f"USB control transfer failed: {exc}") from exc
+        if isinstance(data_or_wLength, int):
+            return bytes(res)
+        return int(res)
+
+    def describe_endpoints(self) -> list[dict[str, Any]]:
+        """Return a read-only list of active configuration interfaces and endpoints."""
+        if self._dev is None:
+            raise UsbTransportError("PyUsbBulkTransport is not open.")
+        cfg = self._dev.get_active_configuration()
+        endpoints: list[dict[str, Any]] = []
+        for intf in cfg:
+            intf_num = int(getattr(intf, "bInterfaceNumber", 0))
+            alt = int(getattr(intf, "bAlternateSetting", 0))
+            cls = int(getattr(intf, "bInterfaceClass", 0))
+            for ep in intf:
+                addr = int(getattr(ep, "bEndpointAddress", 0))
+                endpoints.append(
+                    {
+                        "interface": intf_num,
+                        "alt_setting": alt,
+                        "interface_class": cls,
+                        "endpoint_address": f"0x{addr:02X}",
+                        "direction": "IN" if (addr & 0x80) else "OUT",
+                        "attributes": int(getattr(ep, "bmAttributes", 0)),
+                        "max_packet_size": int(getattr(ep, "wMaxPacketSize", 0)),
+                    }
+                )
+        return endpoints
 
     def ioctl(
         self,
@@ -429,8 +570,11 @@ class PyUsbBulkTransport:
         raise UsbTransportError("IOCTL is not supported by PyUsbBulkTransport.")
 
     def reset_pipes(self) -> None:
-        if self._dev is not None:
-            self._dev.reset()
+        if self._dev is None:
+            return
+        for ep in (self._ep_in, self._ep_out):
+            if ep is not None:
+                self._dev.clear_halt(ep.bEndpointAddress)
 
 
 class MockUsbTransport:
@@ -648,6 +792,35 @@ class TracingUsbTransport:
     def reset_pipes(self) -> None:
         self.logger.record("RESET", self.backend_name, "reset_pipes")
         self.inner.reset_pipes()
+
+
+PYUSB_DRIVER_SERVICES = frozenset({"WINUSB", "LIBUSBK", "LIBUSB0"})
+
+
+def resolve_usb_backend_and_target(
+    device: Any,
+    requested_backend: str = "auto",
+) -> tuple[str, str]:
+    """Return ``(backend, target)`` for a discovered ``OmronUsbDevice``.
+
+    Devices bound to ``WINUSB``, ``LIBUSBK``, or ``LIBUSB0`` automatically route
+    to ``pyusb`` with ``VID:PID`` targeting instead of ``CreateFileW`` (``win32``).
+    """
+    svc = str(getattr(device, "driver_service", "") or "").strip().upper()
+    req = str(requested_backend or "auto").strip().lower()
+    if req in ("", "auto"):
+        backend = "pyusb" if svc in PYUSB_DRIVER_SERVICES else "win32"
+    elif req == "win32" and svc in PYUSB_DRIVER_SERVICES:
+        backend = "pyusb"
+    else:
+        backend = req
+
+    if backend == "pyusb":
+        target = f"{int(device.vid):04X}:{int(device.pid):04X}"
+    else:
+        if_path = str(getattr(device, "interface_path", "") or "").strip()
+        target = if_path or f"{int(device.vid):04x}:{int(device.pid):04x}"
+    return backend, target
 
 
 def unwrap_usb_transport(transport: UsbDirectTransport) -> UsbDirectTransport:

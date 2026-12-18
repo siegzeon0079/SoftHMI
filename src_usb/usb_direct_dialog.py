@@ -60,6 +60,7 @@ from usb_transport import (
     UsbTraceLogger,
     create_usb_transport,
     make_usb_trace_path,
+    resolve_usb_backend_and_target,
     unwrap_usb_transport,
 )
 
@@ -1420,7 +1421,7 @@ class UsbDirectDialog(QDialog):
         if self._op_use_mock:
             tr: UsbDirectTransport = self._mock_bench.create_transport("mock")
         else:
-            backend = "pyusb" if dev.driver_service.upper() in ("WINUSB", "LIBUSBK", "LIBUSB0") else "win32"
+            backend, _ = resolve_usb_backend_and_target(dev)
             tr = self._transport_factory(backend)
         if self._trace_logger is not None:
             return TracingUsbTransport(tr, self._trace_logger)
@@ -1428,7 +1429,7 @@ class UsbDirectDialog(QDialog):
 
     def _open_device_transport(self, dev: OmronUsbDevice) -> UsbDirectTransport:
         tr = self._create_device_transport(dev)
-        target = dev.interface_path or f"{dev.vid:04x}:{dev.pid:04x}"
+        _, target = resolve_usb_backend_and_target(dev)
         tr.open(target, timeout=2.0)
         return tr
 

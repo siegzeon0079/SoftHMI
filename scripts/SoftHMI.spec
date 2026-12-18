@@ -94,6 +94,8 @@ hidden_imports = [
 
 excluded_modules = [
     "aphyt",
+    "usb",
+    "libusb_package",
     "PySide6.QtWebEngineCore",
     "PySide6.QtWebEngineWidgets",
     "PySide6.QtWebEngineQuick",

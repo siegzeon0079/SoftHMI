@@ -21,6 +21,12 @@ hidden_imports = [
     "g5_usb_direct",
     "plc_usb_direct",
     "usb_direct_dialog",
+    "usb",
+    "usb.core",
+    "usb.util",
+    "usb.backend",
+    "usb.backend.libusb1",
+    "libusb_package",
 ]
 
 excluded_modules = [
@@ -61,10 +67,20 @@ excluded_modules = [
 
 repo_root = Path(SPECPATH).resolve().parent  # noqa: F821
 
+usb_binaries = []
+try:
+    import libusb_package
+
+    _libusb_dll = libusb_package.find_library("libusb-1.0")
+    if _libusb_dll and Path(_libusb_dll).is_file():
+        usb_binaries.append((str(_libusb_dll), "."))
+except Exception:
+    pass
+
 a = Analysis(
     [str(repo_root / "usb_bench_main.py")],
     pathex=[str(repo_root / "src_usb"), str(repo_root / "src"), str(repo_root)],
-    binaries=[],
+    binaries=usb_binaries,
     datas=[
         (str(repo_root / "styles.qss"), "."),
         (str(repo_root / "assets"), "assets"),

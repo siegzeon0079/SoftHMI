@@ -52,6 +52,12 @@ if (-not (Test-Path ".venv\Scripts\pyinstaller.exe")) {
 }
 
 if ($UsbBench) {
+    & .venv\Scripts\python.exe -c "import usb, libusb_package" 2>$null
+    if ($LASTEXITCODE -ne 0 -and (Test-Path "requirements-usb.txt")) {
+        Write-Host "Installing USB transport dependencies from requirements-usb.txt..."
+        & .venv\Scripts\pip.exe install -r requirements-usb.txt
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
     $specFile = "scripts\SoftHMI-USB.spec"
     $exeName = "SoftHMI-USB.exe"
     $smokeArgs = @("--smoke-test")

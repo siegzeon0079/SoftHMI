@@ -30,6 +30,7 @@ from usb_transport import (
     UsbTraceLogger,
     create_usb_transport,
     make_usb_trace_path,
+    resolve_usb_backend_and_target,
 )
 
 
@@ -48,27 +49,27 @@ def run_cli(
         sub.add_parser(name)
 
     p_probe = sub.add_parser("probe")
-    p_probe.add_argument("--backend", default="win32", choices=["win32", "pyusb", "mock"])
+    p_probe.add_argument("--backend", default="auto", choices=["auto", "win32", "pyusb", "mock"])
 
     p_g5_info = sub.add_parser("g5-info")
-    p_g5_info.add_argument("--backend", default="win32", choices=["win32", "pyusb", "mock"])
+    p_g5_info.add_argument("--backend", default="auto", choices=["auto", "win32", "pyusb", "mock"])
     p_g5_info.add_argument("--target", default="")
 
     p_g5_dump = sub.add_parser("g5-dump")
-    p_g5_dump.add_argument("--backend", default="win32", choices=["win32", "pyusb", "mock"])
+    p_g5_dump.add_argument("--backend", default="auto", choices=["auto", "win32", "pyusb", "mock"])
     p_g5_dump.add_argument("--target", default="")
     p_g5_dump.add_argument("-o", "--output", required=True, help="Output DriveSnapshot JSON path")
 
     p_plc = sub.add_parser("plc-status")
-    p_plc.add_argument("--backend", default="win32", choices=["win32", "pyusb", "mock"])
+    p_plc.add_argument("--backend", default="auto", choices=["auto", "win32", "pyusb", "mock"])
     p_plc.add_argument("--target", default="")
 
     p_plc_ip = sub.add_parser("plc-ip")
-    p_plc_ip.add_argument("--backend", default="win32", choices=["win32", "pyusb", "mock"])
+    p_plc_ip.add_argument("--backend", default="auto", choices=["auto", "win32", "pyusb", "mock"])
     p_plc_ip.add_argument("--target", default="")
 
     p_cn1 = sub.add_parser("g5-disable-cn1")
-    p_cn1.add_argument("--backend", default="win32", choices=["win32", "pyusb", "mock"])
+    p_cn1.add_argument("--backend", default="auto", choices=["auto", "win32", "pyusb", "mock"])
     p_cn1.add_argument("--target", default="")
     p_cn1.add_argument("--widen-following-error", action="store_true", help="Also set 6065h (Pn739) = 2097152")
     p_cn1.add_argument("--backup", default="", help="Optional pre-change DriveSnapshot JSON backup path")
@@ -81,7 +82,7 @@ def run_cli(
 
     p_restore = sub.add_parser("g5-restore")
     p_restore.add_argument("--input", required=True, help="Input DriveSnapshot JSON path")
-    p_restore.add_argument("--backend", default="win32", choices=["win32", "pyusb", "mock"])
+    p_restore.add_argument("--backend", default="auto", choices=["auto", "win32", "pyusb", "mock"])
     p_restore.add_argument("--target", default="")
     p_restore.add_argument("--no-save-eeprom", action="store_true", help="Skip EEPROM save (1010:01) & Config (4100h)")
     p_restore.add_argument("--apply-writes", action="store_true", help="Execute writes (otherwise dry-run preview)")
@@ -92,7 +93,7 @@ def run_cli(
     )
 
     p_tcap = sub.add_parser("g5-torque-cap")
-    p_tcap.add_argument("--backend", default="win32", choices=["win32", "pyusb", "mock"])
+    p_tcap.add_argument("--backend", default="auto", choices=["auto", "win32", "pyusb", "mock"])
     p_tcap.add_argument("--target", default="")
     p_tcap.add_argument("--percent", type=float, default=30.0, help="Torque limit in %% (default 30.0)")
     p_tcap.add_argument("--backup", default="", help="Optional pre-change DriveSnapshot JSON backup path")
@@ -104,7 +105,7 @@ def run_cli(
     )
 
     p_f_cn1 = sub.add_parser("g5-restore-cn1-defaults")
-    p_f_cn1.add_argument("--backend", default="win32", choices=["win32", "pyusb", "mock"])
+    p_f_cn1.add_argument("--backend", default="auto", choices=["auto", "win32", "pyusb", "mock"])
     p_f_cn1.add_argument("--target", default="")
     p_f_cn1.add_argument("--backup", default="", help="Optional pre-change DriveSnapshot JSON backup path")
     p_f_cn1.add_argument("--apply-writes", action="store_true", help="Execute writes (otherwise dry-run preview)")
@@ -116,7 +117,7 @@ def run_cli(
 
     p_clone = sub.add_parser("g5-clone")
     p_clone.add_argument("--source", required=True, help="Source Drive 1 DriveSnapshot JSON or .smc2 path")
-    p_clone.add_argument("--backend", default="win32", choices=["win32", "pyusb", "mock"])
+    p_clone.add_argument("--backend", default="auto", choices=["auto", "win32", "pyusb", "mock"])
     p_clone.add_argument("--target", default="")
     p_clone.add_argument("--backup", default="", help="Optional target drive pre-clone backup JSON path")
     p_clone.add_argument("--allow-model-mismatch", action="store_true", help="Allow cloning across drive models")
@@ -185,14 +186,21 @@ def run_cli(
         if not devices:
             print("No Omron (VID_0590) USB devices detected.")
             return 1
-        tr = active_factory(args.backend)
         for d in devices:
-            info = probe_usb_device(d, tr)
+            backend, dev_target = resolve_usb_backend_and_target(d, args.backend)
+            tr = active_factory(backend)
+            info = probe_usb_device(d, tr, target=dev_target)
             print(
                 f"{info['device_kind']} ({info['vid']}:{info['pid']}) "
                 f"driver={info['driver_service']} ready={info['ready']} "
                 f"handle_opened={info['handle_opened']} err={info['probe_error'] or 'none'}"
             )
+            for ep in info.get("endpoints", []):
+                print(
+                    f"  IF#{ep['interface']}.{ep['alt_setting']} "
+                    f"{ep['endpoint_address']} ({ep['direction']}) "
+                    f"attr=0x{ep['attributes']:02X} mps={ep['max_packet_size']}"
+                )
         return 0
 
     target = args.target
@@ -212,9 +220,13 @@ def run_cli(
         if dev is None:
             print(f"No matching Omron USB device found for '{args.cmd}'.", file=sys.stderr)
             return 1
-        target = dev.interface_path or f"{dev.vid:04x}:{dev.pid:04x}"
+        backend, target = resolve_usb_backend_and_target(dev, args.backend)
+    else:
+        backend = "win32" if args.backend == "auto" else args.backend
+        if args.backend == "auto" and ":" in target and not target.startswith("\\\\"):
+            backend = "pyusb"
 
-    tr = active_factory(args.backend)
+    tr = active_factory(backend)
     try:
         tr.open(target, timeout=2.0)
         if args.cmd == "g5-info":

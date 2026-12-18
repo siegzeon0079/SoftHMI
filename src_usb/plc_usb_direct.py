@@ -20,7 +20,13 @@ from fins_diag import (
     unpack_fins_header,
 )
 from usb_discovery import OmronUsbDevice
-from usb_transport import UsbDirectTransport, UsbDriverNotReadyError, UsbTransportError
+from usb_transport import (
+    UsbDirectTransport,
+    UsbDriverNotReadyError,
+    UsbTransportError,
+    resolve_usb_backend_and_target,
+    unwrap_usb_transport,
+)
 
 FINS_CMD_EIP_IP_READ = (0x05, 0x02)
 
@@ -186,14 +192,15 @@ def discover_plc_usb_target(devices: list[OmronUsbDevice]) -> tuple[OmronUsbDevi
     )
     if dev is None:
         raise UsbDriverNotReadyError("No Omron SYSMAC PLC (NSX_CUSB) USB device detected.")
-    backend = "pyusb" if dev.driver_service.upper() in ("WINUSB", "LIBUSBK", "LIBUSB0") else "win32"
-    target = dev.interface_path or f"{dev.vid:04x}:{dev.pid:04x}"
+    backend, target = resolve_usb_backend_and_target(dev)
     return dev, backend, target
 
 
 def probe_usb_device(
     device: OmronUsbDevice,
     transport: UsbDirectTransport | None = None,
+    *,
+    target: str = "",
 ) -> dict[str, Any]:
     """Perform a safe read-only bench probe on a discovered Omron USB device."""
     result: dict[str, Any] = {
@@ -211,10 +218,22 @@ def probe_usb_device(
         "probe_error": "",
     }
     if transport is not None and device.ready:
-        target = device.interface_path or f"{device.vid:04x}:{device.pid:04x}"
+        resolved_target = target
+        if not resolved_target:
+            inner = unwrap_usb_transport(transport)
+            if getattr(inner, "backend_name", "") == "pyusb":
+                resolved_target = f"{device.vid:04X}:{device.pid:04X}"
+            else:
+                _, resolved_target = resolve_usb_backend_and_target(device)
         try:
-            transport.open(target, timeout=1.0)
+            transport.open(resolved_target, timeout=1.0)
             result["handle_opened"] = transport.is_open()
+            inner_tr = unwrap_usb_transport(transport)
+            if result["handle_opened"] and hasattr(inner_tr, "describe_endpoints"):
+                try:
+                    result["endpoints"] = inner_tr.describe_endpoints()
+                except Exception as ep_exc:
+                    result["endpoints_error"] = str(ep_exc)
         except UsbTransportError as exc:
             result["probe_error"] = str(exc)
         finally:

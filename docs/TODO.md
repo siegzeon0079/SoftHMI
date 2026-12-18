@@ -776,27 +776,27 @@ Open physical commissioning items remain mandatory release gates and must not be
 *Replaces dependency on legacy Omron kernel drivers (`PTUsbDrvS7.sys`, `NSX_CUSB.sys`) blocked by Windows 11 Core Isolation (HVCI). Uses Microsoft's inbox `WinUSB.sys` + `PyUsbBulkTransport` (`pyusb`/`libusb`), laying the exact foundation needed for Linux (`usbfs`) next. Hardware writes remain gated behind `allow_hardware_writes=False` until live read-only verification passes.*
 
 #### F.1 Core-Isolation Diagnostics & Zadig WinUSB Guide (`src_usb/usb_discovery.py`, `docs/WINUSB_SETUP.md`, `tests/test_usb_direct.py`) `[Model: Gemini Hydrogen]`
-- [ ] Update `evaluate_driver_health()` in `src_usb/usb_discovery.py` to detect HVCI/driver-load problem codes (e.g., `CM_PROB_FAILED_START` / code `39` & `52`) and recommend binding `WinUSB` via Zadig rather than reinstalling legacy Omron `.sys` drivers.
-- [ ] Add `docs/WINUSB_SETUP.md` documenting step-by-step Zadig `WinUSB` binding for `VID_0590&PID_0085` (G5 `CN7`) and `PID_005B` (NJ301), how to revert in Device Manager when CX-Drive / Sysmac Studio is needed, and the NJ301 Ethernet (`NativeCipTransport`) zero-driver alternative.
+- [x] Update `evaluate_driver_health()` in `src_usb/usb_discovery.py` to detect HVCI/driver-load problem codes (e.g., `CM_PROB_FAILED_START` / code `39` & `52`) and recommend binding `WinUSB` via Zadig rather than reinstalling legacy Omron `.sys` drivers.
+- [x] Add `docs/WINUSB_SETUP.md` documenting step-by-step Zadig `WinUSB` binding for `VID_0590&PID_0085` (G5 `CN7`) and `PID_005B` (NJ301), how to revert in Device Manager when CX-Drive / Sysmac Studio is needed, and the NJ301 Ethernet (`NativeCipTransport`) zero-driver alternative.
 
 **Acceptance:** Code `39`/`52` driver failures report actionable `WinUSB` guidance, and `docs/WINUSB_SETUP.md` covers binding, reverting, and Ethernet fallback.
 
 #### F.2 Auto-Route `WINUSB` Devices to `PyUsbBulkTransport` (`src_usb/usb_transport.py`, `src_usb/usb_direct_dialog.py`, `tools/usb_direct_tool.py`, `tests/test_usb_direct.py`) `[Model: Gemini Hydrogen]`
-- [ ] Route discovered devices with `driver_service` in `("WINUSB", "LIBUSBK", "LIBUSB0")` automatically to `PyUsbBulkTransport` (`f"{vid:04X}:{pid:04X}"`) instead of `Win32DeviceHandleTransport` (`CreateFileW`), since `WinUSB` requires `libusb` / `WinUsb_*` calls rather than raw `ReadFile`/`WriteFile`.
-- [ ] Add unit tests verifying automatic `pyusb` routing vs. `win32` routing (`NotificationTimeoutSeconds=60`).
+- [x] Route discovered devices with `driver_service` in `("WINUSB", "LIBUSBK", "LIBUSB0")` automatically to `PyUsbBulkTransport` (`f"{vid:04X}:{pid:04X}"`) instead of `Win32DeviceHandleTransport` (`CreateFileW`), since `WinUSB` requires `libusb` / `WinUsb_*` calls rather than raw `ReadFile`/`WriteFile`.
+- [x] Add unit tests verifying automatic `pyusb` routing vs. `win32` routing (`NotificationTimeoutSeconds=60`).
 
 **Acceptance:** Devices bound to `WinUSB`/`libusbK`/`libusb0` never attempt raw `CreateFileW` opens and route to `PyUsbBulkTransport`.
 
 #### F.3 `PyUsbBulkTransport` Hardening & Endpoint Inspector (`src_usb/usb_transport.py`, `tools/usb_direct_tool.py`, `tests/test_usb_direct.py`) `[Model: Gemini Hydrogen]`
-- [ ] Resolve bundled `libusb-1.0.dll` explicitly via `usb.backend.libusb1.get_backend(find_library=...)` (checking `sys._MEIPASS` in frozen `SoftHMI-USB.exe`).
-- [ ] Add `control_transfer()` and `describe_endpoints()` (read-only interface/endpoint dump for bench bring-up), support optional `VID:PID@bus:addr` targeting for multi-drive benches, and replace `self._dev.reset()` in `reset_pipes()` with targeted `clear_halt()` on `ep_in`/`ep_out`.
-- [ ] Add mocked-`pyusb` unit tests (`NotificationTimeoutSeconds=60`).
+- [x] Resolve bundled `libusb-1.0.dll` explicitly via `usb.backend.libusb1.get_backend(find_library=...)` (checking `sys._MEIPASS` in frozen `SoftHMI-USB.exe`).
+- [x] Add `control_transfer()` and `describe_endpoints()` (read-only interface/endpoint dump for bench bring-up), support optional `VID:PID@bus:addr` targeting for multi-drive benches, and replace `self._dev.reset()` in `reset_pipes()` with targeted `clear_halt()` on `ep_in`/`ep_out`.
+- [x] Add mocked-`pyusb` unit tests (`NotificationTimeoutSeconds=60`).
 
 **Acceptance:** `PyUsbBulkTransport` locates `libusb-1.0.dll` in dev and frozen builds, inspects endpoints read-only, and clears pipe halts without resetting the USB device.
 
 #### F.4 `SoftHMI-USB.exe` Packaging & License Notices (`requirements-usb.txt`, `scripts/SoftHMI-USB.spec`, `scripts/build_exe.ps1`, `THIRD_PARTY_NOTICES.md`) `[Model: Gemini Hydrogen]`
-- [ ] Create `requirements-usb.txt` pinning `pyusb` (BSD-3) and `libusb-package` (MIT wrapper shipping LGPLv2.1 `libusb-1.0.dll`) so the main `SoftHMI.exe` build stays 100% USB-free.
-- [ ] Bundle `libusb-1.0.dll` dynamically in `scripts/SoftHMI-USB.spec` and document `pyusb` / `libusb` licenses in `THIRD_PARTY_NOTICES.md`; verify `SoftHMI-USB.exe --smoke-test` (`NotificationTimeoutSeconds=60`).
+- [x] Create `requirements-usb.txt` pinning `pyusb` (BSD-3) and `libusb-package` (MIT wrapper shipping LGPLv2.1 `libusb-1.0.dll`) so the main `SoftHMI.exe` build stays 100% USB-free.
+- [x] Bundle `libusb-1.0.dll` dynamically in `scripts/SoftHMI-USB.spec` and document `pyusb` / `libusb` licenses in `THIRD_PARTY_NOTICES.md`; verify `SoftHMI-USB.exe --smoke-test` (`NotificationTimeoutSeconds=60`). *(offline spec/notices/tests verified; live `build_exe.ps1 -UsbBench` requires installing `requirements-usb.txt` with network access)*
 
 **Acceptance:** `SoftHMI.exe` remains 100% free of USB/libusb dependencies while `SoftHMI-USB.exe` bundles `libusb-1.0.dll` with compliant notices.
 

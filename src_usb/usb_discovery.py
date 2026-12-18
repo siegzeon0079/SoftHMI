@@ -66,6 +66,14 @@ def evaluate_driver_health(
     """Evaluate whether a discovered Omron USB device has a usable driver."""
     svc = str(driver_service or "").strip()
     svc_upper = svc.upper()
+    if problem_code in (39, 52):
+        return (
+            False,
+            f"PnP problem code {problem_code}: legacy driver blocked by Windows Core Isolation (HVCI) "
+            "or signature policy. Bind WinUSB via Zadig (see docs/WINUSB_SETUP.md) instead of "
+            "reinstalling legacy Omron .sys drivers.",
+        )
+
     if problem_code != 0:
         hint = (
             "Omron CX-Drive G5 USB driver"
