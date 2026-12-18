@@ -1,0 +1,4 @@
+Name	Data Type	Initial Value	AT	Retain	Constant	Network Publish	Comment
+ThreeWire_StartPB	BOOL	FALSE		FALSE	FALSE	Publish Only	3-wire Start pushbutton (NO momentary, TRUE = Start pressed)
+ThreeWire_StopPB_NC	BOOL	TRUE		FALSE	FALSE	Publish Only	3-wire Stop pushbutton (NC fail-safe, TRUE = healthy/closed, FALSE = Stop pressed)
+ThreeWire_SealOut	BOOL	FALSE		FALSE	FALSE	Publish Only	3-wire seal-in latch state driving MC_Power permissive (Lock1)

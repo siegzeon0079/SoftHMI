@@ -13,5 +13,7 @@ Reference Structured Text (`.st`), Ladder guides, and paste-ready Global Variabl
 | [`GlobalVariables_Sysmac.tsv`](GlobalVariables_Sysmac.tsv) | Paste-ready `Publish Only` Global Variables for `Standard (HMI_*)` |
 | [`SDO_Mailbox_GlobalVariables.tsv`](SDO_Mailbox_GlobalVariables.tsv) | Optional CoE SDO Read/Write mailbox globals (`HMI_SDO_*`) |
 | [`HMI_Interface_Internals.tsv`](HMI_Interface_Internals.tsv) / [`HMI_Interface_Externals.tsv`](HMI_Interface_Externals.tsv) | POU internal and external variable tables for [`HMI_Interface.st`](HMI_Interface.st) |
+| [`ThreeWire_GlobalVariables.tsv`](ThreeWire_GlobalVariables.tsv) | 3-wire Start/Stop seal-in `Publish Only` globals (`ThreeWire_StartPB`, `ThreeWire_StopPB_NC`, `ThreeWire_SealOut`) |
+| [`../docs/SMC2_LADDER_SPEC.md`](../docs/SMC2_LADDER_SPEC.md) | AI & tooling specification for offline pure-Ladder (`.smc2` LD-only) generation (v1.30–v1.60) |
 
 > **Tip:** You can promote/publish variables offline in an `.smc2` archive using `python tools/smc2_tool.py sync ...` (see [`tools/README.md`](../tools/README.md)).

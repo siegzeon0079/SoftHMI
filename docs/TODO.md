@@ -814,6 +814,27 @@ Open physical commissioning items remain mandatory release gates and must not be
 
 ---
 
+## Phase 20: Offline Pure-Ladder (`.smc2` LD-Only) Generator (`tools/smc2_tool.py`)
+
+*Full specification documented in [docs/SMC2_LADDER_SPEC.md](SMC2_LADDER_SPEC.md), derived from empirical Sysmac Studio v1.30–v1.60 `F7` builds (`SoftHMI_3Wire_Ladder_POC_v3.smc2`, `SoftHMI_3Wire_Servo_Ladder_v4.smc2` — 0 Errors, 48/48 `Standard (HMI_*)` + 5 3-wire `Publish Only` globals, zero ST POUs).*
+
+- [ ] **20.1 `VAR_EXTERNAL` Sync & Audit Profile Support (`tools/smc2_tool.py`) `[Model: Gemini Hydrogen]`:**
+  - Extend `op_sync()` scope to accept `external` (targeting `Program0`'s `d926a489-*.xml` `<VariableGroup Name="VAR_EXTERNAL">`), automatically mirroring user `VAR_GLOBAL` tags referenced by generated Ladder rungs while excluding system `_EC_*` variables (such as `_EC_PDActive`).
+  - Add `--profile` support (or auto-detect `Standard (HMI_*)` vs. `Test Ladder (Section0)`) in `smc2_tool.py audit` so pure-Ladder `Standard (HMI_*)` projects report `48/48` `[PASS]`.
+- [ ] **20.2 `LadderBuilder` v1.30 XML Generator (`tools/smc2_tool.py`) `[Model: Gemini Hydrogen]`:**
+  - Implement `LadderBuilder` with `add_series_rung(comment, contacts, coil_var, set_coil=False, reset_coil=False)`, `add_fb_rung(comment, contacts, fb_def, fb_inst, in_pins, out_pins, out_coil_var)`, and `add_move_rung(comment, in_var, out_var, data_type)`.
+  - Enforce `<Comment z:Id="3" />` string interning, `z:Size = N_elements + N_edges`, `<ReduceSizeFormat />` edge serialization, `<ConsecutiveLastId>` tracking, native `<PositiveTransitionSensing>true</PositiveTransitionSensing>` edge contacts, and `SectionUsingMCOrMcr` update (`true` → `false` when `MC`/`MCR` is removed).
+- [ ] **20.3 `build-ladder` CLI Subcommand & Templates (`tools/smc2_tool.py`) `[Model: Gemini Hydrogen]`:**
+  - Add `python tools/smc2_tool.py build-ladder <base.smc2> -o <out.smc2> --template 3wire|servo|3wire-servo` generating pure-series Stop-dominant & Fault-dominant 3-wire rungs, `MC_Power` / `MC_Reset` / `MC_Stop` / `MC_Home` / `MC_MoveJog` / `MC_MoveRelative` / `MC_MoveAbsolute`, and `MOVE` telemetry rungs, and automatically running archive + `read_smc2()` validation.
+- [ ] **20.4 Pure-Ladder Generator Tests (`tests/test_smc2_tool.py`) `[Model: Gemini Hydrogen]`:**
+  - Verify `VAR_EXTERNAL` sync (including `_EC_*` exclusion), `z:Size = N_elements + N_edges`, `<Comment z:Id="3">` interning, `SectionUsingMCOrMcr` update, and `build-ladder` templates (`NotificationTimeoutSeconds=60`).
+- [ ] **20.5 Optional v1.40+ NDJSON Ladder Backend & Parallel Branch Testing (`tools/smc2_tool.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
+  - Add `NdjsonLadderBuilder` (`CLs` + `VLs`) for patching v1.40–v1.60 `[SLWD version=1.0]` archives and complete cross-version parallel OR branch testing (promising early findings; default to pure-series + Set/Reset coils in v1.30 XML until verified).
+- [ ] **20.6 Sysmac Studio `F7` & Live NJ301 Bench Verification `[Model: Manual / Hardware]`:**
+  - Open generated `.smc2` projects in Sysmac Studio v1.30–v1.60, verify `Build Controller (F7)` = 0 Errors, and test 3-wire Start/Stop + SoftHMI motion on live NJ301 (`192.168.250.1`).
+
+---
+
 ## Qt `objectName` ↔ Sysmac Studio 1.30 Global Variable Mapping Table
 
 | Qt `objectName` | Qt Widget Class | Direction | Sysmac Studio Global Variable | IEC Data Type | Network Publish | Sysmac / PLCopen Mapping |
