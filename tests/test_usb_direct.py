@@ -1628,6 +1628,16 @@ def test_wave_f3_pyusb_hardening_meipass_endpoints_control_and_clear_halt(
     tr.close()
     assert not tr.is_open()
 
+    # NotImplementedError on set_configuration() is tolerated; other errors wrap as UsbDriverNotReadyError
+    fake_dev.set_configuration.side_effect = NotImplementedError()
+    tr.open("0590:0085", timeout=1.0)
+    assert tr.is_open()
+    tr.close()
+
+    fake_dev.set_configuration.side_effect = RuntimeError("access denied")
+    with pytest.raises(UsbDriverNotReadyError, match="access denied"):
+        tr.open("0590:0085", timeout=1.0)
+
 
 def test_wave_f4_usb_packaging_and_notices() -> None:
     req_usb = (ROOT_DIR / "requirements-usb.txt").read_text(encoding="utf-8")

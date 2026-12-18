@@ -418,6 +418,8 @@ class PyUsbBulkTransport:
         self._timeout: float = 2.0
 
     def open(self, target: str, timeout: float = 2.0) -> None:
+        if self.is_open():
+            self.close()
         try:
             import usb.core
             import usb.util
@@ -440,9 +442,14 @@ class PyUsbBulkTransport:
             raise UsbDriverNotReadyError(f"USB device 0x{vid:04X}:0x{pid:04X}{loc} not found via libusb.")
 
         try:
-            dev.set_configuration()
+            try:
+                dev.set_configuration()
+            except NotImplementedError:
+                pass
             cfg = dev.get_active_configuration()
             intf = cfg[(0, 0)]
+            if hasattr(usb.util, "claim_interface"):
+                usb.util.claim_interface(dev, getattr(intf, "bInterfaceNumber", 0))
             ep_out = usb.util.find_descriptor(
                 intf,
                 custom_match=lambda e: usb.util.endpoint_direction(e.bEndpointAddress) == usb.util.ENDPOINT_OUT,
@@ -453,12 +460,20 @@ class PyUsbBulkTransport:
             )
             if ep_out is None or ep_in is None:
                 raise UsbDriverNotReadyError("Bulk IN/OUT endpoints not found on USB interface.")
-        except Exception:
+        except UsbTransportError:
             try:
                 usb.util.dispose_resources(dev)
             except Exception:
                 pass
             raise
+        except Exception as exc:
+            try:
+                usb.util.dispose_resources(dev)
+            except Exception:
+                pass
+            raise UsbDriverNotReadyError(
+                f"Failed to open USB device 0x{vid:04X}:0x{pid:04X}: {exc}"
+            ) from exc
         self._dev = dev
         self._ep_out = ep_out
         self._ep_in = ep_in

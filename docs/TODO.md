@@ -754,7 +754,7 @@ Until the hardware gate is met:
 **Acceptance:** Tampered iteration counts cannot hang login, new hashes meet OWASP PBKDF2 guidance, and imported bundles do not silently overwrite local PINs.
 
 #### D.4 SDO Mailbox Reset Failure Logging (`src/sdo_mailbox.py`, `tests/test_sdo_write.py`) (`L9`) `[Model: Gemini Hydrogen]`
-- [ ] Replace the 10 silent `except Exception: pass` blocks in `src/sdo_mailbox.py` with `log.debug(...)` / `log.warning(...)` and verify in tests (`NotificationTimeoutSeconds=60`).
+- [x] Replace the 10 silent `except Exception: pass` blocks in `src/sdo_mailbox.py` with `log.debug(...)` / `log.warning(...)` and verify in tests (`NotificationTimeoutSeconds=60`).
 
 **Acceptance:** Failed SDO mailbox resets are logged to `logs/softhmi.log` rather than silently discarded.
 

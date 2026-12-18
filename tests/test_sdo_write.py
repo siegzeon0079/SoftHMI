@@ -275,3 +275,29 @@ def test_drive_params_dialog_role_gated_sdo_write(tmp_path: Path) -> None:
         dlg.close()
     finally:
         ctrl.shutdown()
+
+
+def test_sdo_mailbox_reset_failure_logged(caplog) -> None:
+    import logging
+    from unittest.mock import MagicMock
+    from sdo_mailbox import SDO_MAILBOX_TAGS, SdoMailboxMixin
+
+    class _DummyMailbox(SdoMailboxMixin):
+        def __init__(self) -> None:
+            self._transport = MagicMock()
+            self._transport.write_tag.side_effect = RuntimeError("CIP write failed")
+
+        @staticmethod
+        def _resolve_live_tag(tag_name: str) -> str:
+            return tag_name
+
+    dummy = _DummyMailbox()
+    with caplog.at_level(logging.WARNING, logger="sdo_mailbox"):
+        dummy._reset_sdo_req("read_req")
+
+    assert any(
+        rec.levelno == logging.WARNING
+        and SDO_MAILBOX_TAGS["read_req"] in rec.message
+        and "CIP write failed" in rec.message
+        for rec in caplog.records
+    )

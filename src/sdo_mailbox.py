@@ -16,6 +16,19 @@ log = logging.getLogger("softhmi.plc")
 class SdoMailboxMixin:
     """Mixin providing CoE SDO read/write, drive scan, and 10F3 diagnostics steps for ``PlcWorker``."""
 
+    def _reset_sdo_req(
+        self,
+        tag_key: str,
+        *,
+        mapping: dict[str, str] = SDO_MAILBOX_TAGS,
+    ) -> None:
+        """Reset an SDO request flag to False, logging any transport failure."""
+        tag_name = mapping[tag_key]
+        try:
+            self._transport.write_tag(self._resolve_live_tag(tag_name), False)
+        except Exception as exc:
+            log.warning("Failed to reset SDO mailbox tag %s: %s", tag_name, exc)
+
     def _step_sdo_queue(self, now: float) -> None:
         """Process on-demand CoE SDO parameter reads (1-2/tick in sim, handshake in live)."""
         if self.sim_mode:
@@ -105,16 +118,10 @@ class SdoMailboxMixin:
                 )
                 if idx in (0x6060, 0x6061) and data is not None and hasattr(self, "_live_sdo_status_by_node"):
                     self._live_sdo_status_by_node.setdefault(int(active["node_adr"]), {})["cia402_mode"] = _cip_to_int(data)
-            try:
-                self._transport.write_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), False)
-            except Exception:
-                pass
+            self._reset_sdo_req("read_req")
             self._sdo_active = None
         elif err or now > active["deadline"]:
-            try:
-                self._transport.write_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), False)
-            except Exception:
-                pass
+            self._reset_sdo_req("read_req")
             self._sdo_active = None
             self.sdo_read_completed.emit(
                 {
@@ -219,7 +226,8 @@ class SdoMailboxMixin:
                         ecat_ok = bool(
                             self._transport.read_tag(self._resolve_live_tag(self.tags["sts_ecat_ok"]))
                         )
-                    except Exception:
+                    except Exception as exc:
+                        log.debug("Failed to read sts_ecat_ok during drive scan: %s", exc)
                         ecat_ok = True
                 scan["results"].append(
                     build_scan_result(
@@ -284,27 +292,23 @@ class SdoMailboxMixin:
             if active["is_str"]:
                 try:
                     val = self._transport.read_tag(self._resolve_live_tag(SDO_STR_DATA_TAG))
-                except Exception:
+                except Exception as exc:
+                    log.debug("Optional string SDO tag %s unavailable: %s", SDO_STR_DATA_TAG, exc)
                     self._missing_optional_tags.add(SDO_STR_DATA_TAG)
                     val = ""
                 scan["node_data"][field_name] = str(val or "").strip()
             else:
                 try:
                     val = self._transport.read_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["data"]))
-                except Exception:
+                except Exception as exc:
+                    log.debug("Failed to read SDO data during drive scan: %s", exc)
                     val = 0
                 scan["node_data"][field_name] = _cip_to_int(val)
-            try:
-                self._transport.write_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), False)
-            except Exception:
-                pass
+            self._reset_sdo_req("read_req")
             scan["active"] = None
             scan["step_idx"] += 1
         elif err or now > active["deadline"]:
-            try:
-                self._transport.write_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), False)
-            except Exception:
-                pass
+            self._reset_sdo_req("read_req")
             field_name = active["field"]
             scan["active"] = None
             if field_name == "vendor":
@@ -492,14 +496,12 @@ class SdoMailboxMixin:
                 return
 
             if done:
-                try:
-                    self._transport.write_tag(self._resolve_live_tag(SDO_WRITE_MAILBOX_TAGS["write_req"]), False)
-                except Exception:
-                    pass
+                self._reset_sdo_req("write_req", mapping=SDO_WRITE_MAILBOX_TAGS)
                 if active["verify"]:
                     try:
                         self._transport.write_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), True)
-                    except Exception:
+                    except Exception as exc:
+                        log.warning("Failed to trigger SDO readback verification: %s", exc)
                         self._sdo_write_active = None
                         self.sdo_write_result.emit(
                             {
@@ -535,10 +537,7 @@ class SdoMailboxMixin:
                     }
                 )
             elif err or now > active["deadline"]:
-                try:
-                    self._transport.write_tag(self._resolve_live_tag(SDO_WRITE_MAILBOX_TAGS["write_req"]), False)
-                except Exception:
-                    pass
+                self._reset_sdo_req("write_req", mapping=SDO_WRITE_MAILBOX_TAGS)
                 self._sdo_write_active = None
                 self.sdo_write_result.emit(
                     {
@@ -589,10 +588,7 @@ class SdoMailboxMixin:
             else:
                 rb_match = rb_int == int(target_val)
                 err_txt = "" if rb_match else f"Readback mismatch: wrote {target_val}, read {rb_data}"
-            try:
-                self._transport.write_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), False)
-            except Exception:
-                pass
+            self._reset_sdo_req("read_req")
             self._sdo_write_active = None
             self.sdo_write_result.emit(
                 {
@@ -609,10 +605,7 @@ class SdoMailboxMixin:
                 }
             )
         elif err or now > active["deadline"]:
-            try:
-                self._transport.write_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), False)
-            except Exception:
-                pass
+            self._reset_sdo_req("read_req")
             self._sdo_write_active = None
             self.sdo_write_result.emit(
                 {
@@ -817,7 +810,8 @@ class SdoMailboxMixin:
         try:
             done = bool(self._transport.read_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["done"])))
             err = bool(self._transport.read_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["err"])))
-        except Exception:
+        except Exception as exc:
+            log.debug("Drive diagnostics SDO status poll failed: %s", exc)
             self._diag_req_active = None
             return
 
@@ -825,18 +819,13 @@ class SdoMailboxMixin:
             _idx, _sub, key = probes[act["step_idx"]]
             try:
                 act["data"][key] = self._transport.read_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["data"]))
-            except Exception:
+            except Exception as exc:
+                log.debug("Drive diagnostics SDO data read failed for %s: %s", key, exc)
                 act["data"][key] = 0
-            try:
-                self._transport.write_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), False)
-            except Exception:
-                pass
+            self._reset_sdo_req("read_req")
             act["waiting"] = False
             act["step_idx"] += 1
         elif err or now > act["deadline"]:
-            try:
-                self._transport.write_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), False)
-            except Exception:
-                pass
+            self._reset_sdo_req("read_req")
             act["waiting"] = False
             act["step_idx"] += 1
