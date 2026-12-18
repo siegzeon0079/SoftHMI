@@ -649,8 +649,8 @@ See **Phase 11** below for the atomic, dependency-ordered tasks, target files, a
 
 - **Unblocked Pre-Bench Safety Fixes (may proceed before expanded hardware testing):** Confirmed hardware-independent safety and memory defects (`A.1a`–`A.1c`, `A.2a`–`A.2b`, `A.3`, `A.4`, `C.4`, `C.5`) and non-hardware hygiene (`D.3a`–`D.5b`) may be fixed and unit-tested prior to energizing expanded hardware tests so known hazards are not carried onto the bench.
 - **Hardware-Gated Protocol & PLC Changes (`A.5`, `Wave B`, `C.1`–`C.3`, `D.1a`–`D.2`):** May begin only after:
-  - [ ] Expanded hardware-testing coverage has been completed on physical NJ301 / Accurax G5 hardware.
-  - [ ] Observed hardware behavior and live CIP/USB traces have been documented.
+  - [ ] Expanded hardware-testing coverage has been completed on physical NJ301 / Accurax G5 hardware. *(2026-12-17 CIP/EtherCAT bench done: `NativeCipTransport` `48/48` + `63` globals, `ECAT OP`, `SERVO ON`, `HOMED`, `EC_CoESDORead` on Node 2; remaining: `EC_CoESDOWrite`, 1 s watchdog trip, `262,144 pls/rev` 1:1 move, and G5 USB via WinUSB)*
+  - [ ] Observed hardware behavior and live CIP/USB traces have been documented. *(2026-12-17: 50-transaction live CIP wire capture `logs/cip_wire_capture_20261217.txt`, `26.94 ms` vs `98.21 ms` benchmark, and NJ301 `PID=0x0088` `usbser` trace documented; G5 USB trace pending WinUSB)*
   - [ ] Existing safety behavior (E-Stop, STO, watchdog, limits) has been evaluated against physical hardware.
   - [ ] Hardware-specific firmware quirks have been distinguished from confirmed software defects.
   - [ ] The Phase 19 backlog has been reviewed against hardware findings and explicitly authorized.
