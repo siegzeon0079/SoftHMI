@@ -93,6 +93,7 @@ CUSTOMIZABLE_LABELS: list[tuple[str, str]] = [
     ("btn_jog_rev", "Button: Jog Reverse"),
     ("btn_jog_fwd", "Button: Jog Forward"),
     ("btn_move_rel", "Button: Execute Move"),
+    ("grp_custom_widgets", "Panel: Custom Station Controls"),
 ]
 
 CUSTOM_WIDGET_TYPES: tuple[str, ...] = (
@@ -475,6 +476,9 @@ class HmiDesignerDialog(QDialog):
 
         # Custom widgets table
         self._custom_widgets = copy.deepcopy(cfg.get("custom_widgets", []))
+        self._custom_panel_position = (
+            "top" if str(cfg.get("custom_panel_position", "bottom")).lower() == "top" else "bottom"
+        )
         self._refresh_custom_widgets_table()
 
     def _refresh_custom_widgets_table(self) -> None:
@@ -573,6 +577,7 @@ class HmiDesignerDialog(QDialog):
             "card_order": card_order,
             "label_overrides": label_overrides,
             "custom_widgets": copy.deepcopy(self._custom_widgets),
+            "custom_panel_position": self._custom_panel_position,
         }
 
     @Slot()

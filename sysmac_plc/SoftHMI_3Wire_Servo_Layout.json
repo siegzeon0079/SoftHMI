@@ -1,0 +1,71 @@
+{
+  "plc_ip": "192.168.250.1",
+  "connection_backend": "native_cip",
+  "sim_mode": false,
+  "tag_profile": "Standard (HMI_*)",
+  "display_unit": "pls",
+  "pulses_per_rev": 262144,
+  "ui_customization": {
+    "station_title": "SoftHMI | 3-Wire Servo Ladder",
+    "theme": "Dark Slate (Default)",
+    "font_size": 13,
+    "touch_mode": false,
+    "show_hw_mimic": true,
+    "show_motor_gauge": true,
+    "show_mc_interlocks": false,
+    "show_advanced_profile": true,
+    "show_csv_bar": true,
+    "card_order": [
+      "grp_axis_power",
+      "grp_jog_control",
+      "grp_move_relative",
+      "grp_motion_status"
+    ],
+    "label_overrides": {
+      "grp_custom_widgets": "3-Wire Motor Control"
+    },
+    "custom_panel_position": "top",
+    "custom_widgets": [
+      {
+        "id": "3w_start",
+        "widget_type": "Momentary Button",
+        "label": "START (3-Wire)",
+        "plc_tag": "HMI_Btn_Start",
+        "on_color": "green",
+        "unit": ""
+      },
+      {
+        "id": "3w_stop",
+        "widget_type": "Momentary Button",
+        "label": "STOP (3-Wire)",
+        "plc_tag": "HMI_Btn_Stop",
+        "on_color": "red",
+        "unit": ""
+      },
+      {
+        "id": "3w_run",
+        "widget_type": "Pilot Lamp",
+        "label": "3-Wire Run Seal",
+        "plc_tag": "HMI_Sts_Run",
+        "on_color": "green",
+        "unit": ""
+      },
+      {
+        "id": "3w_ready",
+        "widget_type": "Pilot Lamp",
+        "label": "3-Wire Ready",
+        "plc_tag": "HMI_Sts_Ready",
+        "on_color": "blue",
+        "unit": ""
+      },
+      {
+        "id": "3w_fault",
+        "widget_type": "Pilot Lamp",
+        "label": "3-Wire Fault",
+        "plc_tag": "HMI_Sts_Fault",
+        "on_color": "red",
+        "unit": ""
+      }
+    ]
+  }
+}

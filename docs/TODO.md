@@ -59,7 +59,7 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](../sysmac_p
 - [x] Run read-only CIP pre-flight check: `.venv\Scripts\python.exe tools\plc_tag_checker.py --ip 192.168.250.1 --profile "Test Ladder (Section0)"` (verified **`48/48`** live!)
 - [x] Select `EtherNet/IP (Native)` in `cbo_conn_mode`, enter NJ301 IP in `line_plc_ip`, click `btn_connect` *(verified live via `NativeCipTransport`, 2026-12-17)*
 - [x] Verify `lbl_conn_status` turns green (`● CONNECTED`) and live `Act.Pos` / `Act.Vel` / `Act.Torque` stream at 100 ms *(verified live `32 ms` avg poll, `63` published globals, `0x0A` batching, and FINS/UDP `RUN`, 2026-12-17)*
-- [ ] Perform low-speed (`<= 60 RPM`) jog & relative move test with physical E-Stop within reach *(initial shaft motion verified 2026-12-17; update `pls/rev = 262,144` for 20-bit `R88M-K20030H-BS2` encoder so reported RPM & distance match 1:1)*
+- [ ] Perform low-speed (`<= 60 RPM`) jog & relative move test with physical E-Stop within reach *(initial shaft motion & `48/48` `Standard (HMI_*)` 3-wire live run verified on `192.168.250.1` 2026-12-18; 1-turn hand check for exact drive `pls/rev` pending)*
 
 ---
 
@@ -808,7 +808,7 @@ Open physical commissioning items remain mandatory release gates and must not be
 
 ### Phase 19 Completion Criteria
 - [ ] All Wave A–D & F (`F.1`–`F.4`) regression tests and independent CIP protocol fixtures pass (`NotificationTimeoutSeconds=60` per targeted run).
-- [ ] `ruff check .` and full `python -m pytest -q` pass (`NotificationTimeoutSeconds=180`; inspect log and terminate if teardown stalls after the final `passed`/`skipped` summary).
+- [x] `ruff check .` and full `python -m pytest -q` pass (`NotificationTimeoutSeconds=180`; inspect log and terminate if teardown stalls after the final `passed`/`skipped` summary). *(verified 2026-12-18: `ruff check .` clean, `191 passed, 2 skipped in 85.46s`)*
 - [ ] No regressions in Simulation Mode or single-axis operation, and documentation accurately separates emulator vs. physical hardware verification.
 - [ ] **Release policy:** No production hardware-readiness claim may be made until the Wave E physical commissioning and safety verification tasks are completed with documented test results.
 

@@ -76,6 +76,7 @@ DEFAULT_UI_CUSTOMIZATION: dict[str, Any] = {
     "card_order": list(DEFAULT_CARD_ORDER),
     "label_overrides": {},
     "custom_widgets": [],
+    "custom_panel_position": "bottom",
 }
 
 DEFAULT_CONFIG: dict[str, Any] = {
@@ -302,6 +303,10 @@ def _merge_config_dict(raw: dict[str, Any]) -> dict[str, Any]:
                         "on_color": str(item.get("on_color", "green")),
                     })
             ui_cfg["custom_widgets"] = valid_cw
+        if isinstance(ui_raw.get("custom_panel_position"), str):
+            pos_val = ui_raw["custom_panel_position"].strip().lower()
+            if pos_val in ("top", "bottom"):
+                ui_cfg["custom_panel_position"] = pos_val
         merged["ui_customization"] = ui_cfg
 
     if isinstance(raw.get("maintenance_records"), dict):

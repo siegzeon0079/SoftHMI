@@ -349,11 +349,19 @@ class CustomizationMixin:
             or set(order) != set(DEFAULT_CARD_ORDER)
         ):
             order = list(DEFAULT_CARD_ORDER)
+        custom_pos = str(cfg.get("custom_panel_position", "bottom")).strip().lower()
         grid = self.motion_grid_host.layout()
         if isinstance(grid, QGridLayout):
-            positions = [(1, 0), (1, 1), (2, 0), (2, 1)]
+            if custom_pos == "top":
+                positions = [(2, 0), (2, 1), (3, 0), (3, 1)]
+                custom_row = 1
+            else:
+                positions = [(1, 0), (1, 1), (2, 0), (2, 1)]
+                custom_row = 3
             for key in DEFAULT_CARD_ORDER:
                 grid.removeWidget(card_map[key])
+            grid.removeWidget(self.grp_custom_widgets)
+            grid.addWidget(self.grp_custom_widgets, custom_row, 0, 1, 2)
             for key, (r, c) in zip(order, positions, strict=True):
                 grid.addWidget(card_map[key], r, c)
             grid.setColumnStretch(0, 1)
@@ -409,15 +417,29 @@ class CustomizationMixin:
         self.grp_custom_widgets.setVisible(True)
         online = self._conn_state in ("connected", "sim")
 
-        for idx, cw in enumerate(custom_widgets):
+        btn_palettes = {
+            "green": ("#15803d", "#16a34a", "#166534", "#22c55e"),
+            "red": ("#b91c1c", "#dc2626", "#991b1b", "#ef4444"),
+            "amber": ("#b45309", "#d97706", "#92400e", "#f59e0b"),
+            "blue": ("#1d4ed8", "#2563eb", "#1e40af", "#3b82f6"),
+        }
+
+        def _custom_btn_qss(color_key: str) -> str:
+            bg, hov, prs, brd = btn_palettes.get(color_key.lower(), btn_palettes["blue"])
+            return (
+                f"QPushButton {{ background-color: {bg}; color: #ffffff; border: 1px solid {brd}; "
+                "border-radius: 6px; font-weight: 700; min-height: 36px; padding: 6px 14px; }"
+                f"QPushButton:hover {{ background-color: {hov}; }}"
+                f"QPushButton:pressed {{ background-color: {prs}; }}"
+                "QPushButton:disabled { background-color: #1e293b; color: #64748b; border-color: #334155; }"
+            )
+
+        def _build_cell(cw: dict[str, Any]) -> QFrame:
             w_type = str(cw.get("widget_type", "Pilot Lamp"))
             label = str(cw.get("label", "Custom"))
             tag = str(cw.get("plc_tag", "")).strip()
             on_color = str(cw.get("on_color", "green"))
             unit = str(cw.get("unit", ""))
-
-            row = idx // 3
-            col = idx % 3
 
             cell = QFrame(self.grp_custom_widgets)
             cell_lay = QHBoxLayout(cell)
@@ -442,6 +464,7 @@ class CustomizationMixin:
                 btn = QPushButton(label, cell)
                 btn.setCheckable(True)
                 btn.setEnabled(online)
+                btn.setStyleSheet(_custom_btn_qss(on_color))
                 btn.clicked.connect(
                     lambda checked, tag_name=tag: self._on_custom_tag_write(tag_name, bool(checked))
                 )
@@ -454,6 +477,7 @@ class CustomizationMixin:
             elif w_type == "Momentary Button":
                 btn = QPushButton(label, cell)
                 btn.setEnabled(online)
+                btn.setStyleSheet(_custom_btn_qss(on_color))
                 btn.pressed.connect(
                     lambda tag_name=tag: self._on_custom_tag_write(tag_name, True)
                 )
@@ -478,8 +502,35 @@ class CustomizationMixin:
                     "unit": unit,
                     "widget": lbl_val,
                 })
+            return cell
 
-            layout.addWidget(cell, row, col)
+        btn_items = [
+            cw for cw in custom_widgets
+            if str(cw.get("widget_type", "")) in ("Toggle Button", "Momentary Button")
+        ]
+        ind_items = [
+            cw for cw in custom_widgets
+            if str(cw.get("widget_type", "")) not in ("Toggle Button", "Momentary Button")
+        ]
+
+        # 6-column balanced grid: buttons fill row(s) evenly, indicators fill row(s) evenly
+        for col_idx in range(6):
+            layout.setColumnStretch(col_idx, 1)
+
+        def _place_balanced(items: list[dict[str, Any]], start_row: int) -> int:
+            if not items:
+                return start_row
+            row = start_row
+            for offset in range(0, len(items), 3):
+                chunk = items[offset:offset + 3]
+                span = 6 // len(chunk)
+                for j, cw in enumerate(chunk):
+                    layout.addWidget(_build_cell(cw), row, j * span, 1, span)
+                row += 1
+            return row
+
+        next_row = _place_balanced(btn_items, 0)
+        _place_balanced(ind_items, next_row)
 
     def _on_custom_tag_write(self, tag: str, value: Any) -> None:
         if self.worker is None:
