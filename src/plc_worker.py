@@ -586,6 +586,16 @@ class PlcWorker(SdoMailboxMixin, QThread):
                 still_pending.append((due_time, tag_name, reset_val, retries))
         self._scheduled_resets = still_pending
 
+    def _resolve_axis_tmap(self, axis_id: Any, op_name: str) -> dict[str, str] | None:
+        """Return tag map for ``axis_id`` or log/emit an error and return ``None``."""
+        aid = str(axis_id)
+        tmap = self._axis_tags.get(aid)
+        if tmap is None:
+            log.error("Rejected %s for unknown axis_id %r (configured=%s)", op_name, aid, list(self._axis_tags))
+            self.log_message.emit(f"Rejected command for unknown axis '{aid}'.")
+            return None
+        return tmap
+
     def _drain_write_queue(self) -> None:
         jog_clear_tags = {self.tags[k] for k in ("cmd_jog_fwd", "cmd_jog_rev") if k in self.tags}
         while True:
@@ -823,7 +833,9 @@ class PlcWorker(SdoMailboxMixin, QThread):
                                 self._write_single(tag, False)
             elif tag_name == "__WRITE_AXIS_KEY__":
                 axis_id, key_or_raw, val = payload
-                tmap = self._axis_tags.get(str(axis_id), self.tags)
+                tmap = self._resolve_axis_tmap(axis_id, "__WRITE_AXIS_KEY__")
+                if tmap is None:
+                    continue
                 resolved_tag = tmap.get(key_or_raw, key_or_raw)
                 if self.sim_mode and self._simulator is not None:
                     sim = self._simulator._sims.get(str(axis_id))
@@ -834,7 +846,9 @@ class PlcWorker(SdoMailboxMixin, QThread):
                     self._write_single(resolved_tag, val)
             elif tag_name == "__PULSE_AXIS_KEY__":
                 axis_id, key_or_raw, duration_s = payload
-                tmap = self._axis_tags.get(str(axis_id), self.tags)
+                tmap = self._resolve_axis_tmap(axis_id, "__PULSE_AXIS_KEY__")
+                if tmap is None:
+                    continue
                 resolved_tag = tmap.get(key_or_raw, key_or_raw)
                 if self.sim_mode and self._simulator is not None:
                     sim = self._simulator._sims.get(str(axis_id))
@@ -857,7 +871,9 @@ class PlcWorker(SdoMailboxMixin, QThread):
             elif tag_name == "__EXEC_MOVE_AXIS__":
                 spec = payload
                 axis_id = str(spec["axis_id"])
-                tmap = self._axis_tags.get(axis_id, self.tags)
+                tmap = self._resolve_axis_tmap(axis_id, "__EXEC_MOVE_AXIS__")
+                if tmap is None:
+                    continue
                 cmd_tag = tmap[spec["cmd_key"]]
                 if any(r[1] == cmd_tag for r in self._scheduled_resets):
                     continue

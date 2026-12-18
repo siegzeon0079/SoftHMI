@@ -301,11 +301,14 @@ class SequenceRunner:
             self.status_message = "Sequence: FAULTED — Hardwired E-Stop active"
             return None
         step = self.steps[self.current_index]
-        target_st = (
-            snap.all_axes_status.get(step.axis_id)
-            if step.axis_id and isinstance(getattr(snap, "all_axes_status", None), dict)
-            else None
-        )
+        all_axes = getattr(snap, "all_axes_status", None)
+        target_st = all_axes.get(step.axis_id) if step.axis_id and isinstance(all_axes, dict) else None
+        if step.axis_id and target_st is None:
+            snap_axis_id = str(getattr(snap, "axis_id", "") or "")
+            if not (step.axis_id == snap_axis_id and not all_axes):
+                self.state = "FAULTED"
+                self.status_message = f"Sequence: FAULTED — Axis '{step.axis_id}' not found"
+                return None
         ax_servo_on = bool(target_st["servo_on"]) if target_st is not None else snap.servo_on
         ax_fault = bool(target_st["fault"]) if target_st is not None else (
             snap.axis_error or snap.drive_fault or snap.error_id != 0

@@ -663,9 +663,9 @@ Until the hardware gate is met:
 ### Wave A — Motion Safety, PLC Watchdog & Sequence Correctness
 
 #### A.1 Multi-Axis Command Routing (`C7`)
-- [ ] **A.1a Worker Strict Axis Lookup (`src/plc_worker.py`) `[Model: Gemini Hydrogen]`:** Remove `self.tags` fallback in `__WRITE_AXIS_KEY__`, `__PULSE_AXIS_KEY__`, and `__EXEC_MOVE_AXIS__`; reject unknown `axis_id` with an explicit error log and no write.
-- [ ] **A.1b Sequence Missing-Axis Fault (`src/sequence_runner.py`) `[Model: Gemini Hydrogen]`:** Remove primary-axis telemetry fallback when an explicit `step.axis_id` is missing; raise an axis-specific sequence fault and abort execution.
-- [ ] **A.1c Multi-Axis Safety Regression Tests (`tests/test_wave4_safety.py`) `[Model: Gemini Hydrogen]`:** Add tests proving an invalid `MC_Axis002` command or sequence step never writes to `MC_Axis000` (`NotificationTimeoutSeconds=60`).
+- [x] **A.1a Worker Strict Axis Lookup (`src/plc_worker.py`) `[Model: Gemini Hydrogen]`:** Remove `self.tags` fallback in `__WRITE_AXIS_KEY__`, `__PULSE_AXIS_KEY__`, and `__EXEC_MOVE_AXIS__`; reject unknown `axis_id` with an explicit error log and no write.
+- [x] **A.1b Sequence Missing-Axis Fault (`src/sequence_runner.py`) `[Model: Gemini Hydrogen]`:** Remove primary-axis telemetry fallback when an explicit `step.axis_id` is missing; raise an axis-specific sequence fault and abort execution.
+- [x] **A.1c Multi-Axis Safety Regression Tests (`tests/test_wave4_safety.py`) `[Model: Gemini Hydrogen]`:** Add tests proving an invalid `MC_Axis002` command or sequence step never writes to `MC_Axis000` (`NotificationTimeoutSeconds=60`).
 
 **Acceptance:** An invalid `MC_Axis002` request must never generate a command targeting `MC_Axis000` or another configured axis.
 
