@@ -213,14 +213,14 @@ class Win32DeviceHandleTransport:
         kernel32, _ = _get_win32_kernel32()
         ms = max(1, int(timeout_s * 1000.0))
         rc = kernel32.WaitForSingleObject(ov.hEvent, ms)
-        if rc == WAIT_TIMEOUT:
+        if rc != WAIT_OBJECT_0:
             kernel32.CancelIoEx(ctypes.c_void_p(self._handle), ctypes.byref(ov))
             drained = wintypes.DWORD(0)
             kernel32.GetOverlappedResult(
                 ctypes.c_void_p(self._handle), ctypes.byref(ov), ctypes.byref(drained), True
             )
-            raise UsbTimeoutError(f"USB overlapped I/O timed out after {timeout_s:.2f}s.")
-        if rc != WAIT_OBJECT_0:
+            if rc == WAIT_TIMEOUT:
+                raise UsbTimeoutError(f"USB overlapped I/O timed out after {timeout_s:.2f}s.")
             raise UsbTransportError(f"USB WaitForSingleObject failed (rc=0x{rc:08X}).")
         transferred = wintypes.DWORD(0)
         if not kernel32.GetOverlappedResult(
@@ -296,6 +296,8 @@ class Win32DeviceHandleTransport:
         out_size: int = 512,
         timeout: float | None = None,
     ) -> bytes:
+        if int(out_size) < 0:
+            raise ValueError(f"out_size must be >= 0 (got {out_size}).")
         if not self.is_open():
             raise UsbTransportError("Win32DeviceHandleTransport is not open.")
         import ctypes

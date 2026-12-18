@@ -1423,3 +1423,39 @@ def test_wave_c_dialog_lifecycle_guards_and_1024x720_layout(
         ctrl.apply_language("en", persist=False)
         ctrl.shutdown()
         ctrl.window.close()
+
+
+def test_win32_ioctl_negative_out_size_and_wait_overlapped_irp_drain(monkeypatch) -> None:
+    import ctypes
+    from unittest.mock import MagicMock
+    import usb_transport
+    from usb_transport import UsbTimeoutError, UsbTransportError, Win32DeviceHandleTransport
+
+    tr = Win32DeviceHandleTransport()
+    tr._handle = 1234
+
+    fake_k32 = MagicMock()
+    class _FakeOverlapped(ctypes.Structure):
+        _fields_ = [("hEvent", ctypes.c_void_p)]
+
+    monkeypatch.setattr(usb_transport, "_get_win32_kernel32", lambda: (fake_k32, _FakeOverlapped))
+
+    with pytest.raises(ValueError, match="out_size"):
+        tr.ioctl(0x1234, b"\x01\x02", out_size=-1)
+    fake_k32.DeviceIoControl.assert_not_called()
+
+    # Non-WAIT_OBJECT_0 (e.g. WAIT_FAILED=0xFFFFFFFF) must CancelIoEx + blocking GetOverlappedResult(..., True)
+    fake_k32.WaitForSingleObject.return_value = 0xFFFFFFFF
+    ov = _FakeOverlapped(hEvent=99)
+    with pytest.raises(UsbTransportError, match="WaitForSingleObject"):
+        tr._wait_overlapped(ov, 0.25)
+    fake_k32.CancelIoEx.assert_called_once()
+    assert fake_k32.GetOverlappedResult.call_args[0][3] is True
+
+    # WAIT_TIMEOUT also drains and raises UsbTimeoutError
+    fake_k32.reset_mock()
+    fake_k32.WaitForSingleObject.return_value = 0x00000102
+    with pytest.raises(UsbTimeoutError, match="timed out"):
+        tr._wait_overlapped(ov, 0.25)
+    fake_k32.CancelIoEx.assert_called_once()
+    assert fake_k32.GetOverlappedResult.call_args[0][3] is True

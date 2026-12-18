@@ -725,7 +725,7 @@ Until the hardware gate is met:
 **Acceptance:** Invalid user-provided tag paths must be rejected before generating CIP packets.
 
 #### C.4 Win32 `DeviceIoControl` `out_size` Guard & IRP Drain (`src_usb/usb_transport.py`, `tests/test_usb_direct.py`) (`M19`) `[Model: Gemini Hydrogen]`
-- [ ] Reject negative `out_size` (`ValueError`) in `Win32DeviceHandleTransport.ioctl()` before passing `nOutBufferSize` to `DeviceIoControl`, call `CancelIoEx` + blocking `GetOverlappedResult(..., True)` on any non-`WAIT_OBJECT_0` exit in `_wait_overlapped()`, and add mocked-`kernel32` tests (`NotificationTimeoutSeconds=60`).
+- [x] Reject negative `out_size` (`ValueError`) in `Win32DeviceHandleTransport.ioctl()` before passing `nOutBufferSize` to `DeviceIoControl`, call `CancelIoEx` + blocking `GetOverlappedResult(..., True)` on any non-`WAIT_OBJECT_0` exit in `_wait_overlapped()`, and add mocked-`kernel32` tests (`NotificationTimeoutSeconds=60`).
 
 **Acceptance:** Negative `out_size` cannot wrap to an unsigned `DWORD` buffer overflow, and failed waits always drain pending IRPs before freeing buffers.
 
@@ -770,6 +770,26 @@ Open physical commissioning items remain mandatory release gates and must not be
 - [x] Native CIP live verification against NJ301 (Phase 3) *(verified 2026-12-17: `NativeCipTransport` `48/48` tags, `63` globals, `0x0A` batching, 50-transaction wire capture, FINS/UDP `RUN`, `HMI_Interface.st` Sysmac build fixes, `axis_configs_from_smc2` primary-axis prefix fix, and live `R88D-KN02H-ECT` Node 2 `ECAT OP` / `SERVO ON` / motion; noted 20-bit `262,144 pls/rev` scaling)*
 - [ ] EtherCAT `OP` state, physical E-Stop/STO feedback mapping, PLC watchdog/ladder commissioning, and real axis travel/velocity limits (Phases 2–3) *(`ECAT OP` & `SERVO ON` verified 2026-12-17; E-Stop mapping, watchdog trip test, and 20-bit `262,144 pls/rev` limit verification remaining)*
 - [ ] Accurax G5 SDO mailbox live verification & physical `PTUsbDrvS7`/`NSX_CUSB` USB trace verification before enabling `allow_hardware_writes=True` (Phases 13.6, 16.4 & 18.2e) *(2026-12-17 bench notes: `EC_CoESDORead` readback verified live on Node 2 `R88D-KN02H-ECT` Ver `2.1`; `EC_CoESDOWrite` & `1010:01` EEPROM write pending; NJ301 front USB `PID=0x0088` enumerates as `usbser` COM port and does not speak `NSX_CUSB` FINS; G5 `PID=0x0085` `PTUDS7` currently reports Windows Code 39 driver load failure)*
+
+### 19.x Windows Core Isolation (WinUSB + `pyusb` Userspace Transport)
+*Replaces dependency on legacy Omron kernel drivers (`PTUsbDrvS7.sys`, `NSX_CUSB.sys`) blocked by Windows 11 Core Isolation (HVCI). Uses Microsoft's inbox `WinUSB.sys` + `PyUsbBulkTransport` (`pyusb`/`libusb`), laying the exact foundation needed for Linux (`usbfs`) next. Hardware writes remain gated behind `allow_hardware_writes=False` until live read-only verification passes.*
+
+- [ ] **W.1 Core-Isolation Diagnostics & Zadig WinUSB Guide (`src_usb/usb_discovery.py`, `docs/WINUSB_SETUP.md`, `tests/test_usb_direct.py`) `[Model: Gemini Hydrogen]`:**
+  - [ ] Update `evaluate_driver_health()` in `src_usb/usb_discovery.py` to detect HVCI/driver-load problem codes (e.g., `CM_PROB_FAILED_START` / code `39` & `52`) and recommend binding `WinUSB` via Zadig rather than reinstalling legacy Omron `.sys` drivers.
+  - [ ] Add `docs/WINUSB_SETUP.md` documenting step-by-step Zadig `WinUSB` binding for `VID_0590&PID_0085` (G5 `CN7`) and `PID_005B` (NJ301), how to revert in Device Manager when CX-Drive / Sysmac Studio is needed, and the NJ301 Ethernet (`NativeCipTransport`) zero-driver alternative.
+- [ ] **W.2 Auto-Route `WINUSB` Devices to `PyUsbBulkTransport` (`src_usb/usb_transport.py`, `src_usb/usb_direct_dialog.py`, `tools/usb_direct_tool.py`, `tests/test_usb_direct.py`) `[Model: Gemini Hydrogen]`:**
+  - [ ] Route discovered devices with `driver_service` in `("WINUSB", "LIBUSBK", "LIBUSB0")` automatically to `PyUsbBulkTransport` (`f"{vid:04X}:{pid:04X}"`) instead of `Win32DeviceHandleTransport` (`CreateFileW`), since `WinUSB` requires `libusb` / `WinUsb_*` calls rather than raw `ReadFile`/`WriteFile`.
+  - [ ] Add unit tests verifying automatic `pyusb` routing vs. `win32` routing (`NotificationTimeoutSeconds=60`).
+- [ ] **W.3 `PyUsbBulkTransport` Hardening & Endpoint Inspector (`src_usb/usb_transport.py`, `tools/usb_direct_tool.py`, `tests/test_usb_direct.py`) `[Model: Gemini Hydrogen]`:**
+  - [ ] Resolve bundled `libusb-1.0.dll` explicitly via `usb.backend.libusb1.get_backend(find_library=...)` (checking `sys._MEIPASS` in frozen `SoftHMI-USB.exe`).
+  - [ ] Add `control_transfer()` and `describe_endpoints()` (read-only interface/endpoint dump for bench bring-up), support optional `VID:PID@bus:addr` targeting for multi-drive benches, and replace `self._dev.reset()` in `reset_pipes()` with targeted `clear_halt()` on `ep_in`/`ep_out`.
+  - [ ] Add mocked-`pyusb` unit tests (`NotificationTimeoutSeconds=60`).
+- [ ] **W.4 `SoftHMI-USB.exe` Packaging & License Notices (`requirements-usb.txt`, `scripts/SoftHMI-USB.spec`, `scripts/build_exe.ps1`, `THIRD_PARTY_NOTICES.md`) `[Model: Gemini Hydrogen]`:**
+  - [ ] Create `requirements-usb.txt` pinning `pyusb` (BSD-3) and `libusb-package` (MIT wrapper shipping LGPLv2.1 `libusb-1.0.dll`) so the main `SoftHMI.exe` build stays 100% USB-free.
+  - [ ] Bundle `libusb-1.0.dll` dynamically in `scripts/SoftHMI-USB.spec` and document `pyusb` / `libusb` licenses in `THIRD_PARTY_NOTICES.md`; verify `SoftHMI-USB.exe --smoke-test` (`NotificationTimeoutSeconds=60`).
+- [ ] **W.5 Live Windows WinUSB Read-Only Bench Verification (`[Model: Manual / Hardware]`):**
+  - [ ] With Windows Core Isolation **ON**, bind `VID_0590&PID_0085` (Accurax G5 `CN7`) to `WinUSB` via Zadig and run `tools/usb_direct_tool.py scan` and `probe --trace` to capture exact bulk IN/OUT endpoints and any required control-transfer init sequence.
+  - [ ] Verify `tools/usb_direct_tool.py g5-dump` matches `.smc2` / live EtherCAT CoE SDO values 100% before considering `allow_hardware_writes=True`.
 
 ### Phase 19 Completion Criteria
 - [ ] All Wave A–D regression tests and independent CIP protocol fixtures pass (`NotificationTimeoutSeconds=60` per targeted run).
