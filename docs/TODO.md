@@ -748,8 +748,8 @@ Until the hardware gate is met:
 **Acceptance:** Protocol capabilities and verification status are clearly distinguished from unverified hardware assumptions.
 
 #### D.3 Auth & Setup Bundle Hardening (`L8`)
-- [ ] **D.3a PBKDF2 Iteration Cap & 600k Default (`src/user_roles.py`, `tests/test_user_roles.py`) `[Model: Gemini Hydrogen]`:** Enforce `10_000 <= iters <= 2_000_000` in `verify_pin()`, bump `PIN_PBKDF2_ITERATIONS` to `600_000` for new hashes (keeping existing `100_000` hashes valid), and add tests (`NotificationTimeoutSeconds=60`).
-- [ ] **D.3b Setup Bundle PIN Import Guard (`src/ui_admin.py`, `tests/test_wave2_security_lifecycle.py`) `[Model: Gemini Hydrogen]`:** Preserve local PINs unless explicitly confirmed when importing a setup bundle in `import_setup_bundle()`, and add regression tests (`NotificationTimeoutSeconds=60`).
+- [x] **D.3a PBKDF2 Iteration Cap & 600k Default (`src/user_roles.py`, `tests/test_user_roles.py`) `[Model: Gemini Hydrogen]`:** Enforce `10_000 <= iters <= 2_000_000` in `verify_pin()`, bump `PIN_PBKDF2_ITERATIONS` to `600_000` for new hashes (keeping existing `100_000` hashes valid), and add tests (`NotificationTimeoutSeconds=60`).
+- [x] **D.3b Setup Bundle PIN Import Guard (`src/ui_admin.py`, `tests/test_wave2_security_lifecycle.py`) `[Model: Gemini Hydrogen]`:** Preserve local PINs unless explicitly confirmed when importing a setup bundle in `import_setup_bundle()`, and add regression tests (`NotificationTimeoutSeconds=60`).
 
 **Acceptance:** Tampered iteration counts cannot hang login, new hashes meet OWASP PBKDF2 guidance, and imported bundles do not silently overwrite local PINs.
 
@@ -759,8 +759,8 @@ Until the hardware gate is met:
 **Acceptance:** Failed SDO mailbox resets are logged to `logs/softhmi.log` rather than silently discarded.
 
 #### D.5 Supply-Chain Action Pinning & Release Checksums (`L10`)
-- [ ] **D.5a Pin GitHub Actions to Commit SHAs (`.github/workflows/ci.yml`, `.github/workflows/release.yml`) `[Model: Gemini Hydrogen]`:** Pin `actions/checkout`, `actions/setup-python`, `actions/upload-artifact`, and `softprops/action-gh-release` to full commit SHAs with `# vX` comments.
-- [ ] **D.5b Build Pinning & Release Checksums (`scripts/build_exe.ps1`, `scripts/package_release.ps1`, `.github/workflows/release.yml`) `[Model: Gemini Hydrogen]`:** Install `pyinstaller` from `requirements-dev.txt` in `build_exe.ps1`, and generate/publish `SHA256SUMS.txt` in `package_release.ps1` and `release.yml`.
+- [x] **D.5a Pin GitHub Actions to Commit SHAs (`.github/workflows/ci.yml`, `.github/workflows/release.yml`) `[Model: Gemini Hydrogen]`:** Pin `actions/checkout`, `actions/setup-python`, `actions/upload-artifact`, and `softprops/action-gh-release` to full commit SHAs with `# vX` comments.
+- [x] **D.5b Build Pinning & Release Checksums (`scripts/build_exe.ps1`, `scripts/package_release.ps1`, `.github/workflows/release.yml`) `[Model: Gemini Hydrogen]`:** Install `pyinstaller` from `requirements-dev.txt` in `build_exe.ps1`, and generate/publish `SHA256SUMS.txt` in `package_release.ps1` and `release.yml`.
 
 **Acceptance:** CI/release workflows use immutable action SHAs, builds use pinned PyInstaller, and every release publishes verifiable SHA-256 checksums.
 

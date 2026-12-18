@@ -34,7 +34,9 @@ ROLE_SHORT_LABELS = {
 DEFAULT_INSTRUCTOR_PIN = "1234"
 DEFAULT_ENGINEER_PIN = "0000"
 PIN_HASH_PREFIX = "pbkdf2_sha256$"
-PIN_PBKDF2_ITERATIONS = 100_000
+PIN_PBKDF2_ITERATIONS = 600_000
+MIN_PIN_PBKDF2_ITERATIONS = 10_000
+MAX_PIN_PBKDF2_ITERATIONS = 2_000_000
 
 
 def is_pin_hashed(value: Any) -> bool:
@@ -79,6 +81,8 @@ def verify_pin(entered_pin: str, stored_pin: str) -> bool:
         try:
             salt = bytes.fromhex(salt_hex)
             iters = int(iter_str)
+            if iters < MIN_PIN_PBKDF2_ITERATIONS or iters > MAX_PIN_PBKDF2_ITERATIONS:
+                return False
             computed_hex = hashlib.pbkdf2_hmac(
                 "sha256", str(entered_pin).encode("utf-8"), salt, iters
             ).hex()

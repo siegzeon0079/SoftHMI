@@ -119,3 +119,30 @@ def test_user_roles_controller_and_persistence(tmp_path: Path) -> None:
         assert not ctrl2.btn_open_designer.isEnabled()
     finally:
         ctrl2.shutdown()
+
+
+def test_pbkdf2_iteration_cap_and_600k_default() -> None:
+    import hashlib
+    from user_roles import (
+        PIN_PBKDF2_ITERATIONS,
+        hash_pin,
+        verify_pin,
+    )
+
+    assert PIN_PBKDF2_ITERATIONS == 600_000
+    h_new = hash_pin("5678")
+    assert h_new.startswith("pbkdf2_sha256$600000$")
+    assert verify_pin("5678", h_new) is True
+    assert verify_pin("0000", h_new) is False
+
+    # Legacy 100,000-iteration hash remains valid
+    salt = b"0123456789abcdef"
+    dk_100k = hashlib.pbkdf2_hmac("sha256", b"4321", salt, 100_000).hex()
+    h_100k = f"pbkdf2_sha256$100000${salt.hex()}${dk_100k}"
+    assert verify_pin("4321", h_100k) is True
+
+    # Out-of-bounds iteration counts (< 10,000 or > 2,000,000) are rejected immediately
+    dk_low = hashlib.pbkdf2_hmac("sha256", b"4321", salt, 9_999).hex()
+    assert verify_pin("4321", f"pbkdf2_sha256$9999${salt.hex()}${dk_low}") is False
+    assert verify_pin("4321", f"pbkdf2_sha256$2000001${salt.hex()}${dk_100k}") is False
+    assert verify_pin("4321", f"pbkdf2_sha256$999999999${salt.hex()}${dk_100k}") is False

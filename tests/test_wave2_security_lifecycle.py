@@ -119,6 +119,27 @@ def test_pin_hashing_migration_and_bundle_stripping(tmp_path: Path) -> None:
         assert verify_pin("4321", ctrl._config["operator_lock"]["pin"])
         assert verify_pin("8765", ctrl._config["user_roles"]["engineer_pin"])
 
+        # Importing a bundle WITH PINs still preserves local PINs unless overwrite_pins=True
+        pin_bundle_path = tmp_path / "pin_bundle.json"
+        other_cfg = json.loads(json.dumps(loaded))
+        other_cfg["operator_lock"]["pin"] = hash_pin("1111")
+        other_cfg["user_roles"]["instructor_pin"] = hash_pin("1111")
+        other_cfg["user_roles"]["engineer_pin"] = hash_pin("2222")
+        mgr.export_bundle(pin_bundle_path, other_cfg, include_pins=True)
+
+        ctrl.import_setup_bundle(pin_bundle_path)
+        assert verify_pin("4321", ctrl._config["operator_lock"]["pin"])
+        assert verify_pin("8765", ctrl._config["user_roles"]["engineer_pin"])
+
+        ctrl.import_setup_bundle(pin_bundle_path, overwrite_pins=True)
+        assert verify_pin("1111", ctrl._config["operator_lock"]["pin"])
+        assert verify_pin("2222", ctrl._config["user_roles"]["engineer_pin"])
+
+        # Restore 4321/8765 for the designer dialog check below
+        ctrl._config["operator_lock"]["pin"] = loaded["operator_lock"]["pin"]
+        ctrl._config["user_roles"]["instructor_pin"] = loaded["user_roles"]["instructor_pin"]
+        ctrl._config["user_roles"]["engineer_pin"] = loaded["user_roles"]["engineer_pin"]
+
         # HmiDesignerDialog leaves hashed PIN inputs blank and preserves existing hashes
         dlg = HmiDesignerDialog(
             ctrl._config["ui_customization"],

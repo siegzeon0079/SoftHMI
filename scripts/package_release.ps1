@@ -173,3 +173,16 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 $ZipSizeMB = [Math]::Round((Get-Item $ZipPath).Length / 1MB, 2)
 Write-Host "Release package created: $ZipPath ($ZipSizeMB MB)" -ForegroundColor Green
+
+$ChecksumPath = Join-Path $ReleaseRoot "SHA256SUMS.txt"
+$HashTargets = @()
+if (Test-Path (Join-Path $RepoRoot "dist")) {
+    $HashTargets += Get-ChildItem (Join-Path $RepoRoot "dist") -Filter "*.exe" | Sort-Object Name
+}
+$HashTargets += Get-ChildItem $ReleaseRoot -Filter "*.zip" | Sort-Object Name
+$SumLines = foreach ($Item in $HashTargets) {
+    $Hash = (Get-FileHash -Path $Item.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    "$Hash  $($Item.Name)"
+}
+[System.IO.File]::WriteAllLines($ChecksumPath, [string[]]$SumLines, (New-Object System.Text.UTF8Encoding($false)))
+Write-Host "Generated SHA-256 checksums: $ChecksumPath ($($SumLines.Count) entries)" -ForegroundColor Green

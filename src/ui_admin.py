@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import shiboken6
@@ -248,7 +249,26 @@ class AdminMixin:
         )
         if path_str:
             try:
-                self.import_setup_bundle(Path(path_str))
+                bundle_path = Path(path_str)
+                overwrite_pins = False
+                raw_bundle = json.loads(bundle_path.read_text(encoding="utf-8"))
+                if isinstance(raw_bundle, dict):
+                    op_raw = raw_bundle.get("operator_lock") if isinstance(raw_bundle.get("operator_lock"), dict) else {}
+                    ur_raw = raw_bundle.get("user_roles") if isinstance(raw_bundle.get("user_roles"), dict) else {}
+                    has_pins = bool(
+                        "pin" in op_raw or "instructor_pin" in ur_raw or "engineer_pin" in ur_raw
+                    )
+                    if has_pins:
+                        reply = QMessageBox.question(
+                            parent,
+                            "Overwrite Local Role PINs?",
+                            "This setup bundle includes role PINs.\n\n"
+                            "Overwrite this station's local Instructor and Engineer PINs?",
+                            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                            QMessageBox.StandardButton.No,
+                        )
+                        overwrite_pins = reply == QMessageBox.StandardButton.Yes
+                self.import_setup_bundle(bundle_path, overwrite_pins=overwrite_pins)
             except Exception as exc:
                 QMessageBox.warning(parent, "Import Failed", str(exc))
 
@@ -258,8 +278,13 @@ class AdminMixin:
         self._config_mgr.export_bundle(target_path, self._config)
         self._append_alarm("INFO", "CONFIG", f"Exported setup bundle to {target_path.name}.")
 
-    def import_setup_bundle(self, source_path: Path) -> None:
-        """Import a classroom setup bundle and apply it live."""
+    def import_setup_bundle(
+        self,
+        source_path: Path,
+        *,
+        overwrite_pins: bool = False,
+    ) -> None:
+        """Import a classroom setup bundle and apply it live, preserving local PINs unless confirmed."""
         cur_ur = self._config.get("user_roles", {})
         cur_op = self._config.get("operator_lock", {})
         fallback_pins = {
@@ -267,6 +292,12 @@ class AdminMixin:
             "engineer_pin": str(cur_ur.get("engineer_pin", "")),
         }
         imported = self._config_mgr.import_bundle(source_path, fallback_pins=fallback_pins)
+        if not overwrite_pins:
+            if fallback_pins["instructor_pin"]:
+                imported["operator_lock"]["pin"] = fallback_pins["instructor_pin"]
+                imported["user_roles"]["instructor_pin"] = fallback_pins["instructor_pin"]
+            if fallback_pins["engineer_pin"]:
+                imported["user_roles"]["engineer_pin"] = fallback_pins["engineer_pin"]
         self._config = imported
         self._active_axis_id = str(self._config.get("active_axis_id", "MC_Axis000"))
         self._watch_tags = list(self._config.get("watch_tags", []))

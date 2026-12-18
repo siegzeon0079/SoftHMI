@@ -46,8 +46,8 @@ if (-not (Test-Path ".venv\Scripts\python.exe")) {
 }
 
 if (-not (Test-Path ".venv\Scripts\pyinstaller.exe")) {
-    Write-Host "Installing PyInstaller into .venv..."
-    & .venv\Scripts\pip.exe install pyinstaller
+    Write-Host "Installing pinned PyInstaller from requirements-dev.txt into .venv..."
+    & .venv\Scripts\pip.exe install -r requirements-dev.txt
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
