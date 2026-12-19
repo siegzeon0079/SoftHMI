@@ -8,6 +8,8 @@ Do not claim production hardware readiness until the physical safety and commiss
 
 Keep motion-control and simulation work on a non-release feature branch until the hardware verification gates pass; do not merge it to a release branch based on simulator results alone.
 
+- [ ] Clarify whether `main` is the pre-release integration branch; keep production release builds and tags gated on the hardware verification gates below.
+
 ## Working rules
 
 - **Background tests and tasks:** Set reasonable timeouts (`120`–`180` seconds for full `pytest` runs and about `60` seconds for targeted tests or builds). If a test runner prints its final summary but stalls during teardown, inspect its task log and stop the hung process rather than waiting indefinitely.
@@ -23,6 +25,12 @@ Keep motion-control and simulation work on a non-release feature branch until th
 - **HMI-first focus:** SoftHMI primarily connects to NJ301-1100 controllers exposing published global CIP variables (`Publish Only`). PLC-side ladder/ST changes should remain minimal and optional for HMI-driven bench functions.
 
 ## Current software work
+
+### Audit remediation follow-ups
+
+- [ ] Update `scripts/build_exe.ps1` to preserve and restore the prior process values (including unset values) of `SOFTHMI_LITE`, `SOFTHMI_ONEDIR`, and `QT_QPA_PLATFORM` on successful and failed build/smoke-test paths; verify restoration behavior.
+- [ ] Keep the calibration dialog's displayed axis and EtherCAT node synchronized when `set_target()` changes an already-open dialog; add a regression test that confirms retargeting resets prior samples and displays the new target.
+- [ ] Add focused calibration tests for servo-on transitions during baseline and later stages, SDO timeout, axis drift rejection, final-sample error recovery, negative-first direction, and boolean drive-position inputs.
 
 ### Phase 20 — Pure-ladder `.smc2` generator
 
@@ -63,6 +71,7 @@ See the [ladder generator specification](SMC2_LADDER_SPEC.md).
 
 When preparing a SoftHMI layout for a Sysmac project, use SoftHMI's `.smc2` import/reader and multi-axis configuration; do not assume the project has only one axis. Cross-check discovered axes against the archive's `MC_Axis*` globals and configure additional axes as needed. The recommended tag profile may still be generic, so verify published tags and custom application controls separately. See the [ST agent guide](SMC2_ST_AGENT_GUIDE.md).
 
+- [ ] Document in `sysmac_plc/README.md` that `SoftHMI_ThreeServo_Sequence_Layout.json` uses simulation EtherCAT node placeholders (`1`, `2`, `3`); require matching the live Sysmac topology before connecting (sample projects map `MC_Axis000` to node 2).
 - [x] Add a three-servo sequence simulation model for the generated project; keep continuous rotation independent of the generic linear-axis travel limit.
 - [x] Confirm the reported `0x5430` screenshot was from simulation and prevent the sequence model from triggering that generic linear-axis limit; ordinary linear simulation retains its limit.
 
