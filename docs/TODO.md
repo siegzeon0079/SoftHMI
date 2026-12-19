@@ -31,6 +31,7 @@ Keep motion-control and simulation work on a non-release feature branch until th
 - [ ] Update `scripts/build_exe.ps1` to preserve and restore the prior process values (including unset values) of `SOFTHMI_LITE`, `SOFTHMI_ONEDIR`, and `QT_QPA_PLATFORM` on successful and failed build/smoke-test paths; verify restoration behavior.
 - [ ] Keep the calibration dialog's displayed axis and EtherCAT node synchronized when `set_target()` changes an already-open dialog; add a regression test that confirms retargeting resets prior samples and displays the new target.
 - [ ] Add focused calibration tests for servo-on transitions during baseline and later stages, SDO timeout, axis drift rejection, final-sample error recovery, negative-first direction, and boolean drive-position inputs.
+- [ ] Verify calibration sampling stays bound to its selected axis throughout a run, rejects servo-on at the initial stage, and retries the final sample atomically; add guards/tests only for gaps confirmed by review or reproduction.
 
 ### Phase 20 — Pure-ladder `.smc2` generator
 
@@ -88,6 +89,13 @@ When preparing a SoftHMI layout for a Sysmac project, use SoftHMI's `.smc2` impo
 - [ ] Verify read-only G5 USB access over WinUSB; compare the dump against `.smc2` and EtherCAT SDO values.
   - Retain a programmatic comparison against the `.smc2` snapshot and live EtherCAT reads for `0x1018`, `0x6064`, `0x6091`, `0x3504`, and `0x3400`, with zero unexplained mismatches, plus a test confirming `allow_hardware_writes=False` remains enforced.
 - [ ] Keep USB hardware writes disabled (`allow_hardware_writes=False`) until the required live read-only verification and trace checks pass.
+
+## Verification order and unresolved acceptance limits
+
+- **A — Before routine energized motion:** Complete the calibration-dialog fixes/tests (A1), document simulation node placeholders, then verify the live EtherCAT topology, axis mapping, and scaling with servo torque disabled (A2). Complete read-only position calibration with the brake disengaged and load secured (A3) before relying on SoftHMI RPM/position scaling; A4 safety checks depend on A2 and on A3 when that scaling is used. Verify E-Stop/STO, watchdog, and travel/velocity limits before routine motion. The first energized single-axis jog is limited to `<= 60 RPM` by the [commissioning checklist](../sysmac_plc/Commissioning_Checklist.md). Use a technician-approved speed for three-servo commissioning; do not assume the single-axis jog limit is its acceptance limit.
+- **B — Before hardware writes:** Permit a live EtherCAT SDO write only after A2 and A4, with an authorized engineer and a technician-approved benign parameter. WinUSB read-only comparison needs verified node mapping and torque disabled; it may proceed independently of A4/B1. Keep USB writes disabled until read-only verification and trace checks pass and a separate signed approval is recorded; USB write enablement is not a prerequisite for Ethernet/CIP HMI release.
+- **C — Before production release:** Resolve the `main`/release-branch policy, verify build-script environment restoration, and pass clean default onefile builds and headless smoke tests. Complete the Native CIP soak after A4 and SDO mailbox verification (B1). Live deployment of the three-servo template additionally requires commissioning after A2, A4, and the soak; this does not automatically gate a general Ethernet/CIP HMI release. The servo digital twin is post-release, non-blocking R&D and must not be used for safety functions or live hardware writes.
+- **Limits still requiring an owner and approval before their related tests:** directional-consistency tolerance for A3 (`<2%` remains illustrative only); calibration axis-drift threshold across native units; maximum CIP poll latency (define a metric such as p95 or maximum and keep it comfortably below the configured `1 s` watchdog); machine-specific travel-limit margin; reduced three-servo commissioning speed; and acceptable position/velocity/torque error bounds for digital-twin calibration. Record the approving technician, controls engineer, mechanical owner, or project owner as appropriate; do not infer these values from simulator results.
 
 Commissioning procedures are in the [hardware checklist](../sysmac_plc/Commissioning_Checklist.md) and [WinUSB setup guide](WINUSB_SETUP.md).
 
