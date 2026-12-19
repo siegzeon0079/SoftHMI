@@ -17,3 +17,4 @@ Drivers/
 *.inf
 .env
 project_audit_report.md
+/SMC2 samples/Motion_Control_Siemens_G210_S7-1500/
