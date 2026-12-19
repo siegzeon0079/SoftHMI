@@ -334,6 +334,22 @@ class CustomizationMixin:
         show_csv = bool(cfg.get("show_csv_bar", True))
         self.btn_record_csv.setVisible(show_csv)
         self.lbl_record_status.setVisible(show_csv)
+        if hasattr(self, "travel_bar"):
+            self.travel_bar.setVisible(bool(cfg.get("show_travel_bar", True)))
+        show_move_exec = bool(cfg.get("show_move_exec", True))
+        for move_w_name in (
+            "lbl_preset",
+            "cbo_preset",
+            "btn_save_preset",
+            "lbl_target_pos",
+            "cbo_move_mode",
+            "spin_target_pos",
+            "btn_move_rel",
+            "btn_profile_preview",
+        ):
+            mw = self.window.findChild(QWidget, move_w_name)
+            if mw is not None:
+                mw.setVisible(show_move_exec)
 
         # 3. 2x2 Card Order on Motion Tab
         card_map: dict[str, QGroupBox] = {

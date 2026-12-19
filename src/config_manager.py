@@ -73,6 +73,8 @@ DEFAULT_UI_CUSTOMIZATION: dict[str, Any] = {
     "show_mc_interlocks": True,
     "show_advanced_profile": True,
     "show_csv_bar": True,
+    "show_travel_bar": True,
+    "show_move_exec": True,
     "card_order": list(DEFAULT_CARD_ORDER),
     "label_overrides": {},
     "custom_widgets": [],
@@ -276,6 +278,8 @@ def _merge_config_dict(raw: dict[str, Any]) -> dict[str, Any]:
             "show_mc_interlocks",
             "show_advanced_profile",
             "show_csv_bar",
+            "show_travel_bar",
+            "show_move_exec",
         ):
             if bool_key in ui_raw:
                 ui_cfg[bool_key] = bool(ui_raw[bool_key])

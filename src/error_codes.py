@@ -37,6 +37,12 @@ OMRON_ERROR_CODES: dict[int, ErrorInfo] = {
         source="NJ301 Motion Control",
         action="Clear physical limit switch and jog away from end-of-travel.",
     ),
+    0x543C: ErrorInfo(
+        code=0x543C,
+        name="Multi-Execution Disabled (Conflicting Motion FB)",
+        source="NJ301 Motion Control",
+        action="Do not trigger two motion FBs (e.g. Start 3-Wire + Manual Jog) simultaneously; press RESET FAULT.",
+    ),
     0x5440: ErrorInfo(
         code=0x5440,
         name="Following Error (Deviation Counter) Overflow",
@@ -54,6 +60,12 @@ OMRON_ERROR_CODES: dict[int, ErrorInfo] = {
         name="EtherCAT Process Data / Slave Communication Error",
         source="NJ301 EtherCAT Master",
         action="Verify CAT5e cable, slave power, and EtherCAT OP state in Sysmac Studio.",
+    ),
+    0x6456: ErrorInfo(
+        code=0x6456,
+        name="Illegal Following Error (30-bit Pulse / Deviation Limit)",
+        source="NJ301 Motion Control",
+        action="Check command vs. actual position tracking, modulo range, and press RESET FAULT.",
     ),
     0x7420: ErrorInfo(
         code=0x7420,

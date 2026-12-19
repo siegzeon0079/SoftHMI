@@ -15,6 +15,8 @@
     "show_mc_interlocks": false,
     "show_advanced_profile": true,
     "show_csv_bar": true,
+    "show_travel_bar": false,
+    "show_move_exec": false,
     "card_order": [
       "grp_axis_power",
       "grp_jog_control",
@@ -22,7 +24,8 @@
       "grp_motion_status"
     ],
     "label_overrides": {
-      "grp_custom_widgets": "3-Wire Motor Control"
+      "grp_custom_widgets": "3-Wire Motor Control",
+      "grp_move_relative": "Motion Parameters"
     },
     "custom_panel_position": "top",
     "custom_widgets": [

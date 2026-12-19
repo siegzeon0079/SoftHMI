@@ -479,6 +479,8 @@ class HmiDesignerDialog(QDialog):
         self._custom_panel_position = (
             "top" if str(cfg.get("custom_panel_position", "bottom")).lower() == "top" else "bottom"
         )
+        self._show_travel_bar = bool(cfg.get("show_travel_bar", True))
+        self._show_move_exec = bool(cfg.get("show_move_exec", True))
         self._refresh_custom_widgets_table()
 
     def _refresh_custom_widgets_table(self) -> None:
@@ -578,6 +580,8 @@ class HmiDesignerDialog(QDialog):
             "label_overrides": label_overrides,
             "custom_widgets": copy.deepcopy(self._custom_widgets),
             "custom_panel_position": self._custom_panel_position,
+            "show_travel_bar": self._show_travel_bar,
+            "show_move_exec": self._show_move_exec,
         }
 
     @Slot()
