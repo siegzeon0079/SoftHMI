@@ -38,6 +38,7 @@ from commissioning_wizard import (
 )
 from g5_catalog import validate_motor_drive_pairing
 from i18n import t
+from position_calibration_dialog import PositionCalibrationDialog
 
 
 class CommissioningWizardDialog(QDialog):
@@ -47,6 +48,7 @@ class CommissioningWizardDialog(QDialog):
         self,
         state: CommissioningState | None = None,
         on_write_live: Callable[[int, list[dict[str, Any]]], None] | None = None,
+        on_read_position: Callable[[int, list[dict[str, Any]]], None] | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -54,8 +56,13 @@ class CommissioningWizardDialog(QDialog):
         self.resize(860, 580)
         self._state = state or CommissioningState()
         self._on_write_live = on_write_live
+        self._on_read_position = on_read_position
         self._can_write = False
         self._is_online = False
+        self._is_simulation = False
+        self._axis_id = "MC_Axis000"
+        self._pulses_per_rev = 10_000.0
+        self._calibration_dialog: PositionCalibrationDialog | None = None
         self._syncing_table = False
 
         root = QVBoxLayout(self)
@@ -90,6 +97,10 @@ class CommissioningWizardDialog(QDialog):
         self.btn_apply_safe_torque.clicked.connect(self._on_apply_safe_torque_clicked)
         quick_row.addWidget(self.btn_apply_no_cn1)
         quick_row.addWidget(self.btn_apply_safe_torque)
+        self.btn_position_calibration = QPushButton("Calibrate Position Scaling...")
+        self.btn_position_calibration.setObjectName("btn_position_calibration")
+        self.btn_position_calibration.clicked.connect(self._on_open_position_calibration)
+        quick_row.addWidget(self.btn_position_calibration)
         quick_row.addStretch(1)
         cfg_lay.addLayout(quick_row)
         root.addWidget(grp_cfg)
@@ -140,12 +151,24 @@ class CommissioningWizardDialog(QDialog):
         self._populate_table()
         self.set_permissions(False, False)
 
-    def set_target(self, drive_model: str, motor_model: str, plc_ip: str, node_adr: int) -> None:
+    def set_target(
+        self,
+        drive_model: str,
+        motor_model: str,
+        plc_ip: str,
+        node_adr: int,
+        axis_id: str = "MC_Axis000",
+        pulses_per_rev: float = 10_000.0,
+    ) -> None:
         self._state.drive_model = str(drive_model or "R88D-KN02H-ECT")
         self._state.motor_model = str(motor_model or "R88M-K20030H-BS2")
         self._state.plc_ip = str(plc_ip or "192.168.250.1")
         self._state.node_adr = max(1, int(node_adr or 1))
+        self._axis_id = str(axis_id or "MC_Axis000")
+        self._pulses_per_rev = float(pulses_per_rev)
         self._refresh_pairing_badge()
+        if self._calibration_dialog is not None:
+            self._calibration_dialog.set_target(self._axis_id, self._state.node_adr, self._pulses_per_rev)
 
     def set_permissions(self, can_write: bool, is_online: bool) -> None:
         self._can_write = bool(can_write)
@@ -153,6 +176,12 @@ class CommissioningWizardDialog(QDialog):
         allow = self._can_write and self._is_online and self._on_write_live is not None
         self.btn_apply_no_cn1.setEnabled(allow)
         self.btn_apply_safe_torque.setEnabled(allow)
+
+    def set_calibration_connection(self, is_online: bool, is_simulation: bool) -> None:
+        self._is_online = bool(is_online)
+        self._is_simulation = bool(is_simulation)
+        if self._calibration_dialog is not None:
+            self._calibration_dialog.set_connection(self._is_online, self._is_simulation)
 
     def _refresh_pairing_badge(self) -> None:
         ok, msg = validate_motor_drive_pairing(self._state.drive_model, self._state.motor_model)
@@ -209,8 +238,30 @@ class CommissioningWizardDialog(QDialog):
 
     def update_telemetry(self, snap: Any, pulses_per_rev: float = 10_000.0) -> None:
         newly_done = evaluate_telemetry_progress(self._state, snap, pulses_per_rev=pulses_per_rev)
+        if self._calibration_dialog is not None:
+            self._calibration_dialog.update_telemetry(snap)
         if newly_done:
             self._populate_table()
+
+    def on_sdo_read_completed(self, result: dict[str, Any]) -> None:
+        if self._calibration_dialog is not None:
+            self._calibration_dialog.on_sdo_read_completed(result)
+
+    @Slot()
+    def _on_open_position_calibration(self) -> None:
+        if self._calibration_dialog is None:
+            self._calibration_dialog = PositionCalibrationDialog(
+                axis_id=self._axis_id,
+                node_adr=self._state.node_adr,
+                current_pulses_per_rev=self._pulses_per_rev,
+                on_read_sdo=self._on_read_position,
+                parent=self,
+            )
+        self._calibration_dialog.set_target(self._axis_id, self._state.node_adr, self._pulses_per_rev)
+        self._calibration_dialog.set_connection(self._is_online, self._is_simulation)
+        self._calibration_dialog.show()
+        self._calibration_dialog.raise_()
+        self._calibration_dialog.activateWindow()
 
     @Slot()
     def _on_apply_no_cn1_clicked(self) -> None:

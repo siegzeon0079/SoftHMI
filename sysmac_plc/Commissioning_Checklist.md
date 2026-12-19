@@ -43,6 +43,7 @@ Run the tag auditor before opening SoftHMI:
   - EtherCAT: `ECAT OP` green
   - Accurax G5: `MAIN` + `RDY` lit, 7-segment showing `bb`
 - [ ] Confirm **Motor `pls/rev`** (`spin_pulses_per_rev`, default `10000`) matches `MC_Axis000` Unit Conversion Settings so RPM readouts are accurate.
+- [ ] Optional manual position-scaling check: with servo torque disabled, brake disengaged, load secured, and the shaft safe to turn, use **Commissioning Wizard → Calibrate Position Scaling**. Capture the marked-shaft baseline, turn by the selected half/full revolution in one direction, then return by the same amount and capture again. The wizard reads CoE `6064` in drive command units and `MC_Axis.Act.Pos` in the current Sysmac axis units; it does not command motion or write settings. Confirm the units expected by the specific Sysmac conversion field and SoftHMI native axis values before using either candidate. Simulation is not valid for this hardware check.
 
 ## 6. Low-Speed Motion Verification Sequence
 1. **Servo Enable:** Enable **`MC ENABLE (mc_en)`** → click **`SERVO ON (MC_Power)`** (or **`START PG`**). Confirm G5 7-segment changes `bb` → `run`, `SVON` lamp lights, and `pwr_Status` turns green.

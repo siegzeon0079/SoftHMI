@@ -17,7 +17,7 @@ if str(ROOT_DIR) not in sys.path:
 
 from axis_dialog import AxesConfigDialog  # noqa: E402
 from axis_manager import default_axis_config, normalize_tag_prefix, resolve_axis_tags  # noqa: E402
-from config_manager import ConfigManager  # noqa: E402
+from config_manager import ConfigManager, _merge_config_dict  # noqa: E402
 from main import SoftHMIController  # noqa: E402
 from plc_worker import (  # noqa: E402
     TAG_PROFILES,
@@ -316,6 +316,29 @@ def test_three_servo_sequence_simulator_ramps_reverses_and_stops() -> None:
     snapshot = worker._build_snapshot(worker._simulator.read_all(), 0.0)
     assert snapshot.custom_values["HMI_Sts_Running"] is True
     assert snapshot.custom_values["HMI_Sts_M1_AtMax"] is False
+
+
+def test_three_servo_sequence_layout_loads_required_axes() -> None:
+    layout_path = ROOT_DIR / "sysmac_plc" / "SoftHMI_ThreeServo_Sequence_Layout.json"
+    layout = json.loads(layout_path.read_text(encoding="utf-8"))
+    config = _merge_config_dict(layout)
+    required_axis_ids = ThreeServoSequenceSimulator.REQUIRED_AXIS_IDS
+
+    assert tuple(axis["axis_id"] for axis in config["axes"]) == required_axis_ids
+    assert all(axis["pulses_per_rev"] == layout["pulses_per_rev"] for axis in config["axes"])
+
+    QApplication.instance() or QApplication(sys.argv)
+    worker = PlcWorker(
+        config["plc_ip"],
+        sim_mode=config["sim_mode"],
+        tag_profile=config["tag_profile"],
+        axes=config["axes"],
+        active_axis_id=config["active_axis_id"],
+        connection_backend=config["connection_backend"],
+        simulation_model=config["simulation_model"],
+    )
+    assert isinstance(worker._simulator, ThreeServoSequenceSimulator)
+    assert worker._simulator.configuration_error == ""
 
 
 def test_three_servo_sequence_rotation_does_not_trip_generic_linear_limit() -> None:

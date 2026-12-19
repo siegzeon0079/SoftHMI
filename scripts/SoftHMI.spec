@@ -8,6 +8,7 @@ import PySide6
 from PySide6.QtCore import QFileSystemWatcher
 
 lite_build = os.environ.get("SOFTHMI_LITE", "").strip().lower() in ("1", "true", "yes")
+onedir_build = os.environ.get("SOFTHMI_ONEDIR", "").strip().lower() in ("1", "true", "yes")
 pyside6_dir = Path(PySide6.__file__).resolve().parent
 designer_binaries = []
 if not lite_build:
@@ -135,24 +136,55 @@ a = Analysis(
 
 pyz = PYZ(a.pure)
 
-exe = EXE(
-    pyz,
-    a.scripts,
-    a.binaries,
-    a.datas,
-    [],
-    name="SoftHMI-Lite" if lite_build else "SoftHMI",
-    icon=str(repo_root / "assets" / "softhmi.ico"),
-    debug=False,
-    bootloader_ignore_signals=False,
-    strip=False,
-    upx=False,
-    upx_exclude=[],
-    runtime_tmpdir=None,
-    console=False,
-    disable_windowed_traceback=False,
-    argv_emulation=False,
-    target_arch=None,
-    codesign_identity=None,
-    entitlements_file=None,
-)
+if onedir_build:
+    exe = EXE(
+        pyz,
+        a.scripts,
+        [],
+        exclude_binaries=True,
+        name="SoftHMI-Lite" if lite_build else "SoftHMI",
+        icon=str(repo_root / "assets" / "softhmi.ico"),
+        debug=False,
+        bootloader_ignore_signals=False,
+        strip=False,
+        upx=False,
+        upx_exclude=[],
+        runtime_tmpdir=None,
+        console=False,
+        disable_windowed_traceback=False,
+        argv_emulation=False,
+        target_arch=None,
+        codesign_identity=None,
+        entitlements_file=None,
+    )
+    coll = COLLECT(
+        exe,
+        a.binaries,
+        a.datas,
+        strip=False,
+        upx=False,
+        upx_exclude=[],
+        name="SoftHMI-Lite" if lite_build else "SoftHMI",
+    )
+else:
+    exe = EXE(
+        pyz,
+        a.scripts,
+        a.binaries,
+        a.datas,
+        [],
+        name="SoftHMI-Lite" if lite_build else "SoftHMI",
+        icon=str(repo_root / "assets" / "softhmi.ico"),
+        debug=False,
+        bootloader_ignore_signals=False,
+        strip=False,
+        upx=False,
+        upx_exclude=[],
+        runtime_tmpdir=None,
+        console=False,
+        disable_windowed_traceback=False,
+        argv_emulation=False,
+        target_arch=None,
+        codesign_identity=None,
+        entitlements_file=None,
+    )

@@ -427,6 +427,10 @@ class Smc2DrivesMixin:
             is_online = self.worker is not None and self._conn_state in ("connected", "sim")
             can_write = get_permissions(self._active_role).can_write_drive_sdo
             self._commissioning_dialog.set_permissions(can_write, is_online)
+            self._commissioning_dialog.set_calibration_connection(
+                is_online,
+                self._conn_state == "sim",
+            )
 
     @Slot()
     def _on_open_commissioning_wizard(self) -> None:
@@ -439,9 +443,17 @@ class Smc2DrivesMixin:
             self._commissioning_dialog = CommissioningWizardDialog(
                 state=self._commissioning_state,
                 on_write_live=self._request_live_sdo_writes,
+                on_read_position=self._request_live_sdo_reads,
                 parent=self.window,
             )
-        self._commissioning_dialog.set_target(drv_model, rec.motor_model, ip_addr, node)
+        self._commissioning_dialog.set_target(
+            drv_model,
+            rec.motor_model,
+            ip_addr,
+            node,
+            axis_id=str(ax.get("axis_id", "MC_Axis000")),
+            pulses_per_rev=float(ax.get("pulses_per_rev", self._scaler.pulses_per_rev)),
+        )
         self._sync_commissioning_permissions()
         self._commissioning_dialog.show()
         self._commissioning_dialog.raise_()
@@ -540,6 +552,8 @@ class Smc2DrivesMixin:
     def _on_sdo_read_completed(self, result: dict[str, Any]) -> None:
         if self._drive_params_dialog is not None and shiboken6.isValid(self._drive_params_dialog):
             self._drive_params_dialog.on_sdo_result(result)
+        if self._commissioning_dialog is not None and shiboken6.isValid(self._commissioning_dialog):
+            self._commissioning_dialog.on_sdo_read_completed(result)
 
     @Slot(dict)
     def _on_sdo_write_result(self, result: dict[str, Any]) -> None:

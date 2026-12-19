@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -26,6 +27,7 @@ from commissioning_wizard import (
 from main import SoftHMIController
 from motion_profile import compute_motion_profile
 from plc_worker import TelemetrySnapshot
+from position_calibration_dialog import PositionCalibrationDialog
 from profile_dialog import MotionProfileDialog
 
 
@@ -67,6 +69,81 @@ def test_commissioning_wizard_sdo_builders_and_auto_progress(tmp_path: Path) -> 
     assert "No (3504=1, 3400=0 mode)" in txt
 
 
+def test_position_calibration_dialog_requires_live_safe_state_and_reads_only() -> None:
+    QApplication.instance() or QApplication(sys.argv)
+    requests: list[tuple[int, list[dict]]] = []
+    dialog = PositionCalibrationDialog(
+        axis_id="MC_Axis000",
+        node_adr=2,
+        current_pulses_per_rev=10_000.0,
+        on_read_sdo=lambda node, items: requests.append((node, items)),
+    )
+    try:
+        snap = TelemetrySnapshot(
+            timestamp=time.monotonic(),
+            actual_pos=100.0,
+            actual_vel=0.0,
+            actual_torque=0.0,
+            servo_on=False,
+            homed=False,
+            busy=False,
+            axis_error=False,
+            drive_fault=False,
+            error_id=0,
+            fault_message="",
+            poll_ms=5.0,
+        )
+        dialog.update_telemetry(snap)
+        dialog.set_connection(online=True, simulation=True)
+        dialog.chk_servo_disabled.setChecked(True)
+        dialog.chk_brake_released.setChecked(True)
+        dialog.chk_load_secured.setChecked(True)
+        assert not dialog.btn_capture.isEnabled()
+
+        dialog.set_connection(online=True, simulation=False)
+        dialog.btn_capture.click()
+        assert len(requests) == 1
+        node, items = requests[0]
+        assert node == 2
+        assert items[0]["index"] == 0x6064
+        assert items[0]["subindex"] == 0
+        assert dialog._stage_index == 0
+
+        dialog.on_sdo_read_completed(
+            {"key": items[0]["key"], "ok": True, "value": 500}
+        )
+        assert dialog._stage_index == 1
+        assert "Baseline captured" in dialog.lbl_feedback.text()
+
+        for axis_position, drive_position in ((5_100.0, 131_500), (100.0, 500)):
+            dialog.update_telemetry(
+                TelemetrySnapshot(
+                    timestamp=time.monotonic(),
+                    actual_pos=axis_position,
+                    actual_vel=0.0,
+                    actual_torque=0.0,
+                    servo_on=False,
+                    homed=False,
+                    busy=False,
+                    axis_error=False,
+                    drive_fault=False,
+                    error_id=0,
+                    fault_message="",
+                    poll_ms=5.0,
+                )
+            )
+            dialog.btn_capture.click()
+            _, items = requests[-1]
+            dialog.on_sdo_read_completed(
+                {"key": items[0]["key"], "ok": True, "value": drive_position}
+            )
+        assert dialog._stage_index == 3
+        assert "Measured drive command units per motor revolution: 262,000.000" in dialog.txt_result.toPlainText()
+        assert "10,000.000000 current Sysmac axis units per motor revolution" in dialog.txt_result.toPlainText()
+    finally:
+        dialog.close()
+
+
 def test_motion_profile_trapezoidal_triangular_scurve_and_warnings() -> None:
     # Trapezoidal
     trap = compute_motion_profile(500_000.0, 500_000.0, 1_000_000.0, 1_000_000.0, jerk_pls_s3=0.0)
@@ -101,6 +178,10 @@ def test_commissioning_and_profile_dialogs_and_1024x720_clearance(tmp_path: Path
     assert wiz.btn_apply_no_cn1.isEnabled()
     wiz.btn_apply_no_cn1.click()
     wiz.btn_apply_safe_torque.click()
+    wiz.btn_position_calibration.click()
+    assert wiz._calibration_dialog is not None
+    assert not wiz._calibration_dialog.btn_capture.isEnabled()
+    wiz._calibration_dialog.close()
     assert len(writes) == 2
     wiz.close()
 
