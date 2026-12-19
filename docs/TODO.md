@@ -36,7 +36,7 @@ Keep motion-control and simulation work on a non-release feature branch until th
 
 - [x] Add the `3servo-sequence` generator template: sequential 10-second acceleration to 3000 RPM, simultaneous direction reversal only at full speed, controlled stop, and automatic power re-enable on Start.
 - [x] Open `SMC2 samples/ThreeServo_Sequential_CW_CCW_Demo_v2.smc2` in Sysmac Studio and confirm it compiles (user-verified; Sysmac version and warning count not reported).
-- [ ] Review motor scaling/direction and perform controlled commissioning before any live run.
+- [ ] Review motor scaling/direction and perform controlled commissioning before any live run; retain the Sysmac Studio version, build output (0 errors and warning count), and a reduced-speed bench log with the shaft decoupled confirming M1 → M2 → M3 ramp order, early direction reversal blocked, reversal permitted only when all three axes report `InVelocity`, and `MC_Stop` halting all axes cleanly.
 
 See the [ladder generator specification](SMC2_LADDER_SPEC.md).
 
@@ -50,6 +50,7 @@ See the [ladder generator specification](SMC2_LADDER_SPEC.md).
   - [x] Support start-over/close and reject unavailable, stale, changing, invalid, or non-reversing samples. Disable the hardware procedure in simulation.
   - [x] Add focused calculation/UI tests and document the procedure in the [commissioning checklist](../sysmac_plc/Commissioning_Checklist.md).
 - [ ] Verify live G5 `0x6064` and Sysmac position readings with servo torque disabled and brake disengaged; confirm the displayed units against the actual Sysmac conversion fields before using the candidates on hardware.
+  - Record the wizard readout and a screenshot from the live NJ301/G5 over at least one full turn out-and-back; verify directional consistency against a technician-agreed tolerance and compare each axis/node with Sysmac Studio Unit Conversion Settings and EtherCAT `0x6091:01`/`0x6091:02`. Neon suggested `<2%` only as an example; agree on the tolerance before testing.
 
 ### Servo digital twin
 
@@ -78,10 +79,14 @@ When preparing a SoftHMI layout for a Sysmac project, use SoftHMI's `.smc2` impo
 ## Hardware verification gates
 
 - [ ] Verify physical E-Stop/STO feedback, PLC watchdog trip behavior, and configured travel/velocity limits on the NJ301.
+  - Retain a dated bench log showing physical E-Stop drops the drive to STO and halts motion; SoftHMI shutdown and Ethernet loss trip the PLC watchdog within its configured timeout and zero outputs; and travel/velocity limits stop motion before mechanical end stops.
 - [ ] Confirm unique EtherCAT node addresses, axis-to-drive mapping, exact pulses-per-revolution values, and axis scaling.
 - [ ] Complete a 5-minute Native CIP soak during jog/move/SDO activity, including disconnect and reconnect after an Ethernet cable pull.
+  - Retain a continuous log and CSV trend covering at least 300 seconds, with zero unhandled exceptions, poll latency within an agreed bound, and clean safe-state, disconnect, and reconnect behavior after physical cable unplug/replug.
 - [ ] Verify live G5 SDO writes and `1010:01` EEPROM save on the NJ301 and Accurax G5.
+  - For a technician-approved benign parameter, retain readback before write, after write, after `1010:01`, and after a full drive power cycle; confirm persistence and zero drive alarms.
 - [ ] Verify read-only G5 USB access over WinUSB; compare the dump against `.smc2` and EtherCAT SDO values.
+  - Retain a programmatic comparison against the `.smc2` snapshot and live EtherCAT reads for `0x1018`, `0x6064`, `0x6091`, `0x3504`, and `0x3400`, with zero unexplained mismatches, plus a test confirming `allow_hardware_writes=False` remains enforced.
 - [ ] Keep USB hardware writes disabled (`allow_hardware_writes=False`) until the required live read-only verification and trace checks pass.
 
 Commissioning procedures are in the [hardware checklist](../sysmac_plc/Commissioning_Checklist.md) and [WinUSB setup guide](WINUSB_SETUP.md).
