@@ -1,0 +1,149 @@
+{
+  "plc_ip": "192.168.250.1",
+  "connection_backend": "native_cip",
+  "sim_mode": true,
+  "simulation_model": "three_servo_sequence",
+  "tag_profile": "Standard (HMI_*)",
+  "display_unit": "pls",
+  "pulses_per_rev": 1048576,
+  "ui_customization": {
+    "station_title": "SoftHMI | 3-Servo Sequential CW/CCW Simulation",
+    "theme": "Dark Slate (Default)",
+    "font_size": 13,
+    "touch_mode": true,
+    "show_hw_mimic": false,
+    "show_motor_gauge": false,
+    "show_mc_interlocks": false,
+    "show_advanced_profile": false,
+    "show_csv_bar": false,
+    "show_travel_bar": false,
+    "show_move_exec": false,
+    "card_order": [
+      "grp_motion_status",
+      "grp_axis_power",
+      "grp_jog_control",
+      "grp_move_relative"
+    ],
+    "label_overrides": {
+      "grp_axis_power": "Single-Axis Power Controls (not mapped)",
+      "grp_jog_control": "Single-Axis Jog Controls (not mapped)",
+      "grp_move_relative": "Positioning Controls (not mapped)",
+      "grp_motion_status": "Selected Axis Status (simulated)"
+    },
+    "custom_panel_position": "top",
+    "custom_widgets": [
+      {
+        "id": "seq_start",
+        "widget_type": "Momentary Button",
+        "label": "START SEQUENCE",
+        "plc_tag": "HMI_Btn_Start",
+        "on_color": "green",
+        "unit": ""
+      },
+      {
+        "id": "seq_stop",
+        "widget_type": "Momentary Button",
+        "label": "CONTROLLED STOP",
+        "plc_tag": "HMI_Btn_Stop",
+        "on_color": "red",
+        "unit": ""
+      },
+      {
+        "id": "seq_reset",
+        "widget_type": "Momentary Button",
+        "label": "RESET AXES",
+        "plc_tag": "HMI_Btn_Reset",
+        "on_color": "amber",
+        "unit": ""
+      },
+      {
+        "id": "seq_servo_on",
+        "widget_type": "Toggle Button",
+        "label": "SERVO POWER REQUEST",
+        "plc_tag": "HMI_Cmd_ServoOn",
+        "on_color": "blue",
+        "unit": ""
+      },
+      {
+        "id": "seq_cw",
+        "widget_type": "Momentary Button",
+        "label": "REQUEST CW",
+        "plc_tag": "HMI_Cmd_CW",
+        "on_color": "blue",
+        "unit": ""
+      },
+      {
+        "id": "seq_ccw",
+        "widget_type": "Momentary Button",
+        "label": "REQUEST CCW",
+        "plc_tag": "HMI_Cmd_CCW",
+        "on_color": "amber",
+        "unit": ""
+      },
+      {
+        "id": "seq_all_powered",
+        "widget_type": "Pilot Lamp",
+        "label": "All servos powered",
+        "plc_tag": "HMI_Sts_AllPowered",
+        "on_color": "green",
+        "unit": ""
+      },
+      {
+        "id": "seq_running",
+        "widget_type": "Pilot Lamp",
+        "label": "Sequence running",
+        "plc_tag": "HMI_Sts_Running",
+        "on_color": "green",
+        "unit": ""
+      },
+      {
+        "id": "seq_dir_cw",
+        "widget_type": "Pilot Lamp",
+        "label": "Direction CW",
+        "plc_tag": "HMI_Sts_DirCW",
+        "on_color": "blue",
+        "unit": ""
+      },
+      {
+        "id": "seq_dir_ccw",
+        "widget_type": "Pilot Lamp",
+        "label": "Direction CCW",
+        "plc_tag": "HMI_Sts_DirCCW",
+        "on_color": "amber",
+        "unit": ""
+      },
+      {
+        "id": "seq_reverse_permissive",
+        "widget_type": "Pilot Lamp",
+        "label": "Direction change allowed",
+        "plc_tag": "HMI_Sts_RevPermissive",
+        "on_color": "green",
+        "unit": ""
+      },
+      {
+        "id": "seq_m1_max",
+        "widget_type": "Pilot Lamp",
+        "label": "Motor 1 at speed",
+        "plc_tag": "HMI_Sts_M1_AtMax",
+        "on_color": "green",
+        "unit": ""
+      },
+      {
+        "id": "seq_m2_max",
+        "widget_type": "Pilot Lamp",
+        "label": "Motor 2 at speed",
+        "plc_tag": "HMI_Sts_M2_AtMax",
+        "on_color": "green",
+        "unit": ""
+      },
+      {
+        "id": "seq_m3_max",
+        "widget_type": "Pilot Lamp",
+        "label": "Motor 3 at speed",
+        "plc_tag": "HMI_Sts_M3_AtMax",
+        "on_color": "green",
+        "unit": ""
+      }
+    ]
+  }
+}

@@ -13,6 +13,10 @@ from typing import Any
 from axis_manager import default_axis_config, normalize_axes_list
 from i18n import SUPPORTED_LANGUAGES, normalize_language
 from maintenance_tracker import DriveMaintenanceRecord
+from motion_simulator import (
+    STANDARD_SIMULATION_MODEL,
+    THREE_SERVO_SEQUENCE_SIMULATION_MODEL,
+)
 from plc_transport import DEFAULT_BACKEND, VALID_BACKENDS
 from unit_scaler import DEFAULT_PULSES_PER_REV, DEFAULT_SCALES_BY_UNIT, SUPPORTED_UNITS
 from user_roles import (
@@ -85,6 +89,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "plc_ip": "192.168.250.1",
     "connection_backend": DEFAULT_BACKEND,
     "sim_mode": True,
+    "simulation_model": STANDARD_SIMULATION_MODEL,
     "tag_profile": "Test Ladder (Section0)",
     "distance": 500_000.0,
     "velocity": 500_000.0,
@@ -172,6 +177,12 @@ def _merge_config_dict(raw: dict[str, Any]) -> dict[str, Any]:
     backend = str(raw.get("connection_backend", DEFAULT_BACKEND)).strip().lower()
     if backend in VALID_BACKENDS:
         merged["connection_backend"] = backend
+    simulation_model = raw.get("simulation_model", STANDARD_SIMULATION_MODEL)
+    if simulation_model in (
+        STANDARD_SIMULATION_MODEL,
+        THREE_SERVO_SEQUENCE_SIMULATION_MODEL,
+    ):
+        merged["simulation_model"] = simulation_model
     for key in ("distance", "velocity", "accel", "decel", "jerk"):
         if key in raw:
             merged[key] = _safe_float(raw[key], float(DEFAULT_CONFIG[key]))

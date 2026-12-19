@@ -118,15 +118,20 @@ def test_smc2_pretransfer_audit_on_synthetic_and_real_archives(tmp_path: Path) -
 
     rows = audit_project(bad_smc2)
     by_chk = {r["check"]: r for r in rows}
-    assert by_chk["SoftHMI Published Globals"]["status"] == "FAIL"
+    published_row = next(row for row in rows if row["check"].startswith("SoftHMI Published Globals"))
+    assert published_row["status"] == "FAIL"
     assert by_chk["Section0 Ladder Safety Scan"]["status"] == "WARN"
 
     real_synced_env = os.environ.get("SOFTHMI_REAL_SYNCED_SMC2", "").strip()
     if real_synced_env and Path(real_synced_env).is_file():
         real_synced = Path(real_synced_env)
-        real_rows = {r["check"]: r for r in audit_project(real_synced)}
+        real_audit_rows = audit_project(real_synced)
+        real_rows = {r["check"]: r for r in real_audit_rows}
         assert real_rows["Archive & XML Integrity"]["status"] == "PASS"
-        assert real_rows["SoftHMI Published Globals"]["status"] == "PASS"
+        real_published_row = next(
+            row for row in real_audit_rows if row["check"].startswith("SoftHMI Published Globals")
+        )
+        assert real_published_row["status"] == "PASS"
         assert real_rows["Motor-Drive Pairing"]["status"] == "PASS"
 
         summary = read_smc2(real_synced)
@@ -235,4 +240,4 @@ def test_smc2_fix_section0_and_no_variable_table_false_positive(tmp_path: Path) 
     assert rows["Archive & XML Integrity"]["status"] == "PASS"
     assert rows["Section0 Ladder Safety Scan"]["status"] == "PASS"
     assert "Program Tag Wiring Coverage" in rows
-    assert "core SoftHMI tags wired in PLC program" in rows["Program Tag Wiring Coverage"]["detail"]
+    assert "profile tags wired in PLC program" in rows["Program Tag Wiring Coverage"]["detail"]

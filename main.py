@@ -926,16 +926,25 @@ class SoftHMIController(
         self._last_travel_blocked = False
         self._pending_toggle_writes: dict[str, tuple[bool, float]] = {}
 
-        self.worker = PlcWorker(
-            ip_address=ip_addr,
-            sim_mode=sim_mode,
-            tag_profile=profile,
-            extra_read_tags=self._collect_extra_read_tags(),
-            axes=self._get_axes_list(),
-            active_axis_id=self._active_axis_id,
-            connection_backend=str(self._config.get("connection_backend", DEFAULT_BACKEND)),
-            parent=self,
-        )
+        try:
+            worker = PlcWorker(
+                ip_address=ip_addr,
+                sim_mode=sim_mode,
+                tag_profile=profile,
+                extra_read_tags=self._collect_extra_read_tags(),
+                axes=self._get_axes_list(),
+                active_axis_id=self._active_axis_id,
+                connection_backend=str(self._config.get("connection_backend", DEFAULT_BACKEND)),
+                parent=self,
+                simulation_model=str(self._config.get("simulation_model", "standard")),
+            )
+        except ValueError as exc:
+            self.btn_connect.setChecked(False)
+            self._set_status_pill("error", "● SIM CONFIG ERROR")
+            self.statusbar.showMessage(str(exc))
+            QMessageBox.warning(self.window, "Simulation Configuration", str(exc))
+            return
+        self.worker = worker
         self.worker.telemetry_updated.connect(self._on_telemetry_updated)
         self.worker.connection_changed.connect(self._on_connection_changed)
         self.worker.log_message.connect(self._on_worker_log)

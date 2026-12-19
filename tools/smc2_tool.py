@@ -1,16 +1,15 @@
-"""Offline inspector / variable editor for Sysmac Studio ``.smc2`` project files.
+"""Offline inspector and generator for Sysmac Studio ``.smc2`` project files.
 
-An ``.smc2`` file is a ZIP archive of XML (plus some binary) entries. This tool only
-touches the *variable tables* and is deliberately conservative:
+An ``.smc2`` file is an archive of Sysmac Studio project entries. This tool can
+inspect and patch variable tables or replace a Ladder section; it does not edit ST
+POU bodies.
 
 * The source project is never modified. Every editing command writes a NEW file
   (``-o``) and refuses to overwrite anything unless ``--force`` is given.
 * Every archive entry that is not edited is copied byte-for-byte.
-* Edited XML is patched textually (no re-serialisation), so formatting, BOM and
-  Sysmac's unusual ``\\r\\r\\n`` line endings are preserved, then re-parsed to be sure it is
-  still well-formed.
-* The ladder / ST program bodies are NOT edited. Rung rewiring must still be done in
-  Sysmac Studio (see ``sysmac_plc/Section0_Ladder_Guide.md``).
+* Variable-table XML is patched textually (no re-serialisation), preserving formatting,
+  BOM and Sysmac's unusual ``\\r\\r\\n`` line endings. Generated Ladder sections are
+  structurally validated offline, but still require a Sysmac Studio build (F7).
 
 Commands::
 
@@ -18,11 +17,15 @@ Commands::
     python tools/smc2_tool.py list    project.smc2 [--scope global|local] [--published]
     python tools/smc2_tool.py publish project.smc2 -o out.smc2 NAME [NAME ...]
     python tools/smc2_tool.py sync    project.smc2 -o out.smc2 --tsv sysmac_plc/TestLadder_GlobalVariables.tsv
+    python tools/smc2_tool.py build-ladder baseline.smc2 -o out.smc2 --template 3wire-servo
     python tools/smc2_tool.py verify  project.smc2 [other.smc2]
 
 ``sync`` makes every variable in the TSV a published global: existing globals are
 re-published, POU-local variables of elementary type are *promoted* (moved to the globals; the POU
 keeps a ``VAR_EXTERNAL`` reference so the ladder still resolves the name), and missing ones are created.
+
+``build-ladder`` replaces the selected Ladder section and updates the declarations
+needed by its template; it does not generate or patch ST POU bodies.
 
 IMPORTANT: always open the output in Sysmac Studio, run Build (F7), and keep the original.
 ``PublicationOnly`` is confirmed against Sysmac Studio v1.30 (and can still be overridden
@@ -34,6 +37,7 @@ from __future__ import annotations
 import argparse
 import html
 import json
+import math
 import re
 import sys
 import uuid
@@ -1443,7 +1447,7 @@ class LadderBuilder:
 
     def to_xml(self) -> str:
         last_id = self.next_guid()
-        return (
+        xml = (
             '<?xml version="1.0" encoding="utf-8"?>'
             '<LadderDiagram xmlns:i="http://www.w3.org/2001/XMLSchema-instance" '
             'xmlns:z="http://schemas.microsoft.com/2003/10/Serialization/">'
@@ -1453,6 +1457,20 @@ class LadderBuilder:
             + "</Elements>"
             "<ReduceSizeFormat />"
             "</LadderDiagram>"
+        )
+        empty_comment_index = 0
+
+        def intern_empty_comment(_match: re.Match[str]) -> str:
+            nonlocal empty_comment_index
+            empty_comment_index += 1
+            if empty_comment_index == 1:
+                return '<Comment z:Id="3" />'
+            return '<Comment z:Ref="3" i:nil="true" />'
+
+        return re.sub(
+            r'<Comment z:(?:Id|Ref)="3"(?: i:nil="true")? />',
+            intern_empty_comment,
+            xml,
         )
 
 
@@ -1784,6 +1802,82 @@ SERVO_LOCAL_VARS: list[tuple[str, str]] = [
     ("abs_Err", "BOOL"),
     ("abs_ErrID", "WORD"),
 ]
+
+THREE_SERVO_SEQUENCE_GLOBALS: list[tuple[str, str, str, str]] = [
+    ("HMI_Cmd_ServoOn", "BOOL", "FALSE", "Servo enable request"),
+    ("HMI_Btn_Start", "BOOL", "FALSE", "Start sequential three-servo run"),
+    ("HMI_Btn_Stop", "BOOL", "FALSE", "Controlled stop and disable"),
+    ("HMI_Btn_Reset", "BOOL", "FALSE", "Reset all three servo axes"),
+    ("HMI_Cmd_CW", "BOOL", "FALSE", "Request clockwise direction at full speed"),
+    ("HMI_Cmd_CCW", "BOOL", "FALSE", "Request counterclockwise direction at full speed"),
+    ("HMI_Sts_AllPowered", "BOOL", "FALSE", "All three servo axes powered"),
+    ("HMI_Sts_Running", "BOOL", "FALSE", "Three-servo sequence active"),
+    ("HMI_Sts_DirCW", "BOOL", "FALSE", "Current direction is clockwise"),
+    ("HMI_Sts_DirCCW", "BOOL", "FALSE", "Current direction is counterclockwise"),
+    ("HMI_Sts_M1_AtMax", "BOOL", "FALSE", "Motor 1 reached maximum speed"),
+    ("HMI_Sts_M2_AtMax", "BOOL", "FALSE", "Motor 2 reached maximum speed"),
+    ("HMI_Sts_M3_AtMax", "BOOL", "FALSE", "Motor 3 reached maximum speed"),
+    ("HMI_Sts_RevPermissive", "BOOL", "FALSE", "Direction change allowed at maximum speed"),
+]
+
+
+def _three_servo_sequence_global_rows() -> list[dict[str, str]]:
+    return [
+        {
+            "Name": name,
+            "Data Type": dtype,
+            "Initial Value": initial,
+            "Network Publish": "Publish Only",
+            "Comment": comment,
+        }
+        for name, dtype, initial, comment in THREE_SERVO_SEQUENCE_GLOBALS
+    ]
+
+
+def _three_servo_sequence_local_vars() -> list[tuple[str, str]]:
+    specs = [
+        ("PowerReq", "BOOL"),
+        ("StopReq", "BOOL"),
+        ("AllAtMax_CW", "BOOL"),
+        ("AllAtMax_CCW", "BOOL"),
+    ]
+    for motor in range(1, 4):
+        axis_suffix = f"M{motor}"
+        specs.extend(
+            [
+                (f"fbPwr_{axis_suffix}", "MC_Power"),
+                (f"{axis_suffix}_PwrOk", "BOOL"),
+                (f"pwrBusy_{axis_suffix}", "BOOL"),
+                (f"pwrErr_{axis_suffix}", "BOOL"),
+                (f"pwrErrID_{axis_suffix}", "WORD"),
+                (f"fbVel{motor}_CW", "MC_MoveVelocity"),
+                (f"fbVel{motor}_CCW", "MC_MoveVelocity"),
+                (f"{axis_suffix}_AtMax_CW", "BOOL"),
+                (f"{axis_suffix}_AtMax_CCW", "BOOL"),
+                (f"velBusy_{axis_suffix}_CW", "BOOL"),
+                (f"velActive_{axis_suffix}_CW", "BOOL"),
+                (f"velAborted_{axis_suffix}_CW", "BOOL"),
+                (f"velErr_{axis_suffix}_CW", "BOOL"),
+                (f"velErrID_{axis_suffix}_CW", "WORD"),
+                (f"velBusy_{axis_suffix}_CCW", "BOOL"),
+                (f"velActive_{axis_suffix}_CCW", "BOOL"),
+                (f"velAborted_{axis_suffix}_CCW", "BOOL"),
+                (f"velErr_{axis_suffix}_CCW", "BOOL"),
+                (f"velErrID_{axis_suffix}_CCW", "WORD"),
+                (f"fbStop_{axis_suffix}", "MC_Stop"),
+                (f"StopDone_{axis_suffix}", "BOOL"),
+                (f"stopBusy_{axis_suffix}", "BOOL"),
+                (f"stopAborted_{axis_suffix}", "BOOL"),
+                (f"stopErr_{axis_suffix}", "BOOL"),
+                (f"stopErrID_{axis_suffix}", "WORD"),
+                (f"fbReset_{axis_suffix}", "MC_Reset"),
+                (f"ResetDone_{axis_suffix}", "BOOL"),
+                (f"resetBusy_{axis_suffix}", "BOOL"),
+                (f"resetErr_{axis_suffix}", "BOOL"),
+                (f"resetErrID_{axis_suffix}", "WORD"),
+            ]
+        )
+    return specs
 
 
 def _standard_hmi_global_rows() -> list[dict[str, str]]:
@@ -2133,6 +2227,271 @@ def _add_servo_rungs(lb: LadderBuilder, axis_name: str, *, include_3wire: bool) 
     lb.add_move_rung("Axis Error Code Telemetry", f"{axis_name}.MFaultLvl.Code", "HMI_Sts_ErrorID", "WORD")
 
 
+def _add_three_servo_sequence_rungs(
+    lb: LadderBuilder | NdjsonLadderBuilder,
+    *,
+    max_rpm: float,
+    pulses_per_rev: float,
+    ramp_seconds: float,
+) -> None:
+    velocity = pulses_per_rev * max_rpm / 60.0
+    ramp = velocity / ramp_seconds
+    velocity_lit = f"LREAL#{velocity:.1f}"
+    ramp_lit = f"LREAL#{ramp:.1f}"
+    axes = [(1, "MC_Axis000"), (2, "MC_Axis001"), (3, "MC_Axis002")]
+
+    start = [("HMI_Btn_Start", False, True), ("StopReq", True), ("HMI_Sts_Running", True)]
+    lb.add_series_rung("Start sequence and auto-enable servos", start, "HMI_Sts_Running", set_coil=True)
+    lb.add_series_rung("Start requests servo power", start, "PowerReq", set_coil=True)
+    lb.add_series_rung("Start defaults to clockwise", start, "HMI_Sts_DirCW", set_coil=True)
+    lb.add_series_rung("Start clears counterclockwise state", start, "HMI_Sts_DirCCW", reset_coil=True)
+
+    lb.add_series_rung(
+        "Servo On requests power",
+        [("HMI_Cmd_ServoOn", False, True), ("StopReq", True)],
+        "PowerReq",
+        set_coil=True,
+    )
+    stop = [("HMI_Btn_Stop", False, True), ("PowerReq", False)]
+    lb.add_series_rung("Stop latches controlled-stop request", stop, "StopReq", set_coil=True)
+    lb.add_series_rung("Stop clears running state", stop, "HMI_Sts_Running", reset_coil=True)
+    lb.add_series_rung("Stop clears clockwise state", stop, "HMI_Sts_DirCW", reset_coil=True)
+    lb.add_series_rung("Stop clears counterclockwise state", stop, "HMI_Sts_DirCCW", reset_coil=True)
+
+    all_stopped = [
+        ("StopDone_M1", False),
+        ("StopDone_M2", False),
+        ("StopDone_M3", False),
+    ]
+    lb.add_series_rung(
+        "Disable servo power after all axes stop",
+        all_stopped,
+        "PowerReq",
+        reset_coil=True,
+    )
+    lb.add_series_rung(
+        "Clear stop request after all axes stop",
+        all_stopped,
+        "StopReq",
+        reset_coil=True,
+    )
+
+    for motor, axis in axes:
+        suffix = f"M{motor}"
+        lb.add_fb_rung(
+            f"Servo power {suffix} ({axis})",
+            [("PowerReq", False)],
+            "MC_Power",
+            f"fbPwr_{suffix}",
+            in_pins=[("Axis", "_sAXIS_REF", axis)],
+            out_pins=[
+                ("Axis", "_sAXIS_REF", axis),
+                ("Busy", "BOOL", f"pwrBusy_{suffix}"),
+                ("Error", "BOOL", f"pwrErr_{suffix}"),
+                ("ErrorID", "WORD", f"pwrErrID_{suffix}"),
+            ],
+            out_coil_var=f"{suffix}_PwrOk",
+            in_power_pin="Enable",
+            out_power_pin="Status",
+        )
+    lb.add_series_rung(
+        "All three servo axes powered",
+        [("M1_PwrOk", False), ("M2_PwrOk", False), ("M3_PwrOk", False)],
+        "HMI_Sts_AllPowered",
+    )
+
+    lb.add_series_rung(
+        "All three motors at maximum speed clockwise",
+        [("M1_AtMax_CW", False), ("M2_AtMax_CW", False), ("M3_AtMax_CW", False)],
+        "AllAtMax_CW",
+    )
+    lb.add_series_rung(
+        "All three motors at maximum speed counterclockwise",
+        [("M1_AtMax_CCW", False), ("M2_AtMax_CCW", False), ("M3_AtMax_CCW", False)],
+        "AllAtMax_CCW",
+    )
+
+    to_ccw = [
+        ("HMI_Sts_Running", False),
+        ("HMI_Sts_RevPermissive", False),
+        ("AllAtMax_CW", False),
+        ("HMI_Cmd_CCW", False, True),
+    ]
+    lb.add_series_rung("Allow CCW request only at full CW speed", to_ccw, "HMI_Sts_DirCCW", set_coil=True)
+    lb.add_series_rung("CCW request clears CW state", to_ccw, "HMI_Sts_DirCW", reset_coil=True)
+    to_cw = [
+        ("HMI_Sts_Running", False),
+        ("HMI_Sts_RevPermissive", False),
+        ("AllAtMax_CCW", False),
+        ("HMI_Cmd_CW", False, True),
+    ]
+    lb.add_series_rung("Allow CW request only at full CCW speed", to_cw, "HMI_Sts_DirCW", set_coil=True)
+    lb.add_series_rung("CW request clears CCW state", to_cw, "HMI_Sts_DirCCW", reset_coil=True)
+
+    for motor, axis in axes:
+        prior_at_max = [] if motor == 1 else [(f"M{motor - 1}_AtMax_CW", False)]
+        lb.add_fb_rung(
+            f"Start CW sequence M{motor} ({axis})",
+            [("HMI_Sts_Running", False), ("HMI_Sts_AllPowered", False), ("HMI_Sts_DirCW", False), *prior_at_max],
+            "MC_MoveVelocity",
+            f"fbVel{motor}_CW",
+            in_pins=[
+                ("Axis", "_sAXIS_REF", axis),
+                ("Velocity", "LREAL", velocity_lit),
+                ("Acceleration", "LREAL", ramp_lit),
+                ("Deceleration", "LREAL", ramp_lit),
+                ("Jerk", "LREAL", "LREAL#0.0"),
+                ("Direction", "_eMC_DIRECTION", "_eMC_DIRECTION#_mcPositiveDirection"),
+                ("BufferMode", "_eMC_BUFFER_MODE", "_eMC_BUFFER_MODE#_mcAborting"),
+            ],
+            out_pins=[
+                ("Axis", "_sAXIS_REF", axis),
+                ("Busy", "BOOL", f"velBusy_M{motor}_CW"),
+                ("Active", "BOOL", f"velActive_M{motor}_CW"),
+                ("CommandAborted", "BOOL", f"velAborted_M{motor}_CW"),
+                ("Error", "BOOL", f"velErr_M{motor}_CW"),
+                ("ErrorID", "WORD", f"velErrID_M{motor}_CW"),
+            ],
+            out_coil_var=f"M{motor}_AtMax_CW",
+            in_power_pin="Execute",
+            out_power_pin="InVelocity",
+        )
+    for motor, axis in axes:
+        lb.add_fb_rung(
+            f"Reverse CCW simultaneously M{motor} ({axis})",
+            [("HMI_Sts_Running", False), ("HMI_Sts_AllPowered", False), ("HMI_Sts_DirCCW", False)],
+            "MC_MoveVelocity",
+            f"fbVel{motor}_CCW",
+            in_pins=[
+                ("Axis", "_sAXIS_REF", axis),
+                ("Velocity", "LREAL", velocity_lit),
+                ("Acceleration", "LREAL", ramp_lit),
+                ("Deceleration", "LREAL", ramp_lit),
+                ("Jerk", "LREAL", "LREAL#0.0"),
+                ("Direction", "_eMC_DIRECTION", "_eMC_DIRECTION#_mcNegativeDirection"),
+                ("BufferMode", "_eMC_BUFFER_MODE", "_eMC_BUFFER_MODE#_mcAborting"),
+            ],
+            out_pins=[
+                ("Axis", "_sAXIS_REF", axis),
+                ("Busy", "BOOL", f"velBusy_M{motor}_CCW"),
+                ("Active", "BOOL", f"velActive_M{motor}_CCW"),
+                ("CommandAborted", "BOOL", f"velAborted_M{motor}_CCW"),
+                ("Error", "BOOL", f"velErr_M{motor}_CCW"),
+                ("ErrorID", "WORD", f"velErrID_M{motor}_CCW"),
+            ],
+            out_coil_var=f"M{motor}_AtMax_CCW",
+            in_power_pin="Execute",
+            out_power_pin="InVelocity",
+        )
+
+    for motor, _axis in axes:
+        suffix = f"M{motor}"
+        lb.add_series_rung(
+            f"Clear {suffix} at-speed status while stopped",
+            [("HMI_Sts_Running", True)],
+            f"HMI_Sts_{suffix}_AtMax",
+            reset_coil=True,
+        )
+        lb.add_series_rung(
+            f"Clear {suffix} CW at-speed status below target",
+            [("HMI_Sts_DirCW", False), (f"{suffix}_AtMax_CW", True)],
+            f"HMI_Sts_{suffix}_AtMax",
+            reset_coil=True,
+        )
+        lb.add_series_rung(
+            f"Clear {suffix} CCW at-speed status below target",
+            [("HMI_Sts_DirCCW", False), (f"{suffix}_AtMax_CCW", True)],
+            f"HMI_Sts_{suffix}_AtMax",
+            reset_coil=True,
+        )
+        lb.add_series_rung(
+            f"Set {suffix} at-speed status CW",
+            [("HMI_Sts_DirCW", False), (f"{suffix}_AtMax_CW", False)],
+            f"HMI_Sts_{suffix}_AtMax",
+            set_coil=True,
+        )
+        lb.add_series_rung(
+            f"Set {suffix} at-speed status CCW",
+            [("HMI_Sts_DirCCW", False), (f"{suffix}_AtMax_CCW", False)],
+            f"HMI_Sts_{suffix}_AtMax",
+            set_coil=True,
+        )
+
+    lb.add_series_rung(
+        "Clear reversal permissive while stopped",
+        [("HMI_Sts_Running", True)],
+        "HMI_Sts_RevPermissive",
+        reset_coil=True,
+    )
+    lb.add_series_rung(
+        "Clear CW reversal permissive below maximum speed",
+        [("HMI_Sts_DirCW", False), ("AllAtMax_CW", True)],
+        "HMI_Sts_RevPermissive",
+        reset_coil=True,
+    )
+    lb.add_series_rung(
+        "Clear CCW reversal permissive below maximum speed",
+        [("HMI_Sts_DirCCW", False), ("AllAtMax_CCW", True)],
+        "HMI_Sts_RevPermissive",
+        reset_coil=True,
+    )
+    lb.add_series_rung(
+        "Enable reversal permissive at maximum CW speed",
+        [("HMI_Sts_Running", False), ("HMI_Sts_DirCW", False), ("AllAtMax_CW", False)],
+        "HMI_Sts_RevPermissive",
+        set_coil=True,
+    )
+    lb.add_series_rung(
+        "Enable reversal permissive at maximum CCW speed",
+        [("HMI_Sts_Running", False), ("HMI_Sts_DirCCW", False), ("AllAtMax_CCW", False)],
+        "HMI_Sts_RevPermissive",
+        set_coil=True,
+    )
+
+    for motor, axis in axes:
+        suffix = f"M{motor}"
+        lb.add_fb_rung(
+            f"Controlled stop {suffix} ({axis})",
+            [("StopReq", False)],
+            "MC_Stop",
+            f"fbStop_{suffix}",
+            in_pins=[
+                ("Axis", "_sAXIS_REF", axis),
+                ("Deceleration", "LREAL", ramp_lit),
+                ("Jerk", "LREAL", "LREAL#0.0"),
+                ("BufferMode", "_eMC_BUFFER_MODE", "_eMC_BUFFER_MODE#_mcAborting"),
+            ],
+            out_pins=[
+                ("Axis", "_sAXIS_REF", axis),
+                ("Busy", "BOOL", f"stopBusy_{suffix}"),
+                ("CommandAborted", "BOOL", f"stopAborted_{suffix}"),
+                ("Error", "BOOL", f"stopErr_{suffix}"),
+                ("ErrorID", "WORD", f"stopErrID_{suffix}"),
+            ],
+            out_coil_var=f"StopDone_{suffix}",
+            in_power_pin="Execute",
+            out_power_pin="Done",
+        )
+    for motor, axis in axes:
+        suffix = f"M{motor}"
+        lb.add_fb_rung(
+            f"Reset servo axis {suffix} ({axis})",
+            [("HMI_Btn_Reset", False, True)],
+            "MC_Reset",
+            f"fbReset_{suffix}",
+            in_pins=[("Axis", "_sAXIS_REF", axis)],
+            out_pins=[
+                ("Axis", "_sAXIS_REF", axis),
+                ("Busy", "BOOL", f"resetBusy_{suffix}"),
+                ("Error", "BOOL", f"resetErr_{suffix}"),
+                ("ErrorID", "WORD", f"resetErrID_{suffix}"),
+            ],
+            out_coil_var=f"ResetDone_{suffix}",
+            in_power_pin="Execute",
+            out_power_pin="Done",
+        )
+
+
 def op_build_ladder(
     proj: Project,
     template: str = "3wire-servo",
@@ -2141,12 +2500,21 @@ def op_build_ladder(
     axis_name: str = "MC_Axis000",
     backend: str = "auto",
     parallel_latch: bool = False,
+    max_rpm: float = 3000.0,
+    pulses_per_rev: float = 1_048_576.0,
+    ramp_seconds: float = 10.0,
 ) -> list[str]:
     """Generate a pure-Ladder (LD-only) section (v1.30 XML or v1.40+ NDJSON) and sync all tables."""
-    if template not in ("3wire", "servo", "3wire-servo"):
-        raise Smc2Error(f"Unknown ladder template '{template}' (expected 3wire, servo, or 3wire-servo).")
+    templates = ("3wire", "servo", "3wire-servo", "3servo-sequence")
+    if template not in templates:
+        raise Smc2Error(f"Unknown ladder template '{template}' (expected {', '.join(templates)}).")
     if backend not in ("auto", "xml", "ndjson"):
         raise Smc2Error(f"Unknown ladder backend '{backend}' (expected auto, xml, or ndjson).")
+    if template == "3servo-sequence" and any(
+        not math.isfinite(value) or value <= 0
+        for value in (max_rpm, pulses_per_rev, ramp_seconds)
+    ):
+        raise Smc2Error("3servo-sequence max RPM, pulses per revolution, and ramp seconds must be finite and > 0.")
 
     xml_ladder_entry: str | None = None
     ndjson_ladder_entry: str | None = None
@@ -2172,6 +2540,8 @@ def op_build_ladder(
     rows: list[dict[str, str]] = []
     if template in ("servo", "3wire-servo"):
         rows.extend(_standard_hmi_global_rows())
+    if template == "3servo-sequence":
+        rows.extend(_three_servo_sequence_global_rows())
     if template in ("3wire", "3wire-servo"):
         for name, dtype, init, comment in THREE_WIRE_GLOBALS:
             rows.append(
@@ -2185,10 +2555,27 @@ def op_build_ladder(
             )
 
     has_xml_tables = any(t.is_global for t in proj.tables())
+    if template == "3servo-sequence":
+        if not has_xml_tables:
+            raise Smc2Error("3servo-sequence requires an XML VAR_GLOBAL table and three configured servo axes.")
+        global_vars = {v.name: v for t in proj.tables() if t.is_global for v in t.vars}
+        axis_names = [f"MC_Axis{idx:03d}" for idx in range(3)]
+        missing_axes = [name for name in axis_names if name not in global_vars]
+        if missing_axes:
+            raise Smc2Error(
+                "3servo-sequence baseline is missing configured axis globals: " + ", ".join(missing_axes)
+            )
+        wrong_axis_types = [name for name in axis_names if global_vars[name].data_type != "_sAXIS_REF"]
+        if wrong_axis_types:
+            raise Smc2Error(
+                "3servo-sequence axis globals must use _sAXIS_REF: " + ", ".join(wrong_axis_types)
+            )
     if has_xml_tables:
         log.extend(_op_sync_global(proj, rows, publish_value))
         if template in ("servo", "3wire-servo"):
             log.extend(_ensure_local_vars(proj, SERVO_LOCAL_VARS))
+        elif template == "3servo-sequence":
+            log.extend(_ensure_local_vars(proj, _three_servo_sequence_local_vars()))
     else:
         # Patch v1.40+ [SLWD version=1.0] variable tables if present
         for info in proj.infos:
@@ -2213,6 +2600,12 @@ def op_build_ladder(
                         for n, dt in SERVO_LOCAL_VARS
                     ]
                     patched = patch_slwd_variables(patched, "VAR", local_rows)
+                elif template == "3servo-sequence":
+                    local_rows = [
+                        {"Name": n, "Data Type": dt, "Initial Value": "", "Network Publish": "NoPublication"}
+                        for n, dt in _three_servo_sequence_local_vars()
+                    ]
+                    patched = patch_slwd_variables(patched, "VAR", local_rows)
                 if patched != txt:
                     proj.edited[info.filename] = patched.encode("utf-8")
                     log.append(f"patched SLWD VAR/VAR_EXTERNAL in {info.filename.split('/')[-1]}")
@@ -2224,6 +2617,13 @@ def op_build_ladder(
         _add_3wire_rungs(lb, parallel_latch=parallel_latch)
     if template in ("servo", "3wire-servo"):
         _add_servo_rungs(lb, axis_name, include_3wire=(template == "3wire-servo"))
+    if template == "3servo-sequence":
+        _add_three_servo_sequence_rungs(
+            lb,
+            max_rpm=max_rpm,
+            pulses_per_rev=pulses_per_rev,
+            ramp_seconds=ramp_seconds,
+        )
 
     if isinstance(lb, NdjsonLadderBuilder):
         ndjson_str = lb.to_ndjson()
@@ -2240,6 +2640,8 @@ def op_build_ladder(
         referenced = {r["Name"] for r in rows}
         if template in ("servo", "3wire-servo"):
             referenced.add(axis_name)
+        elif template == "3servo-sequence":
+            referenced.update(f"MC_Axis{idx:03d}" for idx in range(3))
         log.extend(_sync_var_external(proj, referenced))
         log.extend(_update_section_mc_mcr(proj, using_mc_mcr=False))
     return log
@@ -2350,17 +2752,24 @@ def audit_project(
     tsv_main = root_dir / "sysmac_plc" / "TestLadder_GlobalVariables.tsv"
     test_tags = [r["Name"] for r in read_tsv(tsv_main)] if tsv_main.is_file() else []
     std_tags = list(TAG_PROFILES["Standard (HMI_*)"].values())
+    sequence_tags = [name for name, _dtype, _initial, _comment in THREE_SERVO_SEQUENCE_GLOBALS]
 
     resolved_profile = profile
     if resolved_profile == "auto":
         std_hits = sum(1 for n in std_tags if n.lower() in pub_names)
         test_hits = sum(1 for n in test_tags if n.lower() in pub_names)
-        resolved_profile = "Standard (HMI_*)" if std_hits >= test_hits and std_hits > 0 else "Test Ladder (Section0)"
+        sequence_hits = sum(1 for n in sequence_tags if n.lower() in pub_names)
+        if sequence_hits > max(std_hits, test_hits):
+            resolved_profile = "3-Servo Sequence"
+        else:
+            resolved_profile = "Standard (HMI_*)" if std_hits >= test_hits and std_hits > 0 else "Test Ladder (Section0)"
 
     if resolved_profile == "Standard (HMI_*)":
         expected_main = std_tags
     elif resolved_profile == "Test Ladder (Section0)":
         expected_main = test_tags
+    elif resolved_profile == "3-Servo Sequence":
+        expected_main = sequence_tags
     else:
         raise Smc2Error(f"Unknown audit profile '{profile}'.")
 
@@ -2477,7 +2886,7 @@ def audit_project(
             {
                 "check": "Program Tag Wiring Coverage",
                 "status": "PASS" if not unwired else "WARN",
-                "detail": f"{len(wired)}/{len(expected_main)} core SoftHMI tags wired in PLC program"
+                "detail": f"{len(wired)}/{len(expected_main)} profile tags wired in PLC program"
                 + ("" if not unwired else f" ({len(unwired)} published-only, e.g. {', '.join(unwired[:6])})"),
             }
         )
@@ -2574,6 +2983,9 @@ def _cmd_build_ladder(args: argparse.Namespace) -> int:
         axis_name=args.axis,
         backend=args.backend,
         parallel_latch=args.parallel_latch,
+        max_rpm=args.max_rpm,
+        pulses_per_rev=args.pulses_per_rev,
+        ramp_seconds=args.ramp_seconds,
     )
     rc = _finish(proj, args, log)
     if rc == 0 and not args.dry_run:
@@ -2777,7 +3189,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--motor", default="R88M-K20030H-BS2")
     p.add_argument(
         "--profile",
-        choices=["auto", "Standard (HMI_*)", "Test Ladder (Section0)"],
+        choices=["auto", "Standard (HMI_*)", "Test Ladder (Section0)", "3-Servo Sequence"],
         default="auto",
         help="SoftHMI tag profile to audit against (default: auto)",
     )
@@ -2792,11 +3204,24 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("project", help="baseline .smc2 archive (e.g. pruebaplc.smc2)")
     p.add_argument(
         "--template",
-        choices=["3wire", "servo", "3wire-servo"],
+        choices=["3wire", "servo", "3wire-servo", "3servo-sequence"],
         default="3wire-servo",
         help="pure-ladder template to generate (default: 3wire-servo)",
     )
     p.add_argument("--axis", default="MC_Axis000", help="target axis name (default: MC_Axis000)")
+    p.add_argument("--max-rpm", type=float, default=3000.0, help="three-servo maximum speed in RPM")
+    p.add_argument(
+        "--pulses-per-rev",
+        type=float,
+        default=1_048_576.0,
+        help="axis pulses per revolution for 3servo-sequence (default 1048576)",
+    )
+    p.add_argument(
+        "--ramp-seconds",
+        type=float,
+        default=10.0,
+        help="seconds from zero to max RPM; also used for controlled stop/reversal ramps",
+    )
     p.add_argument(
         "--backend",
         choices=["auto", "xml", "ndjson"],
