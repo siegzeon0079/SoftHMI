@@ -128,11 +128,18 @@ $env:QT_QPA_PLATFORM='offscreen'
 .\scripts\build_exe.ps1 -Lite
 .\scripts\build_exe.ps1 -UsbBench
 
+# Compilaciones onedir más rápidas para desarrollo (salida en carpeta; no usar para empaquetar lanzamientos)
+.\scripts\build_exe.ps1 -Dev
+.\scripts\build_exe.ps1 -Lite -Dev
+.\scripts\build_exe.ps1 -UsbBench -Dev
+
 # Empaquetar archivos de lanzamiento verificados en release\
 .\scripts\package_release.ps1
 .\scripts\package_release.ps1 -Lite
 .\scripts\package_release.ps1 -UsbBench
 ```
+
+`-Dev` genera `dist\SoftHMI\SoftHMI.exe`, `dist\SoftHMI-Lite\SoftHMI-Lite.exe` o `dist\SoftHMI-USB\SoftHMI-USB.exe`. Los comandos predeterminados siguen generando ejecutables de un solo archivo para empaquetar lanzamientos.
 
 ---
 

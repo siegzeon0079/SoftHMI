@@ -1,6 +1,7 @@
 param(
     [switch]$Lite,
     [switch]$UsbBench,
+    [switch]$Dev,
     [int]$BuildTimeoutSec = 300,
     [int]$SmokeTimeoutSec = 45
 )
@@ -60,23 +61,32 @@ if ($UsbBench) {
     }
     $specFile = "scripts\SoftHMI-USB.spec"
     $exeName = "SoftHMI-USB.exe"
+    $appName = "SoftHMI-USB"
     $smokeArgs = @("--smoke-test")
-    Write-Host "Building standalone SoftHMI-USB.exe..."
+    $buildDescription = "standalone SoftHMI-USB.exe"
 } elseif ($Lite) {
     $env:SOFTHMI_LITE = "1"
     $specFile = "scripts\SoftHMI.spec"
     $exeName = "SoftHMI-Lite.exe"
+    $appName = "SoftHMI-Lite"
     $smokeArgs = @("--smoke-test", "--no-designer-check")
-    Write-Host "Building standalone SoftHMI-Lite.exe (without Qt Designer)..."
+    $buildDescription = "standalone SoftHMI-Lite.exe (without Qt Designer)"
 } else {
     $env:SOFTHMI_LITE = "0"
     $specFile = "scripts\SoftHMI.spec"
     $exeName = "SoftHMI.exe"
+    $appName = "SoftHMI"
     $smokeArgs = @("--smoke-test")
-    Write-Host "Building standalone SoftHMI.exe..."
+    $buildDescription = "standalone SoftHMI.exe"
 }
 
-$exeTarget = Join-Path "dist" $exeName
+$env:SOFTHMI_ONEDIR = if ($Dev) { "1" } else { "0" }
+$distDir = if ($Dev) { Join-Path "dist" $appName } else { "dist" }
+$exeTarget = Join-Path $distDir $exeName
+$smokeTarget = if ($Dev) { ".\dist\$appName\$exeName" } else { ".\dist\$exeName" }
+if ($Dev) { $buildDescription = "developer onedir $appName" }
+Write-Host "Building $buildDescription..."
+
 if (Test-Path $exeTarget) {
     try {
         $fs = [System.IO.File]::Open(
@@ -87,7 +97,7 @@ if (Test-Path $exeTarget) {
         )
         $fs.Dispose()
     } catch {
-        Write-Error "$exeTarget is currently running or locked. Close SoftHMI first, then re-run .\scripts\build_exe.ps1."
+        Write-Error "$exeTarget is currently running or locked. Close the app first, then re-run .\scripts\build_exe.ps1."
         exit 1
     }
 }
@@ -99,13 +109,19 @@ $buildRes = Invoke-ProcessWithTimeout -FilePath ".venv\Scripts\pyinstaller.exe" 
     -NoNewWindow
 if ($buildRes.ExitCode -ne 0) { exit $buildRes.ExitCode }
 
-$exe = Get-Item "dist\$exeName"
+$exe = Get-Item $exeTarget
 $sizeMb = [math]::Round($exe.Length / 1MB, 2)
-Write-Host "Built $($exe.FullName) ($sizeMb MB) in $($buildRes.ElapsedSec)s"
+if ($Dev) {
+    $bundle = Get-ChildItem -LiteralPath $distDir -File -Recurse | Measure-Object -Property Length -Sum
+    $bundleSizeMb = [math]::Round($bundle.Sum / 1MB, 2)
+    Write-Host "Built onedir $($exe.Directory.FullName) ($bundleSizeMb MB across $($bundle.Count) files; launcher $sizeMb MB) in $($buildRes.ElapsedSec)s"
+} else {
+    Write-Host "Built $($exe.FullName) ($sizeMb MB) in $($buildRes.ElapsedSec)s"
+}
 
-Write-Host "Running headless smoke test on dist\$exeName (timeout ${SmokeTimeoutSec}s)..."
+Write-Host "Running headless smoke test on $smokeTarget (timeout ${SmokeTimeoutSec}s)..."
 $env:QT_QPA_PLATFORM = "offscreen"
-$smokeRes = Invoke-ProcessWithTimeout -FilePath ".\dist\$exeName" `
+$smokeRes = Invoke-ProcessWithTimeout -FilePath $smokeTarget `
     -ArgumentList $smokeArgs `
     -TimeoutSec $SmokeTimeoutSec `
     -Label "Smoke test ($exeName)"

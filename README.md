@@ -130,11 +130,18 @@ $env:QT_QPA_PLATFORM='offscreen'
 .\scripts\build_exe.ps1 -Lite
 .\scripts\build_exe.ps1 -UsbBench
 
+# Faster development onedir builds (folder output; do not use these for release packaging)
+.\scripts\build_exe.ps1 -Dev
+.\scripts\build_exe.ps1 -Lite -Dev
+.\scripts\build_exe.ps1 -UsbBench -Dev
+
 # Package tested release archives into release\
 .\scripts\package_release.ps1
 .\scripts\package_release.ps1 -Lite
 .\scripts\package_release.ps1 -UsbBench
 ```
+
+`-Dev` builds to `dist\SoftHMI\SoftHMI.exe`, `dist\SoftHMI-Lite\SoftHMI-Lite.exe`, or `dist\SoftHMI-USB\SoftHMI-USB.exe`. The default commands above continue to produce single-file executables for release packaging.
 
 ---
 
