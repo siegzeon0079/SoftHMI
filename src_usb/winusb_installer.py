@@ -417,12 +417,17 @@ def revert_driver(
         else close_open_pyusb_transports(vid=dev.vid, pid=dev.pid)
     )
 
-    remove_args = ["/remove-device", instance_id]
+    ps_cmd = (
+        f"& pnputil.exe /remove-device '{instance_id}'; "
+        "if ($LASTEXITCODE -eq 0) { & pnputil.exe /scan-devices } "
+        "else { exit $LASTEXITCODE }"
+    )
+    revert_args = ["-NoProfile", "-NonInteractive", "-Command", ps_cmd]
     _append_log(
         resolved_log,
-        f"START revert_driver instance={instance_id} closed_handles={closed_count} args={remove_args}",
+        f"START revert_driver instance={instance_id} closed_handles={closed_count} args={revert_args}",
     )
-    rc, cancelled, timed_out = runner("pnputil.exe", remove_args, float(timeout_s))
+    rc, cancelled, timed_out = runner("powershell.exe", revert_args, float(timeout_s))
     if cancelled:
         msg = "UAC elevation was cancelled by user."
         _append_log(resolved_log, f"CANCELLED revert_driver (code={rc}): {msg}")
@@ -436,7 +441,7 @@ def revert_driver(
             message=msg,
         )
     if timed_out:
-        msg = f"pnputil /remove-device timed out after {timeout_s:.0f}s."
+        msg = f"Driver revert timed out after {timeout_s:.0f}s."
         _append_log(resolved_log, f"TIMEOUT revert_driver: {msg}")
         return WinUsbInstallResult(
             ok=False,
@@ -448,52 +453,12 @@ def revert_driver(
             message=msg,
         )
     if rc != 0:
-        msg = f"pnputil /remove-device failed with exit code {rc}. See {resolved_log}."
-        _append_log(resolved_log, f"FAILED revert_driver /remove-device (exit={rc})")
+        msg = f"Driver revert failed with exit code {rc}. See {resolved_log}."
+        _append_log(resolved_log, f"FAILED revert_driver (exit={rc})")
         return WinUsbInstallResult(
             ok=False,
             action="revert_driver",
             exit_code=int(rc),
-            cancelled=False,
-            timed_out=False,
-            log_path=resolved_log,
-            message=msg,
-        )
-
-    scan_args = ["/scan-devices"]
-    _append_log(resolved_log, f"RUN revert_driver args={scan_args}")
-    scan_rc, scan_cancelled, scan_timed_out = runner("pnputil.exe", scan_args, float(timeout_s))
-    if scan_cancelled:
-        msg = "Device removed, but UAC elevation for pnputil /scan-devices was cancelled."
-        _append_log(resolved_log, f"CANCELLED revert_driver /scan-devices (code={scan_rc})")
-        return WinUsbInstallResult(
-            ok=False,
-            action="revert_driver",
-            exit_code=ERROR_CANCELLED,
-            cancelled=True,
-            timed_out=False,
-            log_path=resolved_log,
-            message=msg,
-        )
-    if scan_timed_out:
-        msg = f"Device removed, but pnputil /scan-devices timed out after {timeout_s:.0f}s."
-        _append_log(resolved_log, f"TIMEOUT revert_driver /scan-devices: {msg}")
-        return WinUsbInstallResult(
-            ok=False,
-            action="revert_driver",
-            exit_code=int(scan_rc),
-            cancelled=False,
-            timed_out=True,
-            log_path=resolved_log,
-            message=msg,
-        )
-    if scan_rc != 0:
-        msg = f"Device removed, but pnputil /scan-devices failed with exit code {scan_rc}. See {resolved_log}."
-        _append_log(resolved_log, f"FAILED revert_driver /scan-devices (exit={scan_rc})")
-        return WinUsbInstallResult(
-            ok=False,
-            action="revert_driver",
-            exit_code=int(scan_rc),
             cancelled=False,
             timed_out=False,
             log_path=resolved_log,

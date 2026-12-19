@@ -270,12 +270,13 @@ def test_revert_driver_flows(tmp_path: Path) -> None:
 
     res = revert_driver(dev, log_path=log_path, runner=_ok_runner)
     assert res.ok is True
-    assert calls == [
-        ("pnputil.exe", ["/remove-device", dev.instance_id]),
-        ("pnputil.exe", ["/scan-devices"]),
-    ]
+    assert len(calls) == 1
+    assert calls[0][0] == "powershell.exe"
+    assert calls[0][1][:3] == ["-NoProfile", "-NonInteractive", "-Command"]
+    assert f"'{dev.instance_id}'" in calls[0][1][3]
+    assert "/remove-device" in calls[0][1][3] and "/scan-devices" in calls[0][1][3]
 
-    # Cancel during /remove-device must NOT call /scan-devices
+    # Single-UAC cancel
     calls.clear()
 
     def _cancel_runner(exe: str, args: list[str], _t: float) -> tuple[int, bool, bool]:
@@ -287,18 +288,24 @@ def test_revert_driver_flows(tmp_path: Path) -> None:
     assert res_cancel.cancelled is True
     assert len(calls) == 1
 
-    # Timeout during /scan-devices
-    step = {"i": 0}
-
-    def _scan_timeout(_exe: str, _args: list[str], _t: float) -> tuple[int, bool, bool]:
-        step["i"] += 1
-        if step["i"] == 1:
-            return 0, False, False
-        return 0x102, False, True
-
-    res_to = revert_driver(dev, log_path=log_path, timeout_s=3.0, runner=_scan_timeout)
+    # Timeout
+    res_to = revert_driver(
+        dev,
+        log_path=log_path,
+        timeout_s=3.0,
+        runner=lambda _e, _a, _t: (0x102, False, True),
+    )
     assert res_to.ok is False
     assert res_to.timed_out is True
+
+    # Non-zero exit code
+    res_err = revert_driver(
+        dev,
+        log_path=log_path,
+        runner=lambda _e, _a, _t: (5, False, False),
+    )
+    assert res_err.ok is False
+    assert res_err.exit_code == 5
 
 
 def test_cli_bind_and_revert_subcommands(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
