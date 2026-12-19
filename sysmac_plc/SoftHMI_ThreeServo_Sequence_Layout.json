@@ -3,6 +3,29 @@
   "connection_backend": "native_cip",
   "sim_mode": true,
   "simulation_model": "three_servo_sequence",
+  "axes": [
+    {
+      "axis_id": "MC_Axis000",
+      "axis_number": 0,
+      "tag_prefix": "",
+      "ecat_node": 1,
+      "pulses_per_rev": 1048576
+    },
+    {
+      "axis_id": "MC_Axis001",
+      "axis_number": 1,
+      "tag_prefix": "Ax1_",
+      "ecat_node": 2,
+      "pulses_per_rev": 1048576
+    },
+    {
+      "axis_id": "MC_Axis002",
+      "axis_number": 2,
+      "tag_prefix": "Ax2_",
+      "ecat_node": 3,
+      "pulses_per_rev": 1048576
+    }
+  ],
   "tag_profile": "Standard (HMI_*)",
   "display_unit": "pls",
   "pulses_per_rev": 1048576,
