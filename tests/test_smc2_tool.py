@@ -203,3 +203,284 @@ def test_smc2_tool_rejects_oversized_xml_members(tmp_path: Path) -> None:
         st.Project(big_total)
     problems_total = st.verify_archive(big_total)
     assert len(problems_total) == 1 and "100 MB" in problems_total[0]
+
+
+@pytest.fixture()
+def ladder_project(tmp_path: Path) -> Path:
+    path = tmp_path / "ladder_base.smc2"
+    glob = _xml(
+        "VAR_GLOBAL",
+        [
+            _var("MC_Axis000", "_sAXIS_REF", "VAR_GLOBAL", const="true"),
+            (
+                '    <Variable DataTypeName="BOOL" Name="_EC_PDActive" Address="" Length="" Retained="false" '
+                'InitialValue="" Comment="" NetworkPublication="NoPublication" IsReadOnlyNetwork="false" '
+                'Edge="NoEdge" Id="00000000-0000-0000-0000-000000000099" Order="" '
+                'IsControllerVariable="true" IsReadOnly="true" IsConstant="false" Group="VAR_GLOBAL" '
+                'IsAddedInOnlineEdit="false" InitialValueArrayLength="" />'
+            ),
+        ],
+    )
+    loc = _xml(
+        "VAR",
+        [
+            _var("pwr1", "MC_Power", "VAR"),
+            _var("MC_Axis000", "_sAXIS_REF", "VAR_EXTERNAL", const="true"),
+        ],
+    )
+    section = (
+        '\ufeff<?xml version="1.0" encoding="utf-8"?>'
+        '<LadderDiagram xmlns:i="http://www.w3.org/2001/XMLSchema-instance" '
+        'xmlns:z="http://schemas.microsoft.com/2003/10/Serialization/">'
+        "<ConsecutiveLastId>4cf346b7-0d54-4783-8f41-8d8300000002</ConsecutiveLastId>"
+        '<Elements z:Size="0" /><ReduceSizeFormat /></LadderDiagram>'
+    )
+    meta = '<?xml version="1.0" encoding="utf-8"?><data><SectionUsingMCOrMcr>true</SectionUsingMCOrMcr></data>'
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("sol/globals.xml", glob.encode("utf-8"))
+        zf.writestr("sol/prog.xml", loc.encode("utf-8"))
+        zf.writestr("sol/section.xml", section.encode("utf-8"))
+        zf.writestr("sol/meta.xml", meta.encode("utf-8"))
+    return path
+
+
+def test_sync_var_external_mirrors_globals_and_excludes_ec_system(ladder_project: Path, tmp_path: Path) -> None:
+    tsv_path = tmp_path / "ext_vars.tsv"
+    tsv_path.write_text(
+        "Name\tData Type\tInitial Value\tAT\tRetain\tConstant\tNetwork Publish\tComment\n"
+        "HMI_Btn_Start\tBOOL\tFALSE\t\tFALSE\tFALSE\tPublish Only\tstart\n"
+        "HMI_Sts_Run\tBOOL\tFALSE\t\tFALSE\tFALSE\tPublish Only\trun\n",
+        encoding="utf-8",
+    )
+    out = tmp_path / "ext_out.smc2"
+    assert st.main(["sync", str(ladder_project), "--tsv", str(tsv_path), "--scope", "all", "-o", str(out)]) == 0
+    assert st.verify_archive(out) == []
+
+    after = st.Project(out)
+    ext_vars = {v.name: v for v in after.local_tables()[0].vars if v.group == "VAR_EXTERNAL"}
+    assert "HMI_Btn_Start" in ext_vars
+    assert "HMI_Sts_Run" in ext_vars
+    assert ext_vars["HMI_Btn_Start"].publication == "NoPublication"
+    assert "_EC_PDActive" not in ext_vars
+
+
+def test_ladder_builder_invariants() -> None:
+    import xml.etree.ElementTree as ET
+
+    lb = st.LadderBuilder()
+    lb.add_series_rung(
+        "Start Latch",
+        [("HMI_Btn_Start", False), ("HMI_Btn_Stop", True)],
+        "HMI_Sts_Run",
+        set_coil=True,
+    )
+    lb.add_fb_rung(
+        "Reset",
+        [("HMI_Cmd_Reset", False, True)],
+        "MC_Reset",
+        "fbReset",
+        in_pins=[("Axis", "_sAXIS_REF", "MC_Axis000")],
+        out_pins=[
+            ("Axis", "_sAXIS_REF", "MC_Axis000"),
+            ("Busy", "BOOL", "rst_Busy"),
+            ("Error", "BOOL", "rst_Err"),
+            ("ErrorID", "WORD", "rst_ErrID"),
+        ],
+        out_coil_var="rst_Done",
+        in_power_pin="Execute",
+        out_power_pin="Done",
+    )
+    lb.add_move_rung("Pos Telemetry", "MC_Axis000.Act.Pos", "HMI_Act_Pos", "LREAL")
+
+    xml_str = lb.to_xml()
+    root = ET.fromstring(xml_str)
+    xsi = "{http://www.w3.org/2001/XMLSchema-instance}type"
+    z_ns = "{http://schemas.microsoft.com/2003/10/Serialization/}"
+
+    assert root.find("ReduceSizeFormat") is not None
+
+    # First empty Comment must be z:Id="3" with no text; all subsequent empty Comments z:Ref="3"
+    empty_comments = [c for c in root.iter("Comment") if (c.text or "") == "" and c.attrib.get(f"{xsi.split('}')[0][1:]}}}nil") != "true" or f"{z_ns}Ref" in c.attrib or f"{z_ns}Id" in c.attrib]
+    id3 = [c for c in empty_comments if c.attrib.get(f"{z_ns}Id") == "3"]
+    assert len(id3) == 1
+    assert (id3[0].text or "") == ""
+    assert all(
+        c.attrib.get(f"{z_ns}Ref") == "3"
+        for c in empty_comments
+        if c is not id3[0] and f"{z_ns}Ref" in c.attrib
+    )
+
+    # Check z:Size = N_elements + N_edges and sequential GUIDs < ConsecutiveLastId
+    last_id = root.findtext("ConsecutiveLastId") or ""
+    rungs = [el for el in root.find("Elements") if el.attrib.get(xsi) == "Rung"]
+    assert len(rungs) == 3
+    for rung in rungs:
+        rung_id = rung.findtext("Id") or ""
+        assert rung_id < last_id
+        els = rung.find("Elements")
+        n_elements = len(list(els))
+        n_edges = sum(
+            1
+            for e in els.iter("ConnectionPointEdge")
+            if e.attrib.get("{http://www.w3.org/2001/XMLSchema-instance}nil") != "true"
+        )
+        assert int(els.attrib[f"{z_ns}Size"]) == n_elements + n_edges
+
+
+@pytest.mark.parametrize(
+    ("template", "expected_rungs", "expected_pub"),
+    [
+        ("3wire", 4, 5),
+        ("servo", 23, 48),
+        ("3wire-servo", 27, 53),
+    ],
+)
+def test_build_ladder_templates_and_section_mc_mcr(
+    ladder_project: Path,
+    tmp_path: Path,
+    template: str,
+    expected_rungs: int,
+    expected_pub: int,
+) -> None:
+    import xml.etree.ElementTree as ET
+
+    out = tmp_path / f"out_{template}.smc2"
+    rc = st.main(["build-ladder", str(ladder_project), "-o", str(out), "--template", template])
+    assert rc == 0
+    assert st.verify_archive(out) == []
+
+    proj = st.Project(out)
+    pub_vars = [v for v in proj.global_table().vars if v.publication != "NoPublication"]
+    assert len(pub_vars) == expected_pub
+
+    meta_txt = proj.data["sol/meta.xml"].decode("utf-8-sig")
+    assert "<SectionUsingMCOrMcr>false</SectionUsingMCOrMcr>" in meta_txt
+
+    raw_sec = proj.data["sol/section.xml"]
+    assert raw_sec.startswith(b"\xef\xbb\xbf")
+    root = ET.fromstring(raw_sec.decode("utf-8-sig"))
+    xsi = "{http://www.w3.org/2001/XMLSchema-instance}type"
+    rungs = [el for el in root.find("Elements") if el.attrib.get(xsi) == "Rung"]
+    assert len(rungs) == expected_rungs
+
+    ext_names = {v.name for v in proj.local_tables()[0].vars if v.group == "VAR_EXTERNAL"}
+    assert "_EC_PDActive" not in ext_names
+
+    if template in ("servo", "3wire-servo"):
+        audit_rows = st.audit_project(out, profile="auto")
+        pub_row = next(r for r in audit_rows if r["check"].startswith("SoftHMI Published Globals"))
+        assert pub_row["status"] == "PASS"
+        assert "48/48 tags published" in pub_row["detail"]
+
+
+def test_ndjson_ladder_builder_and_parallel_or_vls() -> None:
+    nb = st.NdjsonLadderBuilder()
+    nb.add_parallel_or_rung(
+        "3-Wire Seal-In",
+        [[("HMI_Btn_Start", False)], [("HMI_Sts_Run", False)]],
+        "HMI_Sts_Run",
+        post_contacts=[("HMI_Btn_Stop", True), ("HMI_Sts_Fault", True)],
+    )
+    nb.add_fb_rung(
+        "Power",
+        [("HMI_Sts_Lock1", False)],
+        "MC_Power",
+        "pwr1",
+        in_pins=[("Axis", "_sAXIS_REF", "MC_Axis000")],
+        out_pins=[("Axis", "_sAXIS_REF", "MC_Axis000")],
+        out_coil_var="HMI_Sts_ServoOn",
+        in_power_pin="Enable",
+        out_power_pin="Status",
+    )
+    nb.add_move_rung("Pos", "MC_Axis000.Act.Pos", "HMI_Act_Pos", "LREAL")
+
+    rungs = st.NdjsonLadderBuilder.parse_ndjson(nb.to_ndjson())
+    assert len(rungs) == 3
+    r0 = rungs[0]
+    assert r0["VLs"] == [{"X": 0, "Y1": 0, "Y2": 1}, {"X": 1, "Y1": 0, "Y2": 1}]
+    assert r0["LRI"]["H"] == 2
+    coords = {(c["V"], c["X"], c["Y"]) for c in r0["CLs"]}
+    assert ("HMI_Btn_Start", 0, 0) in coords
+    assert ("HMI_Sts_Run", 0, 1) in coords
+    assert ("HMI_Btn_Stop", 1, 0) in coords
+    assert ("HMI_Sts_Fault", 2, 0) in coords
+    assert ("HMI_Sts_Run", 3, 0) in coords
+
+
+def test_v130_xml_parallel_or_connection_invariants() -> None:
+    import xml.etree.ElementTree as ET
+
+    lb = st.LadderBuilder()
+    lb.add_parallel_or_rung(
+        "Parallel OR Test",
+        [[("HMI_Btn_Start", False)], [("HMI_Sts_Run", False)]],
+        "HMI_Sts_Run",
+        post_contacts=[("HMI_Btn_Stop", True)],
+    )
+    root = ET.fromstring(lb.to_xml())
+    xsi = "{http://www.w3.org/2001/XMLSchema-instance}type"
+    z_ns = "{http://schemas.microsoft.com/2003/10/Serialization/}"
+    rungs = [el for el in root.find("Elements") if el.attrib.get(xsi) == "Rung"]
+    assert len(rungs) == 1
+    els = rungs[0].find("Elements")
+    assert any(c.attrib.get(xsi) == "Connection" for c in els)
+    n_elements = len(list(els))
+    n_edges = sum(
+        1
+        for e in els.iter("ConnectionPointEdge")
+        if e.attrib.get("{http://www.w3.org/2001/XMLSchema-instance}nil") != "true"
+    )
+    assert int(els.attrib[f"{z_ns}Size"]) == n_elements + n_edges
+
+
+def test_slwd_patching_and_ndjson_build_ladder(tmp_path: Path) -> None:
+    slwd_path = tmp_path / "v150_slwd.smc2"
+    slwd_globals = (
+        "[SLWD version=1.0]\n"
+        "_EN=Variables\n"
+        "+GN=VAR_GLOBAL\n"
+        "MC_Axis000\t_sAXIS_REF\t\t\tFALSE\tTRUE\tNoPublication\t\n"
+    )
+    slwd_locals = (
+        "[SLWD version=1.0]\n"
+        "_EN=Variables\n"
+        "+GN=VAR\n"
+        "pwr1\tMC_Power\t\t\tFALSE\tFALSE\tNoPublication\t\n"
+        "+GN=VAR_EXTERNAL\n"
+        "MC_Axis000\t_sAXIS_REF\t\t\tFALSE\tTRUE\tNoPublication\t\n"
+    )
+    init_ndjson = '{"CMT":"","LRI":{"X":0,"Y":0,"H":1},"RRI":{"X":1,"Y":0,"H":1},"CLs":[],"VLs":[]}\n'
+    with zipfile.ZipFile(slwd_path, "w") as zf:
+        zf.writestr("sol/globals.slwd", slwd_globals.encode("utf-8"))
+        zf.writestr("sol/prog.slwd", slwd_locals.encode("utf-8"))
+        zf.writestr("sol/section.xml", init_ndjson.encode("utf-8"))
+
+    out = tmp_path / "v150_out.smc2"
+    rc = st.main(
+        [
+            "build-ladder",
+            str(slwd_path),
+            "-o",
+            str(out),
+            "--template",
+            "3wire-servo",
+            "--parallel-latch",
+        ]
+    )
+    assert rc == 0
+    assert st.verify_archive(out) == []
+
+    after = st.Project(out)
+    rungs = st.NdjsonLadderBuilder.parse_ndjson(after.data["sol/section.xml"].decode("utf-8"))
+    assert len(rungs) == 25  # 2 parallel-latch 3-wire rungs + 23 servo rungs
+    assert rungs[0]["VLs"] == [{"X": 0, "Y1": 0, "Y2": 1}, {"X": 1, "Y1": 0, "Y2": 1}]
+
+    gvars = st.parse_slwd_variables(after.data["sol/globals.slwd"].decode("utf-8"))
+    gnames = {v["Name"] for v in gvars}
+    assert {"HMI_Btn_Start", "HMI_Cmd_ServoOn", "HMI_Act_Pos"} <= gnames
+
+    lvars = st.parse_slwd_variables(after.data["sol/prog.slwd"].decode("utf-8"))
+    ext_names = {v["Name"] for v in lvars if v["Group"] == "VAR_EXTERNAL"}
+    assert {"HMI_Btn_Start", "HMI_Cmd_ServoOn", "MC_Axis000"} <= ext_names
+
+

@@ -21,6 +21,7 @@ hidden_imports = [
     "g5_usb_direct",
     "plc_usb_direct",
     "usb_direct_dialog",
+    "winusb_installer",
     "usb",
     "usb.core",
     "usb.util",
@@ -76,6 +77,10 @@ try:
         usb_binaries.append((str(_libusb_dll), "."))
 except Exception:
     pass
+
+_wdi_simple = repo_root / "third_party" / "libwdi" / "wdi-simple.exe"
+if _wdi_simple.is_file():
+    usb_binaries.append((str(_wdi_simple), "third_party/libwdi"))
 
 a = Analysis(
     [str(repo_root / "usb_bench_main.py")],

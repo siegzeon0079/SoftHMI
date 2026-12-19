@@ -63,6 +63,14 @@ from usb_transport import (
     resolve_usb_backend_and_target,
     unwrap_usb_transport,
 )
+from winusb_installer import (
+    WinUsbInstallResult,
+    bind_winusb,
+    can_revert_driver,
+    is_hvci_blocked,
+    needs_winusb,
+    revert_driver,
+)
 
 
 class _UsbOperationThread(QThread):
@@ -345,6 +353,10 @@ class UsbDirectDialog(QDialog):
         self.btn_read_plc_ip = QPushButton(t("dlg.usb_direct.read_plc_ip"))
         self.btn_copy_ip_hmi = QPushButton(t("dlg.usb_direct.copy_ip_hmi"))
         self.btn_copy_ip_hmi.setEnabled(False)
+        self.btn_bind_winusb = QPushButton(t("dlg.usb_direct.bind_winusb"))
+        self.btn_bind_winusb.setEnabled(False)
+        self.btn_revert_driver = QPushButton(t("dlg.usb_direct.revert_driver"))
+        self.btn_revert_driver.setEnabled(False)
         for idx_b, b in enumerate(
             (
                 self.btn_refresh,
@@ -357,6 +369,13 @@ class UsbDirectDialog(QDialog):
         ):
             btn_grid.addWidget(b, idx_b // 3, idx_b % 3)
         dev_lay.addLayout(btn_grid)
+
+        drv_row = QHBoxLayout()
+        drv_row.setSpacing(6)
+        drv_row.addWidget(self.btn_bind_winusb)
+        drv_row.addWidget(self.btn_revert_driver)
+        drv_row.addStretch(1)
+        dev_lay.addLayout(drv_row)
 
         cn1_grid = QGridLayout()
         cn1_grid.setSpacing(6)
@@ -559,6 +578,9 @@ class UsbDirectDialog(QDialog):
         self.btn_plc_status.clicked.connect(self._on_plc_status_clicked)
         self.btn_read_plc_ip.clicked.connect(self._on_read_plc_ip_clicked)
         self.btn_copy_ip_hmi.clicked.connect(self._on_copy_ip_hmi_clicked)
+        self.btn_bind_winusb.clicked.connect(self._on_bind_winusb_clicked)
+        self.btn_revert_driver.clicked.connect(self._on_revert_driver_clicked)
+        self.tbl_devices.itemSelectionChanged.connect(self._sync_winusb_buttons)
         self.btn_disable_cn1.clicked.connect(self._on_disable_cn1_clicked)
         self.btn_restore_snapshot.clicked.connect(self._on_restore_snapshot_clicked)
         self.btn_compare_smc2.clicked.connect(self._on_compare_smc2_clicked)
@@ -633,6 +655,8 @@ class UsbDirectDialog(QDialog):
         self.btn_plc_status.setText(t("dlg.usb_direct.plc_status", lang=lang))
         self.btn_read_plc_ip.setText(t("dlg.usb_direct.read_plc_ip", lang=lang))
         self.btn_copy_ip_hmi.setText(t("dlg.usb_direct.copy_ip_hmi", lang=lang))
+        self.btn_bind_winusb.setText(t("dlg.usb_direct.bind_winusb", lang=lang))
+        self.btn_revert_driver.setText(t("dlg.usb_direct.revert_driver", lang=lang))
         self.btn_disable_cn1.setText(t("dlg.usb_direct.disable_cn1", lang=lang))
         self.btn_restore_snapshot.setText(t("dlg.usb_direct.restore_snapshot", lang=lang))
         self.btn_compare_smc2.setText(t("dlg.usb_direct.compare_smc2", lang=lang))
@@ -715,8 +739,11 @@ class UsbDirectDialog(QDialog):
         if busy:
             self.btn_usb_jog_rev.setEnabled(False)
             self.btn_usb_jog_fwd.setEnabled(False)
+            self.btn_bind_winusb.setEnabled(False)
+            self.btn_revert_driver.setEnabled(False)
         else:
             self._sync_usb_jog_controls()
+            self._sync_winusb_buttons()
         self.btn_copy_ip_hmi.setEnabled((not busy) and bool(self._last_recovered_plc_ip))
         self.btn_cancel_op.setEnabled(busy)
         self.progress_bar.setVisible(busy)
@@ -1195,6 +1222,96 @@ class UsbDirectDialog(QDialog):
             self.lbl_op_status.setText(
                 t("dlg.usb_direct.hotplug_detected", count=len(self._devices))
             )
+        self._sync_winusb_buttons()
+
+    def _sync_winusb_buttons(self) -> None:
+        busy = self._worker is not None and self._worker.isRunning()
+        dev = self._selected_device()
+        is_mock = self.chk_mock_bench.isChecked()
+        allow_bind = (not busy) and (not is_mock) and dev is not None and needs_winusb(dev)
+        allow_revert = (not busy) and (not is_mock) and dev is not None and can_revert_driver(dev)
+        self.btn_bind_winusb.setEnabled(allow_bind)
+        self.btn_revert_driver.setEnabled(allow_revert)
+        if allow_bind and dev is not None and is_hvci_blocked(dev):
+            self.btn_bind_winusb.setStyleSheet(
+                "background: #92400e; color: #fef3c7; font-weight: 700; border: 1px solid #f59e0b;"
+            )
+            self.btn_bind_winusb.setToolTip(
+                f"Code {dev.problem_code}: Click to bind Microsoft inbox WinUSB.sys via elevated libwdi."
+            )
+        else:
+            self.btn_bind_winusb.setStyleSheet("")
+            self.btn_bind_winusb.setToolTip("")
+
+    @Slot()
+    def _on_bind_winusb_clicked(self) -> None:
+        dev = self._require_selected_device()
+        if dev is None or self.chk_mock_bench.isChecked():
+            return
+        reply = QMessageBox.question(
+            self,
+            t("dlg.usb_direct.bind_winusb"),
+            t(
+                "dlg.usb_direct.bind_winusb_confirm",
+                name=dev.friendly_name,
+                vid=f"0x{dev.vid:04X}",
+                pid=f"0x{dev.pid:04X}",
+            ),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+
+        def _work(
+            progress_cb: Callable[[int, int, str], None], cancel_check: Callable[[], bool]
+        ) -> WinUsbInstallResult:
+            if cancel_check():
+                raise UsbOperationCancelledError("WinUSB bind cancelled.")
+            progress_cb(0, 0, t("dlg.usb_direct.bind_winusb"))
+            return bind_winusb(dev)
+
+        def _done(res: WinUsbInstallResult) -> None:
+            self.txt_output.setPlainText(f"{res.message}\nLog: {res.log_path}")
+            self.lbl_op_status.setText(res.message)
+            self.refresh_devices()
+
+        self._start_async_op("Bind WinUSB", _work, _done)
+
+    @Slot()
+    def _on_revert_driver_clicked(self) -> None:
+        dev = self._require_selected_device()
+        if dev is None or self.chk_mock_bench.isChecked():
+            return
+        reply = QMessageBox.question(
+            self,
+            t("dlg.usb_direct.revert_driver"),
+            t(
+                "dlg.usb_direct.revert_driver_confirm",
+                name=dev.friendly_name,
+                vid=f"0x{dev.vid:04X}",
+                pid=f"0x{dev.pid:04X}",
+            ),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+
+        def _work(
+            progress_cb: Callable[[int, int, str], None], cancel_check: Callable[[], bool]
+        ) -> WinUsbInstallResult:
+            if cancel_check():
+                raise UsbOperationCancelledError("Driver revert cancelled.")
+            progress_cb(0, 0, t("dlg.usb_direct.revert_driver"))
+            return revert_driver(dev)
+
+        def _done(res: WinUsbInstallResult) -> None:
+            self.txt_output.setPlainText(f"{res.message}\nLog: {res.log_path}")
+            self.lbl_op_status.setText(res.message)
+            self.refresh_devices()
+
+        self._start_async_op("Revert USB Driver", _work, _done)
 
     @Slot()
     def _on_hotplug_tick(self) -> None:

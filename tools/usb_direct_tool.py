@@ -32,6 +32,12 @@ from usb_transport import (
     make_usb_trace_path,
     resolve_usb_backend_and_target,
 )
+from winusb_installer import (
+    bind_winusb,
+    can_revert_driver,
+    needs_winusb,
+    revert_driver,
+)
 
 
 def run_cli(
@@ -129,6 +135,14 @@ def run_cli(
         help="Explicitly unlock USB writes (only after Phase 13.6 trace verification)",
     )
 
+    p_bind = sub.add_parser("bind-winusb")
+    p_bind.add_argument("--pid", default="", help="Optional hex PID filter (e.g. 0x0085, 0x005B, 0x004E)")
+    p_bind.add_argument("--wdi-path", default="", help="Optional explicit path to wdi-simple.exe")
+    p_bind.add_argument("--expected-sha256", default="", help="Optional expected SHA-256 hex digest")
+
+    p_revert = sub.add_parser("revert-driver")
+    p_revert.add_argument("--pid", default="", help="Optional hex PID filter (e.g. 0x0085, 0x005B, 0x004E)")
+
     for p_sub in (p_probe, p_g5_info, p_g5_dump, p_plc, p_plc_ip, p_cn1, p_restore, p_tcap, p_f_cn1, p_clone):
         p_sub.add_argument(
             "--trace",
@@ -202,6 +216,40 @@ def run_cli(
                     f"attr=0x{ep['attributes']:02X} mps={ep['max_packet_size']}"
                 )
         return 0
+
+    if args.cmd in ("bind-winusb", "revert-driver"):
+        pid_filter: int | None = None
+        if args.pid:
+            try:
+                pid_filter = int(args.pid, 0)
+            except ValueError:
+                print(f"[ERROR] Invalid --pid value: {args.pid!r}", file=sys.stderr)
+                return 1
+        candidates = [d for d in devices if pid_filter is None or d.pid == pid_filter]
+        if args.cmd == "bind-winusb":
+            dev = next((d for d in candidates if needs_winusb(d)), candidates[0] if candidates else None)
+        else:
+            dev = next((d for d in candidates if can_revert_driver(d)), candidates[0] if candidates else None)
+        if dev is None:
+            print(f"No matching Omron USB device found for '{args.cmd}'.", file=sys.stderr)
+            return 1
+        try:
+            if args.cmd == "bind-winusb":
+                res = bind_winusb(
+                    dev,
+                    wdi_path=Path(args.wdi_path) if args.wdi_path else None,
+                    expected_sha256=args.expected_sha256 or None,
+                )
+            else:
+                res = revert_driver(dev)
+        except Exception as exc:
+            print(f"[ERROR] {exc}", file=sys.stderr)
+            return 1
+        print(res.message)
+        print(f"Log: {res.log_path}")
+        if res.cancelled:
+            return 2
+        return 0 if res.ok else 1
 
     target = args.target
     if not target:

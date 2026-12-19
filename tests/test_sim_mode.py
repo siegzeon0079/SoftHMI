@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -44,7 +45,11 @@ def wait_until(app: QApplication, predicate, timeout_s: float = 3.5, desc: str =
 def main() -> int:
     app = QApplication.instance() or QApplication(sys.argv)
     app.setStyle("Fusion")
-    ctrl = SoftHMIController(save_on_exit=False)
+    tmp_cfg_dir = tempfile.TemporaryDirectory(prefix="softhmi_sim_test_")
+    ctrl = SoftHMIController(
+        save_on_exit=False,
+        config_path=Path(tmp_cfg_dir.name) / "softhmi_config.json",
+    )
     app.aboutToQuit.connect(ctrl.shutdown)
 
     created_csv: Path | None = None
@@ -577,6 +582,7 @@ def main() -> int:
         return 0
     finally:
         ctrl.shutdown()
+        tmp_cfg_dir.cleanup()
         if created_csv is not None and created_csv.exists():
             created_csv.unlink(missing_ok=True)
         if created_png is not None and created_png.exists():

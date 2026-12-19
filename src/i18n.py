@@ -354,6 +354,17 @@ CATALOGS: dict[str, dict[str, str]] = {
         "dlg.usb_direct.trace_log": "Hex/IOCTL Trace Log",
         "dlg.usb_direct.trace_active": "USB trace logging to {path}",
         "dlg.usb_direct.trace_off": "USB trace logging disabled.",
+        "dlg.usb_direct.bind_winusb": "Bind WinUSB (1-Click)",
+        "dlg.usb_direct.revert_driver": "Revert to Omron Driver",
+        "dlg.usb_direct.bind_winusb_confirm": (
+            "Bind Microsoft inbox WinUSB.sys to {name} ({vid}:{pid}) using elevated wdi-simple.exe?\n\n"
+            "This triggers one UAC prompt and keeps Windows Core Isolation ON. "
+            "Close CX-Drive / Sysmac Studio first."
+        ),
+        "dlg.usb_direct.revert_driver_confirm": (
+            "Remove WinUSB binding from {name} ({vid}:{pid}) and rescan hardware via elevated pnputil?\n\n"
+            "Windows will reclaim the previously installed Omron driver (PTUDS7 / NSX_CUSB)."
+        ),
         "btn.fins_diag": "FINS Info",
         "dlg.fins_diag.title": "Omron FINS/UDP PLC Diagnostics",
         "dlg.fins_diag.refresh": "Read CPU Status && Log",
@@ -707,6 +718,17 @@ CATALOGS: dict[str, dict[str, str]] = {
         "dlg.usb_direct.trace_log": "Registro Traza Hex/IOCTL",
         "dlg.usb_direct.trace_active": "Registrando traza USB en {path}",
         "dlg.usb_direct.trace_off": "Registro de traza USB deshabilitado.",
+        "dlg.usb_direct.bind_winusb": "Vincular WinUSB (1 Clic)",
+        "dlg.usb_direct.revert_driver": "Revertir a Driver Omron",
+        "dlg.usb_direct.bind_winusb_confirm": (
+            "¿Vincular el driver integrado WinUSB.sys de Microsoft a {name} ({vid}:{pid}) con wdi-simple.exe elevado?\n\n"
+            "Esto solicitará una confirmación UAC manteniendo el Aislamiento del Núcleo activo. "
+            "Cierre CX-Drive / Sysmac Studio primero."
+        ),
+        "dlg.usb_direct.revert_driver_confirm": (
+            "¿Quitar WinUSB de {name} ({vid}:{pid}) y reescanear dispositivos mediante pnputil elevado?\n\n"
+            "Windows volverá a asociar el driver Omron instalado previamente (PTUDS7 / NSX_CUSB)."
+        ),
         "btn.fins_diag": "FINS PLC",
         "dlg.fins_diag.title": "Diagnóstico PLC FINS/UDP Omron",
         "dlg.fins_diag.refresh": "Leer Estado CPU y Registro",

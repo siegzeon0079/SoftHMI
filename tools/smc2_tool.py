@@ -33,12 +33,14 @@ from __future__ import annotations
 
 import argparse
 import html
+import json
 import re
 import sys
 import uuid
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from xml.etree.ElementTree import Element as XmlElement  # noqa: S405
 
@@ -395,7 +397,205 @@ def op_publish(proj: Project, names: list[str], publish_value: str) -> list[str]
     return log
 
 
-def op_sync(proj: Project, rows: list[dict[str, str]], publish_value: str) -> list[str]:
+def _new_external_element(
+    name: str,
+    dtype: str,
+    comment: str = "",
+    *,
+    constant: bool = False,
+    template: str | None = None,
+    var_id: str | None = None,
+) -> str:
+    new_id = var_id or str(uuid.uuid4())
+    if template:
+        updates = {
+            "DataTypeName": dtype,
+            "Name": name,
+            "Address": "",
+            "Length": "",
+            "Retained": "false",
+            "InitialValue": "",
+            "Comment": comment,
+            "NetworkPublication": "NoPublication",
+            "IsReadOnlyNetwork": "false",
+            "Edge": "NoEdge",
+            "Id": new_id,
+            "Order": "",
+            "IsControllerVariable": "false",
+            "IsReadOnly": "false",
+            "IsConstant": str(constant).lower(),
+            "Group": "VAR_EXTERNAL",
+            "IsAddedInOnlineEdit": "false",
+            "InitialValueArrayLength": "",
+        }
+        elem = template
+        for key, value in updates.items():
+            pattern = re.compile(rf'(\b{key}=")[^"]*(")')
+            if pattern.search(elem):
+                val = _attr(value)
+                elem = pattern.sub(lambda m, v=val: m.group(1) + v + m.group(2), elem, count=1)
+        return elem
+    return (
+        f'<Variable DataTypeName="{_attr(dtype)}" Name="{_attr(name)}" Address="" Length="" '
+        f'Retained="false" InitialValue="" Comment="{_attr(comment)}" '
+        f'NetworkPublication="NoPublication" IsReadOnlyNetwork="false" Edge="NoEdge" '
+        f'Id="{new_id}" Order="" IsControllerVariable="false" IsReadOnly="false" '
+        f'IsConstant="{str(constant).lower()}" Group="VAR_EXTERNAL" IsAddedInOnlineEdit="false" '
+        f'InitialValueArrayLength="" />'
+    )
+
+
+def _collect_ladder_variables(proj: Project) -> set[str]:
+    """Return lowercase base variable names referenced in any LadderDiagram XML in ``proj``."""
+    names: set[str] = set()
+    for info in proj.infos:
+        if not info.filename.lower().endswith(".xml"):
+            continue
+        raw = proj.edited.get(info.filename, proj.data[info.filename])
+        txt = raw.decode("utf-8-sig", errors="ignore")
+        if "<LadderDiagram" not in txt:
+            continue
+        try:
+            root = _safe_xml_fromstring(raw)
+        except ET.ParseError:
+            continue
+        for el in root.findall(".//Variable"):
+            val = (el.text or "").strip()
+            if val:
+                base = val.split(".", 1)[0].split("[", 1)[0].strip()
+                if base:
+                    names.add(base.lower())
+    return names
+
+
+def _sync_var_external(
+    proj: Project,
+    target_names: set[str] | None = None,
+    *,
+    local_entry: str | None = None,
+) -> list[str]:
+    """Mirror user ``VAR_GLOBAL`` variables into ``Program0``'s ``VAR_EXTERNAL`` group.
+
+    Excludes system ``_EC_*`` / controller variables (``is_system`` or leading ``_``).
+    """
+    log: list[str] = []
+    gtable = proj.global_table()
+    ltables = proj.local_tables()
+    if not ltables:
+        raise Smc2Error("No POU local variable table found for VAR_EXTERNAL sync.")
+
+    if local_entry is not None:
+        lt = next((t for t in ltables if t.entry == local_entry), None)
+        if lt is None:
+            raise Smc2Error(f"Local variable table '{local_entry}' not found.")
+    else:
+        lt = next((t for t in ltables if "VAR_EXTERNAL" in t.text), ltables[0])
+
+    used_ids = _collect_existing_ids(proj)
+    globals_by_name: dict[str, Var] = {
+        v.name.lower(): v
+        for v in gtable.vars
+        if not v.is_system and not v.name.startswith("_")
+    }
+    existing_local = {v.name.lower(): v for v in lt.vars}
+
+    wanted_lower: set[str] = set()
+    if target_names:
+        wanted_lower |= {n.lower() for n in target_names}
+    wanted_lower |= _collect_ladder_variables(proj)
+
+    to_add: list[Var] = []
+    for key in sorted(wanted_lower):
+        if key.startswith("_ec_") or key.startswith("_"):
+            continue
+        gvar = globals_by_name.get(key)
+        if gvar is None:
+            continue
+        if key in existing_local:
+            continue
+        to_add.append(gvar)
+
+    if not to_add:
+        log.append(f"VAR_EXTERNAL up to date in {lt.entry.split('/')[-1]}")
+        return log
+
+    ltext = lt.text
+    nl = "\r\r\n" if "\r\r\n" in ltext else ("\r\n" if "\r\n" in ltext else "\n")
+    ext_vars = [v for v in lt.vars if v.group == "VAR_EXTERNAL"]
+    template = ltext[ext_vars[-1].span[0]: ext_vars[-1].span[1]] if ext_vars else (
+        ltext[lt.vars[-1].span[0]: lt.vars[-1].span[1]] if lt.vars else None
+    )
+
+    new_elems = [
+        _new_external_element(
+            gvar.name,
+            gvar.data_type,
+            gvar.comment,
+            constant=gvar.attrs.get("IsConstant") == "true",
+            template=template,
+            var_id=_fresh_uuid(used_ids),
+        )
+        for gvar in to_add
+    ]
+
+    ext_group_re = re.compile(
+        r'(<VariableGroup\b[^>]*\bName="VAR_EXTERNAL"[^>]*?)(/>|>.*?</VariableGroup>)',
+        re.DOTALL,
+    )
+    m = ext_group_re.search(ltext)
+    if m:
+        if m.group(2) == "/>":
+            sep = f"{nl}    "
+            replacement = f"{m.group(1)}>{sep}" + sep.join(new_elems) + f"{nl}  </VariableGroup>"
+            ltext = ltext[: m.start()] + replacement + ltext[m.end():]
+        else:
+            if ext_vars:
+                last_ext = ext_vars[-1]
+                sep = _separator(ltext, last_ext)
+                insert_at = last_ext.span[1]
+                ltext = ltext[:insert_at] + "".join(sep + e for e in new_elems) + ltext[insert_at:]
+            else:
+                close_idx = ltext.rfind("</VariableGroup>", m.start(), m.end())
+                sep = f"{nl}    "
+                ltext = ltext[:close_idx] + "".join(sep + e for e in new_elems) + nl + "  " + ltext[close_idx:]
+    else:
+        data_close = ltext.rfind("</data>")
+        if data_close == -1:
+            raise Smc2Error(f"Malformed local variable XML (missing </data>) in {lt.entry}")
+        sep = f"{nl}    "
+        block = (
+            f'  <VariableGroup Name="VAR_EXTERNAL" Attribute="External" ViewType="ExternalGroup">{sep}'
+            + sep.join(new_elems)
+            + f"{nl}  </VariableGroup>{nl}"
+        )
+        ltext = ltext[:data_close] + block + ltext[data_close:]
+
+    proj._store(lt, ltext)
+    for gvar in to_add:
+        log.append(f"added VAR_EXTERNAL {gvar.name} ({gvar.data_type}) in {lt.entry.split('/')[-1]}")
+    return log
+
+
+def op_sync(
+    proj: Project,
+    rows: list[dict[str, str]],
+    publish_value: str,
+    *,
+    scope: str = "global",
+) -> list[str]:
+    if scope not in ("global", "external", "all"):
+        raise Smc2Error(f"Invalid sync scope '{scope}' (expected global, external, or all).")
+
+    log: list[str] = []
+    if scope in ("global", "all"):
+        log.extend(_op_sync_global(proj, rows, publish_value))
+    if scope in ("external", "all"):
+        row_names = {r["Name"] for r in rows if r.get("Name")}
+        log.extend(_sync_var_external(proj, row_names))
+    return log
+
+
+def _op_sync_global(proj: Project, rows: list[dict[str, str]], publish_value: str) -> list[str]:
     log: list[str] = []
     gtable = proj.global_table()
     gtext = gtable.text
@@ -578,6 +778,1474 @@ def op_fix_section0(proj: Project) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
+# Phase 20: Pure-Ladder (v1.30 XML) Generator
+# ---------------------------------------------------------------------------
+def _xml_text(value: str) -> str:
+    return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _normalize_contact(spec: tuple[str, ...] | dict[str, object]) -> tuple[str, bool, bool]:
+    if isinstance(spec, dict):
+        return (
+            str(spec["var"]),
+            bool(spec.get("nc", False)),
+            bool(spec.get("pos_edge", False)),
+        )
+    if len(spec) == 2:
+        return str(spec[0]), bool(spec[1]), False
+    if len(spec) == 3:
+        return str(spec[0]), bool(spec[1]), bool(spec[2])
+    raise Smc2Error(f"Invalid contact spec: {spec!r}")
+
+
+def _normalize_pin(spec: tuple[str, ...]) -> tuple[str, str, str, bool]:
+    if len(spec) == 3:
+        pin_name, dtype, var_name = spec
+        return pin_name, dtype, var_name, (dtype == "_sAXIS_REF")
+    if len(spec) == 4:
+        pin_name, dtype, var_name, is_inout = spec
+        return pin_name, dtype, var_name, bool(is_inout)
+    raise Smc2Error(f"Invalid FB pin spec: {spec!r}")
+
+
+class LadderBuilder:
+    """Builds a Sysmac Studio v1.30 ``<LadderDiagram>`` XML document.
+
+    Enforces all verified v1.30 invariants:
+    - Sequential GUIDs with ``<ConsecutiveLastId>`` strictly above the max used ID.
+    - String interning: first empty comment is ``<Comment z:Id="3" />``; all later
+      empty comments are ``<Comment z:Ref="3" i:nil="true" />``.
+    - ``<Elements z:Size="N_elements + N_edges">`` per rung.
+    - ``<ReduceSizeFormat />`` one-way edge serialization + back-reference stubs.
+    """
+
+    def __init__(self, *, guid_prefix: str = "4cf346b7-0d54-4783-8f41-8d830000", start_id: int = 0x6001) -> None:
+        self._guid_prefix = guid_prefix
+        self._next_id = start_id
+        self._first_empty_comment_used = False
+        self._rungs: list[str] = []
+
+    def next_guid(self) -> str:
+        val = f"{self._guid_prefix}{self._next_id:04x}"
+        self._next_id += 1
+        return val
+
+    def _empty_comment(self) -> str:
+        if not self._first_empty_comment_used:
+            self._first_empty_comment_used = True
+            return '<Comment z:Id="3" />'
+        return '<Comment z:Ref="3" i:nil="true" />'
+
+    def _comment_node(self, text: str) -> str:
+        if not text:
+            return self._empty_comment()
+        return f"<Comment>{_xml_text(text)}</Comment>"
+
+    @staticmethod
+    def _nil_edge() -> str:
+        return '<Edges z:Size="1"><ConnectionPointEdge i:nil="true" /></Edges>'
+
+    def _edge_cp(self, *, is_input_cp: bool, source_xml: str = '<Source i:nil="true" />',
+                 target_xml: str = '<Target i:nil="true" />', focusable: bool = True) -> str:
+        return (
+            f"<ConnectionPoint>{self._empty_comment()}"
+            f"<Id>00000000-0000-0000-0000-000000000000</Id>"
+            f'<Edges z:Size="1"><ConnectionPointEdge>{self._empty_comment()}'
+            f"<Id>00000000-0000-0000-0000-000000000000</Id>"
+            f"{source_xml}{target_xml}"
+            f"<Focusable>{str(focusable).lower()}</Focusable>"
+            f"</ConnectionPointEdge></Edges>"
+            f"<IsInputConnection>{str(is_input_cp).lower()}</IsInputConnection>"
+            f"</ConnectionPoint>"
+        )
+
+    @staticmethod
+    def _stub_cp(peer_id: str) -> str:
+        return f'<ConnectionPoint i:nil="true"><Id>{peer_id}</Id></ConnectionPoint>'
+
+    @staticmethod
+    def _ref_node(tag: str, peer_id: str, *, is_input_conn: bool) -> str:
+        return (
+            f"<{tag}>{''}"
+            f'<Comment z:Ref="3" i:nil="true" />'
+            f"<Id>{peer_id}</Id>"
+            f'<Edges z:Size="1"><ConnectionPointEdge i:nil="true" /></Edges>'
+            f"<IsInputConnection>{str(is_input_conn).lower()}</IsInputConnection>"
+            f"</{tag}>"
+        )
+
+    def _fn_ref_node(
+        self,
+        tag: str,
+        fn_id: str,
+        *,
+        is_input_conn: bool,
+        pin_name: str,
+        dtype: str,
+        power_pin: bool,
+        is_inout: bool = False,
+    ) -> str:
+        return (
+            f'<{tag} i:type="FunctionConnectionPoint">'
+            f'<Comment i:nil="true" />'
+            f"<Id>{fn_id}</Id>"
+            f"{self._nil_edge()}"
+            f"<IsInputConnection>{str(is_input_conn).lower()}</IsInputConnection>"
+            f"<CommentRowHeight>0</CommentRowHeight>"
+            f"<DataType>{_xml_text(dtype)}</DataType>"
+            f"<FallingEdge>false</FallingEdge>"
+            f"<IsInOut>{str(is_inout).lower()}</IsInOut>"
+            f"<IsUserCreatedPin>false</IsUserCreatedPin>"
+            f"<Name>{_xml_text(pin_name)}</Name>"
+            f"<Negated>false</Negated>"
+            f"<PowerPin>{str(power_pin).lower()}</PowerPin>"
+            f"<RisingEdge>false</RisingEdge>"
+            f"<Virtual>false</Virtual>"
+            f"</{tag}>"
+        )
+
+    def _contact_xml(
+        self,
+        cid: str,
+        var_name: str,
+        *,
+        nc: bool,
+        pos_edge: bool,
+        in_cp: str,
+        out_cp: str,
+    ) -> str:
+        return (
+            f'<DiagramElement i:type="Contact">{self._empty_comment()}'
+            f"<Id>{cid}</Id>"
+            f'<ConnectionPoints z:Size="2">{in_cp}{out_cp}</ConnectionPoints>'
+            f"<NegativeTransitionSensing>false</NegativeTransitionSensing>"
+            f"<NormallyClosed>{str(nc).lower()}</NormallyClosed>"
+            f"<PositiveTransitionSensing>{str(pos_edge).lower()}</PositiveTransitionSensing>"
+            f"<Variable>{_xml_text(var_name)}</Variable>"
+            f"</DiagramElement>"
+        )
+
+    def _coil_xml(
+        self,
+        cid: str,
+        var_name: str,
+        *,
+        set_coil: bool,
+        reset_coil: bool,
+        negated: bool,
+        in_cp: str,
+        out_cp: str,
+    ) -> str:
+        return (
+            f'<DiagramElement i:type="Coil">{self._empty_comment()}'
+            f"<Id>{cid}</Id>"
+            f'<ConnectionPoints z:Size="2">{in_cp}{out_cp}</ConnectionPoints>'
+            f"<Negated>{str(negated).lower()}</Negated>"
+            f"<NegativeTransitionSensing>false</NegativeTransitionSensing>"
+            f"<PositiveTransitionSensing>false</PositiveTransitionSensing>"
+            f"<Reset>{str(reset_coil).lower()}</Reset>"
+            f"<Set>{str(set_coil).lower()}</Set>"
+            f"<Variable>{_xml_text(var_name)}</Variable>"
+            f"</DiagramElement>"
+        )
+
+    def _var_element_xml(self, vid: str, var_name: str, cp_xml: str) -> str:
+        var_tag = f"<Variable>{_xml_text(var_name)}</Variable>" if var_name else "<Variable />"
+        return (
+            f'<DiagramElement i:type="VariableElement">{self._empty_comment()}'
+            f"<Id>{vid}</Id>"
+            f'<ConnectionPoints z:Size="1">{cp_xml}</ConnectionPoints>'
+            f"{var_tag}"
+            f"</DiagramElement>"
+        )
+
+    def _rails_xml(self, left_id: str, left_peer: str, right_id: str, right_peer: str) -> tuple[str, str]:
+        return (
+            f'<DiagramElement i:type="LeftPowerRail">{self._empty_comment()}'
+            f"<Id>{left_id}</Id>"
+            f'<ConnectionPoints z:Size="1">{self._stub_cp(left_peer)}</ConnectionPoints>'
+            f"<Name />"
+            f"</DiagramElement>",
+            f'<DiagramElement i:type="RightPowerRail">{self._empty_comment()}'
+            f"<Id>{right_id}</Id>"
+            f'<ConnectionPoints z:Size="1">{self._stub_cp(right_peer)}</ConnectionPoints>'
+            f"<Name />"
+            f"</DiagramElement>",
+        )
+
+    def _wrap_rung(self, rung_id: str, comment: str, elements_xml: list[str], n_edges: int, height: float = 81.4) -> None:
+        rung_num = len(self._rungs)
+        z_size = len(elements_xml) + n_edges
+        rung_xml = (
+            f'<DiagramElement i:type="Rung">'
+            f"{self._comment_node(comment)}"
+            f"<Id>{rung_id}</Id>"
+            f'<Elements z:Size="{z_size}">'
+            + "".join(elements_xml)
+            + f"</Elements>"
+            f"<RungNumber>{rung_num}</RungNumber>"
+            f'<RungSize xmlns:a="http://schemas.datacontract.org/2004/07/System.Windows">'
+            f"<a:_height>{height}</a:_height><a:_width>697</a:_width></RungSize>"
+            f"</DiagramElement>"
+        )
+        self._rungs.append(rung_xml)
+
+    def add_series_rung(
+        self,
+        comment: str,
+        contacts: list[tuple[str, ...]],
+        coil_var: str,
+        *,
+        set_coil: bool = False,
+        reset_coil: bool = False,
+        negated_coil: bool = False,
+    ) -> None:
+        if not contacts:
+            raise Smc2Error("add_series_rung requires at least one contact.")
+        rung_id = self.next_guid()
+        coil_id = self.next_guid()
+        left_id = self.next_guid()
+        right_id = self.next_guid()
+        contact_specs = [_normalize_contact(c) for c in contacts]
+        contact_ids = [self.next_guid() for _ in contact_specs]
+
+        elements: list[str] = []
+        n_edges = 0
+        for idx, ((var_name, nc, pos_edge), cid) in enumerate(zip(contact_specs, contact_ids)):
+            if idx == 0:
+                in_cp = self._edge_cp(
+                    is_input_cp=True,
+                    source_xml=self._ref_node("Source", left_id, is_input_conn=False),
+                )
+                n_edges += 1
+            else:
+                in_cp = self._stub_cp(contact_ids[idx - 1])
+            next_id = contact_ids[idx + 1] if idx + 1 < len(contact_ids) else coil_id
+            out_cp = self._edge_cp(
+                is_input_cp=False,
+                target_xml=self._ref_node("Target", next_id, is_input_conn=True),
+            )
+            n_edges += 1
+            elements.append(self._contact_xml(cid, var_name, nc=nc, pos_edge=pos_edge, in_cp=in_cp, out_cp=out_cp))
+
+        coil_in_cp = self._stub_cp(contact_ids[-1])
+        coil_out_cp = self._edge_cp(
+            is_input_cp=False,
+            target_xml=self._ref_node("Target", right_id, is_input_conn=True),
+        )
+        n_edges += 1
+        elements.append(
+            self._coil_xml(
+                coil_id,
+                coil_var,
+                set_coil=set_coil,
+                reset_coil=reset_coil,
+                negated=negated_coil,
+                in_cp=coil_in_cp,
+                out_cp=coil_out_cp,
+            )
+        )
+        elements.extend(self._rails_xml(left_id, contact_ids[0], right_id, coil_id))
+        self._wrap_rung(rung_id, comment, elements, n_edges, height=81.4)
+
+    def add_fb_rung(
+        self,
+        comment: str,
+        contacts: list[tuple[str, ...]],
+        fb_def: str,
+        fb_inst: str,
+        in_pins: list[tuple[str, ...]],
+        out_pins: list[tuple[str, ...]],
+        out_coil_var: str,
+        *,
+        in_power_pin: str = "Enable",
+        out_power_pin: str = "Done",
+    ) -> None:
+        if not contacts:
+            raise Smc2Error("add_fb_rung requires at least one contact.")
+        rung_id = self.next_guid()
+        fb_id = self.next_guid()
+        coil_id = self.next_guid()
+        left_id = self.next_guid()
+        right_id = self.next_guid()
+
+        contact_specs = [_normalize_contact(c) for c in contacts]
+        contact_ids = [self.next_guid() for _ in contact_specs]
+        norm_in_pins = [_normalize_pin(p) for p in in_pins]
+        norm_out_pins = [_normalize_pin(p) for p in out_pins]
+        in_var_ids = [self.next_guid() for _ in norm_in_pins]
+        out_var_ids = [self.next_guid() for _ in norm_out_pins]
+
+        elements: list[str] = []
+        n_edges = 0
+
+        # 1. Input contact chain
+        for idx, ((var_name, nc, pos_edge), cid) in enumerate(zip(contact_specs, contact_ids)):
+            if idx == 0:
+                in_cp = self._edge_cp(
+                    is_input_cp=True,
+                    source_xml=self._ref_node("Source", left_id, is_input_conn=False),
+                )
+                n_edges += 1
+            else:
+                in_cp = self._stub_cp(contact_ids[idx - 1])
+
+            if idx + 1 < len(contact_ids):
+                out_cp = self._edge_cp(
+                    is_input_cp=False,
+                    target_xml=self._ref_node("Target", contact_ids[idx + 1], is_input_conn=True),
+                )
+            else:
+                out_cp = self._edge_cp(
+                    is_input_cp=False,
+                    target_xml=self._fn_ref_node(
+                        "Target",
+                        fb_id,
+                        is_input_conn=True,
+                        pin_name=in_power_pin,
+                        dtype="BOOL",
+                        power_pin=True,
+                    ),
+                )
+            n_edges += 1
+            elements.append(self._contact_xml(cid, var_name, nc=nc, pos_edge=pos_edge, in_cp=in_cp, out_cp=out_cp))
+
+        # 2. Output coil
+        coil_in_cp = self._edge_cp(
+            is_input_cp=True,
+            source_xml=self._fn_ref_node(
+                "Source",
+                fb_id,
+                is_input_conn=False,
+                pin_name=out_power_pin,
+                dtype="BOOL",
+                power_pin=True,
+            ),
+        )
+        n_edges += 1
+        coil_out_cp = self._edge_cp(
+            is_input_cp=False,
+            target_xml=self._ref_node("Target", right_id, is_input_conn=True),
+        )
+        n_edges += 1
+        elements.append(
+            self._coil_xml(
+                coil_id,
+                out_coil_var,
+                set_coil=False,
+                reset_coil=False,
+                negated=False,
+                in_cp=coil_in_cp,
+                out_cp=coil_out_cp,
+            )
+        )
+
+        # 3. Input VariableElements
+        for (pin_name, dtype, var_name, is_inout), vid in zip(norm_in_pins, in_var_ids):
+            cp = self._edge_cp(
+                is_input_cp=False,
+                target_xml=self._fn_ref_node(
+                    "Target",
+                    fb_id,
+                    is_input_conn=True,
+                    pin_name=pin_name,
+                    dtype=dtype,
+                    power_pin=False,
+                    is_inout=is_inout,
+                ),
+                focusable=False,
+            )
+            n_edges += 1
+            elements.append(self._var_element_xml(vid, var_name, cp))
+
+        # 4. Output VariableElements
+        for (pin_name, dtype, var_name, is_inout), vid in zip(norm_out_pins, out_var_ids):
+            cp = self._edge_cp(
+                is_input_cp=True,
+                source_xml=self._fn_ref_node(
+                    "Source",
+                    fb_id,
+                    is_input_conn=False,
+                    pin_name=pin_name,
+                    dtype=dtype,
+                    power_pin=False,
+                    is_inout=is_inout,
+                ),
+                focusable=False,
+            )
+            n_edges += 1
+            elements.append(self._var_element_xml(vid, var_name, cp))
+
+        # 5. FunctionBlockElement ConnectionPoints (all stubs in exact pin order)
+        # In all Motion Control FBs, Axis is input[0] and output[0], PowerPin is input[1] and output[1].
+        fb_cps: list[str] = []
+        if in_var_ids:
+            fb_cps.append(self._stub_cp(in_var_ids[0]))
+            fb_cps.append(self._stub_cp(contact_ids[-1]))
+            for vid in in_var_ids[1:]:
+                fb_cps.append(self._stub_cp(vid))
+        else:
+            fb_cps.append(self._stub_cp(contact_ids[-1]))
+
+        if out_var_ids:
+            fb_cps.append(self._stub_cp(out_var_ids[0]))
+            fb_cps.append(self._stub_cp(coil_id))
+            for vid in out_var_ids[1:]:
+                fb_cps.append(self._stub_cp(vid))
+        else:
+            fb_cps.append(self._stub_cp(coil_id))
+
+        elements.append(
+            f'<DiagramElement i:type="FunctionBlockElement">{self._empty_comment()}'
+            f"<Id>{fb_id}</Id>"
+            f'<ConnectionPoints z:Size="{len(fb_cps)}">' + "".join(fb_cps) + "</ConnectionPoints>"
+            f"<Definition>{_xml_text(fb_def)}</Definition>"
+            f"<IsUserDefinedType>false</IsUserDefinedType>"
+            f"<Name>{_xml_text(fb_inst)}</Name>"
+            f"</DiagramElement>"
+        )
+
+        # 6-7. Rails
+        elements.extend(self._rails_xml(left_id, contact_ids[0], right_id, coil_id))
+        fb_height = max(140.0, 50.0 + 28.0 * max(len(norm_in_pins) + 1, len(norm_out_pins) + 1))
+        self._wrap_rung(rung_id, comment, elements, n_edges, height=fb_height)
+
+    def add_move_rung(
+        self,
+        comment: str,
+        in_var: str,
+        out_var: str,
+        data_type: str = "LREAL",
+        *,
+        contact_var: str = "P_On",
+        contact_nc: bool = False,
+    ) -> None:
+        rung_id = self.next_guid()
+        fn_id = self.next_guid()
+        in_vid = self.next_guid()
+        out_vid = self.next_guid()
+        left_id = self.next_guid()
+        right_id = self.next_guid()
+        cid = self.next_guid()
+
+        elements: list[str] = []
+        n_edges = 0
+
+        # 1. Contact
+        c_in = self._edge_cp(
+            is_input_cp=True,
+            source_xml=self._ref_node("Source", left_id, is_input_conn=False),
+        )
+        n_edges += 1
+        c_out = self._edge_cp(
+            is_input_cp=False,
+            target_xml=self._fn_ref_node(
+                "Target",
+                fn_id,
+                is_input_conn=True,
+                pin_name="EN",
+                dtype="BOOL",
+                power_pin=True,
+            ),
+        )
+        n_edges += 1
+        elements.append(self._contact_xml(cid, contact_var, nc=contact_nc, pos_edge=False, in_cp=c_in, out_cp=c_out))
+
+        # 2. Input VariableElement
+        in_cp = self._edge_cp(
+            is_input_cp=False,
+            target_xml=self._fn_ref_node(
+                "Target",
+                fn_id,
+                is_input_conn=True,
+                pin_name="In",
+                dtype=data_type,
+                power_pin=False,
+            ),
+            focusable=False,
+        )
+        n_edges += 1
+        elements.append(self._var_element_xml(in_vid, in_var, in_cp))
+
+        # 3. Output VariableElement
+        out_cp = self._edge_cp(
+            is_input_cp=True,
+            source_xml=self._fn_ref_node(
+                "Source",
+                fn_id,
+                is_input_conn=False,
+                pin_name="Out",
+                dtype=data_type,
+                power_pin=False,
+            ),
+            focusable=False,
+        )
+        n_edges += 1
+        elements.append(self._var_element_xml(out_vid, out_var, out_cp))
+
+        # 4. FunctionElement (MOVE): CP0=stub EN, CP1=stub In, CP2=full ENO->RightPowerRail, CP3=stub Out
+        eno_cp = (
+            f'<ConnectionPoint i:type="FunctionConnectionPoint">'
+            f'<Comment i:nil="true" />'
+            f"<Id>00000000-0000-0000-0000-000000000000</Id>"
+            f'<Edges z:Size="1"><ConnectionPointEdge>{self._empty_comment()}'
+            f"<Id>00000000-0000-0000-0000-000000000000</Id>"
+            f'<Source i:nil="true" />'
+            f"{self._ref_node('Target', right_id, is_input_conn=True)}"
+            f"<Focusable>true</Focusable>"
+            f"</ConnectionPointEdge></Edges>"
+            f"<IsInputConnection>false</IsInputConnection>"
+            f"<CommentRowHeight>0</CommentRowHeight>"
+            f"<DataType>BOOL</DataType>"
+            f"<FallingEdge>false</FallingEdge>"
+            f"<IsInOut>false</IsInOut>"
+            f"<IsUserCreatedPin>false</IsUserCreatedPin>"
+            f"<Name>ENO</Name>"
+            f"<Negated>false</Negated>"
+            f"<PowerPin>true</PowerPin>"
+            f"<RisingEdge>false</RisingEdge>"
+            f"<Virtual>false</Virtual>"
+            f"</ConnectionPoint>"
+        )
+        n_edges += 1
+        fn_cps = self._stub_cp(cid) + self._stub_cp(in_vid) + eno_cp + self._stub_cp(out_vid)
+        elements.append(
+            f'<DiagramElement i:type="FunctionElement">{self._empty_comment()}'
+            f"<Id>{fn_id}</Id>"
+            f'<ConnectionPoints z:Size="4">{fn_cps}</ConnectionPoints>'
+            f"<IsPolynomial>false</IsPolynomial>"
+            f"<IsUserDefinedType>false</IsUserDefinedType>"
+            f"<Name>MOVE</Name>"
+            f"</DiagramElement>"
+        )
+
+        # 5-6. Rails
+        elements.extend(self._rails_xml(left_id, cid, right_id, fn_id))
+        self._wrap_rung(rung_id, comment, elements, n_edges, height=81.4)
+
+    def add_parallel_or_rung(
+        self,
+        comment: str,
+        branches: list[list[tuple[str, ...]]],
+        coil_var: str,
+        *,
+        post_contacts: list[tuple[str, ...]] | tuple[tuple[str, ...], ...] = (),
+        set_coil: bool = False,
+        reset_coil: bool = False,
+        negated_coil: bool = False,
+    ) -> None:
+        """Experimental v1.30 XML parallel OR rung using ``<DiagramElement i:type="Connection">``.
+
+        Note: Per ``docs/SMC2_LADDER_SPEC.md``, Sysmac Studio's v1.30->v1.40+ converter
+        can drop wires when a Connection feeds a downstream Contact. Prefer pure-series +
+        Set/Reset coils in v1.30 XML or ``NdjsonLadderBuilder`` (v1.40+) for production.
+        """
+        if len(branches) < 2 or any(not b for b in branches):
+            raise Smc2Error("add_parallel_or_rung requires at least 2 non-empty branches.")
+
+        rung_id = self.next_guid()
+        conn_id = self.next_guid()
+        coil_id = self.next_guid()
+        left_id = self.next_guid()
+        right_id = self.next_guid()
+
+        norm_branches = [[_normalize_contact(c) for c in b] for b in branches]
+        branch_ids = [[self.next_guid() for _ in b] for b in norm_branches]
+        norm_post = [_normalize_contact(c) for c in post_contacts]
+        post_ids = [self.next_guid() for _ in norm_post]
+
+        elements: list[str] = []
+        n_edges = 0
+
+        for b_specs, b_ids in zip(norm_branches, branch_ids):
+            for idx, ((var_name, nc, pos_edge), cid) in enumerate(zip(b_specs, b_ids)):
+                if idx == 0:
+                    in_cp = self._edge_cp(
+                        is_input_cp=True,
+                        source_xml=self._ref_node("Source", left_id, is_input_conn=False),
+                    )
+                    n_edges += 1
+                else:
+                    in_cp = self._stub_cp(b_ids[idx - 1])
+                next_id = b_ids[idx + 1] if idx + 1 < len(b_ids) else conn_id
+                out_cp = self._edge_cp(
+                    is_input_cp=False,
+                    target_xml=self._ref_node("Target", next_id, is_input_conn=True),
+                )
+                n_edges += 1
+                elements.append(
+                    self._contact_xml(cid, var_name, nc=nc, pos_edge=pos_edge, in_cp=in_cp, out_cp=out_cp)
+                )
+
+        # Connection junction: N branch input stubs + 1 output edge to post_ids[0] or coil_id
+        conn_out_target = post_ids[0] if post_ids else coil_id
+        conn_cps = "".join(self._stub_cp(b_ids[-1]) for b_ids in branch_ids) + self._edge_cp(
+            is_input_cp=False,
+            target_xml=self._ref_node("Target", conn_out_target, is_input_conn=True),
+        )
+        n_edges += 1
+        elements.append(
+            f'<DiagramElement i:type="Connection">{self._empty_comment()}'
+            f"<Id>{conn_id}</Id>"
+            f'<ConnectionPoints z:Size="{len(branch_ids) + 1}">{conn_cps}</ConnectionPoints>'
+            f"</DiagramElement>"
+        )
+
+        for idx, ((var_name, nc, pos_edge), cid) in enumerate(zip(norm_post, post_ids)):
+            prev_id = conn_id if idx == 0 else post_ids[idx - 1]
+            in_cp = self._stub_cp(prev_id)
+            next_id = post_ids[idx + 1] if idx + 1 < len(post_ids) else coil_id
+            out_cp = self._edge_cp(
+                is_input_cp=False,
+                target_xml=self._ref_node("Target", next_id, is_input_conn=True),
+            )
+            n_edges += 1
+            elements.append(
+                self._contact_xml(cid, var_name, nc=nc, pos_edge=pos_edge, in_cp=in_cp, out_cp=out_cp)
+            )
+
+        coil_prev = post_ids[-1] if post_ids else conn_id
+        coil_in_cp = self._stub_cp(coil_prev)
+        coil_out_cp = self._edge_cp(
+            is_input_cp=False,
+            target_xml=self._ref_node("Target", right_id, is_input_conn=True),
+        )
+        n_edges += 1
+        elements.append(
+            self._coil_xml(
+                coil_id,
+                coil_var,
+                set_coil=set_coil,
+                reset_coil=reset_coil,
+                negated=negated_coil,
+                in_cp=coil_in_cp,
+                out_cp=coil_out_cp,
+            )
+        )
+
+        # LeftPowerRail connects to first contact of each branch
+        left_cps = "".join(self._stub_cp(b_ids[0]) for b_ids in branch_ids)
+        elements.append(
+            f'<DiagramElement i:type="LeftPowerRail">{self._empty_comment()}'
+            f"<Id>{left_id}</Id>"
+            f'<ConnectionPoints z:Size="{len(branch_ids)}">{left_cps}</ConnectionPoints>'
+            f"<Name />"
+            f"</DiagramElement>"
+        )
+        elements.append(
+            f'<DiagramElement i:type="RightPowerRail">{self._empty_comment()}'
+            f"<Id>{right_id}</Id>"
+            f'<ConnectionPoints z:Size="1">{self._stub_cp(coil_id)}</ConnectionPoints>'
+            f"<Name />"
+            f"</DiagramElement>"
+        )
+        self._wrap_rung(rung_id, comment, elements, n_edges, height=max(81.4, 42.0 * len(branch_ids)))
+
+    def to_xml(self) -> str:
+        last_id = self.next_guid()
+        return (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<LadderDiagram xmlns:i="http://www.w3.org/2001/XMLSchema-instance" '
+            'xmlns:z="http://schemas.microsoft.com/2003/10/Serialization/">'
+            f"<ConsecutiveLastId>{last_id}</ConsecutiveLastId>"
+            f'<Elements z:Size="{len(self._rungs)}">'
+            + "".join(self._rungs)
+            + "</Elements>"
+            "<ReduceSizeFormat />"
+            "</LadderDiagram>"
+        )
+
+
+class NdjsonLadderBuilder:
+    """Builds Sysmac Studio v1.40–v1.60 NDJSON ladder sections (``CLs`` + ``VLs``).
+
+    Each rung is emitted as a compact JSON line containing ``CMT``, ``LRI``, ``RRI``,
+    ``CLs`` (explicit ``(X, Y)`` grid elements), and ``VLs`` (vertical branch wires).
+    """
+
+    def __init__(self) -> None:
+        self._rungs: list[dict[str, Any]] = []
+
+    def add_series_rung(
+        self,
+        comment: str,
+        contacts: list[tuple[str, ...]],
+        coil_var: str,
+        *,
+        set_coil: bool = False,
+        reset_coil: bool = False,
+        negated_coil: bool = False,
+    ) -> None:
+        if not contacts:
+            raise Smc2Error("add_series_rung requires at least one contact.")
+        cls: list[dict[str, Any]] = []
+        for x, spec in enumerate(contacts):
+            var_name, nc, pos_edge = _normalize_contact(spec)
+            cls.append({"T": "C", "X": x, "Y": 0, "V": var_name, "NC": nc, "PE": pos_edge})
+        coil_x = len(contacts)
+        cls.append(
+            {
+                "T": "O",
+                "X": coil_x,
+                "Y": 0,
+                "V": coil_var,
+                "S": set_coil,
+                "R": reset_coil,
+                "N": negated_coil,
+            }
+        )
+        self._rungs.append(
+            {
+                "CMT": comment,
+                "LRI": {"X": 0, "Y": 0, "H": 1},
+                "RRI": {"X": coil_x + 1, "Y": 0, "H": 1},
+                "CLs": cls,
+                "VLs": [],
+            }
+        )
+
+    def add_parallel_or_rung(
+        self,
+        comment: str,
+        branches: list[list[tuple[str, ...]]],
+        coil_var: str,
+        *,
+        post_contacts: list[tuple[str, ...]] | tuple[tuple[str, ...], ...] = (),
+        set_coil: bool = False,
+        reset_coil: bool = False,
+        negated_coil: bool = False,
+    ) -> None:
+        if len(branches) < 2 or any(not b for b in branches):
+            raise Smc2Error("add_parallel_or_rung requires at least 2 non-empty branches.")
+        cls: list[dict[str, Any]] = []
+        branch_cols = max(len(b) for b in branches)
+        for y, branch in enumerate(branches):
+            for x, spec in enumerate(branch):
+                var_name, nc, pos_edge = _normalize_contact(spec)
+                cls.append({"T": "C", "X": x, "Y": y, "V": var_name, "NC": nc, "PE": pos_edge})
+
+        max_y = len(branches) - 1
+        vls: list[dict[str, int]] = [
+            {"X": 0, "Y1": 0, "Y2": max_y},
+            {"X": branch_cols, "Y1": 0, "Y2": max_y},
+        ]
+        cur_x = branch_cols
+        for spec in post_contacts:
+            var_name, nc, pos_edge = _normalize_contact(spec)
+            cls.append({"T": "C", "X": cur_x, "Y": 0, "V": var_name, "NC": nc, "PE": pos_edge})
+            cur_x += 1
+
+        cls.append(
+            {
+                "T": "O",
+                "X": cur_x,
+                "Y": 0,
+                "V": coil_var,
+                "S": set_coil,
+                "R": reset_coil,
+                "N": negated_coil,
+            }
+        )
+        self._rungs.append(
+            {
+                "CMT": comment,
+                "LRI": {"X": 0, "Y": 0, "H": max_y + 1},
+                "RRI": {"X": cur_x + 1, "Y": 0, "H": max_y + 1},
+                "CLs": cls,
+                "VLs": vls,
+            }
+        )
+
+    def add_fb_rung(
+        self,
+        comment: str,
+        contacts: list[tuple[str, ...]],
+        fb_def: str,
+        fb_inst: str,
+        in_pins: list[tuple[str, ...]],
+        out_pins: list[tuple[str, ...]],
+        out_coil_var: str,
+        *,
+        in_power_pin: str = "Enable",
+        out_power_pin: str = "Done",
+    ) -> None:
+        if not contacts:
+            raise Smc2Error("add_fb_rung requires at least one contact.")
+        cls: list[dict[str, Any]] = []
+        for x, spec in enumerate(contacts):
+            var_name, nc, pos_edge = _normalize_contact(spec)
+            cls.append({"T": "C", "X": x, "Y": 0, "V": var_name, "NC": nc, "PE": pos_edge})
+        fb_x = len(contacts)
+        cls.append(
+            {
+                "T": "FB",
+                "X": fb_x,
+                "Y": 0,
+                "D": fb_def,
+                "I": fb_inst,
+                "IPP": in_power_pin,
+                "OPP": out_power_pin,
+                "IN": [list(_normalize_pin(p)) for p in in_pins],
+                "OUT": [list(_normalize_pin(p)) for p in out_pins],
+            }
+        )
+        coil_x = fb_x + 1
+        cls.append(
+            {
+                "T": "O",
+                "X": coil_x,
+                "Y": 0,
+                "V": out_coil_var,
+                "S": False,
+                "R": False,
+                "N": False,
+            }
+        )
+        self._rungs.append(
+            {
+                "CMT": comment,
+                "LRI": {"X": 0, "Y": 0, "H": 1},
+                "RRI": {"X": coil_x + 1, "Y": 0, "H": 1},
+                "CLs": cls,
+                "VLs": [],
+            }
+        )
+
+    def add_move_rung(
+        self,
+        comment: str,
+        in_var: str,
+        out_var: str,
+        data_type: str = "LREAL",
+        *,
+        contact_var: str = "P_On",
+        contact_nc: bool = False,
+    ) -> None:
+        cls: list[dict[str, Any]] = [
+            {"T": "C", "X": 0, "Y": 0, "V": contact_var, "NC": contact_nc, "PE": False},
+            {"T": "FN", "X": 1, "Y": 0, "D": "MOVE", "DT": data_type, "IN": in_var, "OUT": out_var},
+        ]
+        self._rungs.append(
+            {
+                "CMT": comment,
+                "LRI": {"X": 0, "Y": 0, "H": 1},
+                "RRI": {"X": 2, "Y": 0, "H": 1},
+                "CLs": cls,
+                "VLs": [],
+            }
+        )
+
+    def to_ndjson(self) -> str:
+        return "\n".join(json.dumps(r, separators=(",", ":")) for r in self._rungs) + "\n"
+
+    @staticmethod
+    def parse_ndjson(text: str) -> list[dict[str, Any]]:
+        rungs: list[dict[str, Any]] = []
+        for idx, line in enumerate(text.splitlines()):
+            s = line.strip()
+            if not s:
+                continue
+            obj = json.loads(s)
+            if not isinstance(obj, dict) or "CLs" not in obj or "VLs" not in obj:
+                raise Smc2Error(f"Invalid NDJSON ladder rung at line {idx + 1}")
+            rungs.append(obj)
+        return rungs
+
+
+def is_slwd_text(text: str) -> bool:
+    return text.lstrip().startswith("[SLWD ")
+
+
+def parse_slwd_variables(text: str) -> list[dict[str, str]]:
+    """Parse ``[SLWD version=1.0]`` tab-separated variable tables (``+GN=...``)."""
+    current_group = ""
+    out: list[dict[str, str]] = []
+    for line in text.splitlines():
+        if line.startswith("+GN="):
+            current_group = line[4:].split("\t", 1)[0].strip()
+            continue
+        if not line or line.startswith(("[", "_", "+", ";")):
+            continue
+        cols = line.split("\t")
+        if len(cols) >= 2 and cols[0].strip():
+            out.append(
+                {
+                    "Name": cols[0].strip(),
+                    "Data Type": cols[1].strip(),
+                    "Initial Value": cols[2].strip() if len(cols) > 2 else "",
+                    "Network Publish": cols[6].strip() if len(cols) > 6 else "NoPublication",
+                    "Group": current_group,
+                }
+            )
+    return out
+
+
+def patch_slwd_variables(text: str, group_name: str, vars_to_add: list[dict[str, str]]) -> str:
+    """Append missing variables into ``+GN=<group_name>`` of an ``[SLWD version=1.0]`` file."""
+    existing = {v["Name"].lower() for v in parse_slwd_variables(text)}
+    lines = text.splitlines()
+    nl = "\r\n" if "\r\n" in text else "\n"
+
+    new_lines: list[str] = []
+    for row in vars_to_add:
+        name = row["Name"]
+        if name.lower() in existing:
+            continue
+        existing.add(name.lower())
+        dtype = row["Data Type"]
+        init = row.get("Initial Value", "")
+        pub = row.get("Network Publish", "NoPublication")
+        comment = row.get("Comment", "")
+        new_lines.append(f"{name}\t{dtype}\t{init}\t\tFALSE\tFALSE\t{pub}\t{comment}")
+
+    if not new_lines:
+        return text
+
+    target_hdr = f"+GN={group_name}"
+    insert_idx: int | None = None
+    in_group = False
+    for idx, ln in enumerate(lines):
+        if ln.startswith(target_hdr):
+            in_group = True
+            insert_idx = idx + 1
+            continue
+        if in_group:
+            if ln.startswith("+GN=") or ln.startswith("_EN="):
+                insert_idx = idx
+                break
+            insert_idx = idx + 1
+
+    if insert_idx is None:
+        lines.append(target_hdr)
+        lines.extend(new_lines)
+    else:
+        lines = lines[:insert_idx] + new_lines + lines[insert_idx:]
+    return nl.join(lines) + nl
+
+
+def _update_section_mc_mcr(proj: Project, *, using_mc_mcr: bool = False) -> list[str]:
+    """Update ``<SectionUsingMCOrMcr>`` in companion section metadata XMLs."""
+    log: list[str] = []
+    target_val = "true" if using_mc_mcr else "false"
+    for info in proj.infos:
+        if not info.filename.lower().endswith(".xml"):
+            continue
+        raw = proj.edited.get(info.filename, proj.data[info.filename])
+        txt = raw.decode("utf-8-sig", errors="ignore")
+        if "<SectionUsingMCOrMcr>" not in txt:
+            continue
+        new_txt = re.sub(
+            r"(<SectionUsingMCOrMcr>)(?:true|false)(</SectionUsingMCOrMcr>)",
+            rf"\g<1>{target_val}\g<2>",
+            txt,
+        )
+        if new_txt != txt:
+            enc = "utf-8-sig" if raw.startswith(b"\xef\xbb\xbf") else "utf-8"
+            out_bytes = new_txt.encode(enc)
+            _safe_xml_fromstring(out_bytes)
+            proj.edited[info.filename] = out_bytes
+            log.append(f"updated SectionUsingMCOrMcr -> {target_val} in {info.filename.split('/')[-1]}")
+    return log
+
+
+THREE_WIRE_GLOBALS: list[tuple[str, str, str, str]] = [
+    ("HMI_Btn_Start", "BOOL", "FALSE", "3-Wire Momentary Start (NO)"),
+    ("HMI_Btn_Stop", "BOOL", "FALSE", "3-Wire Momentary Stop (NC)"),
+    ("HMI_Sts_Run", "BOOL", "FALSE", "3-Wire Latched Run Status"),
+    ("HMI_Sts_Ready", "BOOL", "FALSE", "3-Wire Stopped and Ready Pilot Lamp"),
+    ("HMI_Sts_Fault", "BOOL", "FALSE", "3-Wire Fault Interlock Input"),
+]
+
+SERVO_LOCAL_VARS: list[tuple[str, str]] = [
+    ("pwr1", "MC_Power"),
+    ("fbReset", "MC_Reset"),
+    ("fbStop", "MC_Stop"),
+    ("HM", "MC_Home"),
+    ("fbJog", "MC_MoveJog"),
+    ("mvr", "MC_MoveRelative"),
+    ("fbMoveAbs", "MC_MoveAbsolute"),
+    ("rst_Done", "BOOL"),
+    ("rst_Busy", "BOOL"),
+    ("rst_Err", "BOOL"),
+    ("rst_ErrID", "WORD"),
+    ("stp_Done", "BOOL"),
+    ("stp_Busy", "BOOL"),
+    ("stp_Ca", "BOOL"),
+    ("stp_Err", "BOOL"),
+    ("stp_ErrID", "WORD"),
+    ("jog_Ca", "BOOL"),
+    ("jog_Err", "BOOL"),
+    ("jog_ErrID", "WORD"),
+    ("jog_RevPerm", "BOOL"),
+    ("abs_Done", "BOOL"),
+    ("abs_Busy", "BOOL"),
+    ("abs_Actv", "BOOL"),
+    ("abs_Ca", "BOOL"),
+    ("abs_Err", "BOOL"),
+    ("abs_ErrID", "WORD"),
+]
+
+
+def _standard_hmi_global_rows() -> list[dict[str, str]]:
+    """Return the 48 ``Standard (HMI_*)`` global variable rows with safe motion defaults."""
+    root_dir = Path(__file__).resolve().parent.parent
+    src_dir = root_dir / "src"
+    if str(src_dir) not in sys.path:
+        sys.path.insert(0, str(src_dir))
+    from tag_profiles import TAG_PROFILES
+
+    std_names = list(TAG_PROFILES["Standard (HMI_*)"].values())
+    tsv_path = root_dir / "sysmac_plc" / "GlobalVariables_Sysmac.tsv"
+    tsv_meta: dict[str, dict[str, str]] = {}
+    if tsv_path.is_file():
+        tsv_meta = {r["Name"].lower(): r for r in read_tsv(tsv_path)}
+
+    safe_defaults = {
+        "HMI_Param_TargetPos": "10000.0",
+        "HMI_Param_TargetVel": "10000.0",
+        "HMI_Param_Accel": "10000.0",
+        "HMI_Param_Decel": "10000.0",
+        "HMI_Param_Jerk": "0.0",
+    }
+    rows: list[dict[str, str]] = []
+    for name in std_names:
+        meta = tsv_meta.get(name.lower(), {})
+        dtype = meta.get("Data Type") or (
+            "UDINT" if name == "HMI_Heartbeat"
+            else "WORD" if name.endswith("ErrID") or name == "HMI_Sts_ErrorID"
+            else "LREAL" if name.startswith("HMI_Param_") or name.startswith("HMI_Act_")
+            else "BOOL"
+        )
+        init = safe_defaults.get(name, meta.get("Initial Value", ""))
+        if not init:
+            init = "0.0" if dtype == "LREAL" else ("0" if dtype in ("UDINT", "WORD") else "FALSE")
+        rows.append(
+            {
+                "Name": name,
+                "Data Type": dtype,
+                "Initial Value": init,
+                "Network Publish": "Publish Only",
+                "Comment": meta.get("Comment", ""),
+            }
+        )
+    return rows
+
+
+def _ensure_local_vars(proj: Project, var_specs: list[tuple[str, str]]) -> list[str]:
+    """Ensure FB instances and helper variables exist in ``Program0``'s ``VAR`` group."""
+    log: list[str] = []
+    ltables = proj.local_tables()
+    if not ltables:
+        raise Smc2Error("No POU local variable table found.")
+    lt = next((t for t in ltables if "VAR_EXTERNAL" in t.text), ltables[0])
+    used_ids = _collect_existing_ids(proj)
+    existing = {v.name.lower(): v for v in lt.vars}
+    to_add = [(name, dtype) for name, dtype in var_specs if name.lower() not in existing]
+    if not to_add:
+        return log
+
+    ltext = lt.text
+    nl = "\r\r\n" if "\r\r\n" in ltext else ("\r\n" if "\r\n" in ltext else "\n")
+    var_group_re = re.compile(r'(<VariableGroup\b[^>]*\bName="VAR"[^>]*>)(.*?)(</VariableGroup>)', re.DOTALL)
+    m = var_group_re.search(ltext)
+    if not m:
+        raise Smc2Error(f"No <VariableGroup Name=\"VAR\"> found in {lt.entry}")
+
+    local_vars = [v for v in lt.vars if v.group == "VAR"]
+    template = ltext[local_vars[-1].span[0]: local_vars[-1].span[1]] if local_vars else None
+    new_elems: list[str] = []
+    for name, dtype in to_add:
+        vid = _fresh_uuid(used_ids)
+        if template:
+            elem = _set_attrs(
+                template,
+                DataTypeName=dtype,
+                Name=name,
+                Address="",
+                Length="",
+                Retained="false",
+                InitialValue="",
+                Comment="",
+                NetworkPublication="NoPublication",
+                IsReadOnlyNetwork="false",
+                Edge="NoEdge",
+                Id=vid,
+                Order="",
+                IsControllerVariable="false",
+                IsReadOnly="false",
+                IsConstant="false",
+                Group="VAR",
+                IsAddedInOnlineEdit="false",
+                InitialValueArrayLength="",
+            )
+        else:
+            elem = (
+                f'<Variable DataTypeName="{_attr(dtype)}" Name="{_attr(name)}" Address="" Length="" '
+                f'Retained="false" InitialValue="" Comment="" NetworkPublication="NoPublication" '
+                f'IsReadOnlyNetwork="false" Edge="NoEdge" Id="{vid}" Order="" '
+                f'IsControllerVariable="false" IsReadOnly="false" IsConstant="false" Group="VAR" '
+                f'IsAddedInOnlineEdit="false" InitialValueArrayLength="" />'
+            )
+        new_elems.append(elem)
+        log.append(f"added local VAR {name} ({dtype})")
+
+    if local_vars:
+        last_v = local_vars[-1]
+        sep = _separator(ltext, last_v)
+        insert_at = last_v.span[1]
+        ltext = ltext[:insert_at] + "".join(sep + e for e in new_elems) + ltext[insert_at:]
+    else:
+        sep = f"{nl}    "
+        ltext = ltext[: m.end(2)] + "".join(sep + e for e in new_elems) + nl + "  " + ltext[m.end(2):]
+    proj._store(lt, ltext)
+    return log
+
+
+def _add_3wire_rungs(lb: LadderBuilder | NdjsonLadderBuilder, *, parallel_latch: bool = False) -> None:
+    if parallel_latch:
+        lb.add_parallel_or_rung(
+            "3-Wire Start/Seal-In Latch (Parallel OR)",
+            [[("HMI_Btn_Start", False)], [("HMI_Sts_Run", False)]],
+            "HMI_Sts_Run",
+            post_contacts=[("HMI_Btn_Stop", True), ("HMI_Sts_Fault", True)],
+        )
+        lb.add_series_rung(
+            "Stopped and Ready Pilot Lamp",
+            [("HMI_Sts_Run", True), ("HMI_Sts_Fault", True)],
+            "HMI_Sts_Ready",
+        )
+        return
+
+    lb.add_series_rung(
+        "3-Wire Start Latch (SoftHMI)",
+        [("HMI_Btn_Start", False), ("HMI_Btn_Stop", True), ("HMI_Sts_Fault", True)],
+        "HMI_Sts_Run",
+        set_coil=True,
+    )
+    lb.add_series_rung(
+        "3-Wire Stop Unlatch (Stop-Dominant)",
+        [("HMI_Btn_Stop", False)],
+        "HMI_Sts_Run",
+        reset_coil=True,
+    )
+    lb.add_series_rung(
+        "Fault Interlock Unlatch",
+        [("HMI_Sts_Fault", False)],
+        "HMI_Sts_Run",
+        reset_coil=True,
+    )
+    lb.add_series_rung(
+        "Stopped and Ready Pilot Lamp",
+        [("HMI_Sts_Run", True), ("HMI_Sts_Fault", True)],
+        "HMI_Sts_Ready",
+    )
+
+
+def _add_servo_rungs(lb: LadderBuilder, axis_name: str, *, include_3wire: bool) -> None:
+    # Status mapping rungs
+    lb.add_series_rung("PLC Run Flag", [("P_On", False)], "HMI_Sts_PLCRun")
+    lb.add_series_rung("EtherCAT Process Data Active", [(f"{axis_name}.DrvStatus.Ready", False)], "HMI_Sts_ECATOk")
+    lb.add_series_rung("Drive Ready Status", [(f"{axis_name}.DrvStatus.Ready", False)], "HMI_Sts_DrvReady")
+    lb.add_series_rung("Drive Main Power Status", [(f"{axis_name}.DrvStatus.MainPower", False)], "HMI_Sts_DrvMainPwr")
+    lb.add_series_rung("Drive Positive Overtravel", [(f"{axis_name}.DrvStatus.P_OT", False)], "HMI_Sts_DrvPOT")
+    lb.add_series_rung("Drive Negative Overtravel", [(f"{axis_name}.DrvStatus.N_OT", False)], "HMI_Sts_DrvNOT")
+    lb.add_series_rung("Axis Homed Status", [(f"{axis_name}.Details.Homed", False)], "HMI_Sts_Homed")
+    lb.add_series_rung("Axis Error Status", [(f"{axis_name}.MFaultLvl.Active", False)], "HMI_Sts_AxisError")
+    lb.add_series_rung("Drive Fault Status", [(f"{axis_name}.DrvStatus.DrvAlarm", False)], "HMI_Sts_DriveFault")
+    lb.add_series_rung("Axis Motion Busy Status", [(f"{axis_name}.Status.Discrete", False)], "HMI_Sts_Busy")
+
+    # Master permissive Lock1
+    lock_contacts: list[tuple[str, bool]] = []
+    if include_3wire:
+        lock_contacts.append(("HMI_Sts_Run", False))
+    else:
+        lock_contacts.extend([("HMI_Cmd_MCEnable", False), ("HMI_Cmd_StartPg", False)])
+    lock_contacts.extend([
+        ("HMI_Cmd_ServoOn", False),
+        (f"{axis_name}.DrvStatus.Ready", False),
+        (f"{axis_name}.MFaultLvl.Active", True),
+        (f"{axis_name}.DrvStatus.DrvAlarm", True),
+    ])
+    lb.add_series_rung(
+        "Servo Enable Interlock (3-Wire Run + ServoOn + Ready)" if include_3wire
+        else "Servo Enable Interlock (MCEnable + StartPg + ServoOn + Ready)",
+        lock_contacts,
+        "HMI_Sts_Lock1",
+    )
+
+    # Motion Control FBs
+    lb.add_fb_rung(
+        "Servo Power (MC_Power)",
+        [("HMI_Sts_Lock1", False)],
+        "MC_Power",
+        "pwr1",
+        in_pins=[("Axis", "_sAXIS_REF", axis_name)],
+        out_pins=[
+            ("Axis", "_sAXIS_REF", axis_name),
+            ("Busy", "BOOL", "HMI_Sts_PwrBusy"),
+            ("Error", "BOOL", "HMI_Sts_PwrErr"),
+            ("ErrorID", "WORD", "HMI_Sts_PwrErrID"),
+        ],
+        out_coil_var="HMI_Sts_ServoOn",
+        in_power_pin="Enable",
+        out_power_pin="Status",
+    )
+    lb.add_fb_rung(
+        "Axis Fault Reset (MC_Reset)",
+        [("HMI_Cmd_Reset", False, True)],
+        "MC_Reset",
+        "fbReset",
+        in_pins=[("Axis", "_sAXIS_REF", axis_name)],
+        out_pins=[
+            ("Axis", "_sAXIS_REF", axis_name),
+            ("Busy", "BOOL", "rst_Busy"),
+            ("Error", "BOOL", "rst_Err"),
+            ("ErrorID", "WORD", "rst_ErrID"),
+        ],
+        out_coil_var="rst_Done",
+        in_power_pin="Execute",
+        out_power_pin="Done",
+    )
+    lb.add_fb_rung(
+        "Controlled Stop (MC_Stop)",
+        [("HMI_Cmd_Stop", False)],
+        "MC_Stop",
+        "fbStop",
+        in_pins=[
+            ("Axis", "_sAXIS_REF", axis_name),
+            ("Deceleration", "LREAL", "HMI_Param_Decel"),
+            ("Jerk", "LREAL", "LREAL#0.0"),
+            ("BufferMode", "_eMC_BUFFER_MODE", ""),
+        ],
+        out_pins=[
+            ("Axis", "_sAXIS_REF", axis_name),
+            ("Busy", "BOOL", "stp_Busy"),
+            ("CommandAborted", "BOOL", "stp_Ca"),
+            ("Error", "BOOL", "stp_Err"),
+            ("ErrorID", "WORD", "stp_ErrID"),
+        ],
+        out_coil_var="stp_Done",
+        in_power_pin="Execute",
+        out_power_pin="Done",
+    )
+    lb.add_fb_rung(
+        "Axis Homing (MC_Home)",
+        [("HMI_Sts_ServoOn", False), ("HMI_Cmd_Home", False, True)],
+        "MC_Home",
+        "HM",
+        in_pins=[("Axis", "_sAXIS_REF", axis_name)],
+        out_pins=[
+            ("Axis", "_sAXIS_REF", axis_name),
+            ("Busy", "BOOL", "HMI_Sts_HomeBusy"),
+            ("CommandAborted", "BOOL", "HMI_Sts_HomeAborted"),
+            ("Error", "BOOL", "HMI_Sts_HomeErr"),
+            ("ErrorID", "WORD", "HMI_Sts_HomeErrID"),
+        ],
+        out_coil_var="HMI_Sts_HomeDone",
+        in_power_pin="Execute",
+        out_power_pin="Done",
+    )
+    lb.add_series_rung(
+        "Manual Jog Reverse Interlock",
+        [("HMI_Sts_ServoOn", False), ("HMI_Cmd_JogRev", False)],
+        "jog_RevPerm",
+    )
+    lb.add_fb_rung(
+        "Manual Jog (MC_MoveJog)",
+        [("HMI_Sts_ServoOn", False), ("HMI_Cmd_JogFwd", False)],
+        "MC_MoveJog",
+        "fbJog",
+        in_pins=[
+            ("Axis", "_sAXIS_REF", axis_name),
+            ("NegativeEnable", "BOOL", "jog_RevPerm"),
+            ("Velocity", "LREAL", "HMI_Param_TargetVel"),
+            ("Acceleration", "LREAL", "HMI_Param_Accel"),
+            ("Deceleration", "LREAL", "HMI_Param_Decel"),
+        ],
+        out_pins=[
+            ("Axis", "_sAXIS_REF", axis_name),
+            ("CommandAborted", "BOOL", "jog_Ca"),
+            ("Error", "BOOL", "jog_Err"),
+            ("ErrorID", "WORD", "jog_ErrID"),
+        ],
+        out_coil_var="HMI_Sts_Busy",
+        in_power_pin="PositiveEnable",
+        out_power_pin="Busy",
+    )
+    lb.add_fb_rung(
+        "Relative Move (MC_MoveRelative)",
+        [("HMI_Sts_ServoOn", False), ("HMI_Cmd_MoveRel", False, True)],
+        "MC_MoveRelative",
+        "mvr",
+        in_pins=[
+            ("Axis", "_sAXIS_REF", axis_name),
+            ("Distance", "LREAL", "HMI_Param_TargetPos"),
+            ("Velocity", "LREAL", "HMI_Param_TargetVel"),
+            ("Acceleration", "LREAL", "HMI_Param_Accel"),
+            ("Deceleration", "LREAL", "HMI_Param_Decel"),
+            ("Jerk", "LREAL", "HMI_Param_Jerk"),
+            ("BufferMode", "_eMC_BUFFER_MODE", ""),
+        ],
+        out_pins=[
+            ("Axis", "_sAXIS_REF", axis_name),
+            ("Busy", "BOOL", "HMI_Sts_MoveBusy"),
+            ("Active", "BOOL", "HMI_Sts_MoveActive"),
+            ("CommandAborted", "BOOL", "HMI_Sts_MoveAborted"),
+            ("Error", "BOOL", "HMI_Sts_MoveErr"),
+            ("ErrorID", "WORD", "HMI_Sts_MoveErrID"),
+        ],
+        out_coil_var="HMI_Sts_MoveDone",
+        in_power_pin="Execute",
+        out_power_pin="Done",
+    )
+    lb.add_fb_rung(
+        "Absolute Move (MC_MoveAbsolute)",
+        [("HMI_Sts_ServoOn", False), ("HMI_Cmd_MoveAbs", False, True)],
+        "MC_MoveAbsolute",
+        "fbMoveAbs",
+        in_pins=[
+            ("Axis", "_sAXIS_REF", axis_name),
+            ("Position", "LREAL", "HMI_Param_TargetPos"),
+            ("Velocity", "LREAL", "HMI_Param_TargetVel"),
+            ("Acceleration", "LREAL", "HMI_Param_Accel"),
+            ("Deceleration", "LREAL", "HMI_Param_Decel"),
+            ("Jerk", "LREAL", "HMI_Param_Jerk"),
+            ("Direction", "_eMC_DIRECTION", ""),
+            ("BufferMode", "_eMC_BUFFER_MODE", ""),
+        ],
+        out_pins=[
+            ("Axis", "_sAXIS_REF", axis_name),
+            ("Busy", "BOOL", "abs_Busy"),
+            ("Active", "BOOL", "abs_Actv"),
+            ("CommandAborted", "BOOL", "abs_Ca"),
+            ("Error", "BOOL", "abs_Err"),
+            ("ErrorID", "WORD", "abs_ErrID"),
+        ],
+        out_coil_var="abs_Done",
+        in_power_pin="Execute",
+        out_power_pin="Done",
+    )
+
+    # MOVE telemetry rungs
+    lb.add_move_rung("Actual Position Telemetry", f"{axis_name}.Act.Pos", "HMI_Act_Pos", "LREAL")
+    lb.add_move_rung("Actual Velocity Telemetry", f"{axis_name}.Act.Vel", "HMI_Act_Vel", "LREAL")
+    lb.add_move_rung("Actual Torque Telemetry", f"{axis_name}.Act.Trq", "HMI_Act_Torque", "LREAL")
+    lb.add_move_rung("Axis Error Code Telemetry", f"{axis_name}.MFaultLvl.Code", "HMI_Sts_ErrorID", "WORD")
+
+
+def op_build_ladder(
+    proj: Project,
+    template: str = "3wire-servo",
+    *,
+    publish_value: str = DEFAULT_PUBLISH_VALUE,
+    axis_name: str = "MC_Axis000",
+    backend: str = "auto",
+    parallel_latch: bool = False,
+) -> list[str]:
+    """Generate a pure-Ladder (LD-only) section (v1.30 XML or v1.40+ NDJSON) and sync all tables."""
+    if template not in ("3wire", "servo", "3wire-servo"):
+        raise Smc2Error(f"Unknown ladder template '{template}' (expected 3wire, servo, or 3wire-servo).")
+    if backend not in ("auto", "xml", "ndjson"):
+        raise Smc2Error(f"Unknown ladder backend '{backend}' (expected auto, xml, or ndjson).")
+
+    xml_ladder_entry: str | None = None
+    ndjson_ladder_entry: str | None = None
+    for info in proj.infos:
+        txt = proj.data[info.filename].decode("utf-8-sig", errors="ignore")
+        if info.filename.lower().endswith(".xml") and "<LadderDiagram" in txt:
+            xml_ladder_entry = info.filename
+            break
+        first_line = txt.lstrip().splitlines()[0] if txt.strip() else ""
+        if first_line.startswith("{") and '"CLs"' in first_line:
+            ndjson_ladder_entry = info.filename
+            break
+
+    resolved_backend = backend
+    if resolved_backend == "auto":
+        resolved_backend = "ndjson" if (ndjson_ladder_entry and not xml_ladder_entry) else "xml"
+
+    ladder_entry = ndjson_ladder_entry or xml_ladder_entry if resolved_backend == "ndjson" else xml_ladder_entry
+    if ladder_entry is None:
+        raise Smc2Error("No <LadderDiagram> XML or NDJSON ladder entry found in baseline .smc2 archive.")
+
+    log: list[str] = []
+    rows: list[dict[str, str]] = []
+    if template in ("servo", "3wire-servo"):
+        rows.extend(_standard_hmi_global_rows())
+    if template in ("3wire", "3wire-servo"):
+        for name, dtype, init, comment in THREE_WIRE_GLOBALS:
+            rows.append(
+                {
+                    "Name": name,
+                    "Data Type": dtype,
+                    "Initial Value": init,
+                    "Network Publish": "Publish Only",
+                    "Comment": comment,
+                }
+            )
+
+    has_xml_tables = any(t.is_global for t in proj.tables())
+    if has_xml_tables:
+        log.extend(_op_sync_global(proj, rows, publish_value))
+        if template in ("servo", "3wire-servo"):
+            log.extend(_ensure_local_vars(proj, SERVO_LOCAL_VARS))
+    else:
+        # Patch v1.40+ [SLWD version=1.0] variable tables if present
+        for info in proj.infos:
+            raw = proj.data[info.filename]
+            txt = raw.decode("utf-8-sig", errors="ignore")
+            if not is_slwd_text(txt) or "_EN=Variables" not in txt:
+                continue
+            if "+GN=VAR_GLOBAL" in txt:
+                patched = patch_slwd_variables(txt, "VAR_GLOBAL", rows)
+                if patched != txt:
+                    proj.edited[info.filename] = patched.encode("utf-8")
+                    log.append(f"patched SLWD VAR_GLOBAL in {info.filename.split('/')[-1]}")
+            elif "+GN=VAR_EXTERNAL" in txt or "+GN=VAR" in txt:
+                ext_rows = [
+                    {**r, "Network Publish": "NoPublication", "Initial Value": ""}
+                    for r in rows
+                ]
+                patched = patch_slwd_variables(txt, "VAR_EXTERNAL", ext_rows)
+                if template in ("servo", "3wire-servo"):
+                    local_rows = [
+                        {"Name": n, "Data Type": dt, "Initial Value": "", "Network Publish": "NoPublication"}
+                        for n, dt in SERVO_LOCAL_VARS
+                    ]
+                    patched = patch_slwd_variables(patched, "VAR", local_rows)
+                if patched != txt:
+                    proj.edited[info.filename] = patched.encode("utf-8")
+                    log.append(f"patched SLWD VAR/VAR_EXTERNAL in {info.filename.split('/')[-1]}")
+
+    lb: LadderBuilder | NdjsonLadderBuilder = (
+        NdjsonLadderBuilder() if resolved_backend == "ndjson" else LadderBuilder()
+    )
+    if template in ("3wire", "3wire-servo"):
+        _add_3wire_rungs(lb, parallel_latch=parallel_latch)
+    if template in ("servo", "3wire-servo"):
+        _add_servo_rungs(lb, axis_name, include_3wire=(template == "3wire-servo"))
+
+    if isinstance(lb, NdjsonLadderBuilder):
+        ndjson_str = lb.to_ndjson()
+        NdjsonLadderBuilder.parse_ndjson(ndjson_str)
+        proj.edited[ladder_entry] = ndjson_str.encode("utf-8")
+        log.append(f"generated {len(lb._rungs)} NDJSON rungs ({template}) in {ladder_entry.split('/')[-1]}")
+    else:
+        xml_str = lb.to_xml()
+        _safe_xml_fromstring(xml_str.encode("utf-8"))
+        proj.edited[ladder_entry] = xml_str.encode("utf-8-sig")
+        log.append(f"generated {len(lb._rungs)} pure-ladder rungs ({template}) in {ladder_entry.split('/')[-1]}")
+
+    if has_xml_tables:
+        referenced = {r["Name"] for r in rows}
+        if template in ("servo", "3wire-servo"):
+            referenced.add(axis_name)
+        log.extend(_sync_var_external(proj, referenced))
+        log.extend(_update_section_mc_mcr(proj, using_mc_mcr=False))
+    return log
+
+
+# ---------------------------------------------------------------------------
 # verification
 # ---------------------------------------------------------------------------
 def verify_archive(path: Path) -> list[str]:
@@ -602,6 +2270,12 @@ def verify_archive(path: Path) -> list[str]:
                     total_xml_bytes += len(raw)
                     # Sysmac Studio v1.60 stores ProjectShortcut entities as plain-text [SLWD ...]
                     if not raw.strip() or raw.lstrip().startswith(b"[SLWD "):
+                        continue
+                    if raw.lstrip().startswith(b'{"CMT"') or raw.lstrip().startswith(b'{"CLs"'):
+                        try:
+                            NdjsonLadderBuilder.parse_ndjson(raw.decode("utf-8-sig"))
+                        except (Smc2Error, ValueError, UnicodeDecodeError) as exc:
+                            problems.append(f"malformed NDJSON ladder in {info.filename}: {exc}")
                         continue
                     try:
                         _safe_xml_fromstring(raw)
@@ -640,7 +2314,11 @@ def diff_archives(a: Project, b: Project) -> list[str]:
     return out
 
 
-def audit_project(path: Path, motor_model: str = "R88M-K20030H-BS2") -> list[dict[str, str]]:
+def audit_project(
+    path: Path,
+    motor_model: str = "R88M-K20030H-BS2",
+    profile: str = "auto",
+) -> list[dict[str, str]]:
     """Run an offline pre-transfer safety & readiness audit on an ``.smc2`` archive."""
     root_dir = Path(__file__).resolve().parent.parent
     for _p in (root_dir / "src", root_dir):
@@ -648,6 +2326,7 @@ def audit_project(path: Path, motor_model: str = "R88M-K20030H-BS2") -> list[dic
             sys.path.insert(0, str(_p))
     from g5_catalog import validate_motor_drive_pairing
     from smc2_reader import read_smc2
+    from tag_profiles import TAG_PROFILES
 
     src = Path(path)
     results: list[dict[str, str]] = []
@@ -667,16 +2346,30 @@ def audit_project(path: Path, motor_model: str = "R88M-K20030H-BS2") -> list[dic
     proj = Project(src)
     pub_names = {v.name.lower() for v in proj.global_table().vars if v.publication != "NoPublication"}
 
-    # 2. TestLadder_GlobalVariables.tsv coverage
+    # 2. Profile resolution & SoftHMI Published Globals coverage
     tsv_main = root_dir / "sysmac_plc" / "TestLadder_GlobalVariables.tsv"
-    expected_main: list[str] = []
-    if tsv_main.is_file():
-        expected_main = [r["Name"] for r in read_tsv(tsv_main)]
+    test_tags = [r["Name"] for r in read_tsv(tsv_main)] if tsv_main.is_file() else []
+    std_tags = list(TAG_PROFILES["Standard (HMI_*)"].values())
+
+    resolved_profile = profile
+    if resolved_profile == "auto":
+        std_hits = sum(1 for n in std_tags if n.lower() in pub_names)
+        test_hits = sum(1 for n in test_tags if n.lower() in pub_names)
+        resolved_profile = "Standard (HMI_*)" if std_hits >= test_hits and std_hits > 0 else "Test Ladder (Section0)"
+
+    if resolved_profile == "Standard (HMI_*)":
+        expected_main = std_tags
+    elif resolved_profile == "Test Ladder (Section0)":
+        expected_main = test_tags
+    else:
+        raise Smc2Error(f"Unknown audit profile '{profile}'.")
+
+    if expected_main:
         missing_main = [n for n in expected_main if n.lower() not in pub_names]
         matched = len(expected_main) - len(missing_main)
         results.append(
             {
-                "check": "SoftHMI Published Globals",
+                "check": f"SoftHMI Published Globals ({resolved_profile})",
                 "status": "PASS" if not missing_main else "FAIL",
                 "detail": f"{matched}/{len(expected_main)} tags published"
                 + ("" if not missing_main else f" (missing: {', '.join(missing_main[:5])})"),
@@ -864,12 +2557,41 @@ def _cmd_publish(args: argparse.Namespace) -> int:
 def _cmd_sync(args: argparse.Namespace) -> int:
     proj = Project(Path(args.project))
     rows = read_tsv(Path(args.tsv))
-    return _finish(proj, args, op_sync(proj, rows, args.publish_value))
+    return _finish(proj, args, op_sync(proj, rows, args.publish_value, scope=args.scope))
 
 
 def _cmd_fix_section0(args: argparse.Namespace) -> int:
     proj = Project(Path(args.project))
     return _finish(proj, args, op_fix_section0(proj))
+
+
+def _cmd_build_ladder(args: argparse.Namespace) -> int:
+    proj = Project(Path(args.project))
+    log = op_build_ladder(
+        proj,
+        template=args.template,
+        publish_value=args.publish_value,
+        axis_name=args.axis,
+        backend=args.backend,
+        parallel_latch=args.parallel_latch,
+    )
+    rc = _finish(proj, args, log)
+    if rc == 0 and not args.dry_run:
+        root_dir = Path(__file__).resolve().parent.parent
+        src_dir = root_dir / "src"
+        if str(src_dir) not in sys.path:
+            sys.path.insert(0, str(src_dir))
+        from smc2_reader import read_smc2
+
+        out = Path(args.output)
+        summary = read_smc2(out)
+        print(
+            f"Validated with read_smc2(): {summary.global_var_count} globals "
+            f"({len(summary.published_global_names)} published), "
+            f"{len(summary.axes)} axes, {len(summary.drives)} drives, "
+            f"profile={summary.recommended_profile!r}."
+        )
+    return rc
 
 
 def _cmd_verify(args: argparse.Namespace) -> int:
@@ -885,7 +2607,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
 
 
 def _cmd_audit(args: argparse.Namespace) -> int:
-    rows = audit_project(Path(args.project), motor_model=args.motor)
+    rows = audit_project(Path(args.project), motor_model=args.motor, profile=args.profile)
     has_fail = False
     for r in rows:
         print(f"[{r['status']}] {r['check']}: {r['detail']}")
@@ -1036,6 +2758,12 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("sync")
     p.add_argument("project")
     p.add_argument("--tsv", required=True)
+    p.add_argument(
+        "--scope",
+        choices=["global", "external", "all"],
+        default="global",
+        help="sync target: global (default), external (Program0 VAR_EXTERNAL), or all",
+    )
     add_edit_args(p)
     p.set_defaults(fn=_cmd_sync)
 
@@ -1047,12 +2775,41 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("audit")
     p.add_argument("project")
     p.add_argument("--motor", default="R88M-K20030H-BS2")
+    p.add_argument(
+        "--profile",
+        choices=["auto", "Standard (HMI_*)", "Test Ladder (Section0)"],
+        default="auto",
+        help="SoftHMI tag profile to audit against (default: auto)",
+    )
     p.set_defaults(fn=_cmd_audit)
 
     p = sub.add_parser("fix-section0")
     p.add_argument("project")
     add_edit_args(p)
     p.set_defaults(fn=_cmd_fix_section0)
+
+    p = sub.add_parser("build-ladder")
+    p.add_argument("project", help="baseline .smc2 archive (e.g. pruebaplc.smc2)")
+    p.add_argument(
+        "--template",
+        choices=["3wire", "servo", "3wire-servo"],
+        default="3wire-servo",
+        help="pure-ladder template to generate (default: 3wire-servo)",
+    )
+    p.add_argument("--axis", default="MC_Axis000", help="target axis name (default: MC_Axis000)")
+    p.add_argument(
+        "--backend",
+        choices=["auto", "xml", "ndjson"],
+        default="auto",
+        help="ladder serialization backend: auto (default), xml (v1.30), or ndjson (v1.40+)",
+    )
+    p.add_argument(
+        "--parallel-latch",
+        action="store_true",
+        help="use parallel OR seal-in branch instead of Set/Reset coils (recommended with --backend ndjson)",
+    )
+    add_edit_args(p)
+    p.set_defaults(fn=_cmd_build_ladder)
 
     p = sub.add_parser("gen-multiaxis")
     p.add_argument("--axes", type=int, default=3, help="Number of servo axes (default: 3)")
@@ -1070,7 +2827,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    if getattr(args, "output", None) is None and args.cmd in ("publish", "sync", "fix-section0") and not args.dry_run:
+    if getattr(args, "output", None) is None and args.cmd in ("publish", "sync", "fix-section0", "build-ladder") and not args.dry_run:
         print("error: -o/--output is required (the source file is never modified)", file=sys.stderr)
         return 2
     try:

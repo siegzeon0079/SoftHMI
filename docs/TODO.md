@@ -801,14 +801,24 @@ Open physical commissioning items remain mandatory release gates and must not be
 **Acceptance:** `SoftHMI.exe` remains 100% free of USB/libusb dependencies while `SoftHMI-USB.exe` bundles `libusb-1.0.dll` with compliant notices.
 
 #### F.5 Live Windows WinUSB Read-Only Bench Verification `[Model: Manual / Hardware]` *(Hardware-Gated)*
-- [ ] With Windows Core Isolation **ON**, bind `VID_0590&PID_0085` (Accurax G5 `CN7`) to `WinUSB` via Zadig and run `tools/usb_direct_tool.py scan` and `probe --trace` to capture exact bulk IN/OUT endpoints and any required control-transfer init sequence.
+- [ ] With Windows Core Isolation **ON**, bind `VID_0590&PID_0085` (Accurax G5 `CN7`) to `WinUSB` via Zadig (or F.6 1-click once `WDI_SIMPLE_SHA256` is pinned) and run `tools/usb_direct_tool.py scan` and `probe --trace` to capture exact bulk IN/OUT endpoints and any required control-transfer init sequence.
 - [ ] Verify `tools/usb_direct_tool.py g5-dump` matches `.smc2` / live EtherCAT CoE SDO values 100% before considering `allow_hardware_writes=True`.
 
 **Acceptance:** Live read-only `g5-dump` over `WinUSB` matches `.smc2` and EtherCAT SDO readback 100% with Core Isolation enabled.
 
+#### F.6 1-Click In-App `libwdi` WinUSB Driver Binder & Revert (`src_usb/winusb_installer.py`, `src_usb/usb_direct_dialog.py`, `tools/usb_direct_tool.py`, `scripts/SoftHMI-USB.spec`, `tests/test_winusb_installer.py`) `[Model: Gemini Hydrogen]`
+- [x] Add `src_usb/winusb_installer.py` wrapping `wdi-simple.exe` (`pbatard/libwdi`, LGPLv3) via one-shot elevated `ShellExecuteExW("runas")` so SoftHMI stays non-elevated while binding Microsoft's inbox `WinUSB.sys` without manual Zadig setup.
+- [x] Enforce a strict Omron allowlist (`VID = 0x0590`, `PID in {0x0085, 0x005B, 0x004E}` — excluding `0x0088` CDC `usbser.sys`), verify pinned SHA-256 of `wdi-simple.exe` before launch, close any open `PyUsbBulkTransport` handle first, treat UAC cancel (`ERROR_CANCELLED = 1223`) cleanly, and log installer output to `%LOCALAPPDATA%\SoftHMI\winusb_install.log`.
+- [x] Add `revert_driver(dev)` running elevated `pnputil /remove-device "<instance_id>"` followed by `pnputil /scan-devices` so CX-Drive / Sysmac Studio can reclaim `PTUDS7` / `NSX_CUSB` in one click.
+- [x] Wire `btn_bind_winusb` (enabled on `needs_winusb(dev)`, highlighted on Code `39`/`52`) and `btn_revert_driver` (enabled when `driver_service == "WINUSB"`) into `src_usb/usb_direct_dialog.py` on a background worker with automatic device-list refresh, and expose `bind-winusb` / `revert-driver` subcommands in `tools/usb_direct_tool.py`.
+- [x] Add `scripts/fetch_libwdi.py` for fetching/verifying `wdi-simple.exe` (x64) into `third_party/libwdi/`, include it conditionally in `scripts/SoftHMI-USB.spec` with LGPLv3 attribution in `THIRD_PARTY_NOTICES.md`, and keep the main `SoftHMI.exe` build USB-free. *(run `scripts/fetch_libwdi.py` with network access and pin `WDI_SIMPLE_SHA256` before building `SoftHMI-USB.exe`)*
+- [x] Add mocked unit tests in `tests/test_winusb_installer.py` verifying allowlist rejection, SHA-256 mismatch rejection, `needs_winusb()` logic (Code `39`/`52`, `WinUSB`, `PTUDS7`, `usbser`), UAC cancel/timeout handling, and `UsbDirectDialog` button states (`NotificationTimeoutSeconds=60`). *(verified: `ruff check .` clean, `39 passed in 7.83s`)*
+
+**Acceptance:** Users can bind `WinUSB` (under HVCI) and revert to Omron drivers in one click from `UsbDirectDialog` or `usb_direct_tool.py` without downloading Zadig, while `SoftHMI.exe` stays 100% USB-free.
+
 ### Phase 19 Completion Criteria
-- [ ] All Wave A–D & F (`F.1`–`F.4`) regression tests and independent CIP protocol fixtures pass (`NotificationTimeoutSeconds=60` per targeted run).
-- [x] `ruff check .` and full `python -m pytest -q` pass (`NotificationTimeoutSeconds=180`; inspect log and terminate if teardown stalls after the final `passed`/`skipped` summary). *(verified 2026-12-18: `ruff check .` clean, `191 passed, 2 skipped in 85.46s`)*
+- [ ] All Wave A–D & F (`F.1`–`F.4`, `F.6`) regression tests and independent CIP protocol fixtures pass (`NotificationTimeoutSeconds=60` per targeted run).
+- [x] `ruff check .` and full `python -m pytest -q` pass (`NotificationTimeoutSeconds=180`; inspect log and terminate if teardown stalls after the final `passed`/`skipped` summary). *(verified 2026-12-18: `ruff check .` clean, `199 passed, 2 skipped` + `test_sim_mode.py` fixed & passed `1 passed in 13.45s` after isolating temp `config_path`)*
 - [ ] No regressions in Simulation Mode or single-axis operation, and documentation accurately separates emulator vs. physical hardware verification.
 - [ ] **Release policy:** No production hardware-readiness claim may be made until the Wave E physical commissioning and safety verification tasks are completed with documented test results.
 
@@ -818,17 +828,17 @@ Open physical commissioning items remain mandatory release gates and must not be
 
 *Full specification documented in [docs/SMC2_LADDER_SPEC.md](SMC2_LADDER_SPEC.md), derived from empirical Sysmac Studio v1.30–v1.60 `F7` builds (`SoftHMI_3Wire_Ladder_POC_v3.smc2`, `SoftHMI_3Wire_Servo_Ladder_v4.smc2` — 0 Errors, 48/48 `Standard (HMI_*)` + 5 3-wire `Publish Only` globals, zero ST POUs).*
 
-- [ ] **20.1 `VAR_EXTERNAL` Sync & Audit Profile Support (`tools/smc2_tool.py`) `[Model: Gemini Hydrogen]`:**
+- [x] **20.1 `VAR_EXTERNAL` Sync & Audit Profile Support (`tools/smc2_tool.py`) `[Model: Gemini Hydrogen]`:**
   - Extend `op_sync()` scope to accept `external` (targeting `Program0`'s `d926a489-*.xml` `<VariableGroup Name="VAR_EXTERNAL">`), automatically mirroring user `VAR_GLOBAL` tags referenced by generated Ladder rungs while excluding system `_EC_*` variables (such as `_EC_PDActive`).
   - Add `--profile` support (or auto-detect `Standard (HMI_*)` vs. `Test Ladder (Section0)`) in `smc2_tool.py audit` so pure-Ladder `Standard (HMI_*)` projects report `48/48` `[PASS]`.
-- [ ] **20.2 `LadderBuilder` v1.30 XML Generator (`tools/smc2_tool.py`) `[Model: Gemini Hydrogen]`:**
+- [x] **20.2 `LadderBuilder` v1.30 XML Generator (`tools/smc2_tool.py`) `[Model: Gemini Hydrogen]`:**
   - Implement `LadderBuilder` with `add_series_rung(comment, contacts, coil_var, set_coil=False, reset_coil=False)`, `add_fb_rung(comment, contacts, fb_def, fb_inst, in_pins, out_pins, out_coil_var)`, and `add_move_rung(comment, in_var, out_var, data_type)`.
   - Enforce `<Comment z:Id="3" />` string interning, `z:Size = N_elements + N_edges`, `<ReduceSizeFormat />` edge serialization, `<ConsecutiveLastId>` tracking, native `<PositiveTransitionSensing>true</PositiveTransitionSensing>` edge contacts, and `SectionUsingMCOrMcr` update (`true` → `false` when `MC`/`MCR` is removed).
-- [ ] **20.3 `build-ladder` CLI Subcommand & Templates (`tools/smc2_tool.py`) `[Model: Gemini Hydrogen]`:**
+- [x] **20.3 `build-ladder` CLI Subcommand & Templates (`tools/smc2_tool.py`) `[Model: Gemini Hydrogen]`:**
   - Add `python tools/smc2_tool.py build-ladder <base.smc2> -o <out.smc2> --template 3wire|servo|3wire-servo` generating pure-series Stop-dominant & Fault-dominant 3-wire rungs, `MC_Power` / `MC_Reset` / `MC_Stop` / `MC_Home` / `MC_MoveJog` / `MC_MoveRelative` / `MC_MoveAbsolute`, and `MOVE` telemetry rungs, and automatically running archive + `read_smc2()` validation.
-- [ ] **20.4 Pure-Ladder Generator Tests (`tests/test_smc2_tool.py`) `[Model: Gemini Hydrogen]`:**
+- [x] **20.4 Pure-Ladder Generator Tests (`tests/test_smc2_tool.py`) `[Model: Gemini Hydrogen]`:**
   - Verify `VAR_EXTERNAL` sync (including `_EC_*` exclusion), `z:Size = N_elements + N_edges`, `<Comment z:Id="3">` interning, `SectionUsingMCOrMcr` update, and `build-ladder` templates (`NotificationTimeoutSeconds=60`).
-- [ ] **20.5 Optional v1.40+ NDJSON Ladder Backend & Parallel Branch Testing (`tools/smc2_tool.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
+- [x] **20.5 Optional v1.40+ NDJSON Ladder Backend & Parallel Branch Testing (`tools/smc2_tool.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
   - Add `NdjsonLadderBuilder` (`CLs` + `VLs`) for patching v1.40–v1.60 `[SLWD version=1.0]` archives and complete cross-version parallel OR branch testing (promising early findings; default to pure-series + Set/Reset coils in v1.30 XML until verified).
 - [ ] **20.6 Sysmac Studio `F7` & Live NJ301 Bench Verification `[Model: Manual / Hardware]`:**
   - Open generated `.smc2` projects in Sysmac Studio v1.30–v1.60, verify `Build Controller (F7)` = 0 Errors, and test 3-wire Start/Stop + SoftHMI motion on live NJ301 (`192.168.250.1`).

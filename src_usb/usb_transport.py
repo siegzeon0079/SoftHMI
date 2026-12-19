@@ -17,6 +17,7 @@ import struct
 import sys
 import threading
 from typing import Any, Callable, Protocol, runtime_checkable
+import weakref
 
 
 class UsbTransportError(RuntimeError):
@@ -406,6 +407,34 @@ def _parse_pyusb_target(target: str) -> tuple[int, int, int | None, int | None]:
     return vid, pid, bus_val, addr_val
 
 
+_OPEN_PYUSB_LOCK = threading.Lock()
+_OPEN_PYUSB_TRANSPORTS: weakref.WeakSet[PyUsbBulkTransport] = weakref.WeakSet()
+
+
+def close_open_pyusb_transports(vid: int | None = None, pid: int | None = None) -> int:
+    """Close any currently open :class:`PyUsbBulkTransport` handles.
+
+    When ``vid``/``pid`` are given, only handles matching that device are closed.
+    Returns the number of handles closed.
+    """
+    with _OPEN_PYUSB_LOCK:
+        targets = list(_OPEN_PYUSB_TRANSPORTS)
+    closed = 0
+    for tr in targets:
+        if not tr.is_open():
+            continue
+        if vid is not None and tr._opened_vid != vid:
+            continue
+        if pid is not None and tr._opened_pid != pid:
+            continue
+        try:
+            tr.close()
+            closed += 1
+        except Exception:
+            pass
+    return closed
+
+
 class PyUsbBulkTransport:
     """Optional ``pyusb`` / ``libusb`` bulk transport (when WinUSB is bound)."""
 
@@ -416,6 +445,10 @@ class PyUsbBulkTransport:
         self._ep_out: Any = None
         self._ep_in: Any = None
         self._timeout: float = 2.0
+        self._opened_vid: int | None = None
+        self._opened_pid: int | None = None
+        with _OPEN_PYUSB_LOCK:
+            _OPEN_PYUSB_TRANSPORTS.add(self)
 
     def open(self, target: str, timeout: float = 2.0) -> None:
         if self.is_open():
@@ -477,6 +510,8 @@ class PyUsbBulkTransport:
         self._dev = dev
         self._ep_out = ep_out
         self._ep_in = ep_in
+        self._opened_vid = vid
+        self._opened_pid = pid
         self._timeout = max(0.05, float(timeout))
 
     def close(self) -> None:
@@ -490,6 +525,8 @@ class PyUsbBulkTransport:
         self._dev = None
         self._ep_out = None
         self._ep_in = None
+        self._opened_vid = None
+        self._opened_pid = None
 
     def is_open(self) -> bool:
         return self._dev is not None and self._ep_out is not None and self._ep_in is not None
