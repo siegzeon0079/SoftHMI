@@ -19,7 +19,13 @@ from axis_dialog import AxesConfigDialog  # noqa: E402
 from axis_manager import default_axis_config, normalize_tag_prefix, resolve_axis_tags  # noqa: E402
 from config_manager import ConfigManager  # noqa: E402
 from main import SoftHMIController  # noqa: E402
-from plc_worker import TAG_PROFILES, MultiAxisSimulator, PlcWorker  # noqa: E402
+from plc_worker import (  # noqa: E402
+    TAG_PROFILES,
+    MotionSimulator,
+    MultiAxisSimulator,
+    PlcWorker,
+    ThreeServoSequenceSimulator,
+)
 from smc2_reader import read_smc2  # noqa: E402
 from tag_audit_dialog import run_tag_audit  # noqa: E402
 from user_roles import ROLE_ENGINEER, ROLE_INSTRUCTOR, ROLE_OPERATOR  # noqa: E402
@@ -150,6 +156,7 @@ def test_config_manager_legacy_migration_and_multi_axis_roundtrip(tmp_path: Path
     assert set(loaded["operator_lock"]) == {"enabled", "pin"}
     assert is_pin_hashed(loaded["operator_lock"]["pin"])
     assert verify_pin("9876", loaded["operator_lock"]["pin"])
+    assert loaded["simulation_model"] == "standard"
     assert loaded["active_axis_id"] == "MC_Axis000"
     assert len(loaded["axes"]) == 1
     assert loaded["axes"][0]["display_unit"] == "mm"
@@ -160,9 +167,11 @@ def test_config_manager_legacy_migration_and_multi_axis_roundtrip(tmp_path: Path
     ax1["display_unit"] = "deg"
     loaded["axes"].append(ax1)
     loaded["active_axis_id"] = "MC_Axis001"
+    loaded["simulation_model"] = "three_servo_sequence"
     mgr.save(loaded)
 
     reloaded = mgr.load()
+    assert reloaded["simulation_model"] == "three_servo_sequence"
     assert len(reloaded["axes"]) == 2
     assert reloaded["active_axis_id"] == "MC_Axis001"
     assert reloaded["axes"][1]["tag_prefix"] == "Ax1_"
@@ -215,6 +224,125 @@ def test_multi_axis_simulator_independent_motion_and_shared_estop() -> None:
     summary3 = sim.read_all_axes_summary()
     assert summary3["MC_Axis000"]["fault"] is True
     assert summary3["MC_Axis001"]["fault"] is True
+
+
+def test_three_servo_sequence_simulator_ramps_reverses_and_stops() -> None:
+    axes = []
+    axis_maps = {}
+    axis_meta = {}
+    base = TAG_PROFILES["Standard (HMI_*)"]
+    for index, axis_id in enumerate(ThreeServoSequenceSimulator.REQUIRED_AXIS_IDS):
+        prefix = "" if index == 0 else f"Ax{index}_"
+        axis = default_axis_config(index).to_dict()
+        axis.update({"axis_id": axis_id, "tag_prefix": prefix, "pulses_per_rev": 60.0})
+        axes.append(axis)
+        axis_maps[axis_id] = resolve_axis_tags(base, prefix)
+        axis_meta[axis_id] = {"pulses_per_rev": 60.0}
+
+    sim = ThreeServoSequenceSimulator(
+        axis_maps,
+        active_axis_id="MC_Axis000",
+        axis_meta=axis_meta,
+    )
+    sim.write("HMI_Btn_Start", True)
+    sim.write("HMI_Btn_Start", False)
+    assert sim.read_all()["HMI_Sts_Running"] is True
+    assert sim.read_all()["HMI_Sts_DirCW"] is True
+
+    for _ in range(99):
+        sim.step(0.1)
+    assert sim.read_all_axes_summary()["MC_Axis000"]["vel"] == 2970.0
+    assert sim.read_all()["HMI_Sts_M1_AtMax"] is False
+    sim.write("HMI_Cmd_CCW", True)
+    assert sim.read_all()["HMI_Sts_DirCW"] is True
+    sim.write("HMI_Cmd_CCW", False)
+
+    sim.step(0.1)
+    assert sim.read_all()["HMI_Sts_M1_AtMax"] is True
+    assert sim.read_all_axes_summary()["MC_Axis001"]["vel"] == 0.0
+    for _ in range(200):
+        sim.step(0.1)
+    assert sim.read_all()["HMI_Sts_RevPermissive"] is True
+    assert all(
+        sim.read_all_axes_summary()[axis_id]["vel"] == 3000.0
+        for axis_id in ThreeServoSequenceSimulator.REQUIRED_AXIS_IDS
+    )
+
+    sim.write("HMI_Cmd_CCW", True)
+    sim.write("HMI_Cmd_CCW", False)
+    assert sim.read_all()["HMI_Sts_DirCCW"] is True
+    assert sim.read_all()["HMI_Sts_RevPermissive"] is False
+    for _ in range(200):
+        sim.step(0.1)
+    assert sim.read_all()["HMI_Sts_RevPermissive"] is True
+    assert all(
+        sim.read_all_axes_summary()[axis_id]["vel"] == -3000.0
+        for axis_id in ThreeServoSequenceSimulator.REQUIRED_AXIS_IDS
+    )
+
+    sim.write("HMI_Btn_Stop", True)
+    sim.write("HMI_Btn_Stop", False)
+    for _ in range(100):
+        sim.step(0.1)
+    assert sim.read_all()["HMI_Sts_Running"] is False
+    assert sim.read_all()["HMI_Sts_AllPowered"] is False
+    assert all(
+        sim.read_all_axes_summary()[axis_id]["vel"] == 0.0
+        for axis_id in ThreeServoSequenceSimulator.REQUIRED_AXIS_IDS
+    )
+    sim.write("HMI_Cmd_ServoOn", True)
+    sim.step(0.1)
+    assert sim.read_all()["HMI_Sts_AllPowered"] is True
+    assert sim.read_all()["HMI_Sts_Running"] is False
+    sim.write("HMI_Btn_Stop", True)
+    sim.write("HMI_Btn_Stop", False)
+    sim.step(0.1)
+    assert sim.read_all()["HMI_Sts_AllPowered"] is False
+
+    worker = PlcWorker(
+        "127.0.0.1",
+        sim_mode=True,
+        tag_profile="Standard (HMI_*)",
+        extra_read_tags=["HMI_Sts_Running", "HMI_Sts_M1_AtMax"],
+        axes=axes,
+        active_axis_id="MC_Axis000",
+        simulation_model="three_servo_sequence",
+    )
+    assert isinstance(worker._simulator, ThreeServoSequenceSimulator)
+    worker._write_single("HMI_Btn_Start", True)
+    worker._write_single("HMI_Btn_Start", False)
+    assert worker._simulator is not None
+    worker._simulator.step(0.1)
+    snapshot = worker._build_snapshot(worker._simulator.read_all(), 0.0)
+    assert snapshot.custom_values["HMI_Sts_Running"] is True
+    assert snapshot.custom_values["HMI_Sts_M1_AtMax"] is False
+
+
+def test_three_servo_sequence_rotation_does_not_trip_generic_linear_limit() -> None:
+    axis_ids = ThreeServoSequenceSimulator.REQUIRED_AXIS_IDS
+    base = TAG_PROFILES["Standard (HMI_*)"]
+    prefixes = ("", "Ax1_", "Ax2_")
+    axis_maps = {
+        axis_id: resolve_axis_tags(base, prefixes[index])
+        for index, axis_id in enumerate(axis_ids)
+    }
+    axis_meta = {axis_id: {"pulses_per_rev": 10_000.0} for axis_id in axis_ids}
+    sim = ThreeServoSequenceSimulator(axis_maps, axis_ids[0], axis_meta=axis_meta)
+    sim.write("HMI_Btn_Start", True)
+    sim.write("HMI_Btn_Start", False)
+    for _ in range(200):
+        sim.step(0.1)
+
+    motor_1 = sim.read_all_axes_summary()[axis_ids[0]]
+    assert motor_1["pos"] > MotionSimulator.SOFT_LIMIT_UNITS
+    assert motor_1["fault"] is False
+    assert motor_1["error_id"] == 0
+
+    linear_sim = MotionSimulator(base)
+    linear_sim.tags[linear_sim.t["act_pos"]] = MotionSimulator.SOFT_LIMIT_UNITS + 1
+    linear_sim.step(0.1)
+    assert linear_sim.tags[linear_sim.t["sts_axis_error"]] is True
+    assert linear_sim.tags[linear_sim.t["sts_error_id"]] == 0x5430
 
 
 def test_plc_worker_mocked_aphyt_axis_switch_fifo_and_tag_audit(monkeypatch) -> None:

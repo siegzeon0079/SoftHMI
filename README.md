@@ -99,12 +99,13 @@ Edit the layout visually in Qt Designer:
 
 ## 3b. Offline & Diagnostic CLI Tools (`tools/`)
 
-See [tools/README.md](tools/README.md) for the full command reference. `.smc2` projects are ZIP archives of XML; `smc2_tool.py` edits only the **variable tables** and never touches the source file:
+See [tools/README.md](tools/README.md) for the full command reference. `.smc2` projects are Sysmac Studio archives containing project metadata, variable tables, and program bodies. Archive-editing commands require a separate output path and leave the source archive unchanged:
 
 ```powershell
 .venv\Scripts\python.exe tools\smc2_tool.py info   project.smc2
 .venv\Scripts\python.exe tools\smc2_tool.py list   project.smc2 --scope local
 .venv\Scripts\python.exe tools\smc2_tool.py sync   project.smc2 --tsv sysmac_plc\TestLadder_GlobalVariables.tsv -o project_synced.smc2
+.venv\Scripts\python.exe tools\smc2_tool.py build-ladder baseline.smc2 --template 3wire-servo -o project_ladder.smc2
 .venv\Scripts\python.exe tools\smc2_tool.py verify project.smc2 project_synced.smc2
 .venv\Scripts\python.exe tools\smc2_tool.py audit  project_synced.smc2
 .venv\Scripts\python.exe tools\smc2_tool.py gen-multiaxis --axes 3 -o sysmac_plc\MultiAxis_3Axes_GlobalVariables.tsv
@@ -113,7 +114,7 @@ See [tools/README.md](tools/README.md) for the full command reference. `.smc2` p
 .venv\Scripts\python.exe tools\usb_direct_tool.py driver-check
 ```
 
-`sync` publishes every TSV variable as a global (`Publish Only`): existing globals are re-published, POU locals are promoted (the POU keeps a `VAR_EXTERNAL` reference) and missing ones are created. Add `--dry-run` to preview. Ladder/ST bodies are **not** edited (do rung changes in Sysmac Studio per the Section0 guide). Always open the result in Sysmac Studio, press `F7`, and keep the original; the XML value used for `Publish Only` is `PublicationOnly` (verified in Sysmac Studio v1.30; overridable with `--publish-value`).
+`sync` publishes TSV variables as globals (`Publish Only`); it edits variable tables only and does not change Ladder or ST bodies. `build-ladder` replaces the Ladder section and updates declarations required by its template; it does not edit ST POU bodies. Add `--dry-run` to supported preview operations. Always retain the original and open generated archives in Sysmac Studio for inspection and `F7`; offline archive checks are not a controller build. For agent workflows, see [the ST guide](docs/SMC2_ST_AGENT_GUIDE.md) and [the LD generation specification](docs/SMC2_LADDER_SPEC.md).
 
 ## 4. Testing & Rebuilding `SoftHMI.exe`
 ```powershell

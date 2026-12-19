@@ -244,6 +244,39 @@ def ladder_project(tmp_path: Path) -> Path:
     return path
 
 
+@pytest.fixture()
+def three_axis_ladder_project(tmp_path: Path) -> Path:
+    path = tmp_path / "three_axis_base.smc2"
+
+    def axis_var(name: str, group: str, serial: int) -> str:
+        elem = _var(name, "_sAXIS_REF", group, const="true")
+        old_id = f'Id="00000000-0000-0000-0000-0000000000{len(name):02d}"'
+        return elem.replace(old_id, f'Id="00000000-0000-0000-0000-{serial:012d}"')
+
+    axes = [f"MC_Axis{idx:03d}" for idx in range(3)]
+    glob = _xml(
+        "VAR_GLOBAL",
+        [axis_var(name, "VAR_GLOBAL", 100 + idx) for idx, name in enumerate(axes)],
+    )
+    loc_vars = [_var("fixture", "BOOL", "VAR", init="FALSE")]
+    loc_vars.extend(axis_var(name, "VAR_EXTERNAL", 200 + idx) for idx, name in enumerate(axes))
+    loc = _xml("VAR", loc_vars)
+    section = (
+        '\ufeff<?xml version="1.0" encoding="utf-8"?>'
+        '<LadderDiagram xmlns:i="http://www.w3.org/2001/XMLSchema-instance" '
+        'xmlns:z="http://schemas.microsoft.com/2003/10/Serialization/">'
+        "<ConsecutiveLastId>4cf346b7-0d54-4783-8f41-8d8300000002</ConsecutiveLastId>"
+        '<Elements z:Size="0" /><ReduceSizeFormat /></LadderDiagram>'
+    )
+    meta = '<?xml version="1.0" encoding="utf-8"?><data><SectionUsingMCOrMcr>true</SectionUsingMCOrMcr></data>'
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("sol/globals.xml", glob.encode("utf-8"))
+        zf.writestr("sol/prog.xml", loc.encode("utf-8"))
+        zf.writestr("sol/section.xml", section.encode("utf-8"))
+        zf.writestr("sol/meta.xml", meta.encode("utf-8"))
+    return path
+
+
 def test_sync_var_external_mirrors_globals_and_excludes_ec_system(ladder_project: Path, tmp_path: Path) -> None:
     tsv_path = tmp_path / "ext_vars.tsv"
     tsv_path.write_text(
@@ -299,15 +332,18 @@ def test_ladder_builder_invariants() -> None:
 
     assert root.find("ReduceSizeFormat") is not None
 
-    # First empty Comment must be z:Id="3" with no text; all subsequent empty Comments z:Ref="3"
-    empty_comments = [c for c in root.iter("Comment") if (c.text or "") == "" and c.attrib.get(f"{xsi.split('}')[0][1:]}}}nil") != "true" or f"{z_ns}Ref" in c.attrib or f"{z_ns}Id" in c.attrib]
+    # The first empty Comment in serialized document order must define z:Id="3".
+    empty_comments = [
+        c for c in root.iter("Comment")
+        if f"{z_ns}Id" in c.attrib or f"{z_ns}Ref" in c.attrib
+    ]
     id3 = [c for c in empty_comments if c.attrib.get(f"{z_ns}Id") == "3"]
     assert len(id3) == 1
+    assert empty_comments[0] is id3[0]
     assert (id3[0].text or "") == ""
     assert all(
         c.attrib.get(f"{z_ns}Ref") == "3"
-        for c in empty_comments
-        if c is not id3[0] and f"{z_ns}Ref" in c.attrib
+        for c in empty_comments[1:]
     )
 
     # Check z:Size = N_elements + N_edges and sequential GUIDs < ConsecutiveLastId
@@ -371,6 +407,98 @@ def test_build_ladder_templates_and_section_mc_mcr(
         pub_row = next(r for r in audit_rows if r["check"].startswith("SoftHMI Published Globals"))
         assert pub_row["status"] == "PASS"
         assert "48/48 tags published" in pub_row["detail"]
+
+
+def test_build_three_servo_sequence_template(
+    three_axis_ladder_project: Path,
+    tmp_path: Path,
+) -> None:
+    import xml.etree.ElementTree as ET
+
+    original = three_axis_ladder_project.read_bytes()
+    out = tmp_path / "three_servo_sequence.smc2"
+    assert st.main(
+        [
+            "build-ladder",
+            str(three_axis_ladder_project),
+            "-o",
+            str(out),
+            "--template",
+            "3servo-sequence",
+        ]
+    ) == 0
+    assert three_axis_ladder_project.read_bytes() == original
+    assert st.verify_archive(out) == []
+
+    proj = st.Project(out)
+    globals_by_name = {v.name: v for v in proj.global_table().vars}
+    published = {
+        name for name, var in globals_by_name.items()
+        if var.publication == "PublicationOnly"
+    }
+    assert {row[0] for row in st.THREE_SERVO_SEQUENCE_GLOBALS} <= published
+    external = {v.name for v in proj.local_tables()[0].vars if v.group == "VAR_EXTERNAL"}
+    assert {"MC_Axis000", "MC_Axis001", "MC_Axis002"} <= external
+
+    root = ET.fromstring(proj.data["sol/section.xml"].decode("utf-8-sig"))
+    xsi = "{http://www.w3.org/2001/XMLSchema-instance}type"
+    rungs = [e for e in root.find("Elements") if e.attrib.get(xsi) == "Rung"]
+    assert len(rungs) == 53
+    definitions = [
+        e.findtext("Definition")
+        for rung in rungs
+        for e in rung.find("Elements")
+        if e.attrib.get(xsi) == "FunctionBlockElement"
+    ]
+    assert definitions.count("MC_Power") == 3
+    assert definitions.count("MC_MoveVelocity") == 6
+    assert definitions.count("MC_Stop") == 3
+    assert definitions.count("MC_Reset") == 3
+    section_text = proj.data["sol/section.xml"].decode("utf-8-sig")
+    assert "LREAL#52428800.0" in section_text  # 3000 RPM at 1,048,576 pulses/rev
+    assert "LREAL#5242880.0" in section_text  # 10-second acceleration/deceleration
+    assert "_mcPositiveDirection" in section_text
+    assert "_mcNegativeDirection" in section_text
+    assert "Start CW sequence M2" in section_text and "M1_AtMax_CW" in section_text
+    assert "Start CW sequence M3" in section_text and "M2_AtMax_CW" in section_text
+    assert "Reverse CCW simultaneously M1" in section_text
+    audit = {row["check"]: row for row in st.audit_project(out)}
+    assert audit["SoftHMI Published Globals (3-Servo Sequence)"]["status"] == "PASS"
+    assert audit["Program Tag Wiring Coverage"]["status"] == "PASS"
+
+
+def test_three_servo_sequence_rejects_bad_axis_baseline_and_motion_values(
+    ladder_project: Path,
+    three_axis_ladder_project: Path,
+    tmp_path: Path,
+) -> None:
+    missing_axes_out = tmp_path / "missing_axes.smc2"
+    assert st.main(
+        [
+            "build-ladder",
+            str(ladder_project),
+            "-o",
+            str(missing_axes_out),
+            "--template",
+            "3servo-sequence",
+        ]
+    ) == 1
+    assert not missing_axes_out.exists()
+
+    bad_values_out = tmp_path / "bad_values.smc2"
+    assert st.main(
+        [
+            "build-ladder",
+            str(three_axis_ladder_project),
+            "-o",
+            str(bad_values_out),
+            "--template",
+            "3servo-sequence",
+            "--max-rpm",
+            "0",
+        ]
+    ) == 1
+    assert not bad_values_out.exists()
 
 
 def test_ndjson_ladder_builder_and_parallel_or_vls() -> None:

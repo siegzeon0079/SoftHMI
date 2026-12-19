@@ -23,7 +23,13 @@ from PySide6.QtCore import QThread, Signal
 from axis_manager import default_axis_config, resolve_axis_optional_tag, resolve_axis_tags
 from error_codes import format_fault_banner
 from i18n import t
-from motion_simulator import MotionSimulator, MultiAxisSimulator  # noqa: F401
+from motion_simulator import (
+    STANDARD_SIMULATION_MODEL,
+    THREE_SERVO_SEQUENCE_SIMULATION_MODEL,
+    MotionSimulator,  # noqa: F401
+    MultiAxisSimulator,
+    ThreeServoSequenceSimulator,
+)  # noqa: F401
 from plc_transport import AphytCipTransport, DEFAULT_BACKEND, PlcTransport, create_transport
 from sdo_mailbox import SdoMailboxMixin
 from tag_profiles import (  # noqa: F401
@@ -96,12 +102,19 @@ class PlcWorker(SdoMailboxMixin, QThread):
         active_axis_id: str = "MC_Axis000",
         connection_backend: str = DEFAULT_BACKEND,
         parent: Any = None,
+        simulation_model: str = STANDARD_SIMULATION_MODEL,
     ) -> None:
         super().__init__(parent)
         self.ip_address = ip_address.strip()
         self.sim_mode = sim_mode
         self.connection_backend = str(connection_backend or DEFAULT_BACKEND).strip().lower()
         self.tag_profile = tag_profile if tag_profile in TAG_PROFILES else DEFAULT_TAG_PROFILE
+        if simulation_model not in (
+            STANDARD_SIMULATION_MODEL,
+            THREE_SERVO_SEQUENCE_SIMULATION_MODEL,
+        ):
+            raise ValueError(f"Unknown simulation model: {simulation_model!r}")
+        self.simulation_model = simulation_model
         self._base_tags = TAG_PROFILES[self.tag_profile]
         self._axis_tags: dict[str, dict[str, str]] = self._build_axis_tag_maps(axes)
         self._axis_meta: dict[str, dict[str, Any]] = self._build_axis_meta(axes)
@@ -115,11 +128,22 @@ class PlcWorker(SdoMailboxMixin, QThread):
         self._write_seq = itertools.count()
         self._write_queue: queue.PriorityQueue[tuple[int, int, str, Any]] = queue.PriorityQueue()
         self._scheduled_resets: list[tuple[float, str, Any, int]] = []
-        self._simulator = (
-            MultiAxisSimulator(self._axis_tags, self._active_axis_id, axis_meta=self._axis_meta)
-            if sim_mode
-            else None
-        )
+        if sim_mode:
+            simulator_type = (
+                ThreeServoSequenceSimulator
+                if simulation_model == THREE_SERVO_SEQUENCE_SIMULATION_MODEL
+                else MultiAxisSimulator
+            )
+            self._simulator = simulator_type(
+                self._axis_tags,
+                self._active_axis_id,
+                axis_meta=self._axis_meta,
+            )
+            config_error = getattr(self._simulator, "configuration_error", "")
+            if config_error:
+                raise ValueError(config_error)
+        else:
+            self._simulator = None
         self._transport: PlcTransport | None = None
         self._canonical_tags: dict[str, str] = {}
         self._missing_optional_tags: set[str] = set()
@@ -604,6 +628,8 @@ class PlcWorker(SdoMailboxMixin, QThread):
         if self.sim_mode:
             self.connection_changed.emit("sim", "● SIMULATION MODE")
             self.log_message.emit(f"Simulation Mode active ({self.tag_profile}, 100 ms poll).")
+            if self.simulation_model == THREE_SERVO_SEQUENCE_SIMULATION_MODEL:
+                self.log_message.emit("Three-servo sequence simulation active (3000 RPM, 10 s ramps).")
         else:
             self.connection_changed.emit("connecting", f"● CONNECTING ({self.ip_address})...")
             if not self._connect_live():
@@ -884,8 +910,14 @@ class PlcWorker(SdoMailboxMixin, QThread):
                 self._missing_optional_tags.clear()
                 if self._simulator is not None:
                     with self._sim_lock:
-                        self._simulator.sync_axes(self._axis_tags, next_axis)
-                        self._simulator._sync_sim_nodes_from_meta(self._axis_meta)
+                        self._simulator.sync_axes(
+                            self._axis_tags,
+                            next_axis,
+                            axis_meta=self._axis_meta,
+                        )
+                        config_error = getattr(self._simulator, "configuration_error", "")
+                        if config_error:
+                            self.log_message.emit(config_error)
             elif tag_name == "__SCHEDULE_RESET__":
                 if len(payload) == 3:
                     self._schedule_dedup_reset(float(payload[0]), str(payload[1]), payload[2], retries=0)

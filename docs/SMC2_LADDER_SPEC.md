@@ -1,6 +1,6 @@
 # Sysmac Studio `.smc2` Pure-Ladder (LD-Only) Generation Specification
 
-**Status:** Verified on Sysmac Studio (v1.30 → v1.60) — 0 Errors on `Build Controller (F7)`  
+**Status:** Reference projects/schema behavior have been verified on Sysmac Studio v1.30–v1.60. The user confirmed `ThreeServo_Sequential_CW_CCW_Demo_v2.smc2` compiles; its Sysmac version and warning count were not reported. Other generated outputs still require their own `F7` build.
 **Target Hardware:** Omron NJ301-1100 (`v1.09` / `1.9.0`, `192.168.250.1`) + Accurax G5 EtherCAT (`R88D-KN02H-ECT` / `R88M-K20030H-BS2`)  
 **SoftHMI Compatibility:** 48 / 48 `Standard (HMI_*)` tag profile match + 5 3-wire tags (`53` `Publish Only` globals, zero ST POUs)  
 **Intended Target:** `tools/smc2_tool.py` (`build-ladder` subcommand, Phase 20 / offline `.smc2` tooling)
@@ -27,12 +27,43 @@ Use this checklist whenever an AI tool generates or patches a pure-Ladder `.smc2
    - **Settled & Verified (0 Errors):** Pure-series rungs + native Set (`<Set>true</Set>`) / Reset (`<Reset>true</Reset>`) coils, and native rising-edge contacts (`<PositiveTransitionSensing>true</PositiveTransitionSensing>`). **Default to this pattern** for all generated v1.30 projects.
    - **In Progress (Needs More Parallel Testing):** Multi-branch parallel OR junctions (`<DiagramElement i:type="Connection">` in v1.30 XML, or `CLs` + `VLs` in v1.40+ NDJSON) show promising early findings, but additional Sysmac Studio cross-version testing is still pending before treating parallel branch synthesis as settled.
 5. **Validate before returning:** Run `tools/smc2_tool.py info <out.smc2>` and `tools/smc2_tool.py audit <out.smc2>` (and `read_smc2()` in `src/smc2_reader.py`) to confirm valid ZIP/XML, zero duplicate/shadowed globals, and expected published tag counts.
+6. **Keep the input immutable:** All archive-writing commands require `-o <new-file>`; never overwrite the only baseline. Review the generated archive against the baseline and state clearly whether Sysmac Studio `F7` was run.
+7. **Separate source ST from archived Ladder:** `.st` files in `sysmac_plc` are reference source; `smc2_tool.py` does not generate or patch ST POU bodies. Follow the [ST agent guide](SMC2_ST_AGENT_GUIDE.md) for ST work and project integration boundaries.
+
+### Agent-friendly generation and verification
+
+From the repository root, inspect the baseline before selecting a template:
+
+```powershell
+.venv\Scripts\python.exe tools\smc2_tool.py info "path\to\baseline.smc2"
+.venv\Scripts\python.exe tools\smc2_tool.py list "path\to\baseline.smc2" --scope global
+.venv\Scripts\python.exe tools\smc2_tool.py list "path\to\baseline.smc2" --scope local
+```
+
+`build-ladder` supports `3wire`, `servo`, `3wire-servo`, and `3servo-sequence`. For example:
+
+```powershell
+.venv\Scripts\python.exe tools\smc2_tool.py build-ladder `
+  "SMC2 samples\Omron_3Servo_SeqStart_CW_CCW_LD_v5.smc2" `
+  --template 3servo-sequence --max-rpm 3000 --pulses-per-rev 1048576 `
+  --ramp-seconds 10 --backend xml `
+  -o "SMC2 samples\ThreeServo_Sequential_CW_CCW_Demo.smc2"
+.venv\Scripts\python.exe tools\smc2_tool.py info "SMC2 samples\ThreeServo_Sequential_CW_CCW_Demo.smc2"
+.venv\Scripts\python.exe tools\smc2_tool.py audit "SMC2 samples\ThreeServo_Sequential_CW_CCW_Demo.smc2"
+.venv\Scripts\python.exe tools\smc2_tool.py verify `
+  "SMC2 samples\Omron_3Servo_SeqStart_CW_CCW_LD_v5.smc2" `
+  "SMC2 samples\ThreeServo_Sequential_CW_CCW_Demo.smc2"
+```
+
+Use a unique output path. `--force` overwrites that output; omit it unless replacement is intentional. `--dry-run` previews supported changes without writing an archive. The CLI's `info`, `audit`, and `verify` results establish offline archive/table checks only; they do not compile or simulate the controller. Run the focused Python tests if generator code changed, then open the output in the target Sysmac Studio and perform `F7` before describing it as build-verified.
+
+The `3servo-sequence` template requires an XML `VAR_GLOBAL` table with `MC_Axis000`, `MC_Axis001`, and `MC_Axis002`, each typed `_sAXIS_REF`. It synchronizes its HMI globals and local/external variable declarations and replaces the Ladder section in the output archive. It is not a generic sequence editor; adapt or add logic only after checking generated rung order, axis scaling, direction, command behavior, and stop semantics.
 
 ---
 
 ## 1. Executive Summary
 
-Sysmac Studio projects (`.smc2` ZIP archives) can be generated or patched offline as 100% pure Ladder (LD-only, zero Structured Text POUs) that open cleanly across Sysmac Studio v1.30 through v1.60, pass `Build Controller (F7)` with 0 Errors, and expose full SoftHMI control and telemetry over EtherNet/IP CIP.
+Sysmac Studio projects (`.smc2` archives) can be patched offline while preserving the original project structure. The verified reference projects demonstrate pure Ladder (LD-only, zero Structured Text POUs) across Sysmac Studio v1.30 through v1.60. Offline generation validates archive structure and selected invariants; only building the exact output in the target Sysmac Studio version establishes whether that project compiles and links.
 
 Two distinct `.smc2` Ladder/Variable encodings exist across Sysmac Studio versions:
 
@@ -107,7 +138,7 @@ When removing `MC` / `MCR` master control instructions from `Section0`, update `
 
 ## 4. Verified Omron Motion Control FB & Function Pin Schemas
 
-All 7 Motion Control FBs and `MOVE` below compiled and linked with 0 Errors on NJ301-1100 (`v1.09`) in `SoftHMI_3Wire_Servo_Ladder_v4.smc2`:
+All 8 Motion Control FBs and `MOVE` below compiled and linked with 0 Errors on NJ301-1100 (`v1.09`) in the verified servo ladder samples:
 
 | Block (`i:type`) | Definition / Name | Input Pins (Exact Order) | Output Pins (Exact Order) |
 |---|---|---|---|
@@ -116,6 +147,7 @@ All 7 Motion Control FBs and `MOVE` below compiled and linked with 0 Errors on N
 | `FunctionBlockElement` | `MC_Stop` | `Axis` (`_sAXIS_REF`, InOut), `Execute` (`BOOL`, PowerPin), `Deceleration` (`LREAL`), `Jerk` (`LREAL`), `BufferMode` (`_eMC_BUFFER_MODE`) | `Axis` (`_sAXIS_REF`, InOut), `Done` (`BOOL`, PowerPin), `Busy` (`BOOL`), `CommandAborted` (`BOOL`), `Error` (`BOOL`), `ErrorID` (`WORD`) |
 | `FunctionBlockElement` | `MC_Home` | `Axis` (`_sAXIS_REF`, InOut), `Execute` (`BOOL`, PowerPin) | `Axis` (`_sAXIS_REF`, InOut), `Done` (`BOOL`, PowerPin), `Busy` (`BOOL`), `CommandAborted` (`BOOL`), `Error` (`BOOL`), `ErrorID` (`WORD`) |
 | `FunctionBlockElement` | `MC_MoveJog` | `Axis` (`_sAXIS_REF`, InOut), `PositiveEnable` (`BOOL`, PowerPin), `NegativeEnable` (`BOOL`), `Velocity` (`LREAL`), `Acceleration` (`LREAL`), `Deceleration` (`LREAL`) | `Axis` (`_sAXIS_REF`, InOut), `Busy` (`BOOL`, PowerPin), `CommandAborted` (`BOOL`), `Error` (`BOOL`), `ErrorID` (`WORD`) |
+| `FunctionBlockElement` | `MC_MoveVelocity` | `Axis` (`_sAXIS_REF`, InOut), `Execute` (`BOOL`, PowerPin), `Velocity` (`LREAL`), `Acceleration` (`LREAL`), `Deceleration` (`LREAL`), `Jerk` (`LREAL`), `Direction` (`_eMC_DIRECTION`), `BufferMode` (`_eMC_BUFFER_MODE`) | `Axis` (`_sAXIS_REF`, InOut), `InVelocity` (`BOOL`, PowerPin), `Busy` (`BOOL`), `Active` (`BOOL`), `CommandAborted` (`BOOL`), `Error` (`BOOL`), `ErrorID` (`WORD`) |
 | `FunctionBlockElement` | `MC_MoveRelative` | `Axis` (`_sAXIS_REF`, InOut), `Execute` (`BOOL`, PowerPin), `Distance` (`LREAL`), `Velocity` (`LREAL`), `Acceleration` (`LREAL`), `Deceleration` (`LREAL`), `Jerk` (`LREAL`), `BufferMode` (`_eMC_BUFFER_MODE`) | `Axis` (`_sAXIS_REF`, InOut), `Done` (`BOOL`, PowerPin), `Busy` (`BOOL`), `Active` (`BOOL`), `CommandAborted` (`BOOL`), `Error` (`BOOL`), `ErrorID` (`WORD`) |
 | `FunctionBlockElement` | `MC_MoveAbsolute` | `Axis` (`_sAXIS_REF`, InOut), `Execute` (`BOOL`, PowerPin), `Position` (`LREAL`), `Velocity` (`LREAL`), `Acceleration` (`LREAL`), `Deceleration` (`LREAL`), `Jerk` (`LREAL`), `Direction` (`_eMC_DIRECTION`), `BufferMode` (`_eMC_BUFFER_MODE`) | `Axis` (`_sAXIS_REF`, InOut), `Done` (`BOOL`, PowerPin), `Busy` (`BOOL`), `Active` (`BOOL`), `CommandAborted` (`BOOL`), `Error` (`BOOL`), `ErrorID` (`WORD`) |
 | `FunctionElement` | `MOVE` | `EN` (`BOOL`, PowerPin), `In` (`LREAL` / `WORD`) | `ENO` (`BOOL`, PowerPin), `Out` (`LREAL` / `WORD`) |
@@ -134,3 +166,46 @@ All 7 Motion Control FBs and `MOVE` below compiled and linked with 0 Errors on N
   - **Rungs 23–26:** `MOVE` telemetry for `Act.Pos`, `Act.Vel`, `Act.Trq`, and `MFaultLvl.Code`.
 - **53 `Publish Only` Global Variables:** All 48 `Standard (HMI_*)` tags (`48/48` matched in `src/smc2_reader.py`) + 5 3-wire tags, with safe non-zero motion defaults (`10000.0` for `TargetPos`, `TargetVel`, `Accel`, `Decel`; `0.0` for `Jerk`).
 - **`Program0` Local Variables:** All 53 globals mirrored in `VAR_EXTERNAL`, plus FB instances (`pwr1`, `HM`, `mvr`, `fbReset`, `fbStop`, `fbJog`, `fbMoveAbs`) and helper `BOOL`/`WORD` tags in `VAR`.
+
+## 6. Three-Servo Sequential CW/CCW Template
+
+`build-ladder --template 3servo-sequence` generates a three-axis continuous-velocity application for a baseline project that already defines `MC_Axis000`, `MC_Axis001`, and `MC_Axis002` as `_sAXIS_REF`. It publishes the template's `HMI_Btn_*`, `HMI_Cmd_*`, and `HMI_Sts_*` controls/statuses and replaces the ladder section in the output copy only.
+
+```powershell
+python tools\smc2_tool.py build-ladder "SMC2 samples\Omron_3Servo_SeqStart_CW_CCW_LD_v5.smc2" `
+  -o "SMC2 samples\Omron_3Servo_SeqStart_CW_CCW_LD_v5_generated.smc2" `
+  --template 3servo-sequence --max-rpm 3000 --pulses-per-rev 1048576 --ramp-seconds 10
+```
+
+The generated rungs:
+
+- Start clockwise by auto-enabling the three axes, then command M1, M2, and M3 in order; each next axis waits for the previous `MC_MoveVelocity.InVelocity`.
+- Permit a CW/CCW request only while all three axes are at maximum speed. A valid direction change commands all three axes simultaneously in the opposite direction.
+- Use the configured ramp for acceleration, reversal deceleration/acceleration, and normal controlled stop. Servo power is disabled only after all three `MC_Stop` blocks report `Done`; a later Start requests power again.
+- Use axis positive as clockwise and negative as counterclockwise, matching the reference project. Verify this orientation on the configured machine.
+
+The defaults reproduce the reference scaling: `3000 RPM × 1,048,576 pulses/rev ÷ 60 = 52,428,800 pulses/s`; a 10-second ramp uses `5,242,880 pulses/s²`. Confirm the configured pulses/revolution, motor/drive ratings, and mechanical speed limits before use.
+
+SoftHMI's `three_servo_sequence` simulator models this template's sequence; it is not an interpreter for arbitrary `.smc2` Ladder logic. It omits SoftHMI's generic 5,000,000-unit linear-axis travel limit for these continuously rotating simulated axes only. This does not change or validate Sysmac/drive limits, the imported axis-to-node mapping, or hardware behavior. The user confirmed the reported `0x5430` screen was from simulation; live hardware commissioning remains outstanding.
+
+This generator has offline archive/XML and structural tests. The user confirmed that `SMC2 samples/ThreeServo_Sequential_CW_CCW_Demo_v2.smc2` compiles in Sysmac Studio (version and warning count not reported); this does not certify other baselines, configurations, or generated outputs. The physical E-Stop and other safety-rated functions must remain independent of this ordinary motion-control ladder; do not transfer or run generated motion logic before review and controlled commissioning.
+
+## 7. Agent Review Checklist and Scope Boundaries
+
+Before generating or changing a project:
+
+- Confirm the requested control behavior, controller/Sysmac version, baseline project, number and names of configured axes, axis units/scaling, direction convention, motion limits, and intended HMI profile. Do not copy the example's numbers into a different machine without confirmation.
+- Check whether the project uses v1.30 XML tables/ladder or v1.40+ SLWD/NDJSON. Select `--backend` deliberately when the archive format or target Sysmac version is known; inspect the result rather than assuming an encoding upgrade is safe.
+- Check for a pre-existing Program/Section implementation or ST POU that already owns the axis. Avoid duplicate commands to the same axis and conflicting assignments to HMI tags.
+- Keep all changes confined to the generated output and directly related source/docs; preserve unrelated ZIP members and user project metadata.
+- Validate the intended tag profile. For the three-servo template, `audit` auto-detects the `3-Servo Sequence` profile; it may report optional CoE SDO tags as absent because that template does not add them.
+
+After generation:
+
+1. Run `info`, `audit`, and `verify` on the generated archive. Review warnings as well as passes; a successful archive parse is not a controller compile.
+2. Inspect all generated rungs and declarations for command-to-pin mapping, edge/level behavior, set/reset behavior, interlocks, axis references, and speed/acceleration literals.
+3. If generator code changed, run `pytest tests\test_smc2_tool.py` and Ruff on the changed Python files.
+4. Open the exact output archive in the intended Sysmac Studio version, inspect the Ladder and variable tables, assign/check tasks as needed, and run `F7`. Record the actual result; never infer a successful F7 from offline tests.
+5. Before any transfer or motion, independently review physical E-Stop/STO, guarding, axis scaling/direction, motor and mechanical limits, and the commissioning procedure.
+
+For changes to ST source examples, POU declarations, or integration of ST into a `.smc2` project, use the [ST agent guide](SMC2_ST_AGENT_GUIDE.md). `build-ladder` edits Ladder and related variable tables; `sync` edits variable tables only. Neither command edits ST POU bodies or proves task assignment.
