@@ -103,6 +103,8 @@ See [tools/README.md](tools/README.md) for the full command reference. `.smc2` p
 
 ```powershell
 .venv\Scripts\python.exe tools\smc2_tool.py info   project.smc2
+.venv\Scripts\python.exe tools\smc2_tool.py catalog "SMC2 samples" --latest-only --verify
+.venv\Scripts\python.exe tools\smc2_tool.py catalog "SMC2 samples" --latest-only --audit
 .venv\Scripts\python.exe tools\smc2_tool.py list   project.smc2 --scope local
 .venv\Scripts\python.exe tools\smc2_tool.py sync   project.smc2 --tsv sysmac_plc\TestLadder_GlobalVariables.tsv -o project_synced.smc2
 .venv\Scripts\python.exe tools\smc2_tool.py build-ladder baseline.smc2 --template 3wire-servo -o project_ladder.smc2

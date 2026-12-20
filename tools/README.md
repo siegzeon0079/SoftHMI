@@ -7,7 +7,7 @@ Run any tool from the repository root with `.venv\Scripts\python.exe` (or `pytho
 | Tool | Purpose | Safety / Mode |
 |---|---|---|
 | [`plc_tag_checker.py`](plc_tag_checker.py) | Audit published NJ301 EtherNet/IP CIP tags against SoftHMI tag profiles | **Read-only** (`NativeCipTransport` default or `--backend aphyt`) |
-| [`smc2_tool.py`](smc2_tool.py) | Inspect, sync globals (`Publish Only`), verify, audit, generate pure-Ladder `.smc2` sections, and generate multi-axis TSV tables | **Offline**, non-destructive (`-o` required for archive writes) |
+| [`smc2_tool.py`](smc2_tool.py) | Catalog and inspect `.smc2` samples, sync globals (`Publish Only`), verify, audit, generate pure-Ladder `.smc2` sections, and generate multi-axis TSV tables | **Offline**, non-destructive (`-o` required for archive writes) |
 | [`fins_diag_tool.py`](fins_diag_tool.py) | Query NJ301 CPU mode (`0601`), clock (`0701`), error log (`2102`), and `DM`/`CIO`/`WR`/`HR` memory over FINS/UDP (`9600/UDP`) | **Read-only** |
 | [`usb_direct_tool.py`](usb_direct_tool.py) | Discover Omron `VID_0590` USB devices, check driver health, probe descriptors, dump/restore/clone G5 `Pn*` snapshots, apply CN1/torque-cap bench presets, recover PLC IP, and log hex/IOCTL traces (`--trace`) | **Read-only / Dry-Run** (hardware writes locked OFF until Phase 13.6) |
 
@@ -19,6 +19,8 @@ Run any tool from the repository root with `.venv\Scripts\python.exe` (or `pytho
 
 # 2. Offline Sysmac .smc2 inspection, sync, Ladder generation, audit, and TSV generation
 .venv\Scripts\python.exe tools\smc2_tool.py info   project.smc2
+.venv\Scripts\python.exe tools\smc2_tool.py catalog "SMC2 samples" --latest-only --verify
+.venv\Scripts\python.exe tools\smc2_tool.py catalog "SMC2 samples" --latest-only --audit
 .venv\Scripts\python.exe tools\smc2_tool.py sync   project.smc2 --tsv sysmac_plc\TestLadder_GlobalVariables.tsv -o project_synced.smc2
 .venv\Scripts\python.exe tools\smc2_tool.py build-ladder baseline.smc2 --template 3wire-servo -o generated_ladder.smc2
 .venv\Scripts\python.exe tools\smc2_tool.py audit  project_synced.smc2

@@ -35,6 +35,8 @@ Use this checklist whenever an AI tool generates or patches a pure-Ladder `.smc2
 From the repository root, inspect the baseline before selecting a template:
 
 ```powershell
+.venv\Scripts\python.exe tools\smc2_tool.py catalog "SMC2 samples" --latest-only --verify
+.venv\Scripts\python.exe tools\smc2_tool.py catalog "SMC2 samples" --latest-only --audit
 .venv\Scripts\python.exe tools\smc2_tool.py info "path\to\baseline.smc2"
 .venv\Scripts\python.exe tools\smc2_tool.py list "path\to\baseline.smc2" --scope global
 .venv\Scripts\python.exe tools\smc2_tool.py list "path\to\baseline.smc2" --scope local

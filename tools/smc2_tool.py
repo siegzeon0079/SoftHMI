@@ -1881,14 +1881,17 @@ def _three_servo_sequence_local_vars() -> list[tuple[str, str]]:
 
 
 def _standard_hmi_global_rows() -> list[dict[str, str]]:
-    """Return the 48 ``Standard (HMI_*)`` global variable rows with safe motion defaults."""
+    """Return standard HMI globals plus repository-defined safety/telemetry extras."""
     root_dir = Path(__file__).resolve().parent.parent
     src_dir = root_dir / "src"
     if str(src_dir) not in sys.path:
         sys.path.insert(0, str(src_dir))
     from tag_profiles import TAG_PROFILES
 
-    std_names = list(TAG_PROFILES["Standard (HMI_*)"].values())
+    std_names = list(dict.fromkeys(
+        list(TAG_PROFILES["Standard (HMI_*)"].values())
+        + ["HMI_Sts_EStop", "HMI_Act_FollowErr"]
+    ))
     tsv_path = root_dir / "sysmac_plc" / "GlobalVariables_Sysmac.tsv"
     tsv_meta: dict[str, dict[str, str]] = {}
     if tsv_path.is_file():
@@ -3018,6 +3021,104 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     return 1 if problems else 0
 
 
+_SMC2_EXPLICIT_VERSION_RE = re.compile(r"(?i)[_-]?v(\d+(?:[._-]\d+)*)$")
+_SMC2_BARE_EDIT_RE = re.compile(r"[_-](\d+)$")
+
+
+def parse_smc2_sample_name(path: Path) -> tuple[str, str, tuple[int, ...]]:
+    """Return (base name, displayed version, sortable version) for an SMC2 filename."""
+    stem = path.stem
+
+    match = _SMC2_EXPLICIT_VERSION_RE.search(stem)
+    if match:
+        base = stem[: match.start()].rstrip(" _-")
+        version_text = match.group(1)
+        version = tuple(int(part) for part in re.split(r"[._-]", version_text))
+        return base, "v" + version_text, version
+
+    match = _SMC2_BARE_EDIT_RE.search(stem)
+    if match:
+        base = stem[: match.start()].rstrip(" _-")
+        version_text = match.group(1)
+        return base, "edit " + version_text, (int(version_text),)
+
+    return stem, "", (0,)
+
+
+def catalog_smc2_directory(directory: Path) -> list[dict[str, Any]]:
+    if not directory.is_dir():
+        raise Smc2Error(f"Directory not found: {directory}")
+
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for path in sorted(directory.glob("*.smc2"), key=lambda item: item.name.lower()):
+        base, version_text, version_rank = parse_smc2_sample_name(path)
+        entry = {
+            "path": path,
+            "base": base,
+            "version": version_text,
+            "rank": version_rank,
+        }
+        grouped.setdefault(base, []).append(entry)
+
+    catalog: list[dict[str, Any]] = []
+    for base, entries in sorted(grouped.items(), key=lambda item: item[0].lower()):
+        latest = max(entries, key=lambda entry: entry["rank"])
+        for entry in entries:
+            entry["latest"] = entry["path"] == latest["path"]
+            catalog.append(entry)
+    return catalog
+
+
+def _cmd_catalog(args: argparse.Namespace) -> int:
+    catalog = catalog_smc2_directory(Path(args.directory))
+    if args.json:
+        payload = []
+        for entry in catalog:
+            item = {
+                "base": entry["base"],
+                "file": entry["path"].name,
+                "version": entry["version"],
+                "latest": entry["latest"],
+            }
+            if args.verify:
+                problems = verify_archive(entry["path"])
+                item["archive"] = "OK" if not problems else "ERROR"
+            if args.audit:
+                try:
+                    rows = audit_project(entry["path"], profile="auto")
+                    item["audit"] = "PASS" if not any(row["status"] == "FAIL" for row in rows) else "FAIL"
+                    item["audit_warnings"] = sum(row["status"] == "WARN" for row in rows)
+                except (Smc2Error, zipfile.BadZipFile):
+                    item["audit"] = "ERROR"
+            payload.append(item)
+        print(json.dumps(payload, indent=2))
+        return 0
+
+    for entry in catalog:
+        if args.latest_only and not entry["latest"]:
+            continue
+        marker = "  LATEST CANDIDATE" if entry["latest"] else ""
+        version = entry["version"] or "unversioned"
+        status = ""
+        if args.verify:
+            problems = verify_archive(entry["path"])
+            status = "  archive=OK" if not problems else "  archive=ERROR"
+        if args.audit:
+            try:
+                rows = audit_project(entry["path"], profile="auto")
+                failed = any(row["status"] == "FAIL" for row in rows)
+                warnings = sum(row["status"] == "WARN" for row in rows)
+                status += "  audit=" + ("FAIL" if failed else ("WARN" if warnings else "PASS"))
+            except (Smc2Error, zipfile.BadZipFile):
+                status += "  audit=ERROR"
+        print(f"{entry['path'].name}  |  {entry['base']}  |  {version}{marker}{status}")
+
+    if catalog:
+        print("\nHighest version/edit number is used only as a preference for the next Sysmac Studio test.")
+        print("It is not proof that the project builds, compiles, or transfers to a PLC.")
+    return 0
+
+
 def _cmd_audit(args: argparse.Namespace) -> int:
     rows = audit_project(Path(args.project), motor_model=args.motor, profile=args.profile)
     has_fail = False
@@ -3183,6 +3284,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("project")
     p.add_argument("other", nargs="?")
     p.set_defaults(fn=_cmd_verify)
+
+    p = sub.add_parser("catalog")
+    p.add_argument("directory", nargs="?", default="SMC2 samples",
+                   help="directory containing .smc2 samples (default: SMC2 samples)")
+    p.add_argument("--latest-only", action="store_true", help="show only the highest version/edit in each family")
+    p.add_argument("--verify", action="store_true", help="run offline ZIP/XML archive verification")
+    p.add_argument("--audit", action="store_true", help="run the offline pre-transfer audit for each candidate")
+    p.add_argument("--json", action="store_true", help="emit machine-readable JSON")
+    p.set_defaults(fn=_cmd_catalog)
 
     p = sub.add_parser("audit")
     p.add_argument("project")

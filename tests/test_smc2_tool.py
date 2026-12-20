@@ -133,6 +133,42 @@ def test_verify_detects_duplicates(project: Path, tmp_path: Path) -> None:
     assert any("duplicate" in p for p in st.verify_archive(dup))
 
 
+def test_catalog_prefers_highest_version_and_edit(tmp_path: Path) -> None:
+    for name in (
+        "Omron_3Servo_SeqStart_CW_CCW_LD_v4.smc2",
+        "Omron_3Servo_SeqStart_CW_CCW_LD_v5.smc2",
+        "pruebaplc_synced_1.smc2",
+        "pruebaplc_synced_5.smc2",
+        "Application Note - Test_V1.1.0.smc2",
+        "unversioned sample.smc2",
+    ):
+        (tmp_path / name).write_bytes(b"catalog fixture")
+
+    catalog = st.catalog_smc2_directory(tmp_path)
+    latest = {entry["base"]: entry["path"].name for entry in catalog if entry["latest"]}
+    assert latest["Omron_3Servo_SeqStart_CW_CCW_LD"] == "Omron_3Servo_SeqStart_CW_CCW_LD_v5.smc2"
+    assert latest["pruebaplc_synced"] == "pruebaplc_synced_5.smc2"
+    assert latest["Application Note - Test"] == "Application Note - Test_V1.1.0.smc2"
+    assert latest["unversioned sample"] == "unversioned sample.smc2"
+
+
+def test_catalog_command_latest_only(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (tmp_path / "Sample_v2.smc2").write_bytes(b"x")
+    (tmp_path / "Sample_v7.smc2").write_bytes(b"x")
+    assert st.main(["catalog", str(tmp_path), "--latest-only"]) == 0
+    output = capsys.readouterr().out
+    assert "Sample_v7.smc2" in output
+    assert "Sample_v2.smc2" not in output
+    assert "not proof" in output
+
+
+def test_standard_generator_includes_safety_and_follow_error_extras() -> None:
+    rows = st._standard_hmi_global_rows()
+    names = {row["Name"] for row in rows}
+    assert "HMI_Sts_EStop" in names
+    assert "HMI_Act_FollowErr" in names
+
+
 _REAL_SMC2 = os.environ.get("SOFTHMI_REAL_SMC2", "").strip()
 
 
@@ -367,8 +403,8 @@ def test_ladder_builder_invariants() -> None:
     ("template", "expected_rungs", "expected_pub"),
     [
         ("3wire", 4, 5),
-        ("servo", 23, 48),
-        ("3wire-servo", 27, 53),
+        ("servo", 23, 50),
+        ("3wire-servo", 27, 55),
     ],
 )
 def test_build_ladder_templates_and_section_mc_mcr(

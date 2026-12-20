@@ -4,6 +4,9 @@ All notable changes to **SoftHMI** are documented in this file.
 
 ## [Unreleased]
 
+### SMC2 Sample Catalog
+- **Version/Edit Sample Catalog** ([tools/smc2_tool.py](tools/smc2_tool.py), [tools/README.md](tools/README.md)): Added `smc2_tool.py catalog` to group `.smc2` samples with `v#`, `V#_#`, or `_#` filename suffixes and mark the highest suffix as the latest candidate. Added `--latest-only`, `--verify`, `--audit`, and `--json` modes. Standard Ladder generation now includes `HMI_Sts_EStop` and `HMI_Act_FollowErr` alongside the 48-tag profile. A later filename number is only a test preference; it does not prove Sysmac Studio compilation or PLC loading.
+
 ### Hygiene, Security & Documentation (Phase 18.3)
 - **CI, Packaging & Code Hygiene** ([.github/workflows/ci.yml](.github/workflows/ci.yml), [.github/workflows/release.yml](.github/workflows/release.yml), [package_release.ps1](scripts/package_release.ps1), [i18n.py](src/i18n.py), [smc2_reader.py](src/smc2_reader.py), [smc2_tool.py](tools/smc2_tool.py)): Upgraded GitHub Actions to Node 24-compatible major versions, excluded non-USB CIP tools from `-UsbBench` release archives, pruned unused `src/i18n.py` keys after the `SoftHMI-USB.exe` spin-out, resolved extended `ruff` flake8-bugbear (`B`) checks, and added safe XML entity guards for `.smc2` archive parsing.
 - **Documentation Sync:** Updated `README.md`, `README.es.md`, `CONTRIBUTING.md`, `SECURITY.md`, `THIRD_PARTY_NOTICES.md`, `Commissioning_Checklist.md`, `CHANGELOG.md`, and `docs/TODO.md` for `cbo_conn_mode`, `SoftHMI-USB.exe` / `src_usb/` isolation, and broken relative link fixes.

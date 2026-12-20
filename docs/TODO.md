@@ -37,7 +37,10 @@ Keep motion-control and simulation work on a non-release feature branch until th
 
 - [x] Add the `3servo-sequence` generator template: sequential 10-second acceleration to 3000 RPM, simultaneous direction reversal only at full speed, controlled stop, and automatic power re-enable on Start.
 - [x] Open `SMC2 samples/ThreeServo_Sequential_CW_CCW_Demo_v2.smc2` in Sysmac Studio and confirm it compiles (user-verified; Sysmac version and warning count not reported).
+- [x] Add `smc2_tool.py catalog` to group versioned/edit-numbered sample filenames and identify the highest suffix as the latest candidate for manual Sysmac Studio testing.
+- [x] Add catalog `--audit`/JSON metadata and improve the standard Ladder generator with `HMI_Sts_EStop` and `HMI_Act_FollowErr`, matching the repository's safety/telemetry TSV definitions.
 - [ ] Review motor scaling/direction and perform controlled commissioning before any live run; retain the Sysmac Studio version, build output (0 errors and warning count), and a reduced-speed bench log with the shaft decoupled confirming M1 → M2 → M3 ramp order, early direction reversal blocked, reversal permitted only when all three axes report `InVelocity`, and `MC_Stop` halting all axes cleanly.
+- [ ] Open the 3D Simulation and Nanotec/NX1P2 application samples in Sysmac Studio for manual review/build; the offline archive verifier reports malformed XML in one nested entry in each sample, so neither warning can be resolved by filename/version alone.
 
 See the [ladder generator specification](SMC2_LADDER_SPEC.md).
 

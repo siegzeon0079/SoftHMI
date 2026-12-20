@@ -8,6 +8,7 @@ An `.smc2` file is a Sysmac Studio project archive, not a standalone ST source f
 
 `tools/smc2_tool.py` currently:
 
+- Catalogs version/edit-numbered `.smc2` sample families and identifies the highest suffix as a latest-candidate preference.
 - Inspects, audits, verifies, publishes, and synchronizes `.smc2` variable tables.
 - Generates and replaces a pure-Ladder section using `build-ladder`.
 - Does **not** create or edit an ST POU body, create task assignments, compile an ST project, or prove that an ST example builds in Sysmac Studio.
@@ -85,6 +86,8 @@ If requirements are incomplete, keep the example's existing behavior rather than
 Run from the repository root in PowerShell:
 
 ```powershell
+.venv\Scripts\python.exe tools\smc2_tool.py catalog "SMC2 samples" --latest-only --verify
+.venv\Scripts\python.exe tools\smc2_tool.py catalog "SMC2 samples" --latest-only --audit
 .venv\Scripts\python.exe tools\smc2_tool.py info "path\to\baseline.smc2"
 .venv\Scripts\python.exe tools\smc2_tool.py list "path\to\baseline.smc2" --scope global
 .venv\Scripts\python.exe tools\smc2_tool.py list "path\to\baseline.smc2" --scope local
