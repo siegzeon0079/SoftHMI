@@ -2,8 +2,9 @@
 
 **Repository:** `https://github.com/siegzeon0079/SoftHMI`  
 **Audited Commit:** `2587f0e` (`Add single-axis calibration PLC layout`)  
+**Planning Commit:** `03b599b` (`docs: add remediation waves and subtasks`)
 **Audit Date:** 2026-12-20  
-**Scope:** SoftHMI desktop HMI, PLC Structured Text/layouts, Native CIP transport, USB bench packaging, CI/CD, and documentation. *(SoftHMI Playground is currently on hold and excluded from this plan. Planning-only: no repository files have been modified.)*
+**Scope:** SoftHMI desktop HMI, PLC Structured Text/layouts, Native CIP transport, USB bench packaging, CI/CD, and documentation. *(SoftHMI Playground is currently on hold and excluded from this plan. Planning-only: no implementation or live-hardware changes have been made.)*
 
 ## Baseline & Verified Strengths
 
@@ -13,7 +14,7 @@
 
 ## Approved Decisions & Remaining Engineering Sign-Offs
 
-Do **not** infer hardware limits from simulation behavior.
+Do **not** infer hardware limits from simulation behavior. No further implementation decisions are required before the pre-hardware Wave 1 patches.
 
 ### Approved (Ready for Implementation)
 
@@ -25,30 +26,64 @@ Do **not** infer hardware limits from simulation behavior.
 | **CIP soak & timeout criteria** | Warning: p95 `150 ms`, max `300 ms`; Failure: max `500 ms`; steady-state `poll_timeout = 1.5 s` (keeping `5.0 s` for connect/discovery) | T3 & Gate C |
 | **USB release policy (`wdi-simple.exe`)** | **Conditionally approved** — `pbatard/libwdi` `wdi-simple.exe` is **GNU LGPL-3.0-or-later**, which permits unmodified out-of-process redistribution alongside MIT SoftHMI when accompanied by the LGPLv3/GPLv3 license texts and upstream source pointer (`v1.5.1`). **Blocker before enabling in `release.yml`:** `WDI_SIMPLE_SHA256 = ""` in `src_usb/winusb_installer.py:56` is currently unpinned and must be pinned first (otherwise runtime raises `WinUsbIntegrityError`) | T4a |
 
-### Still Pending Before Live Hardware / T2 Numeric Constants
+### Remaining Hardware Sign-Offs (Before Live Hardware / T2 Numeric Constants)
 
-| Parameter / Decision | Current Status | Needed Before |
-| :--- | :--- | :--- |
-| Live encoder/axis conversion (`0x6064`, `0x6091:01/:02`, Sysmac Unit Conversion) | 20-bit physical = `1,048,576` counts/rev (`262,144` A/B cycles × 4); W508 §2-1-2 distinguishes axis command units from raw encoder counts | T2 numeric constants & Gate A2/A3 |
-| `MAX_VEL` & `TRAVEL_LIMIT` (`HMI_Interface.st`) | At `1,048,576` pls/rev: `3,000 RPM = 52,428,800 pls/s`, `±500 rev = ±524,288,000 pls` (gated on live conversion) | T2 numeric constants & Gate A4 |
-| `MAX_ACCEL` / `MAX_DECEL` & max safe jog distance | Unbounded upper limit in `HMI_Interface.st` | T2 & Gate A4 |
-| Named hardware safety owner(s) & `HMI_Sts_EStop` physical polarity verification | Unassigned in `docs/TODO.md`; `HMI_Interface.st` expects `TRUE = active` (`NOT Safety_EStop_OK`) | Gate A4 & Gate B1 |
+#### 1. `MAX_ACCEL` / `MAX_DECEL` (Approve only after live axis units are confirmed — T2 & Gate A4)
+- **MAX_ACCEL:** `PENDING_GATE_A2` — approved starting rule: at most `2 × MAX_VEL` per second, requiring at least `0.5 s` to ramp to maximum speed.
+- **MAX_DECEL:** `PENDING_GATE_A2` — approved starting rule: at most `2 × MAX_VEL` per second for normal stop; use a higher value only if separately confirmed for `MC_Stop`.
+- **Units:** `PENDING_GATE_A2` — confirm whether Sysmac uses raw pulses/s², user units/s², or rev/s².
+- **Maximum jog distance:** `0.25 rev` — convert to confirmed axis units after Gate A2.
+
+#### 2. Live Scaling (Confirm live hardware readouts — T2 numeric constants & Gate A2/A3)
+- **0x6064:** `PENDING_LIVE_READOUT`
+- **0x6091:01:** `PENDING_LIVE_READOUT`
+- **0x6091:02:** `PENDING_LIVE_READOUT`
+- **Sysmac pulses/revolution:** `PENDING_LIVE_READOUT` *(20-bit physical = `1,048,576` counts/rev = $262{,}144 \times 4$; W508 §2-1-2 distinguishes axis command units from raw encoder counts)*
+- **Sysmac axis units/revolution:** `PENDING_LIVE_READOUT`
+
+#### 3. Mechanical Travel Limits (T2 numeric constants & Gate A4)
+- **Maximum safe position:** `PENDING_GATE_A2` — unloaded bench starting default: `+10 rev` in confirmed axis units.
+- **Minimum safe position:** `PENDING_GATE_A2` — unloaded bench starting default: `-10 rev` in confirmed axis units.
+- **Maximum velocity:** `PENDING_GATE_A2` — cap at `60 RPM` for initial commissioning; do not set full `3,000 RPM` until after Gate A4.
+- **End-stop margin:** `N/A (unloaded bench motor)` or at least `10% of stroke` / `10 mm` if coupled to a mechanical stage.
+
+#### 4. Physical Safety Owner (Gate A4 & Gate B1)
+- **E-Stop/STO polarity:** `Neon` — verify `HMI_Sts_EStop = TRUE` when E-Stop is pressed, i.e. `NOT Safety_EStop_OK`.
+- **Watchdog behavior:** `Neon`
+- **SDO write / EEPROM save:** `Neon`
+- **USB hardware writes:** `Neon`
+
+#### 5. A3 Directional Calibration (Gate A3)
+- **Metric:** Relative difference between positive- and negative-rotation pulses/rev:
+  `abs(ppr_positive - ppr_negative) / max(ppr_positive, ppr_negative) × 100%`
+- **Maximum allowed difference:** `1.0%`
+
+#### 6. Three-Servo Commissioning
+- **RPM:** `60 RPM` (`1 rev/s`)
+- **Ramped in by:** `0.5 s` linear ramp (`120 RPM/s`)
+- **Commissioning order:** single-axis unloaded first before the multi-axis sequence.
+
+#### 7. Digital-Twin Acceptance (If calibrated)
+- **Position error:** `≤ 0.5%` of commanded move or `≤ 0.01 rev` steady-state.
+- **Velocity error:** `≤ 2.0%` of commanded speed in steady-state.
+- **Torque error:** `≤ 10.0%` of rated torque in steady-state.
+- **Time-step/settling criterion:** `Δt ≤ 10 ms`; settling time within `±10%` or `±50 ms` of hardware response to a `±2%` band.
 
 ## Audit Findings Summary
 
 | Severity | Area | Finding | Affected Files |
 | :--- | :--- | :--- | :--- |
 | **High** | Calibration UI | (1) Anonymous target `QLabel` (line 68) never updates in `set_target()`; (2) `update_telemetry()` (line 155) only checks `self._readings`, missing servo-on during an in-flight baseline read (`self._pending_stage`); (3) `on_sdo_read_completed()` (lines 204–211) appends the 3rd reading and sets `_stage_index = 3` *before* `calculate_position_calibration()`, breaking atomic retry on final-sample rejection; (4) hard-coded `0.5` drift threshold is too tight for raw 20-bit pulses | `src/position_calibration_dialog.py` |
-| **High** | PLC Motion & Stop Safety (W508) | `MC_Stop` cannot execute while `MC_Axis000.Status.ErrorStop` is `TRUE` (W508 §3-139–§3-147); `HMI_Interface.st` lacks `MC_ImmediateStop` (W508 §3-148–§3-152) for `ErrorStop` override; `fbCoEWrite` lacks `cmdOk`/`NOT pwr_Status`/`NOT wd_trip`/`NOT HMI_Sts_EStop` interlocks; `HMI_SDO_WriteReq` is not cleared on trip; `cmdAccel`/`cmdDecel` lack upper bounds and `CheckReal` (`NaN`/`±Inf`) guards | `sysmac_plc/HMI_Interface.st` |
-| **High** | Encoder Scaling (W508) | `262,144` (A/B quadrature cycles/rev) is conflated with 20-bit counts (`1,048,576` pls/rev = `4 × 262,144`; `3,000 RPM = 52,428,800 pls/s`; `±500 rev = ±524,288,000 pls`), while sample `.smc2` projects use `10,000` pls/rev; W508 §2-1-2 separates axis command units from raw encoder counts | `sysmac_plc/HMI_Interface.st`, `sysmac_plc/HMI_Interface_Internals.tsv`, `sysmac_plc/SoftHMI_3Wire_Servo_Layout.json`, `docs/HARDWARE_RESEARCH.md` |
-| **Medium** | CIP Protocol | `_transact_eip()` discards `sender_context` and does not verify `reply_cmd == command`; single `reply_timeout=5.0 s` stalls 5× longer than the `1 s` PLC watchdog | `src/native_cip.py` |
+| **High** | PLC Motion & Stop Safety (W508) | `MC_Stop` cannot execute while `MC_Axis000.Status.ErrorStop` is `TRUE` (W508 §3-139–§3-147); `HMI_Interface.st` lacks `MC_ImmediateStop` (W508 §3-148–§3-152) for `ErrorStop` override; `fbCoEWrite` lacks `cmdOk`/`NOT pwr_Status`/`NOT wd_trip`/`NOT HMI_Sts_EStop` interlocks; `HMI_SDO_WriteReq` is not cleared on trip; `cmdAccel`/`cmdDecel` lack upper bounds and `CheckReal` (`NaN`/`+/-Inf`) guards | `sysmac_plc/HMI_Interface.st` |
+| **High** | Encoder Scaling (W508) | `262,144` (A/B quadrature cycles/rev) is conflated with 20-bit counts (`1,048,576` pls/rev = $4 \times 262{,}144$; `3,000 RPM = 52,428,800 pls/s`; $\pm 500$ rev = $\pm 524{,}288{,}000$ pls), while sample `.smc2` projects use `10,000` pls/rev; W508 §2-1-2 separates axis command units from raw encoder counts | `sysmac_plc/HMI_Interface.st`, `sysmac_plc/HMI_Interface_Internals.tsv`, `sysmac_plc/SoftHMI_3Wire_Servo_Layout.json`, `docs/HARDWARE_RESEARCH.md` |
+| **Medium** | CIP Protocol | `_transact_eip()` discards `sender_context` and does not verify `reply_cmd == command`; single `reply_timeout=5.0 s` stalls $5\times$ longer than the `1 s` PLC watchdog | `src/native_cip.py` |
 | **Medium** | CI / Packaging | `WDI_SIMPLE_SHA256 = ""` in `src_usb/winusb_installer.py:56` is unpinned and `release.yml` omits `scripts/fetch_libwdi.py`; `ci.yml` skips `requirements-usb.txt`; `build_exe.ps1` leaks mutated env vars into the caller shell | `src_usb/winusb_installer.py`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `scripts/build_exe.ps1` |
 | **Low** | Docs & Lint | Two broken relative Markdown links (`baseline for working Servocontrol.smc2` in `docs/TODO.md`, `SoftHMI_NJ301_G5_SingleAxis_ST_SDO.smc2` in `sysmac_plc/README.md`); `pyproject.toml` Ruff only enables `["E", "F", "W"]` | `docs/TODO.md`, `sysmac_plc/README.md`, `pyproject.toml` |
 | **Low** | Maintainability | 38 silent `except ...: pass` blocks in non-test code; three large runtime monoliths (`usb_direct_dialog.py`, `plc_worker.py`, `main.py`) | `src/`, `src_usb/`, `main.py` |
 
 ## Task Decomposition & Execution Map
 
-Structured per the **Working rules** and **Verification order (A → B → C)** in `docs/TODO.md`:
+Structured per the **Working rules** and **Verification order (A -> B -> C)** in `docs/TODO.md`:
 - Keep each task self-contained with explicit files, one bounded outcome, acceptance criteria, and validation commands.
 - Use `60 s` timeouts for targeted tests/builds and `120–180 s` for full `pytest` runs; inspect and terminate if a test runner stalls during teardown after printing its summary.
 - Reserve higher-capability review for safety-critical and architectural tasks; use standard models for routine hygiene tasks.
@@ -56,10 +91,10 @@ Structured per the **Working rules** and **Verification order (A → B → C)** 
 | Task | Scope | Wave / Parallelism | Review Tier | Status |
 | :--- | :--- | :--- | :--- | :--- |
 | **T1** | Calibration dialog target sync, servo-on state guards, unit-aware drift, atomic final retry & tests | Wave 1 (parallel) | Safety-critical (higher-capability) | **Ready** |
-| **T2** | `HMI_Interface.st` two-path stop (`MC_Stop` + `MC_ImmediateStop`), `CheckReal`, SDO interlocks & scaling cleanup | Wave 1 (parallel) | Safety-critical (higher-capability) | **Numeric limits pending owner sign-off** |
+| **T2** | `HMI_Interface.st` two-path stop (`MC_Stop` + `MC_ImmediateStop`), `CheckReal`, SDO interlocks & scaling cleanup | Wave 1 (parallel) | Safety-critical (higher-capability) | **Structural safety ready; numeric limits pending sign-off** |
 | **T3** | `NativeCipTransport` context/cmd validation, session invalidation & `1.5 s` poll timeout | Wave 1 (parallel) | Safety-critical (higher-capability) | **Ready** |
 | **T4a** | `build_exe.ps1` env restore, CI USB parity, `WDI_SIMPLE_SHA256` pin + LGPLv3 notice + release bundling, broken links & link-check test | Wave 1 (parallel) | Routine (standard) | **Ready (pin `WDI_SIMPLE_SHA256` first)** |
-| **T4b** | Incremental Ruff rule expansion (`I` → `B` → `UP`, separate commits) | Wave 2 (optional) | Routine (standard) | Deferred to Wave 2 |
+| **T4b** | Incremental Ruff rule expansion (`I` -> `B` -> `UP`, separate commits) | Wave 2 (optional) | Routine (standard) | Deferred to Wave 2 |
 | **T5** | Replace silent `except ...: pass` with `log.debug` in transport/config layers | Wave 2 (after T3) | Routine (standard) | Deferred to Wave 2 |
 | **T6** | Modularize `usb_direct_dialog.py`, `plc_worker.py`, and `main.py` hotspots | Wave 2 (after T1/T3) | Architecture (higher-capability) | Deferred to Wave 2 |
 
@@ -98,12 +133,12 @@ Structured per the **Working rules** and **Verification order (A → B → C)** 
   - `sysmac_plc/SoftHMI_3Wire_Servo_Layout.json`
   - `docs/HARDWARE_RESEARCH.md`
 - **Bounded Outcome:** Close PLC-side stop, `NaN`/range, and SDO interlock gaps in `HMI_Interface.st` per Omron W508/W502, and reconcile 20-bit encoder terminology without changing live numeric limits until Gate A2/A3 sign-off.
-- **Manual References:** W508 §1-2-3 (task priority), §1-2-6 (PROGRAM mode stop policy), pp. 1-14–1-16 (`LREAL` `NaN`/`±Inf`), §2-1-2 (axis command units vs. encoder counts), §3-139–§3-147 (`MC_Stop`), §3-148–§3-152 (`MC_ImmediateStop`), Appendix A (axis state transitions); W502 (`CheckReal`).
+- **Manual References:** W508 §1-2-3 (task priority), §1-2-6 (PROGRAM mode stop policy), pp. 1-14–1-16 (`LREAL` `NaN`/`+/-Inf`), §2-1-2 (axis command units vs. encoder counts), §3-139–§3-147 (`MC_Stop`), §3-148–§3-152 (`MC_ImmediateStop`), Appendix A (axis state transitions); W502 (`CheckReal`).
 - **Tasks:**
   - [ ] Implement two-path watchdog/E-Stop stop logic: (1) immediately clear motion and `HMI_SDO_WriteReq` on `wd_trip OR HMI_Sts_EStop`; (2) execute `fbStop` (`MC_Stop`) for normal deceleration when `NOT MC_Axis000.Status.ErrorStop`; (3) execute `fbImmStop` (`MC_ImmediateStop`) when `MC_Axis000.Status.ErrorStop` is `TRUE`.
   - [ ] Interlock `fbCoEWrite.Execute` with `HMI_SDO_WriteReq AND cmdOk AND NOT pwr_Status AND NOT HMI_SDO_ReadReq AND NOT fbCoERead.Busy AND NOT wd_trip AND NOT HMI_Sts_EStop`.
-  - [ ] Run Omron `CheckReal` on `HMI_Param_TargetVel`, `Accel`, `Decel`, `Jerk`, and `TargetPos` *before* any `MIN/MAX` or arithmetic, and **refuse the motion command** (`paramOk := FALSE` gating `Execute`) whenever any parameter is `NaN`, `±Inf`, or outside approved `MAX_VEL`/`MAX_ACCEL`/`MAX_DECEL`/`TRAVEL_LIMIT` bounds.
-  - [ ] Clarify in `docs/HARDWARE_RESEARCH.md`, `HMI_Interface.st`, `HMI_Interface_Internals.tsv`, and `SoftHMI_3Wire_Servo_Layout.json` that 20-bit encoder resolution is `1,048,576` pls/rev (`262,144` A/B cycles × 4; `3,000 RPM = 52,428,800 pls/s`; `±500 rev = ±524,288,000 pls`), while keeping live numeric `MAX_VEL`/`TRAVEL_LIMIT`/`MAX_ACCEL`/`MAX_DECEL` updates gated on Gate A2/A3 and owner sign-off.
+  - [ ] Run Omron `CheckReal` on `HMI_Param_TargetVel`, `Accel`, `Decel`, `Jerk`, and `TargetPos` *before* any `MIN/MAX` or arithmetic, and **refuse the motion command** (`paramOk := FALSE` gating `Execute`) whenever any parameter is `NaN`, `+/-Inf`, or outside approved `MAX_VEL`/`MAX_ACCEL`/`MAX_DECEL`/`TRAVEL_LIMIT` bounds.
+  - [ ] Clarify in `docs/HARDWARE_RESEARCH.md`, `HMI_Interface.st`, `HMI_Interface_Internals.tsv`, and `SoftHMI_3Wire_Servo_Layout.json` that 20-bit encoder resolution is `1,048,576` pls/rev ($262{,}144$ A/B cycles $\times 4$; `3,000 RPM = 52,428,800 pls/s`; $\pm 500$ rev = $\pm 524{,}288{,}000$ pls), while keeping live numeric `MAX_VEL`/`TRAVEL_LIMIT`/`MAX_ACCEL`/`MAX_DECEL` updates gated on Gate A2/A3 and owner sign-off.
 - **Acceptance Criteria:**
   - Approved `MAX_ACCEL`/`MAX_DECEL` and live pulses/rev confirmed before modifying numeric constants.
   - Offline Sysmac Studio `Build Controller (F7)` passes with **0 errors and 0 ST warnings**.
@@ -205,4 +240,4 @@ ruff check .
 QT_QPA_PLATFORM=offscreen pytest -q
 ```
 
-Once Wave 1 passes and engineering sign-offs are recorded, proceed to live hardware commissioning in `docs/TODO.md` order: **A2** (EtherCAT topology & scaling, torque OFF) → **A3** (read-only calibration wizard) → **A4** (E-Stop/STO, watchdog, travel/velocity limits) → **B1** (benign SDO write + `1010:01` EEPROM persistence) → **C** (5-minute Native CIP soak + Ethernet cable-pull reconnect).
+Once Wave 1 passes and engineering sign-offs are recorded, proceed to live hardware commissioning in `docs/TODO.md` order: **A2** (EtherCAT topology & scaling, torque OFF) -> **A3** (read-only calibration wizard) -> **A4** (E-Stop/STO, watchdog, travel/velocity limits) -> **B1** (benign SDO write + `1010:01` EEPROM persistence) -> **C** (5-minute Native CIP soak + Ethernet cable-pull reconnect).

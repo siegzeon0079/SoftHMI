@@ -56,7 +56,10 @@ Keep motion-control and simulation work on a non-release feature branch until th
 - [ ] Apply `CheckReal` or equivalent finite-value checks before arithmetic or `MIN/MAX` handling for velocity, acceleration, deceleration, jerk, and target position.
 - [ ] Refuse motion commands for `NaN`, `±Inf`, or out-of-approved-range parameters; do not silently substitute fallback values.
 - [ ] Record live encoder/axis conversion and clarify `262,144` cycles/rev versus `1,048,576` counts/rev without changing numeric limits before Gate A2/A3.
-- [ ] Obtain approved `MAX_ACCEL`, `MAX_DECEL`, jog distance, position bounds, velocity bounds, and named safety-owner sign-off.
+- [ ] Keep numeric motion limits unchanged until live scaling is verified and approved.
+- [ ] Use `Neon` as the named safety owner for E-Stop/STO polarity, watchdog behavior, SDO/EEPROM writes, and USB hardware writes.
+- [ ] Record approved `MAX_ACCEL`, `MAX_DECEL`, jog distance, position bounds, and velocity bounds after Gate A2.
+- [ ] Apply the initial software planning limits: `0.25 rev` maximum jog distance and `60 RPM` maximum velocity until Gate A4.
 
 **T2 acceptance:** offline Sysmac Studio `Build Controller (F7)` reports 0 errors; live scaling and numeric limits remain gated until owner verification and A2/A3 sign-off.
 
@@ -135,7 +138,9 @@ See the [ladder generator specification](SMC2_LADDER_SPEC.md).
   - [x] Support start-over/close and reject unavailable, stale, changing, invalid, or non-reversing samples. Disable the hardware procedure in simulation.
   - [x] Add focused calculation/UI tests and document the procedure in the [commissioning checklist](../sysmac_plc/Commissioning_Checklist.md).
 - [ ] Verify live G5 `0x6064` and Sysmac position readings with servo torque disabled and brake disengaged; confirm the displayed units against the actual Sysmac conversion fields before using the candidates on hardware.
-  - Record the wizard readout and a screenshot from the live NJ301/G5 over at least one full turn out-and-back; verify directional consistency against a technician-agreed tolerance and compare each axis/node with Sysmac Studio Unit Conversion Settings and EtherCAT `0x6091:01`/`0x6091:02`. Neon suggested `<2%` only as an example; agree on the tolerance before testing.
+  - Record the wizard readout and a screenshot from the live NJ301/G5 over at least one full turn out-and-back.
+  - Compare positive- and negative-rotation `pulses_per_rev`; accept only a relative difference of `<= 1.0%`.
+  - Cross-check each axis/node against Sysmac Studio Unit Conversion Settings and EtherCAT `0x6091:01`/`0x6091:02`.
 
 ### Servo digital twin
 
@@ -151,6 +156,10 @@ See the [ladder generator specification](SMC2_LADDER_SPEC.md).
     - [x] Add the parameterized mechanics core in [servo_plant.py](../src/servo_plant.py) and focused tests in [test_servo_plant.py](../tests/test_servo_plant.py); this is a generic foundation, not a calibrated G5 twin.
     - [ ] Bind verified motor/load parameters and integrate the model with the simulator only after those parameters and command mapping are confirmed.
   - [ ] Calibrate and compare the model against safely collected single-axis measurements; document error and limitations before claiming fidelity.
+    - [ ] Position error: `<= 0.5%` of commanded move or `<= 0.01 rev` steady-state.
+    - [ ] Velocity error: `<= 2.0%` of commanded speed in steady-state.
+    - [ ] Torque error: `<= 10.0%` of rated torque in steady-state.
+    - [ ] Time step: `<= 10 ms`; settling time within `±10%` or `±50 ms` of hardware response to a `±2%` band.
   - [ ] Extend to multiple axes only after the single-axis acceptance criteria pass; add coupling or synchronization only when supported by the machine requirements.
 
 ## `.smc2` layout and simulation notes
@@ -176,17 +185,34 @@ When preparing a SoftHMI layout for a Sysmac project, use SoftHMI's `.smc2` impo
 
 ## Verification order and unresolved acceptance limits
 
-- **A — Before routine energized motion:** Complete the calibration-dialog fixes/tests (A1), document simulation node placeholders, then verify the live EtherCAT topology, axis mapping, and scaling with servo torque disabled (A2). Complete read-only position calibration with the brake disengaged and load secured (A3) before relying on SoftHMI RPM/position scaling; A4 safety checks depend on A2 and on A3 when that scaling is used. Verify E-Stop/STO, watchdog, and travel/velocity limits before routine motion. The first energized single-axis jog is limited to `<= 60 RPM` by the [commissioning checklist](../sysmac_plc/Commissioning_Checklist.md). Use a technician-approved speed for three-servo commissioning; do not assume the single-axis jog limit is its acceptance limit.
+- **A — Before routine energized motion:** Complete the calibration-dialog fixes/tests (A1), document simulation node placeholders, then verify the live EtherCAT topology, axis mapping, and scaling with servo torque disabled (A2). Complete read-only position calibration with the brake disengaged and load secured (A3) before relying on SoftHMI RPM/position scaling; A4 safety checks depend on A2 and on A3 when that scaling is used. Verify E-Stop/STO, watchdog, and travel/velocity limits before routine motion. The first energized single-axis jog is limited to `<= 60 RPM` by the [commissioning checklist](../sysmac_plc/Commissioning_Checklist.md). Three-servo commissioning starts at `60 RPM` with a `0.5 s` linear ramp (`120 RPM/s`), after unloaded single-axis commissioning.
 - **B — Before hardware writes:** Permit a live EtherCAT SDO write only after A2 and A4, with an authorized engineer and a technician-approved benign parameter. WinUSB read-only comparison needs verified node mapping and torque disabled; it may proceed independently of A4/B1. Keep USB writes disabled until read-only verification and trace checks pass and a separate signed approval is recorded; USB write enablement is not a prerequisite for Ethernet/CIP HMI release.
 - **C — Before production release:** Resolve the `main`/release-branch policy, verify build-script environment restoration, and pass clean default onefile builds and headless smoke tests. Complete the Native CIP soak after A4 and SDO mailbox verification (B1). Live deployment of the three-servo template additionally requires commissioning after A2, A4, and the soak; this does not automatically gate a general Ethernet/CIP HMI release. The servo digital twin is post-release, non-blocking R&D and must not be used for safety functions or live hardware writes.
+
+### Remediation and commissioning gates
+
+| Gate | Status / required evidence |
+| :--- | :--- |
+| T1 | Implemented calibration fixes and focused tests must pass. |
+| T2 | Structural PLC stop/SDO/interlock changes must pass offline Sysmac build; numeric constants remain gated. |
+| T3 | CIP frame/context validation and `1.5 s` poll timeout must pass focused tests. |
+| T4a | Build, USB, CI, license/SHA, and Markdown-link remediation must pass. |
+| A2/A3 | Record live `0x6064`, `0x6091:01/:02`, Sysmac unit conversion, axis scaling, and `<= 1.0%` calibration directional consistency. |
+| A4 | Neon signs off E-Stop/STO polarity and watchdog behavior; approve travel/velocity limits and maximum jog distance. |
+| B1 | Neon approves one benign SDO write and `1010:01` EEPROM save, with before/after/power-cycle evidence. |
+| C | Pass the 5-minute CIP soak and cable-pull reconnect test. |
+
 - **Remediation completion gates:**
   - [ ] T1 complete: calibration retargeting, servo-on state handling, unit-aware drift, and atomic final-sample retry are implemented and tested.
   - [ ] T2 complete for offline work: stop and SDO interlocks, finite-value/range checks, and terminology cleanup are reviewed and pass the Sysmac Studio build.
   - [ ] T3 complete: CIP reply command/context validation and separate poll timeout are implemented and tested.
   - [ ] T4a complete: build environment restoration, USB/CI packaging checks, `wdi-simple.exe` SHA-256/license handling, and Markdown link validation pass.
   - [ ] Wave 2 complete only if the optional T4b/T5/T6 follow-ups are selected and independently verified.
-- **Approved remediation limits:** calibration drift uses `max(0.5, 0.001 * pulses_per_rev)` native axis units; invalid HMI parameters refuse motion; completed calibration review is preserved; steady-state CIP poll timeout is `1.5 s`, with warning p95 `150 ms` / max `300 ms` and failure max `500 ms`.
-- **Limits still requiring an owner and approval before their related tests:** directional-consistency tolerance for A3 (`<2%` remains illustrative only); `MAX_ACCEL`, `MAX_DECEL`, maximum safe jog distance, position/velocity bounds, and machine-specific travel-limit margin; reduced three-servo commissioning speed; named hardware safety owner and physical E-Stop polarity; and acceptable position/velocity/torque error bounds for digital-twin calibration. Record the approving technician, controls engineer, mechanical owner, or project owner as appropriate; do not infer these values from simulator results.
+
+- **Approved starting limits:** calibration drift uses `max(0.5, 0.001 * pulses_per_rev)` native axis units; invalid HMI parameters refuse motion; completed calibration review is preserved; steady-state CIP timeout is `1.5 s`; A3 permits at most `1.0%` directional difference; initial three-servo commissioning is `60 RPM` with a `0.5 s` ramp.
+- **Live-hardware values pending:** `0x6064`, `0x6091:01/:02`, Sysmac pulses/revolution, Sysmac axis units/revolution, `MAX_ACCEL`, `MAX_DECEL`, final jog distance, position/velocity bounds, and travel-limit margin.
+- **Safety owner:** Neon for E-Stop/STO polarity, watchdog behavior, SDO/EEPROM writes, and USB hardware writes.
+- **Digital-twin targets:** apply only after a calibrated single-axis model: `<= 0.5%` position error or `<= 0.01 rev`, `<= 2.0%` velocity error, `<= 10.0%` torque error, `<= 10 ms` timestep, and `±10%`/`±50 ms` settling criterion.
 
 Commissioning procedures are in the [hardware checklist](../sysmac_plc/Commissioning_Checklist.md) and [WinUSB setup guide](WINUSB_SETUP.md).
 
