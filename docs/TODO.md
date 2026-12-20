@@ -28,10 +28,91 @@ Keep motion-control and simulation work on a non-release feature branch until th
 
 ### Audit remediation follow-ups
 
-- [ ] Update `scripts/build_exe.ps1` to preserve and restore the prior process values (including unset values) of `SOFTHMI_LITE`, `SOFTHMI_ONEDIR`, and `QT_QPA_PLATFORM` on successful and failed build/smoke-test paths; verify restoration behavior.
-- [ ] Keep the calibration dialog's displayed axis and EtherCAT node synchronized when `set_target()` changes an already-open dialog; add a regression test that confirms retargeting resets prior samples and displays the new target.
-- [ ] Add focused calibration tests for servo-on transitions during baseline and later stages, SDO timeout, axis drift rejection, final-sample error recovery, negative-first direction, and boolean drive-position inputs.
-- [ ] Verify calibration sampling stays bound to its selected axis throughout a run, rejects servo-on at the initial stage, and retries the final sample atomically; add guards/tests only for gaps confirmed by review or reproduction.
+#### Wave 1 — Pre-hardware remediation
+
+##### T1 — Calibration dialog safety and atomic retry
+
+- [ ] Synchronize the target axis label and window title in `set_target()`; reset prior samples and retargeting state.
+- [ ] Add the unit-aware drift threshold `max(0.5, 0.001 * pulses_per_rev)` in native axis units.
+- [ ] Guard servo-on transitions:
+  - [ ] Keep idle captures unchanged and avoid repeated `_reset()` calls.
+  - [ ] Abort an in-flight baseline or later-stage capture.
+  - [ ] Preserve a completed read-only calibration review.
+- [ ] Make the final sample atomic:
+  - [ ] Validate the calculated result before appending the third reading.
+  - [ ] Advance `_stage_index` only after successful calculation.
+  - [ ] Preserve the first two readings for retry after rejection.
+- [ ] Add focused tests for retargeting, idle/baseline/mid-run/completed servo-on states, unit-aware drift, SDO timeout, final-sample retry, negative-first rotation, and boolean drive-position inputs.
+
+**T1 acceptance:** targeted calibration and commissioning tests pass under `QT_QPA_PLATFORM=offscreen`; no hardware writes or simulation bypasses are added.
+
+##### T2 — PLC stop safety, parameter validation, and SDO interlocks
+
+- [ ] Implement the two-path stop behavior in `sysmac_plc/HMI_Interface.st`:
+  - [ ] Clear motion state and `HMI_SDO_WriteReq` on `wd_trip OR HMI_Sts_EStop`.
+  - [ ] Execute `MC_Stop` during normal deceleration when `MC_Axis000.Status.ErrorStop` is false.
+  - [ ] Execute `MC_ImmediateStop` when `MC_Axis000.Status.ErrorStop` is true.
+- [ ] Interlock `fbCoEWrite.Execute` against servo power, watchdog trip, E-Stop, read/write conflicts, and write busy state.
+- [ ] Apply `CheckReal` or equivalent finite-value checks before arithmetic or `MIN/MAX` handling for velocity, acceleration, deceleration, jerk, and target position.
+- [ ] Refuse motion commands for `NaN`, `±Inf`, or out-of-approved-range parameters; do not silently substitute fallback values.
+- [ ] Record live encoder/axis conversion and clarify `262,144` cycles/rev versus `1,048,576` counts/rev without changing numeric limits before Gate A2/A3.
+- [ ] Obtain approved `MAX_ACCEL`, `MAX_DECEL`, jog distance, position bounds, velocity bounds, and named safety-owner sign-off.
+
+**T2 acceptance:** offline Sysmac Studio `Build Controller (F7)` reports 0 errors; live scaling and numeric limits remain gated until owner verification and A2/A3 sign-off.
+
+##### T3 — Native CIP frame validation and polling timeout
+
+- [ ] Preserve the outgoing EtherNet/IP sender context and verify both reply command and sender context.
+- [ ] Close and invalidate the socket/session when reply command or sender context mismatches.
+- [ ] Keep `reply_timeout=5.0 s` for connect/discovery.
+- [ ] Apply the separate steady-state `poll_timeout=1.5 s` after `refresh_variables()` completes.
+- [ ] Add tests for mismatched reply command, mismatched sender context, socket/session invalidation, and post-connect poll timeout.
+- [ ] Record the CIP soak criteria in this file: warning p95 `150 ms` / max `300 ms`; failure max `500 ms`.
+
+**T3 acceptance:** `tests/test_native_cip.py` and `tests/test_plc_transport.py` pass; public transport signatures remain backwards-compatible.
+
+##### T4a — Build, USB packaging, CI, and documentation remediation
+
+- [ ] Restore `SOFTHMI_LITE`, `SOFTHMI_ONEDIR`, and `QT_QPA_PLATFORM` environment values after build success or failure, including prior unset state.
+- [ ] Install `requirements-usb.txt` in at least one CI job or a dedicated USB verification job.
+- [ ] Pin and verify `WDI_SIMPLE_SHA256` for `pbatard/libwdi` v1.5.1 `wdi-simple.exe`.
+- [ ] Run `scripts/fetch_libwdi.py` and bundle or document `wdi-simple.exe` according to the approved LGPL redistribution policy.
+- [ ] Include LGPL/GPL license texts and the upstream v1.5.1 source reference in USB release documentation/archive notices.
+- [ ] Fix the broken baseline and SDO `.smc2` relative links.
+- [ ] Document that three-servo layout EtherCAT node values (`1`, `2`, `3`) are simulation placeholders.
+- [ ] Add an automated relative-Markdown-link test covering angle-bracket targets and `%20`-encoded spaces.
+- [ ] Verify build environment restoration with normal and failing build/smoke-test paths.
+
+**T4a acceptance:** link checks pass with 0 broken links; USB dependencies pass CI; clean build and smoke-test paths leave the caller environment unchanged.
+
+**Wave 1 final verification**
+
+- [ ] Run `ruff check .`.
+- [ ] Run `QT_QPA_PLATFORM=offscreen pytest -q` with a 180-second timeout.
+- [ ] Review the final diff for safety-critical changes and confirm no live-hardware writes or numeric scaling updates were introduced.
+
+#### Wave 2 — Optional quality and maintainability follow-ups
+
+##### T4b — Incremental Ruff rule expansion
+
+- [ ] Enable `I` and fix import-order findings in a separate commit.
+- [ ] Enable `B` and fix or document valid bugbear exceptions in a separate commit.
+- [ ] Enable `UP` and review modernization diffs in a separate commit.
+- [ ] Run lint and the full offscreen test suite after each rule expansion commit.
+
+##### T5 — Replace silent exception swallowing
+
+- [ ] Replace silent `except ...: pass` blocks in transport, USB, and config layers with targeted `log.debug(...)` breadcrumbs.
+- [ ] Preserve documented socket-close cleanup behavior.
+- [ ] Re-run transport, USB, and config test coverage.
+
+##### T6 — Decompose runtime monolith hotspots
+
+- [ ] Split `src_usb/usb_direct_dialog.py` tab/panel construction into focused widget classes.
+- [ ] Extract `src/plc_worker.py` command dispatch from `_drain_write_queue()`.
+- [ ] Extract `main.py` widget binding and telemetry presentation helpers.
+- [ ] Preserve external Qt signals and public APIs.
+- [ ] Re-run lint and the full offscreen test suite after behavior-preserving refactors.
 
 ### Phase 20 — Pure-ladder `.smc2` generator
 
@@ -98,7 +179,14 @@ When preparing a SoftHMI layout for a Sysmac project, use SoftHMI's `.smc2` impo
 - **A — Before routine energized motion:** Complete the calibration-dialog fixes/tests (A1), document simulation node placeholders, then verify the live EtherCAT topology, axis mapping, and scaling with servo torque disabled (A2). Complete read-only position calibration with the brake disengaged and load secured (A3) before relying on SoftHMI RPM/position scaling; A4 safety checks depend on A2 and on A3 when that scaling is used. Verify E-Stop/STO, watchdog, and travel/velocity limits before routine motion. The first energized single-axis jog is limited to `<= 60 RPM` by the [commissioning checklist](../sysmac_plc/Commissioning_Checklist.md). Use a technician-approved speed for three-servo commissioning; do not assume the single-axis jog limit is its acceptance limit.
 - **B — Before hardware writes:** Permit a live EtherCAT SDO write only after A2 and A4, with an authorized engineer and a technician-approved benign parameter. WinUSB read-only comparison needs verified node mapping and torque disabled; it may proceed independently of A4/B1. Keep USB writes disabled until read-only verification and trace checks pass and a separate signed approval is recorded; USB write enablement is not a prerequisite for Ethernet/CIP HMI release.
 - **C — Before production release:** Resolve the `main`/release-branch policy, verify build-script environment restoration, and pass clean default onefile builds and headless smoke tests. Complete the Native CIP soak after A4 and SDO mailbox verification (B1). Live deployment of the three-servo template additionally requires commissioning after A2, A4, and the soak; this does not automatically gate a general Ethernet/CIP HMI release. The servo digital twin is post-release, non-blocking R&D and must not be used for safety functions or live hardware writes.
-- **Limits still requiring an owner and approval before their related tests:** directional-consistency tolerance for A3 (`<2%` remains illustrative only); calibration axis-drift threshold across native units; maximum CIP poll latency (define a metric such as p95 or maximum and keep it comfortably below the configured `1 s` watchdog); machine-specific travel-limit margin; reduced three-servo commissioning speed; and acceptable position/velocity/torque error bounds for digital-twin calibration. Record the approving technician, controls engineer, mechanical owner, or project owner as appropriate; do not infer these values from simulator results.
+- **Remediation completion gates:**
+  - [ ] T1 complete: calibration retargeting, servo-on state handling, unit-aware drift, and atomic final-sample retry are implemented and tested.
+  - [ ] T2 complete for offline work: stop and SDO interlocks, finite-value/range checks, and terminology cleanup are reviewed and pass the Sysmac Studio build.
+  - [ ] T3 complete: CIP reply command/context validation and separate poll timeout are implemented and tested.
+  - [ ] T4a complete: build environment restoration, USB/CI packaging checks, `wdi-simple.exe` SHA-256/license handling, and Markdown link validation pass.
+  - [ ] Wave 2 complete only if the optional T4b/T5/T6 follow-ups are selected and independently verified.
+- **Approved remediation limits:** calibration drift uses `max(0.5, 0.001 * pulses_per_rev)` native axis units; invalid HMI parameters refuse motion; completed calibration review is preserved; steady-state CIP poll timeout is `1.5 s`, with warning p95 `150 ms` / max `300 ms` and failure max `500 ms`.
+- **Limits still requiring an owner and approval before their related tests:** directional-consistency tolerance for A3 (`<2%` remains illustrative only); `MAX_ACCEL`, `MAX_DECEL`, maximum safe jog distance, position/velocity bounds, and machine-specific travel-limit margin; reduced three-servo commissioning speed; named hardware safety owner and physical E-Stop polarity; and acceptable position/velocity/torque error bounds for digital-twin calibration. Record the approving technician, controls engineer, mechanical owner, or project owner as appropriate; do not infer these values from simulator results.
 
 Commissioning procedures are in the [hardware checklist](../sysmac_plc/Commissioning_Checklist.md) and [WinUSB setup guide](WINUSB_SETUP.md).
 
