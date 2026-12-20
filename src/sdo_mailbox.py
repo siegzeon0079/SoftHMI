@@ -87,7 +87,7 @@ class SdoMailboxMixin:
                         }
                     )
                 return
-            self._sdo_active = {"node_adr": node_adr, "item": item, "deadline": now + 2.0}
+            self._sdo_active = {"node_adr": node_adr, "item": item, "deadline": now + 5.0}
             return
 
         active = self._sdo_active

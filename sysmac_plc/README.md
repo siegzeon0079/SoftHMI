@@ -6,10 +6,12 @@ Reference Structured Text (`.st`), Ladder guides, and paste-ready Global Variabl
 |---|---|
 | [`Section0_Ladder_Guide.md`](Section0_Ladder_Guide.md) | Step-by-step edits for an existing `Section0` Ladder POU (`Test Ladder (Section0)` profile) |
 | [`Commissioning_Checklist.md`](Commissioning_Checklist.md) | Bench pre-flight safety & EtherCAT/CN8 STO checklist before first servo power-on |
-| [`HMI_Interface.st`](HMI_Interface.st) | Complete single-axis Structured Text POU (`Standard (HMI_*)` profile + CoE SDO mailbox) |
+| [`HMI_Interface.st`](HMI_Interface.st) | Complete single-axis Structured Text POU using the `Test Ladder (Section0)` globals plus CoE SDO mailbox |
 | [`FB_HMI_Axis.st`](FB_HMI_Axis.st) | Reusable W508-compliant `FB_HMI_Axis` Function Block for multi-axis stations |
 | [`HMI_MultiAxis_3Axes_Example.st`](HMI_MultiAxis_3Axes_Example.st) | 3-axis POU example wiring `FB_HMI_Axis` instances to `MC_Axis000..002` |
 | [`SoftHMI_ThreeServo_Sequence_Layout.json`](SoftHMI_ThreeServo_Sequence_Layout.json) | SoftHMI preset with sequence-aware simulation for the three-servo project; uses three configured axes, 3000 RPM, and 10-second ramps (not a live CIP profile) |
+| [`SoftHMI_SingleAxis_Calibration_Layout.json`](SoftHMI_SingleAxis_Calibration_Layout.json) | Live `Test Ladder (Section0)` layout for the ST-enabled `MC_Axis000` project; uses pulse units, starts with motion execution hidden, and assumes EtherCAT node 2 |
+| [`../SMC2 samples/SoftHMI_NJ301_G5_SingleAxis_ST_SDO.smc2`](../SMC2%20samples/SoftHMI_NJ301_G5_SingleAxis_ST_SDO.smc2) | Synchronized copy of the ST-enabled NJ301/G5 sample, preserving its `HMI_Interface` SDO program and cyclic-task assignment |
 | [`TestLadder_GlobalVariables.tsv`](TestLadder_GlobalVariables.tsv) | Paste-ready `Publish Only` Global Variables for `Test Ladder (Section0)` |
 | [`GlobalVariables_Sysmac.tsv`](GlobalVariables_Sysmac.tsv) | Paste-ready `Publish Only` Global Variables for `Standard (HMI_*)` |
 | [`SDO_Mailbox_GlobalVariables.tsv`](SDO_Mailbox_GlobalVariables.tsv) | Optional CoE SDO Read/Write mailbox globals (`HMI_SDO_*`) |
@@ -27,3 +29,11 @@ does not disable Sysmac or drive limits. The model does not interpret Ladder ins
 substitute for hardware commissioning. Import/configure
 `MC_Axis000`, `MC_Axis001`, and `MC_Axis002` from the `.smc2` project before connecting;
 use the sequence controls and lamps in the custom panel.
+
+The single-axis calibration archive is based on `pruebaplc_softhmi_ready_4.smc2`. Its HMI layout
+uses the `Test Ladder (Section0)` tag profile because that profile matches the project globals and
+the `HMI_Interface` program; the `Standard (HMI_*)` profile is not fully wired in this archive.
+The offline archive audit confirms published tags, SDO mailbox globals, and preserved ST/task
+entries, but does not compile the project. Open the output in Sysmac Studio and run **Build
+Controller (F7)** before any download. Confirm node 2 and physical scaling against the live
+machine; the layout is not a safety validation.

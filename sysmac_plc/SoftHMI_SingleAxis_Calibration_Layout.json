@@ -1,0 +1,65 @@
+{
+  "plc_ip": "192.168.250.1",
+  "connection_backend": "native_cip",
+  "sim_mode": false,
+  "tag_profile": "Test Ladder (Section0)",
+  "distance": 0.0,
+  "velocity": 1000.0,
+  "accel": 1000.0,
+  "decel": 1000.0,
+  "jerk": 0.0,
+  "axes": [
+    {
+      "axis_id": "MC_Axis000",
+      "axis_number": 0,
+      "label": "Axis 0 (MC_Axis000)",
+      "tag_prefix": "",
+      "ecat_node": 2,
+      "drive_model": "R88D-KN02H-ECT",
+      "pulses_per_rev": 10000,
+      "display_unit": "pls",
+      "scales_by_unit": {
+        "pls": 1.0,
+        "mm": 1.0,
+        "deg": 1.0,
+        "rev": 10000.0
+      },
+      "distance": 0.0,
+      "velocity": 1000.0,
+      "accel": 1000.0,
+      "decel": 1000.0
+    }
+  ],
+  "display_unit": "pls",
+  "pulses_per_rev": 10000,
+  "active_axis_id": "MC_Axis000",
+  "smc2_project": {
+    "path": "SMC2 samples/SoftHMI_NJ301_G5_SingleAxis_ST_SDO.smc2",
+    "project_name": "NJ301 G5 Single-Axis ST SDO"
+  },
+  "ui_customization": {
+    "station_title": "SoftHMI | NJ301 G5 Single-Axis Calibration",
+    "theme": "Dark Slate (Default)",
+    "font_size": 13,
+    "touch_mode": false,
+    "show_hw_mimic": true,
+    "show_motor_gauge": true,
+    "show_mc_interlocks": true,
+    "show_advanced_profile": false,
+    "show_csv_bar": false,
+    "show_travel_bar": true,
+    "show_move_exec": false,
+    "card_order": [
+      "grp_motion_status",
+      "grp_axis_power",
+      "grp_jog_control",
+      "grp_move_relative"
+    ],
+    "label_overrides": {
+      "grp_move_relative": "Motion Controls (Hidden by default)",
+      "grp_motion_status": "MC_Axis000 PLC / Drive Status"
+    },
+    "custom_panel_position": "top",
+    "custom_widgets": []
+  }
+}

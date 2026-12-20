@@ -61,7 +61,7 @@ class PositionCalibrationDialog(QDialog):
         self._result: PositionCalibrationResult | None = None
         self._sample_timeout = QTimer(self)
         self._sample_timeout.setSingleShot(True)
-        self._sample_timeout.setInterval(3000)
+        self._sample_timeout.setInterval(6000)
         self._sample_timeout.timeout.connect(self._on_sample_timeout)
 
         root = QVBoxLayout(self)
