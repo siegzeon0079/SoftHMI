@@ -1201,7 +1201,10 @@ class LadderBuilder:
     - ``<ReduceSizeFormat />`` one-way edge serialization + back-reference stubs.
     """
 
-    def __init__(self, *, guid_prefix: str = "4cf346b7-0d54-4783-8f41-8d830000", start_id: int = 0x6001) -> None:
+    def __init__(self, *, guid_prefix: str | None = None, start_id: int = 0x6001) -> None:
+        if guid_prefix is None:
+            hx = uuid.uuid4().hex
+            guid_prefix = f"{hx[:8]}-{hx[8:12]}-{hx[12:16]}-{hx[16:20]}-{hx[20:28]}"
         self._guid_prefix = guid_prefix
         self._next_id = start_id
         self._first_empty_comment_used = False
@@ -5274,7 +5277,7 @@ def op_add_st_pou(
         ext_rows = _read_local_tsv(externals_tsv)
         for row in ext_rows:
             name = row["Name"]
-            if not name or name.startswith("_"):
+            if not name:
                 continue
             log.extend(
                 op_add_var(
@@ -5362,7 +5365,7 @@ def _sync_pou_tsvs(
         ext_rows = _read_local_tsv(externals_tsv)
         for row in ext_rows:
             name = row["Name"]
-            if not name or name.startswith("_"):
+            if not name:
                 continue
             log.extend(
                 op_add_var(
@@ -5991,7 +5994,11 @@ def op_add_ld_pou(
         _safe_xml_fromstring(compiled.encode("utf-8"))
         proj.added[_p(f"{body_id}.xml")] = compiled.encode("utf-8-sig")
     proj.added[_p(f"{body_id}.BookmarkGroup")] = _BOOKMARK_GROUP_XML.encode("utf-8")
-    pbsh_xml = '<?xml version="1.0" encoding="utf-8"?><data><SectionUsingMCOrMcr>false</SectionUsingMCOrMcr></data>'
+    pbsh_xml = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        f'<data><SectionUsingMCOrMcr>false</SectionUsingMCOrMcr>'
+        f'<CxilVariableGroup POUTrackingId="{prog_track}" /></data>'
+    )
     proj.added[_p(f"{pbsh_id}.xml")] = pbsh_xml.encode("utf-8")
 
     fmt = "ndjson" if use_ndjson else "xml"
