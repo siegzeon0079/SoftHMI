@@ -1559,23 +1559,28 @@ class LadderBuilder:
             elements.append(self._var_element_xml(vid, var_name, cp))
 
         # 5. FunctionBlockElement ConnectionPoints (all stubs in exact pin order)
-        # In all Motion Control FBs, Axis is input[0] and output[0], PowerPin is input[1] and output[1].
+        # Motion Control FBs place Axis (IN_OUT _sAXIS_REF) at index 0 and PowerPin at index 1;
+        # standard IEC FBs (e.g. TON, CTU) place PowerPin (In/Q) at index 0.
         fb_cps: list[str] = []
-        if in_var_ids:
+        if in_var_ids and norm_in_pins[0][3]:
             fb_cps.append(self._stub_cp(in_var_ids[0]))
             fb_cps.append(self._stub_cp(contact_ids[-1]))
             for vid in in_var_ids[1:]:
                 fb_cps.append(self._stub_cp(vid))
         else:
             fb_cps.append(self._stub_cp(contact_ids[-1]))
+            for vid in in_var_ids:
+                fb_cps.append(self._stub_cp(vid))
 
-        if out_var_ids:
+        if out_var_ids and norm_out_pins[0][3]:
             fb_cps.append(self._stub_cp(out_var_ids[0]))
             fb_cps.append(self._stub_cp(coil_id))
             for vid in out_var_ids[1:]:
                 fb_cps.append(self._stub_cp(vid))
         else:
             fb_cps.append(self._stub_cp(coil_id))
+            for vid in out_var_ids:
+                fb_cps.append(self._stub_cp(vid))
 
         elements.append(
             f'<DiagramElement i:type="FunctionBlockElement">{self._empty_comment()}'
@@ -5127,9 +5132,11 @@ def op_add_st_pou(
     oem_text = oem_raw.decode("utf-8-sig")
     oem_dir = oem_path.rsplit("/", 1)[0] if "/" in oem_path else ""
 
-    iec_span = _find_entity_span(oem_text, "Group", subtype="IecPous")
+    iec_span = _find_entity_span(oem_text, "Group", subtype="IecPrograms")
     if iec_span is None:
-        raise Smc2Error('No <Entity type="Group" subtype="IecPous"> found in .oem.')
+        iec_span = _find_entity_span(oem_text, "Group", subtype="IecPous")
+    if iec_span is None:
+        raise Smc2Error('No <Entity type="Group" subtype="IecPrograms"> found in .oem.')
 
     used_ids = _collect_all_guids(proj)
     now_str = datetime.now().strftime("%m/%d/%Y %H:%M:%S")
@@ -5861,9 +5868,11 @@ def op_add_ld_pou(
     oem_text = oem_raw.decode("utf-8-sig")
     oem_dir = oem_path.rsplit("/", 1)[0] if "/" in oem_path else ""
 
-    iec_span = _find_entity_span(oem_text, "Group", subtype="IecPous")
+    iec_span = _find_entity_span(oem_text, "Group", subtype="IecPrograms")
     if iec_span is None:
-        raise Smc2Error('No <Entity type="Group" subtype="IecPous"> found in .oem.')
+        iec_span = _find_entity_span(oem_text, "Group", subtype="IecPous")
+    if iec_span is None:
+        raise Smc2Error('No <Entity type="Group" subtype="IecPrograms"> found in .oem.')
 
     used_ids = _collect_all_guids(proj)
     now_str = datetime.now().strftime("%m/%d/%Y %H:%M:%S")
