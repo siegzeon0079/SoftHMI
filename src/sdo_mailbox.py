@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from typing import Any
 
 from drive_scanner import DriveScanResult, build_scan_result
@@ -755,6 +756,7 @@ class SdoMailboxMixin:
                         node_cache = self._live_sdo_status_by_node.setdefault(int(act["node_adr"]), {})
                         node_cache["torque_limit_active"] = bool(sw1_int & (1 << 11))
                         node_cache["digital_inputs"] = din_int
+                        node_cache["digital_inputs_ts"] = time.monotonic()
                     self.drive_io_updated.emit(
                         {
                             "node_adr": act["node_adr"],

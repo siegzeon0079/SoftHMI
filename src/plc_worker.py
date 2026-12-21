@@ -22,6 +22,7 @@ from PySide6.QtCore import QThread, Signal
 
 from axis_manager import default_axis_config, resolve_axis_optional_tag, resolve_axis_tags
 from error_codes import format_fault_banner
+from g5_decoders import decode_g5_digital_inputs
 from i18n import t
 from motion_simulator import (
     STANDARD_SIMULATION_MODEL,
@@ -196,6 +197,23 @@ class PlcWorker(SdoMailboxMixin, QThread):
         meta = self._axis_meta.get(self._active_axis_id, {})
         ppr = max(1.0, float(meta.get("pulses_per_rev", DEFAULT_PULSES_PER_REV) or DEFAULT_PULSES_PER_REV))
         return (MAX_MOTOR_RPM / 60.0) * ppr
+
+    @staticmethod
+    def _sto_from_digital_inputs(din: Any) -> bool:
+        """Return True when decoded ``60FDh`` shows CN8 SF1/SF2 open; unknown input is not a trip."""
+        if din is None or isinstance(din, str):
+            return False
+        try:
+            return decode_g5_digital_inputs(_cip_to_int(din)).sto_active
+        except (TypeError, ValueError):
+            return False
+
+    def _extra_tag_published(self, tag: str) -> bool:
+        """Check an extra read tag's base symbol against discovered PLC variables (when known)."""
+        if not self._canonical_tags:
+            return True
+        base = tag.split(".", 1)[0].split("[", 1)[0].lower()
+        return base in self._canonical_tags
 
     def _rebuild_axis_safety_maps(self) -> None:
         """Rebuild per-axis velocity limits and verified/toggle tag sets across all axes."""
@@ -1513,6 +1531,10 @@ class PlcWorker(SdoMailboxMixin, QThread):
             if tag in data or tag in self._missing_optional_tags or tag in seen_logical:
                 continue
             seen_logical.add(tag)
+            if not self._extra_tag_published(tag):
+                self._missing_optional_tags.add(tag)
+                self.log_message.emit(f"Custom PLC tag not published: {tag}")
+                continue
             opt_pairs.append((None, tag, self._resolve_live_tag(tag), False))
 
         if ESTOP_STATUS_TAG not in data and ESTOP_STATUS_TAG not in self._missing_optional_tags:
@@ -1631,6 +1653,10 @@ class PlcWorker(SdoMailboxMixin, QThread):
         for tag in self._extra_read_tags:
             if tag in data or tag in self._missing_optional_tags:
                 continue
+            if not self._extra_tag_published(tag):
+                self._missing_optional_tags.add(tag)
+                self.log_message.emit(f"Custom PLC tag not published: {tag}")
+                continue
             try:
                 data[tag] = self._transport.read_tag(self._resolve_live_tag(tag))
             except Exception as exc:
@@ -1662,6 +1688,7 @@ class PlcWorker(SdoMailboxMixin, QThread):
         self._clear_all_axes_momentary_commands()
 
     def _disconnect_live(self) -> None:
+        self._live_sdo_status_by_node.clear()
         if self._transport is None:
             return
         try:
@@ -1754,12 +1781,11 @@ class PlcWorker(SdoMailboxMixin, QThread):
                 cia402_mode = int(self._simulator.active_sim._sdo_store.get((0x6061, 0), 8))
                 torque_limit_active = self._simulator.active_sim._torque_limited
                 follow_err = self._simulator.active_sim._follow_err
-                din_60fd = self._simulator.active_sim._sdo_store.get((0x60FD, 0))
-                sto_from_60fd = (
-                    not (bool(int(din_60fd) & (1 << 27)) and bool(int(din_60fd) & (1 << 28)))
-                    if din_60fd is not None
-                    else False
-                )
+                din_60fd = None
+                ok_din, val_din, _ = self._simulator.read_sdo(0x60FD, 0)
+                if ok_din:
+                    din_60fd = val_din
+                sto_from_60fd = self._sto_from_digital_inputs(din_60fd)
         else:
             all_axes_status = {
                 self._active_axis_id: {
@@ -1802,12 +1828,7 @@ class PlcWorker(SdoMailboxMixin, QThread):
             cia402_mode = _cip_to_int(raw.get(mode_tag, sdo_cached.get("cia402_mode", 8))) or 8
             torque_limit_active = bool(raw.get(tlim_tag, sdo_cached.get("torque_limit_active", False)))
             follow_err = float(raw.get(follow_tag, raw.get(FOLLOW_ERR_TAG, 0.0)) or 0.0)
-            din_60fd = sdo_cached.get("digital_inputs")
-            sto_from_60fd = (
-                not (bool(int(din_60fd) & (1 << 27)) and bool(int(din_60fd) & (1 << 28)))
-                if din_60fd is not None
-                else False
-            )
+            sto_from_60fd = self._sto_from_digital_inputs(sdo_cached.get("digital_inputs"))
 
         servo_on = bool(raw.get(t_map["sts_servo_on"], False))
         self._last_servo_on = servo_on

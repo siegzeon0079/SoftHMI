@@ -37,6 +37,10 @@ Keep motion-control and simulation work on a non-release feature branch until th
 - [x] Restrict `_missing_optional_tags` blacklisting to `TagNotFoundError` in **both** batched and non-batched read paths in `src/plc_worker.py`.
 - [x] Default missing snapshot status flags (`mc_en`, `drv_ready`, `plc_run`, `ecat_ok`, `drv_main_pwr`) to fail-safe `False`, wire `sto_active` with cached `60FDh` (`SF1`/`SF2`) alongside `estop_active`, and update any tests affected by fail-safe `False` defaults.
 - [x] Add `math.isfinite()` guards to `SequenceStep.__post_init__` and abort `SequenceRunner.tick()` on `wd_trip` or `travel_blocked`.
+- [x] T0b: compute `sto_active` through one helper using `decode_g5_digital_inputs(...).sto_active` (sim path reads simulated `60FDh`); clear `_live_sdo_status_by_node` in `_disconnect_live()`; store a `digital_inputs_ts` timestamp but never auto-expire a tripped STO without a fresh `60FDh` read or disconnect.
+- [x] T0b: translate aphyt `CIPException` status `0x04`/`0x05` to `TagNotFoundError` in `AphytCipTransport.read_tag()`, and gate `extra_read_tags` on the base symbol (`tag.split(".", 1)[0].split("[", 1)[0].lower()`) against discovered PLC variables.
+- [x] T0b: extend `tests/test_t0_worker_safety.py` (per-axis clamp and live `__UPDATE_AXES__` refresh, all four SDO state machines under contention, `__WRITE_AXIS_KEY__` jog-clear retry, `_read_staggered_tag`, E-Stop/extra-tag blacklist branches, sim-path STO, disconnect cache clear, aphyt translation).
+- [ ] Follow-up (not in T0): no periodic background `io` SDO poll feeds the `60FDh` cache, so live `sto_active` from `60FDh` only updates when a Drive I/O read is requested; revisit with the Gate C soak, and keep `HMI_Sts_EStop` as the primary live STO indicator until then.
 
 **T0 acceptance:** targeted worker, SDO mailbox, sequence runner, and snapshot tests pass under `QT_QPA_PLATFORM=offscreen`.
 
@@ -263,7 +267,7 @@ When preparing a SoftHMI layout for a Sysmac project, use SoftHMI's `.smc2` impo
 | C | Pass the 5-minute CIP soak and cable-pull reconnect test. |
 
 - **Remediation completion gates:**
-  - [ ] T0 complete: per-axis worker safety, SDO mailbox mutex, `TagNotFoundError`-only blacklist, fail-safe `False` snapshot defaults, and sequence runner guards are implemented and tested.
+  - [x] T0 complete: per-axis worker safety, SDO mailbox mutex, `TagNotFoundError`-only blacklist, fail-safe `False` snapshot defaults, and sequence runner guards are implemented and tested (T0 + T0b; ruff clean, full offscreen suite 275 passed / 6 skipped).
   - [ ] T1 complete: calibration retargeting, servo-on/disconnect state handling, unit-aware drift, gate-aligned formula, `_sample_timeout` cleanup, and atomic final-sample retry are implemented and tested.
   - [ ] T2a/T2b complete for offline work: stop and SDO interlocks, finite-value/range checks, TSV/guide/checklist fixes, and `smc2_tool.py` ladder fixes are reviewed and pass the Sysmac Studio build / offline audit.
   - [ ] T3 complete: CIP reply validation, separate poll timeout, and `plc_tag_checker.py` exit codes are implemented and tested.
