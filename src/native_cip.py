@@ -50,6 +50,7 @@ CIP_STATUS_EMBEDDED_SERVICE_ERROR = 0x1E
 MAX_UCMM_CIP_BYTES = 480
 MAX_BUSY_RETRIES = 3
 BUSY_RETRY_BASE_S = 0.03
+MAX_SYMBOL_LIST_PAGES = 200
 
 # CIP elementary / Omron data type codes
 CIP_BOOL = 0xC1
@@ -341,16 +342,19 @@ def encode_cip_value(type_code: int, value: Any) -> bytes:
     if fmt is None:
         raise TransportError(f"Unsupported CIP data type code 0x{type_code:02X}.")
 
-    if type_code in _INTEGER_TYPE_CODES:
-        if isinstance(value, (bytes, bytearray)):
-            ival = int.from_bytes(value, "little")
-        elif isinstance(value, bool):
-            ival = int(value)
-        else:
-            ival = int(round(float(value))) if isinstance(value, float) else int(value)
-        return struct.pack(fmt, ival)
+    try:
+        if type_code in _INTEGER_TYPE_CODES:
+            if isinstance(value, (bytes, bytearray)):
+                ival = int.from_bytes(value, "little")
+            elif isinstance(value, bool):
+                ival = int(value)
+            else:
+                ival = int(round(float(value))) if isinstance(value, float) else int(value)
+            return struct.pack(fmt, ival)
 
-    return struct.pack(fmt, float(value))
+        return struct.pack(fmt, float(value))
+    except (struct.error, OverflowError, TypeError, ValueError) as exc:
+        raise TransportError(f"Failed to encode CIP type 0x{type_code:02X} ({fmt}) value {value!r}: {exc}") from exc
 
 
 def decode_read_tag_reply(reply_data: bytes) -> tuple[int, Any]:
@@ -371,8 +375,10 @@ class NativeCipTransport:
     backend_name: str = BACKEND_NATIVE_CIP
     supports_batch_read: bool = True
 
-    def __init__(self, port: int = EIP_DEFAULT_PORT) -> None:
+    def __init__(self, port: int = EIP_DEFAULT_PORT, poll_timeout: float = 1.5) -> None:
         self._port = int(port)
+        self._reply_timeout: float = 5.0
+        self._poll_timeout: float = max(0.05, float(poll_timeout))
         self._sock: socket.socket | None = None
         self._session_handle: int = 0
         self._sender_context: int = 1
@@ -410,11 +416,12 @@ class NativeCipTransport:
     def connect(self, ip: str, connect_timeout: float = 3.0, reply_timeout: float = 5.0) -> None:
         """Open TCP connection, register EtherNet/IP session, and load Omron symbol table."""
         self.close()
+        self._reply_timeout = max(0.05, float(reply_timeout))
         host, port = self._parse_host_port(ip)
         try:
             sock = socket.create_connection((host, port), timeout=connect_timeout)
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-            sock.settimeout(reply_timeout)
+            sock.settimeout(self._reply_timeout)
             self._sock = sock
         except OSError as exc:
             self._close_socket_only()
@@ -426,6 +433,8 @@ class NativeCipTransport:
                 raise TransportError("PLC returned zero session handle on RegisterSession.")
             self._session_handle = session_handle
             self.refresh_variables()
+            if self._sock is not None:
+                self._sock.settimeout(min(self._poll_timeout, self._reply_timeout))
         except Exception:
             self._close_socket_only()
             raise
@@ -456,19 +465,20 @@ class NativeCipTransport:
         if sock is None:
             raise TransportError("NativeCipTransport is not connected.")
 
+        sent_context = self._next_context()
         frame = (
             pack_eip_header(
                 command,
                 len(command_data),
                 session_handle=self._session_handle,
-                sender_context=self._next_context(),
+                sender_context=sent_context,
             )
             + command_data
         )
         try:
             sock.sendall(frame)
             hdr_raw = recv_exact(sock, EIP_HEADER_SIZE)
-            reply_cmd, reply_len, reply_session, reply_status, _, _ = unpack_eip_header(hdr_raw)
+            reply_cmd, reply_len, reply_session, reply_status, reply_context, _ = unpack_eip_header(hdr_raw)
             reply_payload = recv_exact(sock, reply_len)
         except Exception as exc:
             self._close_socket_only()
@@ -476,6 +486,21 @@ class NativeCipTransport:
                 raise
             raise TransportError(f"EtherNet/IP transaction failed: {exc}") from exc
 
+        if reply_cmd != command:
+            self._close_socket_only()
+            raise TransportError(
+                f"EtherNet/IP command mismatch: expected 0x{command:04X}, got 0x{reply_cmd:04X}."
+            )
+        if reply_context != sent_context:
+            self._close_socket_only()
+            raise TransportError(
+                f"EtherNet/IP sender context mismatch: expected 0x{sent_context:016X}, got 0x{reply_context:016X}."
+            )
+        if command != EIP_REGISTER_SESSION and reply_session != self._session_handle:
+            self._close_socket_only()
+            raise TransportError(
+                f"EtherNet/IP session mismatch: expected 0x{self._session_handle:08X}, got 0x{reply_session:08X}."
+            )
         if reply_status != 0:
             raise TransportError(
                 f"EtherNet/IP encapsulation error status=0x{reply_status:08X} for command 0x{reply_cmd:04X}."
@@ -486,11 +511,18 @@ class NativeCipTransport:
         if not self.is_connected():
             raise TransportError("NativeCipTransport is not connected.")
 
+        expected_reply_service = (cip_request[0] | 0x80) & 0xFF
         rr_payload = pack_send_rr_data(cip_request)
         for attempt in range(MAX_BUSY_RETRIES + 1):
             _, _, eip_data = self._transact_eip(EIP_SEND_RR_DATA, rr_payload)
             cip_bytes = unpack_send_rr_data(eip_data)
             reply = parse_cip_reply(cip_bytes)
+            if reply.reply_service != expected_reply_service:
+                self._close_socket_only()
+                raise TransportError(
+                    f"CIP reply service mismatch: expected 0x{expected_reply_service:02X}, "
+                    f"got 0x{reply.reply_service:02X}."
+                )
             if reply.general_status == CIP_STATUS_RESOURCE_UNAVAILABLE and attempt < MAX_BUSY_RETRIES:
                 time.sleep(BUSY_RETRY_BASE_S * (attempt + 1))
                 continue
@@ -553,43 +585,54 @@ class NativeCipTransport:
         discovered: list[str] = []
         seen_lower: set[str] = set()
 
-        while True:
-            req_data = struct.pack("<IIH", current_instance, 100, 2)
-            req = build_cip_request(SVC_GET_INSTANCE_LIST_EX2, tns_path, req_data)
-            reply = self._execute_cip(req)
-            if len(reply.data) < 4:
-                break
+        sock = self._sock
+        if sock is not None:
+            sock.settimeout(self._reply_timeout)
+        try:
+            for _page in range(MAX_SYMBOL_LIST_PAGES):
+                req_data = struct.pack("<IIH", current_instance, 100, 2)
+                req = build_cip_request(SVC_GET_INSTANCE_LIST_EX2, tns_path, req_data)
+                reply = self._execute_cip(req)
+                if len(reply.data) < 4:
+                    break
 
-            instance_count = struct.unpack_from("<H", reply.data, 0)[0]
-            more_flag = reply.data[2]
-            raw_entries = reply.data[4:]
-            pos = 0
-            for _ in range(instance_count):
-                if pos + 6 > len(raw_entries):
-                    raise TransportError("Truncated Omron Tag Name Server instance list entry.")
-                data_length = struct.unpack_from("<H", raw_entries, pos + 4)[0]
-                entry_start = pos + 4
-                entry_end = entry_start + data_length + 2
-                if entry_end > len(raw_entries):
-                    raise TransportError("Truncated Omron Tag Name Server entry payload.")
-                entry = raw_entries[entry_start:entry_end]
-                pos = entry_end
-                if len(entry) >= 9:
-                    name_len = entry[8]
-                    tag_name = entry[9 : 9 + name_len].decode("utf-8", errors="replace")
-                    if tag_name and tag_name.lower() not in seen_lower:
-                        seen_lower.add(tag_name.lower())
-                        discovered.append(tag_name)
+                instance_count = struct.unpack_from("<H", reply.data, 0)[0]
+                more_flag = reply.data[2]
+                raw_entries = reply.data[4:]
+                pos = 0
+                for _ in range(instance_count):
+                    if pos + 6 > len(raw_entries):
+                        raise TransportError("Truncated Omron Tag Name Server instance list entry.")
+                    data_length = struct.unpack_from("<H", raw_entries, pos + 4)[0]
+                    entry_start = pos + 4
+                    entry_end = entry_start + data_length + 2
+                    if entry_end > len(raw_entries):
+                        raise TransportError("Truncated Omron Tag Name Server entry payload.")
+                    entry = raw_entries[entry_start:entry_end]
+                    pos = entry_end
+                    if len(entry) >= 9:
+                        name_len = entry[8]
+                        tag_name = entry[9 : 9 + name_len].decode("utf-8", errors="replace")
+                        if tag_name and tag_name.lower() not in seen_lower:
+                            seen_lower.add(tag_name.lower())
+                            discovered.append(tag_name)
 
-            if more_flag == 0 or instance_count == 0:
-                break
-            current_instance += instance_count
+                if more_flag == 0 or instance_count == 0:
+                    break
+                current_instance += instance_count
+            else:
+                raise TransportError(
+                    f"Omron Tag Name Server pagination exceeded {MAX_SYMBOL_LIST_PAGES} pages."
+                )
 
-        self._user_variables = discovered
-        self._tag_types.clear()
-        self._tag_types_lower.clear()
-        self._tag_type_names.clear()
-        self._discover_variable_types(discovered)
+            self._user_variables = discovered
+            self._tag_types.clear()
+            self._tag_types_lower.clear()
+            self._tag_type_names.clear()
+            self._discover_variable_types(discovered)
+        finally:
+            if self._sock is not None:
+                self._sock.settimeout(min(self._poll_timeout, self._reply_timeout))
 
     def _discover_variable_types(self, names: list[str]) -> None:
         if not names:

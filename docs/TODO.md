@@ -94,13 +94,13 @@ Keep motion-control and simulation work on a non-release feature branch until th
 
 ##### T3 — Native CIP frame validation, polling timeout, and tag checker
 
-- [ ] Preserve the outgoing EtherNet/IP sender context and verify `reply_cmd`, `sender_context`, `reply_session`, and `reply_service` (`cip_request[0] | 0x80`).
-- [ ] Close and invalidate the socket/session when reply command, sender context, or session mismatches; cap `refresh_variables()` pagination; raise `TransportError`/`ValueError` instead of raw `struct.error` in `encode_cip_value()`.
-- [ ] Keep `reply_timeout=5.0 s` for connect/discovery.
-- [ ] Apply the separate steady-state `poll_timeout=1.5 s` after `refresh_variables()` completes.
-- [ ] Fix `tools/plc_tag_checker.py` to exit non-zero on read errors and log `[WARN]` on batch fallback.
-- [ ] Add tests for mismatched reply command, mismatched sender context, socket/session invalidation, post-connect poll timeout, and tag checker exit codes.
-- [ ] Record the CIP soak criteria in this file: warning p95 `150 ms` / max `300 ms`; failure max `500 ms`.
+- [x] Preserve the outgoing EtherNet/IP sender context and verify `reply_cmd`, `sender_context`, `reply_session`, and `reply_service` (`cip_request[0] | 0x80`).
+- [x] Close and invalidate the socket/session when reply command, sender context, or session mismatches; cap `refresh_variables()` pagination; raise `TransportError`/`ValueError` instead of raw `struct.error` in `encode_cip_value()`.
+- [x] Keep `reply_timeout=5.0 s` for connect/discovery.
+- [x] Apply the separate steady-state `poll_timeout=1.5 s` after `refresh_variables()` completes.
+- [x] Fix `tools/plc_tag_checker.py` to exit non-zero on read errors and log `[WARN]` on batch fallback.
+- [x] Add tests for mismatched reply command, mismatched sender context, socket/session invalidation, post-connect poll timeout, and tag checker exit codes.
+- [x] Record the CIP soak criteria in this file: warning p95 `150 ms` / max `300 ms`; failure max `500 ms`.
 
 **T3 acceptance:** `tests/test_native_cip.py` and `tests/test_plc_transport.py` pass; public transport signatures remain backwards-compatible.
 
@@ -270,7 +270,7 @@ When preparing a SoftHMI layout for a Sysmac project, use SoftHMI's `.smc2` impo
   - [x] T0 complete: per-axis worker safety, SDO mailbox mutex, `TagNotFoundError`-only blacklist, fail-safe `False` snapshot defaults, and sequence runner guards are implemented and tested (T0 + T0b; ruff clean, full offscreen suite 275 passed / 6 skipped).
   - [x] T1 complete: calibration retargeting, servo-on/disconnect state handling, unit-aware drift, gate-aligned formula, `_sample_timeout` cleanup, and atomic final-sample retry are implemented and tested.
   - [ ] T2a/T2b complete for offline work: stop and SDO interlocks, finite-value/range checks, TSV/guide/checklist fixes, and `smc2_tool.py` ladder fixes are reviewed and pass the Sysmac Studio build / offline audit.
-  - [ ] T3 complete: CIP reply validation, separate poll timeout, and `plc_tag_checker.py` exit codes are implemented and tested.
+  - [x] T3 complete: CIP reply validation, separate poll timeout, and `plc_tag_checker.py` exit codes are implemented and tested.
   - [ ] T4a complete: build environment restoration, USB/CI packaging checks, `wdi-simple.exe` SHA-256/license handling, `g5_usb_direct.py` `INT16` fix, simulator/reader alignment, and Markdown link validation pass.
   - [ ] Wave 2 complete only if the optional T4b/T5/T6 follow-ups are selected and independently verified.
 
