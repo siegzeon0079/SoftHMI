@@ -3,7 +3,7 @@
 **Status:** Reference projects/schema behavior have been verified on Sysmac Studio v1.30–v1.60. The user confirmed `ThreeServo_Sequential_CW_CCW_Demo_v2.smc2` compiles; its Sysmac version and warning count were not reported. Other generated outputs still require their own `F7` build.
 **Target Hardware:** Omron NJ301-1100 (`v1.09` / `1.9.0`, `192.168.250.1`) + Accurax G5 EtherCAT (`R88D-KN02H-ECT` / `R88M-K20030H-BS2`)  
 **SoftHMI Compatibility:** 48 / 48 `Standard (HMI_*)` tag profile match + 5 3-wire tags (`53` `Publish Only` globals, zero ST POUs)  
-**Intended Target:** `tools/smc2_tool.py` (`build-ladder` subcommand, Phase 20 / offline `.smc2` tooling)
+**Intended Target:** `tools/smc2_tool.py` (`build-ladder` subcommand, Phase 20 / offline `.smc2` tooling — full CLI & capability reference in [`SMC2_TOOL.md`](SMC2_TOOL.md))
 
 ---
 
