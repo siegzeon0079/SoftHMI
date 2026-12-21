@@ -28,18 +28,18 @@ For pure-Ladder XML/NDJSON schemas and rung specifications, see [`SMC2_LADDER_SP
 | **Ladder (`LD`) inspect / export / sync / add POU** | **Yes (offline)** | `export-ld` reads XML/NDJSON Ladder sections (`text`/`json`); `sync-ld` compiles a declarative JSON rung spec (`series`, `parallel_or`, `fb`, `move`) into an existing LD section; `add-ld-pou` creates a new `MultipartLadder` POU from `--ld` or `--preset`; `build-ladder` replaces a section; `fix-section0` patches `Section0` Rung 4/5. Sysmac `F7` is still required. |
 | **Structured Text (`ST`) inspect / export / sync** | **Yes** | `list-pous` resolves LD/ST POUs and task assignments from `.oem`; `export-st` extracts `<StructuredTextModel><Text>`; `sync-st` replaces ST body XML (`&#xD;\n`) and optionally syncs globals/externals/locals TSVs. |
 | **Create new ST POU & assign tasks** | **Yes (offline)** | `add-st-pou` inserts a new `<Entity type="Program" subtype="StructuredText">` into `.oem` (with variables, `<StructuredTextModel>`, and `.BookmarkGroup`) and optionally syncs TSVs/task; `set-task` assigns/unassigns POUs on a `NexTask`. Sysmac Studio `Build Controller (F7)` is still required. |
-| **Axis inspection & settings editing** | **Yes (offline)** | `list-axes` reads `AxesRootEntity` / `AxisSettingEntity` XML settings; `set-axis` updates unit, scaling, velocity/accel/torque caps, soft limits, homing, count mode, and axis type/use. Sysmac Studio `F7` is still required. |
-| **Virtual / cloned axis creation** | **Yes (offline)** | `add-axis` clones an existing axis XML (`virtual-servo` by default) and updates `.oem`, `VariablesData`, and `VAR_GLOBAL` (`_sAXIS_REF`). Physical EtherCAT slave/PDO mapping must still be bound in Sysmac Studio. |
+| **Axis inspection & settings editing** | **Yes (offline)** | `list-axes` reads `AxesRootEntity` / `AxisSettingEntity` XML settings; `set-axis` updates unit, scaling, velocity/accel/torque caps, soft limits, homing, count mode, and axis type/use (both v1.30 XML and v1.33–v1.64 `[SLWD]` archives). Sysmac Studio `F7` is still required. |
+| **Virtual / cloned axis creation** | **Yes (offline)** | `add-axis` clones an existing axis XML (`virtual-servo` by default) and updates `.oem`, `VariablesData`, and `VAR_GLOBAL` (`_sAXIS_REF`) in both v1.30 XML and v1.33–v1.64 `[SLWD]` archives. Physical EtherCAT slave/PDO mapping must still be bound in Sysmac Studio. |
 | **Multi-axis TSV generation** | **Yes** | `gen-multiaxis` generates paste-ready multi-axis Sysmac Global Variables TSV tables (`Standard (HMI_*)` or `Test Ladder (Section0)`). |
-| **Cataloging, auditing & verification** | **Yes** | `info`, `list`, `catalog`, `verify` (1-arg structural check vs. 2-arg archive diff), and `audit` (pre-transfer safety/readiness report). |
+| **Cataloging, auditing & verification** | **Yes** | `info`, `list`, `catalog`, `verify` (1-arg structural check vs. 2-arg archive diff), and `audit` (pre-transfer safety/readiness report). `info`, `list`, `audit`, `add-var`, `remove-var`, `unpublish`, `set-axis`, and `add-axis` all support both v1.30 XML and v1.33–v1.64 (`v1.40+`) `[SLWD]` archives. |
 
 ---
 
 ## 3. Variable & Archive Format Handling
 
-- **v1.30 XML vs. v1.40+ `[SLWD]` tables:**
+- **v1.30 XML vs. v1.33–v1.64 (`v1.40+`) `[SLWD]` tables:**
   - **v1.30 XML:** Parses `<VariableGroup>` XML tables (`VAR_GLOBAL`, `VAR`, `VAR_EXTERNAL`) using `defusedxml` (`_safe_xml_fromstring`).
-  - **v1.40+ `[SLWD]`:** `is_slwd_text()` detects `[SLWD version=1.0]` plain-text entries (`_EN=Variables`); `parse_slwd_variables()` and `patch_slwd_variables()` read and append missing entries in `+GN=VAR_GLOBAL`, `+GN=VAR_EXTERNAL`, and `+GN=VAR`.
+  - **v1.33–v1.64 (`v1.40+`) `[SLWD]`:** `is_slwd_text()` detects `[SLWD version=1.0]` plain-text entries (`_EN=Variables`); `parse_slwd_variables()` and `patch_slwd_variables()` read and append/update entries in `+GN=VAR_GLOBAL`, `+GN=VAR_EXTERNAL`, and `+GN=VAR`. `info`, `list`, `audit`, `add-var`, `remove-var`, `unpublish`, `set-axis`, and `add-axis` all support both v1.30 XML and v1.33–v1.64 `[SLWD]` archives.
 - **`VAR_EXTERNAL` syncing (`_sync_var_external`):** Mirrors user `VAR_GLOBAL` declarations into `Program0` `VAR_EXTERNAL` with `NetworkPublication="NoPublication"` and unique UUIDs, excluding controller/system `_`-prefixed tags (such as `_EC_PDActive`).
 - **Local `VAR` declarations (`_ensure_local_vars`):** Used inside `build-ladder` to add missing FB instances and local helper tags to `Program0` `VAR`.
 - **Supported data types (`_is_supported_type`):**

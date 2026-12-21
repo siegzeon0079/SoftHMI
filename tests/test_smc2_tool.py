@@ -1581,3 +1581,88 @@ def test_s5_f7_validation_generator_ld_st_mixed(tmp_path: Path) -> None:
             assert audit["ST W502 CheckReal Syntax"]["status"] == "PASS"
 
 
+def test_s6_slwd_info_list_audit_and_add_axis(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    sample = Path(__file__).resolve().parent.parent / "SMC2 samples" / "SoftHMI_3Wire_Servo_F7_Test.smc2"
+    if not sample.is_file():
+        pytest.skip("SoftHMI_3Wire_Servo_F7_Test.smc2 not present")
+
+    p_base = st.Project(sample)
+    gtable = p_base.global_table()
+    slwd_lines = [
+        "[SLWD version=1.0]",
+        "_EN=Variables",
+        "+GN=VAR_GLOBAL\tGVT=GlobalNamespace",
+    ]
+    for v in gtable.vars:
+        parts = [f"++D={v.data_type}", f"N={v.name}"]
+        addr = v.attrs.get("Address", "")
+        if addr:
+            parts.append(f"AT={addr}")
+        if v.initial:
+            parts.append(f"IV={v.initial}")
+        if v.attrs.get("IsReadOnly", "").lower() == "true":
+            parts.append("RO=1")
+        if v.attrs.get("IsConstant", "").lower() == "true":
+            parts.append("Const=1")
+        if v.publication and v.publication != "NoPublication":
+            parts.append(f"NP={v.publication}")
+        if v.comment:
+            parts.append(f"Com={v.comment}")
+        parts.append("G=VAR_GLOBAL")
+        slwd_lines.append("\t".join(parts))
+    slwd_text = "\n".join(slwd_lines) + "\n"
+
+    slwd_arc = tmp_path / "slwd_3wire_servo.smc2"
+    with zipfile.ZipFile(sample, "r") as zin, zipfile.ZipFile(slwd_arc, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+        for info in zin.infolist():
+            payload = slwd_text.encode("utf-8") if info.filename == gtable.entry else zin.read(info.filename)
+            zout.writestr(info, payload)
+
+    p_slwd = st.Project(slwd_arc)
+    slwd_tables = [t for t in p_slwd.tables() if t.is_global]
+    assert len(slwd_tables) == 1
+    assert slwd_tables[0].is_slwd is True
+    ax0 = next(v for v in slwd_tables[0].vars if v.name == "MC_Axis000")
+    assert ax0.data_type == "_sAXIS_REF"
+    assert ax0.attrs.get("Address") == "MC://_MC_AX[2]"
+
+    capsys.readouterr()
+    assert st.main(["info", str(slwd_arc)]) == 0
+    info_out = capsys.readouterr().out
+    assert "[GLOBAL][SLWD]" in info_out
+
+    assert st.main(["list", str(slwd_arc)]) == 0
+    list_out = capsys.readouterr().out
+    assert "MC_Axis000" in list_out
+    assert "HMI_Btn_Start" in list_out
+    assert "PublicationOnly" in list_out
+
+    assert st.main(["audit", str(slwd_arc)]) == 0
+    audit_out = capsys.readouterr().out
+    assert "PASS" in audit_out
+
+    out_arc = tmp_path / "slwd_with_axis1.smc2"
+    assert st.main(["add-axis", str(slwd_arc), "MC_Axis001", "-o", str(out_arc)]) == 0
+    assert st.verify_archive(out_arc) == []
+
+    capsys.readouterr()
+    assert st.main(["list-axes", str(out_arc), "--json"]) == 0
+    axes = {a["name"]: a for a in json.loads(capsys.readouterr().out)}
+    assert {"MC_Axis000", "MC_Axis001"} <= set(axes)
+    assert axes["MC_Axis001"]["axis_type"] == "virtual-servo"
+
+    capsys.readouterr()
+    assert st.main(["list", str(out_arc), "--scope", "global"]) == 0
+    list_after_out = capsys.readouterr().out
+    assert "MC_Axis001" in list_after_out
+    assert "_sAXIS_REF" in list_after_out
+
+    p_out = st.Project(out_arc)
+    out_gtable = p_out.global_table()
+    assert out_gtable.is_slwd is True
+    g_ax1 = next(v for v in out_gtable.vars if v.name == "MC_Axis001")
+    assert g_ax1.data_type == "_sAXIS_REF"
+    assert g_ax1.attrs.get("Address") == "MC://_MC_AX[0]"
+
+
+
