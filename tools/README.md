@@ -48,3 +48,43 @@ Run any tool from the repository root with `.venv\Scripts\python.exe` (or `pytho
 ```
 
 `build-ladder` is a separate operation: it replaces the Ladder section in a **new output archive** and synchronizes the declarations needed by the selected template. It does not create or edit an ST POU body. Supported templates and the v1.30 XML / v1.40+ NDJSON constraints are documented in the [LD generation specification](../docs/SMC2_LADDER_SPEC.md); ST source adaptation and integration limits are in the [ST agent guide](../docs/SMC2_ST_AGENT_GUIDE.md). Offline archive validation does not replace Sysmac Studio `F7`.
+
+## `smc2_tool.py` Capabilities & Explicit Limits
+
+| Capability | Supported | Behavior & Limits |
+| :--- | :--- | :--- |
+| **Baseline archive editing** | **Yes** | Inspects, diffs, audits, and writes a new modified `.smc2` from an existing baseline archive (`-o` required unless `--dry-run`; never modifies input in place). |
+| **Create `.smc2` from scratch** | **No** | Requires an existing Sysmac Studio baseline `.smc2`. |
+| **Global variables** | **Yes (add/update)** | `sync --scope global\|all` adds/updates globals from TSV; `build-ladder` ensures template globals exist. Supports both Sysmac v1.30 XML and v1.40+ `[SLWD]` variable tables (`patch_slwd_variables`). |
+| **`VAR_EXTERNAL` declarations** | **Yes (add/sync)** | `sync --scope external\|all` and `build-ladder` add matching `VAR_EXTERNAL` entries in `Program0`. |
+| **Local program variables** | **Yes (`build-ladder` only)** | `_ensure_local_vars()` adds template-required FB instances and internal locals (`VAR`) in `Program0`. No standalone CLI subcommand exists for arbitrary local variable edits. |
+| **Remove / delete variables** | **No** | No subcommand removes existing Global, External, or Local variables. |
+| **Network publishing** | **Yes** | `publish` and `sync` set `NetworkPublication` (default `PublicationOnly`, overridable via `--publish-value`). |
+| **Ladder (`LD`) generation & repair** | **Yes** | `build-ladder` replaces a Ladder section using `xml` (v1.30) or `ndjson` (v1.40+) with templates `3wire`, `servo`, `3wire-servo`, and `3servo-sequence`; `fix-section0` surgically repairs Rung 4 `HM.Done` coil (`HMI_Cmd_MoveRel` → `Hm_D`) and Rung 5 `MC_MoveRelative` swapped `Busy`/`Active` pins (`mv_Actv` ↔ `mv_Bsy`). |
+| **Structured Text (`ST`) generation / editing** | **No** | Does not create, parse, or edit ST POU bodies (see [`docs/SMC2_ST_AGENT_GUIDE.md`](../docs/SMC2_ST_AGENT_GUIDE.md) for ST adaptation). |
+| **Catalog, audit & verification** | **Yes** | `info`, `list`, `catalog`, `verify` (1-arg structural check vs. 2-arg archive diff), `audit`, and `gen-multiaxis` (TSV generation). |
+
+## `smc2_tool.py` CLI Reference
+
+### Shared Edit Flags (`publish`, `sync`, `fix-section0`, `build-ladder`)
+- `-o`, `--output`: New `.smc2` output path (required unless `--dry-run`; source archive is never modified in place).
+- `--force`: Overwrite the output file if it already exists.
+- `--dry-run`: Preview changes without writing an output archive.
+- `--publish-value <val>`: XML `NetworkPublication` value (default: `PublicationOnly`).
+
+### Subcommands
+- `info <project>` — Summarize ZIP entry count and `[GLOBAL]` / `[POU-LOCAL]` variable tables.
+- `list <project>` — List variables (`--scope {global,local}`, `--published`, `--all` to include `_`-prefixed system variables).
+- `publish <project> <names...>` — Promote named global variables to `PublicationOnly` (+ shared edit flags).
+- `sync <project>` — Sync globals/externals from TSV (`--tsv <path>` required, `--scope {global,external,all}` default `global`, + shared edit flags).
+- `verify <project> [other]` — Verify ZIP/XML/NDJSON integrity and check for duplicate/shadowed globals; with `[other]`, also print line-by-line archive diff (`+`/`-`/`~`).
+- `catalog [directory]` — Group versioned `.smc2` samples (default: `SMC2 samples`, `--latest-only`, `--verify`, `--audit`, `--json`).
+- `audit <project>` — Run offline pre-transfer safety & readiness checks (`--motor` default `R88M-K20030H-BS2`, `--profile {auto, Standard (HMI_*), Test Ladder (Section0), 3-Servo Sequence}` default `auto`).
+- `fix-section0 <project>` — Surgically patch `Section0` `<LadderDiagram>` XML (`Rung 4` `HM.Done` coil `HMI_Cmd_MoveRel` → `Hm_D`, `Rung 5` `MC_MoveRelative` swapped `Busy`/`Active` pins `mv_Actv` ↔ `mv_Bsy`, + shared edit flags).
+- `build-ladder <project>` — Generate pure-Ladder section and sync tables (`--template {3wire,servo,3wire-servo,3servo-sequence}` default `3wire-servo`, `--axis` default `MC_Axis000`, `--max-rpm` default `3000.0`, `--pulses-per-rev` default `1048576.0`, `--ramp-seconds` default `10.0`, `--backend {auto,xml,ndjson}` default `auto`, `--parallel-latch` for OR seal-in branch instead of Set/Reset coils, + shared edit flags).
+- `gen-multiaxis` — Generate multi-axis Sysmac Global Variables TSV (`--axes` default `3`, `--profile {Standard (HMI_*), Test Ladder (Section0)}` default `Standard (HMI_*)`, `--no-sdo`, `-o` / `--output` default stdout, `--force`).
+
+### Exit Codes
+- `0` — Success (`verify` found 0 problems; `audit` had 0 `FAIL` checks, though `WARN` checks may be present).
+- `1` — Operational/validation failure (`Smc2Error`, `verify` found archive/global problems, or `audit` reported at least one `FAIL` check).
+- `2` — CLI usage error (e.g., missing `-o`/`--output` without `--dry-run` on edit commands, or invalid `argparse` arguments).
