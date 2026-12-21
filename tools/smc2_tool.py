@@ -1776,6 +1776,7 @@ class LadderBuilder:
             f'<DiagramElement i:type="Connection">{self._empty_comment()}'
             f"<Id>{conn_id}</Id>"
             f'<ConnectionPoints z:Size="{len(branch_ids) + 1}">{conn_cps}</ConnectionPoints>'
+            f"<Name />"
             f"</DiagramElement>"
         )
 
