@@ -133,6 +133,92 @@ class Var:
     attrs: dict[str, str]
 
 
+_AXIS_UNIT_ENUM_TO_NAME: dict[str, str] = {
+    "EnumElement1": "pulse",
+    "EnumElement2": "mm",
+    "EnumElement3": "um",
+    "EnumElement4": "nm",
+    "EnumElement5": "deg",
+    "EnumElement6": "inch",
+}
+_AXIS_UNIT_NAME_TO_ENUM: dict[str, str] = {v: k for k, v in _AXIS_UNIT_ENUM_TO_NAME.items()}
+
+_AXIS_TYPE_NAME_TO_ENUM: dict[str, str] = {
+    "servo": "NexAxisServoType",
+    "virtual-servo": "NexAxisVirtualServoType",
+    "encoder": "NexAxisEncoderType",
+    "virtual-encoder": "NexAxisVirtualEncoderType",
+}
+_AXIS_TYPE_ENUM_TO_NAME: dict[str, str] = {v: k for k, v in _AXIS_TYPE_NAME_TO_ENUM.items()}
+
+_AXIS_USE_NAME_TO_ENUM: dict[str, str] = {
+    "using": "NexAxisUsingAxis",
+    "unused": "NexAxisNotUsingAxisChangable",
+}
+_AXIS_USE_ENUM_TO_NAME: dict[str, str] = {v: k for k, v in _AXIS_USE_NAME_TO_ENUM.items()}
+
+_AXIS_COUNT_MODE_NAME_TO_ENUM: dict[str, str] = {
+    "linear": "EnumElement1",
+    "rotary": "EnumElement2",
+}
+_AXIS_COUNT_MODE_ENUM_TO_NAME: dict[str, str] = {v: k for k, v in _AXIS_COUNT_MODE_NAME_TO_ENUM.items()}
+
+_AXIS_SOFT_LIMIT_NAME_TO_ENUM: dict[str, str] = {
+    "invalid": "NexAxisInvalid",
+    "cmd-decel": "NexAxisValidForSpecifiedValueDecreaseStop",
+    "cmd-imm": "NexAxisValidForSpecifiedValueImmediateStop",
+    "fb-decel": "NexAxisValidForFeedbackValueDecreaseStop",
+    "fb-imm": "NexAxisValidForFeedbackValueImmediateStop",
+}
+_AXIS_SOFT_LIMIT_ENUM_TO_NAME: dict[str, str] = {v: k for k, v in _AXIS_SOFT_LIMIT_NAME_TO_ENUM.items()}
+
+_AXIS_UNIT_VALUE2_TAGS: tuple[tuple[str, str], ...] = (
+    ("NexAxisUnitsDenominatorValue2", "{unit}/rev"),
+    ("NexAxisPulseDenominatorValue2", "{unit}/pulse"),
+    ("NexAxisMaxVelocityValue2", "{unit}/s"),
+    ("NexAxisStartVelocityValue2", "{unit}/s"),
+    ("NexAxisMaxJogVelocityValue2", "{unit}/s"),
+    ("NexAxisHomingVelocityValue2", "{unit}/s"),
+    ("NexAxisHomingApproachVelocityValue2", "{unit}/s"),
+    ("NexAxisMaxAccelerationValue2", "{unit}/s^2"),
+    ("NexAxisMaxDecelerationValue2", "{unit}/s^2"),
+    ("NexAxisHomingAccelerationValue2", "{unit}/s^2"),
+    ("NexAxisPositiveSoftwareLimitValue2", "{unit}"),
+    ("NexAxisNegativeSoftwareLimitValue2", "{unit}"),
+    ("NexAxisFollowingErrorLimitValue2", "{unit}"),
+    ("NexAxisFollowingErrorAlarmLimitValue2", "{unit}"),
+    ("NexAxisModuloMAXPositionValue2", "{unit}"),
+    ("NexAxisModuloMINPositionValue2", "{unit}"),
+)
+
+
+@dataclass
+class AxisInfo:
+    name: str
+    axis_number: int
+    entity_id: str
+    xml_entry: str
+    axis_type: str
+    use_axis: str
+    output_device: str
+    unit: str
+    pulses_per_rev: str
+    travel_per_rev: str
+    max_velocity: str
+    max_jog_velocity: str
+    max_accel: str
+    max_decel: str
+    max_torque_pos: str
+    max_torque_neg: str
+    soft_limit_mode: str
+    soft_limit_pos: str
+    soft_limit_neg: str
+    homing_mode: str
+    homing_velocity: str
+    count_mode: str
+    encoder_type: str
+
+
 @dataclass
 class PouInfo:
     name: str
@@ -373,6 +459,81 @@ class Project:
         for pou in pous:
             pou.tasks = list(tasks_by_pou.get(pou.name.lower(), []))
         return pous
+
+    def axes(self) -> list[AxisInfo]:
+        """Return structured axis settings metadata resolved from ``.oem`` and axis XMLs."""
+        all_entries = dict(self._iter_entries())
+        out: list[AxisInfo] = []
+
+        for name, raw in all_entries.items():
+            if not name.lower().endswith(".oem"):
+                continue
+            oem_dir = name.rsplit("/", 1)[0] if "/" in name else ""
+            try:
+                root = _safe_xml_fromstring(raw)
+            except ET.ParseError:
+                continue
+            for root_ent in root.iter("Entity"):
+                if root_ent.attrib.get("type") != "AxesRootEntity":
+                    continue
+                for ent in root_ent.iter("Entity"):
+                    if ent.attrib.get("type") != "AxisSettingEntity":
+                        continue
+                    ax_name = ent.attrib.get("name", "").strip()
+                    ax_id = ent.attrib.get("id", "").strip()
+                    if not ax_name or not ax_id:
+                        continue
+                    ax_xml_entry = f"{oem_dir}/{ax_id}.xml" if oem_dir else f"{ax_id}.xml"
+                    ax_vals: dict[str, str] = {}
+                    ax_raw = all_entries.get(ax_xml_entry)
+                    if ax_raw is not None:
+                        try:
+                            ax_root = _safe_xml_fromstring(ax_raw)
+                            for el in ax_root.iter():
+                                tag = el.tag.rsplit("}", 1)[-1]
+                                cv = el.findtext("CurrentValue")
+                                if cv is not None:
+                                    ax_vals[tag] = cv.strip()
+                        except ET.ParseError:
+                            pass
+                    try:
+                        ax_num = int(ax_vals.get("NexAxisAxisNumber", "0") or "0")
+                    except ValueError:
+                        ax_num = 0
+                    unit_raw = ax_vals.get("NexAxisUnitsConversion") or ax_vals.get("NexAxisUnit", "")
+                    unit = _AXIS_UNIT_ENUM_TO_NAME.get(unit_raw, unit_raw)
+                    axis_type_raw = ax_vals.get("NexAxisAxisType", "")
+                    use_axis_raw = ax_vals.get("NexAxisUseAxis", "")
+                    soft_raw = ax_vals.get("NexAxisSoftwareLimitMode", "")
+                    count_raw = ax_vals.get("NexAxisCountMode", "")
+                    out.append(
+                        AxisInfo(
+                            name=ax_name,
+                            axis_number=ax_num,
+                            entity_id=ax_id,
+                            xml_entry=ax_xml_entry,
+                            axis_type=_AXIS_TYPE_ENUM_TO_NAME.get(axis_type_raw, axis_type_raw),
+                            use_axis=_AXIS_USE_ENUM_TO_NAME.get(use_axis_raw, use_axis_raw),
+                            output_device=ax_vals.get("NexAxisOutputDevice1", ""),
+                            unit=unit,
+                            pulses_per_rev=ax_vals.get("NexAxisUnitsNumerator", ""),
+                            travel_per_rev=ax_vals.get("NexAxisUnitsDenominator", ""),
+                            max_velocity=ax_vals.get("NexAxisMaxVelocity", ""),
+                            max_jog_velocity=ax_vals.get("NexAxisMaxJogVelocity", ""),
+                            max_accel=ax_vals.get("NexAxisMaxAcceleration", ""),
+                            max_decel=ax_vals.get("NexAxisMaxDeceleration", ""),
+                            max_torque_pos=ax_vals.get("NexAxisMaxPositiveTorqueLimit", ""),
+                            max_torque_neg=ax_vals.get("NexAxisMaxNegativeTorqueLimit", ""),
+                            soft_limit_mode=_AXIS_SOFT_LIMIT_ENUM_TO_NAME.get(soft_raw, soft_raw),
+                            soft_limit_pos=ax_vals.get("NexAxisPositiveSoftwareLimit", ""),
+                            soft_limit_neg=ax_vals.get("NexAxisNegativeSoftwareLimit", ""),
+                            homing_mode=ax_vals.get("NexAxisHomingMode", ""),
+                            homing_velocity=ax_vals.get("NexAxisHomingVelocity", ""),
+                            count_mode=_AXIS_COUNT_MODE_ENUM_TO_NAME.get(count_raw, count_raw),
+                            encoder_type=ax_vals.get("NexAxisEncoderTypes") or ax_vals.get("NexAxisEncoderType", ""),
+                        )
+                    )
+        return out
 
     def _store(self, table: VarTable, text: str) -> None:
         try:
@@ -4069,6 +4230,608 @@ def op_sync_st(
     return log
 
 
+def _format_compact_number(value: float) -> str:
+    if not math.isfinite(value):
+        raise Smc2Error(f"Numeric value must be finite (got {value!r}).")
+    if value == int(value):
+        return str(int(value))
+    return f"{value:.12g}"
+
+
+def _parse_axis_number(value: str | float, label: str, *, require_positive: bool = False) -> float:
+    try:
+        num = float(value)
+    except (TypeError, ValueError) as exc:
+        raise Smc2Error(f"Invalid numeric value for {label}: {value!r}") from exc
+    if not math.isfinite(num):
+        raise Smc2Error(f"{label} must be finite (got {value!r}).")
+    if require_positive and num <= 0:
+        raise Smc2Error(f"{label} must be > 0 (got {value!r}).")
+    return num
+
+
+def _set_axis_xml_field(
+    xml_text: str,
+    tag: str,
+    *,
+    current_value: str | None = None,
+    is_enabled: bool | None = None,
+) -> tuple[str, bool]:
+    """Update ``<CurrentValue>`` and/or ``<IsEnabled>`` inside ``<tag>...</tag>`` textually."""
+    pattern = re.compile(rf"(<{re.escape(tag)}\b[^>]*>)(.*?)(</{re.escape(tag)}>)", re.DOTALL)
+    m = pattern.search(xml_text)
+    if not m:
+        return xml_text, False
+    body = m.group(2)
+    changed = False
+    if current_value is not None:
+        esc = _xml_text(current_value)
+        cv_re = re.compile(r"(<CurrentValue>)(.*?)(</CurrentValue>|<CurrentValue\s*/>)", re.DOTALL)
+        if cv_re.search(body):
+            new_body = cv_re.sub(lambda cm: f"{cm.group(1)}{esc}</CurrentValue>", body, count=1)
+        else:
+            cv_self = re.compile(r"<CurrentValue\s*/>")
+            if not cv_self.search(body):
+                return xml_text, False
+            new_body = cv_self.sub(f"<CurrentValue>{esc}</CurrentValue>", body, count=1)
+        if new_body != body:
+            body = new_body
+            changed = True
+    if is_enabled is not None:
+        en_str = "true" if is_enabled else "false"
+        en_re = re.compile(r"(<IsEnabled>)(?:true|false)(</IsEnabled>)")
+        if en_re.search(body):
+            new_body = en_re.sub(rf"\g<1>{en_str}\g<2>", body, count=1)
+            if new_body != body:
+                body = new_body
+                changed = True
+    if not changed:
+        return xml_text, False
+    return xml_text[: m.start(2)] + body + xml_text[m.end(2):], True
+
+
+def _get_axis_xml_value(xml_text: str, tag: str) -> str:
+    pattern = re.compile(rf"<{re.escape(tag)}\b[^>]*>(.*?)</{re.escape(tag)}>", re.DOTALL)
+    m = pattern.search(xml_text)
+    if not m:
+        return ""
+    cv = re.search(r"<CurrentValue>(.*?)</CurrentValue>", m.group(1), re.DOTALL)
+    return html.unescape(cv.group(1).strip()) if cv else ""
+
+
+def _get_axis_xml_options(xml_text: str, tag: str) -> list[str]:
+    pattern = re.compile(rf"<{re.escape(tag)}\b[^>]*>(.*?)</{re.escape(tag)}>", re.DOTALL)
+    m = pattern.search(xml_text)
+    if not m:
+        return []
+    return [html.unescape(opt.strip()) for opt in re.findall(r"<Option>(.*?)</Option>", m.group(1), re.DOTALL)]
+
+
+def _apply_axis_xml_updates(
+    xml_text: str,
+    *,
+    unit: str | None = None,
+    pulses_per_rev: str | float | None = None,
+    travel_per_rev: str | float | None = None,
+    max_vel: str | float | None = None,
+    max_jog_vel: str | float | None = None,
+    max_accel: str | float | None = None,
+    max_decel: str | float | None = None,
+    max_torque_pos: str | float | None = None,
+    max_torque_neg: str | float | None = None,
+    soft_limit_mode: str | None = None,
+    soft_limit_pos: str | float | None = None,
+    soft_limit_neg: str | float | None = None,
+    homing_mode: str | None = None,
+    homing_vel: str | float | None = None,
+    count_mode: str | None = None,
+    axis_type: str | None = None,
+    use_axis: str | None = None,
+) -> tuple[str, list[str]]:
+    """Apply validated settings changes to an axis XML document, returning ``(xml, log)``."""
+    log: list[str] = []
+    text = xml_text
+
+    def _set(tag: str, val: str, desc: str | None = None, *, is_enabled: bool | None = None) -> None:
+        nonlocal text
+        new_text, ok = _set_axis_xml_field(text, tag, current_value=val, is_enabled=is_enabled)
+        if ok:
+            text = new_text
+            log.append(desc or f"{tag} -> {val}")
+
+    if unit is not None:
+        unit_key = unit.strip().lower()
+        if unit_key not in _AXIS_UNIT_NAME_TO_ENUM:
+            raise Smc2Error(
+                f"Invalid unit '{unit}'. Expected one of: {', '.join(_AXIS_UNIT_NAME_TO_ENUM)}."
+            )
+        unit_enum = _AXIS_UNIT_NAME_TO_ENUM[unit_key]
+        unit_tag = "NexAxisUnitsConversion" if "<NexAxisUnitsConversion>" in text else "NexAxisUnit"
+        _set(unit_tag, unit_enum, f"unit -> {unit_key} ({unit_enum})")
+        for label_tag, fmt in _AXIS_UNIT_VALUE2_TAGS:
+            new_text, ok = _set_axis_xml_field(text, label_tag, current_value=fmt.format(unit=unit_key))
+            if ok:
+                text = new_text
+
+    ppr_num: float | None = None
+    tpr_num: float | None = None
+    if pulses_per_rev is not None:
+        ppr_num = _parse_axis_number(pulses_per_rev, "--pulses-per-rev", require_positive=True)
+        _set("NexAxisUnitsNumerator", _format_compact_number(ppr_num), f"pulses_per_rev -> {_format_compact_number(ppr_num)}")
+    if travel_per_rev is not None:
+        tpr_num = _parse_axis_number(travel_per_rev, "--travel-per-rev", require_positive=True)
+        _set("NexAxisUnitsDenominator", _format_compact_number(tpr_num), f"travel_per_rev -> {_format_compact_number(tpr_num)}")
+    if ppr_num is not None or tpr_num is not None:
+        eff_ppr = ppr_num if ppr_num is not None else _parse_axis_number(
+            _get_axis_xml_value(text, "NexAxisUnitsNumerator") or "1",
+            "NexAxisUnitsNumerator",
+            require_positive=True,
+        )
+        eff_tpr = tpr_num if tpr_num is not None else _parse_axis_number(
+            _get_axis_xml_value(text, "NexAxisUnitsDenominator") or "1",
+            "NexAxisUnitsDenominator",
+            require_positive=True,
+        )
+        ratio_str = _format_compact_number(eff_tpr / eff_ppr)
+        _set("NexAxisPulseDenominator", ratio_str, f"pulse_denominator -> {ratio_str}")
+
+    if max_vel is not None:
+        v = _parse_axis_number(max_vel, "--max-vel", require_positive=True)
+        _set("NexAxisMaxVelocity", _format_compact_number(v), f"max_vel -> {_format_compact_number(v)}")
+    if max_jog_vel is not None:
+        v = _parse_axis_number(max_jog_vel, "--max-jog-vel", require_positive=True)
+        _set("NexAxisMaxJogVelocity", _format_compact_number(v), f"max_jog_vel -> {_format_compact_number(v)}")
+    if max_accel is not None:
+        v = _parse_axis_number(max_accel, "--max-accel")
+        if v < 0:
+            raise Smc2Error(f"--max-accel must be >= 0 (got {max_accel!r}).")
+        _set("NexAxisMaxAcceleration", _format_compact_number(v), f"max_accel -> {_format_compact_number(v)}")
+    if max_decel is not None:
+        v = _parse_axis_number(max_decel, "--max-decel")
+        if v < 0:
+            raise Smc2Error(f"--max-decel must be >= 0 (got {max_decel!r}).")
+        _set("NexAxisMaxDeceleration", _format_compact_number(v), f"max_decel -> {_format_compact_number(v)}")
+    if max_torque_pos is not None:
+        v = _parse_axis_number(max_torque_pos, "--max-torque-pos", require_positive=True)
+        _set("NexAxisMaxPositiveTorqueLimit", _format_compact_number(v), f"max_torque_pos -> {_format_compact_number(v)}")
+    if max_torque_neg is not None:
+        v = _parse_axis_number(max_torque_neg, "--max-torque-neg", require_positive=True)
+        _set("NexAxisMaxNegativeTorqueLimit", _format_compact_number(v), f"max_torque_neg -> {_format_compact_number(v)}")
+
+    if soft_limit_mode is not None:
+        sl_key = soft_limit_mode.strip()
+        if sl_key.lower() in _AXIS_SOFT_LIMIT_NAME_TO_ENUM:
+            sl_enum = _AXIS_SOFT_LIMIT_NAME_TO_ENUM[sl_key.lower()]
+        elif sl_key in _AXIS_SOFT_LIMIT_ENUM_TO_NAME:
+            sl_enum = sl_key
+        else:
+            valid = ", ".join(list(_AXIS_SOFT_LIMIT_NAME_TO_ENUM) + list(_AXIS_SOFT_LIMIT_ENUM_TO_NAME))
+            raise Smc2Error(f"Invalid --soft-limit-mode '{soft_limit_mode}'. Expected: {valid}.")
+        _set("NexAxisSoftwareLimitMode", sl_enum, f"soft_limit_mode -> {sl_enum}")
+        enable_limits = sl_enum != "NexAxisInvalid"
+        for lim_tag in ("NexAxisPositiveSoftwareLimit", "NexAxisNegativeSoftwareLimit"):
+            new_text, ok = _set_axis_xml_field(text, lim_tag, is_enabled=enable_limits)
+            if ok:
+                text = new_text
+                log.append(f"{lim_tag}.IsEnabled -> {str(enable_limits).lower()}")
+
+    if soft_limit_pos is not None:
+        v = _parse_axis_number(soft_limit_pos, "--soft-limit-pos")
+        _set("NexAxisPositiveSoftwareLimit", _format_compact_number(v), f"soft_limit_pos -> {_format_compact_number(v)}")
+    if soft_limit_neg is not None:
+        v = _parse_axis_number(soft_limit_neg, "--soft-limit-neg")
+        _set("NexAxisNegativeSoftwareLimit", _format_compact_number(v), f"soft_limit_neg -> {_format_compact_number(v)}")
+
+    if homing_mode is not None:
+        hm = homing_mode.strip()
+        opts = _get_axis_xml_options(text, "NexAxisHomingMode")
+        if opts and hm not in opts and hm != "OriginPreset":
+            raise Smc2Error(
+                f"Invalid --homing-mode '{homing_mode}'. Valid options: {', '.join(opts)}."
+            )
+        _set("NexAxisHomingMode", hm, f"homing_mode -> {hm}")
+    if homing_vel is not None:
+        v = _parse_axis_number(homing_vel, "--homing-vel", require_positive=True)
+        _set("NexAxisHomingVelocity", _format_compact_number(v), f"homing_vel -> {_format_compact_number(v)}")
+
+    if count_mode is not None:
+        cm_key = count_mode.strip().lower()
+        if cm_key not in _AXIS_COUNT_MODE_NAME_TO_ENUM:
+            raise Smc2Error(
+                f"Invalid --count-mode '{count_mode}'. Expected: {', '.join(_AXIS_COUNT_MODE_NAME_TO_ENUM)}."
+            )
+        cm_enum = _AXIS_COUNT_MODE_NAME_TO_ENUM[cm_key]
+        _set("NexAxisCountMode", cm_enum, f"count_mode -> {cm_key} ({cm_enum})")
+
+    if axis_type is not None:
+        at_key = axis_type.strip().lower()
+        if at_key not in _AXIS_TYPE_NAME_TO_ENUM:
+            raise Smc2Error(
+                f"Invalid --axis-type '{axis_type}'. Expected: {', '.join(_AXIS_TYPE_NAME_TO_ENUM)}."
+            )
+        at_enum = _AXIS_TYPE_NAME_TO_ENUM[at_key]
+        _set("NexAxisAxisType", at_enum, f"axis_type -> {at_key} ({at_enum})")
+
+    if use_axis is not None:
+        ua_key = use_axis.strip().lower()
+        if ua_key not in _AXIS_USE_NAME_TO_ENUM:
+            raise Smc2Error(
+                f"Invalid --use-axis '{use_axis}'. Expected: {', '.join(_AXIS_USE_NAME_TO_ENUM)}."
+            )
+        ua_enum = _AXIS_USE_NAME_TO_ENUM[ua_key]
+        _set("NexAxisUseAxis", ua_enum, f"use_axis -> {ua_key} ({ua_enum})")
+
+    return text, log
+
+
+def op_set_axis(
+    proj: Project,
+    axis_name: str,
+    *,
+    unit: str | None = None,
+    pulses_per_rev: str | float | None = None,
+    travel_per_rev: str | float | None = None,
+    max_vel: str | float | None = None,
+    max_jog_vel: str | float | None = None,
+    max_accel: str | float | None = None,
+    max_decel: str | float | None = None,
+    max_torque_pos: str | float | None = None,
+    max_torque_neg: str | float | None = None,
+    soft_limit_mode: str | None = None,
+    soft_limit_pos: str | float | None = None,
+    soft_limit_neg: str | float | None = None,
+    homing_mode: str | None = None,
+    homing_vel: str | float | None = None,
+    count_mode: str | None = None,
+    axis_type: str | None = None,
+    use_axis: str | None = None,
+) -> list[str]:
+    """Update one or more settings on an existing axis XML entry."""
+    options = (
+        unit,
+        pulses_per_rev,
+        travel_per_rev,
+        max_vel,
+        max_jog_vel,
+        max_accel,
+        max_decel,
+        max_torque_pos,
+        max_torque_neg,
+        soft_limit_mode,
+        soft_limit_pos,
+        soft_limit_neg,
+        homing_mode,
+        homing_vel,
+        count_mode,
+        axis_type,
+        use_axis,
+    )
+    if all(v is None for v in options):
+        raise Smc2Error("Specify at least one setting flag for set-axis.")
+
+    axes = proj.axes()
+    target = next((a for a in axes if a.name.lower() == axis_name.strip().lower()), None)
+    if target is None:
+        avail = ", ".join(a.name for a in axes) if axes else "none"
+        raise Smc2Error(f"Axis '{axis_name}' not found. Available: {avail}.")
+
+    all_entries = dict(proj._iter_entries())
+    raw = all_entries.get(target.xml_entry)
+    if raw is None:
+        raise Smc2Error(f"Axis XML entry '{target.xml_entry}' not found in archive.")
+    bom = raw.startswith(b"\xef\xbb\xbf")
+    xml_text = raw.decode("utf-8-sig")
+
+    updated, log = _apply_axis_xml_updates(
+        xml_text,
+        unit=unit,
+        pulses_per_rev=pulses_per_rev,
+        travel_per_rev=travel_per_rev,
+        max_vel=max_vel,
+        max_jog_vel=max_jog_vel,
+        max_accel=max_accel,
+        max_decel=max_decel,
+        max_torque_pos=max_torque_pos,
+        max_torque_neg=max_torque_neg,
+        soft_limit_mode=soft_limit_mode,
+        soft_limit_pos=soft_limit_pos,
+        soft_limit_neg=soft_limit_neg,
+        homing_mode=homing_mode,
+        homing_vel=homing_vel,
+        count_mode=count_mode,
+        axis_type=axis_type,
+        use_axis=use_axis,
+    )
+    out_bytes = (b"\xef\xbb\xbf" if bom else b"") + updated.encode("utf-8")
+    try:
+        _safe_xml_fromstring(out_bytes)
+    except ET.ParseError as exc:
+        raise Smc2Error(f"Refusing to write malformed axis XML ({target.xml_entry}): {exc}") from exc
+    if target.xml_entry in proj.added:
+        proj.added[target.xml_entry] = out_bytes
+    else:
+        proj.edited[target.xml_entry] = out_bytes
+    return [f"axis {target.name}: {line}" for line in (log or ["no values changed"])]
+
+
+def op_add_axis(
+    proj: Project,
+    axis_name: str,
+    *,
+    axis_number: int | None = None,
+    from_axis: str | None = None,
+    axis_type: str = "virtual-servo",
+    output_device: str | None = None,
+    unit: str | None = None,
+    pulses_per_rev: str | float | None = None,
+    travel_per_rev: str | float | None = None,
+    max_vel: str | float | None = None,
+    max_jog_vel: str | float | None = None,
+    soft_limit_mode: str | None = None,
+    soft_limit_pos: str | float | None = None,
+    soft_limit_neg: str | float | None = None,
+    homing_mode: str | None = None,
+    count_mode: str | None = None,
+) -> list[str]:
+    """Create a new virtual (or cloned) axis across ``.oem``, axis XML, VariablesData, and ``VAR_GLOBAL``."""
+    if not _is_valid_ident(axis_name):
+        raise Smc2Error(f"Invalid axis name '{axis_name}'.")
+    at_key = axis_type.strip().lower()
+    if at_key not in _AXIS_TYPE_NAME_TO_ENUM:
+        raise Smc2Error(
+            f"Invalid --axis-type '{axis_type}'. Expected: {', '.join(_AXIS_TYPE_NAME_TO_ENUM)}."
+        )
+    if at_key in ("servo", "encoder") and not output_device:
+        raise Smc2Error(
+            f"Creating a physical '{at_key}' axis requires --output-device <uuid>. "
+            "Physical EtherCAT slave binding must be done in Sysmac Studio."
+        )
+
+    existing_axes = proj.axes()
+    if any(a.name.lower() == axis_name.lower() for a in existing_axes):
+        raise Smc2Error(f"Axis '{axis_name}' already exists in .oem.")
+
+    if not any(t.is_global for t in proj.tables()):
+        raise Smc2Error("XML VAR_GLOBAL table is required for add-axis ([SLWD] global tables are not supported).")
+    gtable = proj.global_table()
+    if any(v.name.lower() == axis_name.lower() for v in gtable.vars):
+        raise Smc2Error(f"Global variable '{axis_name}' already exists in VAR_GLOBAL.")
+
+    oem_path, oem_raw = proj._oem_entry()
+    oem_bom = oem_raw.startswith(b"\xef\xbb\xbf")
+    oem_text = oem_raw.decode("utf-8-sig")
+    oem_dir = oem_path.rsplit("/", 1)[0] if "/" in oem_path else ""
+
+    axes_root_span = _find_entity_span(oem_text, "AxesRootEntity")
+    if axes_root_span is None:
+        raise Smc2Error('No <Entity type="AxesRootEntity"> found in .oem.')
+    if not existing_axes:
+        raise Smc2Error("No template axis found in AxesRootEntity to clone.")
+
+    root_id_m = re.search(r'\bid="([^"]+)"', oem_text[axes_root_span[0]: axes_root_span[1]])
+    if not root_id_m:
+        raise Smc2Error("AxesRootEntity in .oem is missing an id attribute.")
+    axes_root_id = root_id_m.group(1)
+
+    if from_axis:
+        tpl_axis = next((a for a in existing_axes if a.name.lower() == from_axis.strip().lower()), None)
+        if tpl_axis is None:
+            avail = ", ".join(a.name for a in existing_axes)
+            raise Smc2Error(f"Template axis '{from_axis}' not found. Available: {avail}.")
+    else:
+        tpl_axis = existing_axes[0]
+
+    used_numbers = {a.axis_number for a in existing_axes}
+    if axis_number is None:
+        chosen_num = next((n for n in range(64) if n not in used_numbers), None)
+        if chosen_num is None:
+            raise Smc2Error("All axis numbers 0..63 are already in use.")
+    else:
+        if not (0 <= axis_number <= 63):
+            raise Smc2Error(f"--axis-number must be between 0 and 63 (got {axis_number}).")
+        if axis_number in used_numbers:
+            raise Smc2Error(f"Axis number {axis_number} is already in use.")
+        chosen_num = axis_number
+
+    all_entries = dict(proj._iter_entries())
+    tpl_raw = all_entries.get(tpl_axis.xml_entry)
+    if tpl_raw is None:
+        raise Smc2Error(f"Template axis XML '{tpl_axis.xml_entry}' not found in archive.")
+    tpl_bom = tpl_raw.startswith(b"\xef\xbb\xbf")
+    cloned_xml = tpl_raw.decode("utf-8-sig")
+
+    # Apply identity, type, and output-device bindings
+    cloned_xml, _ = _set_axis_xml_field(cloned_xml, "NexAxisAxisNumber", current_value=str(chosen_num))
+    cloned_xml, _ = _set_axis_xml_field(
+        cloned_xml, "NexAxisAxisType", current_value=_AXIS_TYPE_NAME_TO_ENUM[at_key]
+    )
+    if at_key in ("virtual-servo", "virtual-encoder"):
+        cloned_xml, _ = _set_axis_xml_field(cloned_xml, "NexAxisOutputDevice1", current_value="")
+        cloned_xml, _ = _set_axis_xml_field(cloned_xml, "UsedPDONumber", current_value="0")
+    elif output_device:
+        cloned_xml, _ = _set_axis_xml_field(cloned_xml, "NexAxisOutputDevice1", current_value=output_device)
+
+    cloned_xml, override_log = _apply_axis_xml_updates(
+        cloned_xml,
+        unit=unit,
+        pulses_per_rev=pulses_per_rev,
+        travel_per_rev=travel_per_rev,
+        max_vel=max_vel,
+        max_jog_vel=max_jog_vel,
+        soft_limit_mode=soft_limit_mode,
+        soft_limit_pos=soft_limit_pos,
+        soft_limit_neg=soft_limit_neg,
+        homing_mode=homing_mode,
+        count_mode=count_mode,
+    )
+
+    used_ids = _collect_all_guids(proj)
+    new_axis_id = _fresh_uuid(used_ids)
+    new_track_id = _fresh_uuid(used_ids)
+    new_var_id = _fresh_uuid(used_ids)
+    now_str = datetime.now().strftime("%m/%d/%Y %H:%M:%S")
+
+    # 1) Add new axis XML entry
+    new_axis_entry = f"{oem_dir}/{new_axis_id}.xml" if oem_dir else f"{new_axis_id}.xml"
+    new_axis_bytes = (b"\xef\xbb\xbf" if tpl_bom else b"") + cloned_xml.encode("utf-8")
+    try:
+        _safe_xml_fromstring(new_axis_bytes)
+    except ET.ParseError as exc:
+        raise Smc2Error(f"Generated malformed axis XML: {exc}") from exc
+    proj.added[new_axis_entry] = new_axis_bytes
+
+    # 2) Append AxisSettingEntity under AxesRootEntity/ChildEntities in .oem
+    ax_entity_xml = (
+        f'<Entity type="AxisSettingEntity" subtype="" id="{new_axis_id}" name="{_attr(axis_name)}" '
+        f'version="0" dateCreated="{now_str}" dateLastModified="{now_str}" '
+        f'trackingId="{new_track_id}" DN="{_attr(axis_name)} ({chosen_num})">\n'
+        f"  <AccessInfos />\n"
+        f"  <ChildEntities />\n"
+        f"</Entity>"
+    )
+    oem_text = _insert_into_child_entities(oem_text, axes_root_span, ax_entity_xml)
+    _store_oem(proj, oem_path, oem_text, oem_bom)
+
+    # 3) Append <Entity EntityName=... VariableId=... /> to <VariablesData> in {axes_root_id}.xml
+    vdata_entry = f"{oem_dir}/{axes_root_id}.xml" if oem_dir else f"{axes_root_id}.xml"
+    vdata_raw = all_entries.get(vdata_entry)
+    if vdata_raw is None:
+        raise Smc2Error(f"AxesRootEntity VariablesData entry '{vdata_entry}' not found in archive.")
+    vdata_bom = vdata_raw.startswith(b"\xef\xbb\xbf")
+    vdata_text = vdata_raw.decode("utf-8-sig")
+    vdata_nl = "\r\n" if "\r\n" in vdata_text else "\n"
+    vdata_close = vdata_text.rfind("</VariablesData>")
+    if vdata_close == -1:
+        raise Smc2Error(f"Malformed VariablesData XML (missing </VariablesData>) in {vdata_entry}.")
+    vdata_line = f'  <Entity EntityName="{_attr(axis_name)}" VariableId="{new_var_id}" />{vdata_nl}'
+    vdata_updated = vdata_text[:vdata_close] + vdata_line + vdata_text[vdata_close:]
+    vdata_bytes = (b"\xef\xbb\xbf" if vdata_bom else b"") + vdata_updated.encode("utf-8")
+    try:
+        _safe_xml_fromstring(vdata_bytes)
+    except ET.ParseError as exc:
+        raise Smc2Error(f"Generated malformed VariablesData XML ({vdata_entry}): {exc}") from exc
+    proj.edited[vdata_entry] = vdata_bytes
+
+    # 4) Insert _sAXIS_REF global variable into VAR_GLOBAL XML
+    var_elem = (
+        f'<Variable DataTypeName="_sAXIS_REF" Name="{_attr(axis_name)}" '
+        f'Address="MC://_MC_AX[{chosen_num}]" Length="" Retained="false" InitialValue="" '
+        f'Comment="" NetworkPublication="NoPublication" IsReadOnlyNetwork="false" Edge="NoEdge" '
+        f'Id="{new_var_id}" Order="" IsControllerVariable="false" IsReadOnly="true" '
+        f'IsConstant="true" Group="VAR_GLOBAL" IsAddedInOnlineEdit="false" '
+        f'InitialValueArrayLength="" />'
+    )
+    gtext = _insert_xml_var_into_group(gtable.text, "VAR_GLOBAL", var_elem, gtable.vars, gtable.entry)
+    proj._store(gtable, gtext)
+
+    log = [
+        f"added axis {axis_name} (num={chosen_num}, type={at_key}, cloned={tpl_axis.name}, xml={new_axis_id}.xml)",
+        f"added VAR_GLOBAL {axis_name} (_sAXIS_REF, Address=MC://_MC_AX[{chosen_num}])",
+    ]
+    log.extend(f"  {line}" for line in override_log)
+    return log
+
+
+def _cmd_list_axes(args: argparse.Namespace) -> int:
+    proj = Project(Path(args.project))
+    axes = proj.axes()
+    if args.json:
+        payload = [
+            {
+                "name": a.name,
+                "axis_number": a.axis_number,
+                "entity_id": a.entity_id,
+                "xml_entry": a.xml_entry,
+                "axis_type": a.axis_type,
+                "use_axis": a.use_axis,
+                "output_device": a.output_device,
+                "unit": a.unit,
+                "pulses_per_rev": a.pulses_per_rev,
+                "travel_per_rev": a.travel_per_rev,
+                "max_velocity": a.max_velocity,
+                "max_jog_velocity": a.max_jog_velocity,
+                "max_accel": a.max_accel,
+                "max_decel": a.max_decel,
+                "max_torque_pos": a.max_torque_pos,
+                "max_torque_neg": a.max_torque_neg,
+                "soft_limit_mode": a.soft_limit_mode,
+                "soft_limit_pos": a.soft_limit_pos,
+                "soft_limit_neg": a.soft_limit_neg,
+                "homing_mode": a.homing_mode,
+                "homing_velocity": a.homing_velocity,
+                "count_mode": a.count_mode,
+                "encoder_type": a.encoder_type,
+            }
+            for a in axes
+        ]
+        print(json.dumps(payload, indent=2))
+        return 0
+    if not axes:
+        print("No axes found.")
+        return 0
+    print(
+        f"{'#':<3} {'Name':<14} {'Type':<16} {'Use':<7} {'Unit':<6} "
+        f"{'Pls/Rev':<10} {'Trv/Rev':<10} {'MaxVel':<12} {'MaxJogVel':<11} "
+        f"{'SoftLimits':<12} {'Homing':<14} {'Count':<7} {'OutputDevice'}"
+    )
+    for a in axes:
+        print(
+            f"{a.axis_number:<3} {a.name:<14} {a.axis_type:<16} {a.use_axis:<7} {a.unit:<6} "
+            f"{a.pulses_per_rev:<10} {a.travel_per_rev:<10} {a.max_velocity:<12} {a.max_jog_velocity:<11} "
+            f"{a.soft_limit_mode:<12} {a.homing_mode:<14} {a.count_mode:<7} {a.output_device}"
+        )
+    return 0
+
+
+def _cmd_set_axis(args: argparse.Namespace) -> int:
+    proj = Project(Path(args.project))
+    log = op_set_axis(
+        proj,
+        args.axis_name,
+        unit=args.unit,
+        pulses_per_rev=args.pulses_per_rev,
+        travel_per_rev=args.travel_per_rev,
+        max_vel=args.max_vel,
+        max_jog_vel=args.max_jog_vel,
+        max_accel=args.max_accel,
+        max_decel=args.max_decel,
+        max_torque_pos=args.max_torque_pos,
+        max_torque_neg=args.max_torque_neg,
+        soft_limit_mode=args.soft_limit_mode,
+        soft_limit_pos=args.soft_limit_pos,
+        soft_limit_neg=args.soft_limit_neg,
+        homing_mode=args.homing_mode,
+        homing_vel=args.homing_vel,
+        count_mode=args.count_mode,
+        axis_type=args.axis_type,
+        use_axis=args.use_axis,
+    )
+    return _finish(proj, args, log)
+
+
+def _cmd_add_axis(args: argparse.Namespace) -> int:
+    proj = Project(Path(args.project))
+    log = op_add_axis(
+        proj,
+        args.axis_name,
+        axis_number=args.axis_number,
+        from_axis=args.from_axis,
+        axis_type=args.axis_type,
+        output_device=args.output_device,
+        unit=args.unit,
+        pulses_per_rev=args.pulses_per_rev,
+        travel_per_rev=args.travel_per_rev,
+        max_vel=args.max_vel,
+        max_jog_vel=args.max_jog_vel,
+        soft_limit_mode=args.soft_limit_mode,
+        soft_limit_pos=args.soft_limit_pos,
+        soft_limit_neg=args.soft_limit_neg,
+        homing_mode=args.homing_mode,
+        count_mode=args.count_mode,
+    )
+    return _finish(proj, args, log)
+
+
 def _cmd_list_pous(args: argparse.Namespace) -> int:
     proj = Project(Path(args.project))
     pous = proj.pous()
@@ -5003,6 +5766,66 @@ def build_parser() -> argparse.ArgumentParser:
     add_edit_args(p)
     p.set_defaults(fn=_cmd_build_ladder)
 
+    p = sub.add_parser("list-axes")
+    p.add_argument("project")
+    p.add_argument("--json", action="store_true", help="emit machine-readable JSON")
+    p.set_defaults(fn=_cmd_list_axes)
+
+    p = sub.add_parser("set-axis")
+    p.add_argument("project")
+    p.add_argument("axis_name")
+    p.add_argument("--unit", choices=list(_AXIS_UNIT_NAME_TO_ENUM), default=None)
+    p.add_argument("--pulses-per-rev", default=None, help="NexAxisUnitsNumerator")
+    p.add_argument("--travel-per-rev", default=None, help="NexAxisUnitsDenominator")
+    p.add_argument("--max-vel", default=None, help="NexAxisMaxVelocity")
+    p.add_argument("--max-jog-vel", default=None, help="NexAxisMaxJogVelocity")
+    p.add_argument("--max-accel", default=None, help="NexAxisMaxAcceleration")
+    p.add_argument("--max-decel", default=None, help="NexAxisMaxDeceleration")
+    p.add_argument("--max-torque-pos", default=None, help="NexAxisMaxPositiveTorqueLimit")
+    p.add_argument("--max-torque-neg", default=None, help="NexAxisMaxNegativeTorqueLimit")
+    p.add_argument(
+        "--soft-limit-mode",
+        default=None,
+        help="invalid, cmd-decel, cmd-imm, fb-decel, fb-imm, or raw Sysmac enum",
+    )
+    p.add_argument("--soft-limit-pos", default=None, help="NexAxisPositiveSoftwareLimit")
+    p.add_argument("--soft-limit-neg", default=None, help="NexAxisNegativeSoftwareLimit")
+    p.add_argument("--homing-mode", default=None, help="NexAxisHomingMode")
+    p.add_argument("--homing-vel", default=None, help="NexAxisHomingVelocity")
+    p.add_argument("--count-mode", choices=list(_AXIS_COUNT_MODE_NAME_TO_ENUM), default=None)
+    p.add_argument("--axis-type", choices=list(_AXIS_TYPE_NAME_TO_ENUM), default=None)
+    p.add_argument("--use-axis", choices=list(_AXIS_USE_NAME_TO_ENUM), default=None)
+    add_edit_args(p)
+    p.set_defaults(fn=_cmd_set_axis)
+
+    p = sub.add_parser("add-axis")
+    p.add_argument("project")
+    p.add_argument("axis_name")
+    p.add_argument("--axis-number", type=int, default=None, help="axis number 0..63 (default: lowest unused)")
+    p.add_argument("--from-axis", default=None, help="existing axis name to clone (default: first axis)")
+    p.add_argument(
+        "--axis-type",
+        choices=["virtual-servo", "virtual-encoder", "servo", "encoder"],
+        default="virtual-servo",
+    )
+    p.add_argument("--output-device", default=None, help="EtherCAT slave device UUID (required for physical servo/encoder)")
+    p.add_argument("--unit", choices=list(_AXIS_UNIT_NAME_TO_ENUM), default=None)
+    p.add_argument("--pulses-per-rev", default=None, help="NexAxisUnitsNumerator")
+    p.add_argument("--travel-per-rev", default=None, help="NexAxisUnitsDenominator")
+    p.add_argument("--max-vel", default=None, help="NexAxisMaxVelocity")
+    p.add_argument("--max-jog-vel", default=None, help="NexAxisMaxJogVelocity")
+    p.add_argument(
+        "--soft-limit-mode",
+        default=None,
+        help="invalid, cmd-decel, cmd-imm, fb-decel, fb-imm, or raw Sysmac enum",
+    )
+    p.add_argument("--soft-limit-pos", default=None, help="NexAxisPositiveSoftwareLimit")
+    p.add_argument("--soft-limit-neg", default=None, help="NexAxisNegativeSoftwareLimit")
+    p.add_argument("--homing-mode", default=None, help="NexAxisHomingMode")
+    p.add_argument("--count-mode", choices=list(_AXIS_COUNT_MODE_NAME_TO_ENUM), default=None)
+    add_edit_args(p)
+    p.set_defaults(fn=_cmd_add_axis)
+
     p = sub.add_parser("list-pous")
     p.add_argument("project")
     p.add_argument("--json", action="store_true", help="emit machine-readable JSON")
@@ -5074,6 +5897,8 @@ def main(argv: list[str] | None = None) -> int:
             "sync-st",
             "add-st-pou",
             "set-task",
+            "set-axis",
+            "add-axis",
         )
         and not args.dry_run
     ):
