@@ -410,8 +410,8 @@ class NativeCipTransport:
         if sock is not None:
             try:
                 sock.close()
-            except OSError:
-                pass
+            except OSError as exc:
+                log.debug("Native CIP socket close ignored: %s", exc)
 
     def connect(self, ip: str, connect_timeout: float = 3.0, reply_timeout: float = 5.0) -> None:
         """Open TCP connection, register EtherNet/IP session, and load Omron symbol table."""
@@ -452,8 +452,8 @@ class NativeCipTransport:
                     sender_context=self._next_context(),
                 )
                 sock.sendall(frame)
-            except OSError:
-                pass
+            except OSError as exc:
+                log.debug("Native CIP UnregisterSession on close ignored: %s", exc)
         self._close_socket_only()
 
     def is_connected(self) -> bool:
@@ -721,8 +721,8 @@ class NativeCipTransport:
                 type_code = attr_reply.data[4]
                 self._cache_tag_type(name, type_code)
                 return type_code
-        except (TagNotFoundError, TransportError):
-            pass
+        except (TagNotFoundError, TransportError) as exc:
+            log.debug("Get_Attribute_All for tag '%s' fell back to Read_Tag: %s", name, exc)
 
         req = build_cip_request(SVC_READ_TAG, path, struct.pack("<H", 1))
         read_reply = self._execute_cip(req)

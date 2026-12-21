@@ -7,7 +7,10 @@ be swapped seamlessly.
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Protocol, runtime_checkable
+
+log = logging.getLogger(__name__)
 
 BACKEND_APHYT = "aphyt"
 BACKEND_NATIVE_CIP = "native_cip"
@@ -100,13 +103,13 @@ class AphytCipTransport:
             if hasattr(eip, "unregister_session"):
                 try:
                     eip.unregister_session()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    log.debug("aphyt unregister_session on connect failure ignored: %s", exc)
             if hasattr(eip, "close_explicit"):
                 try:
                     eip.close_explicit()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    log.debug("aphyt close_explicit on connect failure ignored: %s", exc)
             self._eip = None
             self._connected = False
             raise
@@ -120,13 +123,13 @@ class AphytCipTransport:
         if hasattr(eip, "unregister_session"):
             try:
                 eip.unregister_session()
-            except Exception:
-                pass
+            except Exception as exc:
+                log.debug("aphyt unregister_session on close ignored: %s", exc)
         if hasattr(eip, "close_explicit"):
             try:
                 eip.close_explicit()
-            except Exception:
-                pass
+            except Exception as exc:
+                log.debug("aphyt close_explicit on close ignored: %s", exc)
 
     def is_connected(self) -> bool:
         return self._eip is not None and self._connected

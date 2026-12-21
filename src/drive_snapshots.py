@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import tempfile
 from dataclasses import dataclass, field
@@ -12,6 +13,8 @@ from typing import Any
 
 from i18n import t
 from smc2_reader import lookup_g5_param, pn_to_coe, read_smc2
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -84,8 +87,8 @@ def save_drive_snapshot(snapshot: DriveSnapshot, path: Path) -> Path:
         if tmp_path is not None:
             try:
                 os.unlink(tmp_path)
-            except OSError:
-                pass
+            except OSError as exc:
+                log.debug("Failed to unlink temp snapshot file %s: %s", tmp_path, exc)
     return out
 
 

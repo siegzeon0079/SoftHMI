@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import copy
+import logging
 import math
 import re
 from dataclasses import dataclass, field
 from typing import Any
 
 from unit_scaler import DEFAULT_PULSES_PER_REV, DEFAULT_SCALES_BY_UNIT, MAX_MOTOR_RPM, SUPPORTED_UNITS
+
+log = logging.getLogger(__name__)
 
 SHARED_STATION_TAG_KEYS: frozenset[str] = frozenset(
     {
@@ -115,8 +118,8 @@ class AxisConfig:
         if raw.get("axis_number") is not None:
             try:
                 axis_num = max(0, int(raw["axis_number"]))
-            except (TypeError, ValueError):
-                pass
+            except (TypeError, ValueError) as exc:
+                log.debug("Invalid axis_number in AxisConfig.from_dict ignored: %s", exc)
 
         axis_id = str(raw.get("axis_id", "")).strip() or f"MC_Axis{axis_num:03d}"
         label = str(raw.get("label", "")).strip() or f"Axis {axis_num} ({axis_id})"
@@ -130,8 +133,8 @@ class AxisConfig:
         if raw.get("ecat_node") is not None:
             try:
                 ecat_node = max(1, int(raw["ecat_node"]))
-            except (TypeError, ValueError):
-                pass
+            except (TypeError, ValueError) as exc:
+                log.debug("Invalid ecat_node in AxisConfig.from_dict ignored: %s", exc)
 
         drive_model = str(raw.get("drive_model", "")).strip() or base.drive_model
 
@@ -147,22 +150,22 @@ class AxisConfig:
                 if val is not None:
                     try:
                         scales[u_name] = max(1e-6, float(val))
-                    except (TypeError, ValueError):
-                        pass
+                    except (TypeError, ValueError) as exc:
+                        log.debug("Invalid scales_by_unit[%s] in AxisConfig.from_dict ignored: %s", u_name, exc)
 
         ppr = base.pulses_per_rev
         if raw.get("pulses_per_rev") is not None:
             try:
                 ppr = max(1.0, float(raw["pulses_per_rev"]))
-            except (TypeError, ValueError):
-                pass
+            except (TypeError, ValueError) as exc:
+                log.debug("Invalid pulses_per_rev in AxisConfig.from_dict ignored: %s", exc)
 
         travel_limit = base.travel_limit_pls
         if raw.get("travel_limit_pls") is not None:
             try:
                 travel_limit = max(1.0, float(raw["travel_limit_pls"]))
-            except (TypeError, ValueError):
-                pass
+            except (TypeError, ValueError) as exc:
+                log.debug("Invalid travel_limit_pls in AxisConfig.from_dict ignored: %s", exc)
 
         def _f(key: str, default: float) -> float:
             try:

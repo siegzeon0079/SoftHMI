@@ -1031,8 +1031,8 @@ class PlcWorker(SdoMailboxMixin, QThread):
                     if not self.sim_mode and self._transport is not None:
                         try:
                             self._transport.write_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), False)
-                        except Exception:
-                            pass
+                        except Exception as exc:
+                            log.debug("Failed to clear SDO read_req on drive scan cancel: %s", exc)
                     self.drive_scan_finished.emit(results)
             elif tag_name == "__STOP_ALL_AXES__":
                 with self._write_queue_lock:
@@ -1420,8 +1420,8 @@ class PlcWorker(SdoMailboxMixin, QThread):
             self.log_message.emit(f"PLC connection error ({self.ip_address}): {exc}")
             try:
                 transport.close()
-            except Exception:
-                pass
+            except Exception as exc:
+                log.debug("Transport close after connect error ignored: %s", exc)
             self._transport = None
             self._live_poll_count = 0
             self._stagger_cursor = 0
@@ -1693,8 +1693,8 @@ class PlcWorker(SdoMailboxMixin, QThread):
             return
         try:
             self._transport.close()
-        except Exception:
-            pass
+        except Exception as exc:
+            log.debug("Transport close on disconnect ignored: %s", exc)
         if self._poll_samples > 0:
             avg_ms = self._poll_ms_total / self._poll_samples
             log.info(

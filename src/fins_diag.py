@@ -7,10 +7,13 @@ CPU error log (``2102``), and direct memory area word reads (``0101``).
 
 from __future__ import annotations
 
+import logging
 import socket
 import struct
 from dataclasses import dataclass
 from typing import Any
+
+log = logging.getLogger(__name__)
 
 FINS_DEFAULT_PORT = 9600
 
@@ -179,8 +182,8 @@ class FinsDiagnosticClient:
         if sock is not None:
             try:
                 sock.close()
-            except OSError:
-                pass
+            except OSError as exc:
+                log.debug("FINS UDP socket close ignored: %s", exc)
 
     def _ensure_socket(self) -> socket.socket:
         if self._sock is None:

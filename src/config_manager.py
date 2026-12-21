@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import logging
 import math
 import os
 import tempfile
@@ -28,6 +29,8 @@ from user_roles import (
     hash_pin,
     is_pin_hashed,
 )
+
+log = logging.getLogger(__name__)
 
 DEFAULT_PRESETS: dict[str, dict[str, float]] = {
     "Section0 Test (500k pls)": {
@@ -213,8 +216,8 @@ def _merge_config_dict(raw: dict[str, Any]) -> dict[str, Any]:
                     fval = float(val)
                     if math.isfinite(fval):
                         scales[u_name] = max(1e-6, fval)
-                except (TypeError, ValueError):
-                    pass
+                except (TypeError, ValueError) as exc:
+                    log.debug("Invalid scales_by_unit[%s] config value ignored: %s", u_name, exc)
         merged["scales_by_unit"] = scales
 
     if raw.get("pulses_per_rev") is not None:
@@ -222,8 +225,8 @@ def _merge_config_dict(raw: dict[str, Any]) -> dict[str, Any]:
             fval = float(raw["pulses_per_rev"])
             if math.isfinite(fval):
                 merged["pulses_per_rev"] = max(1.0, fval)
-        except (TypeError, ValueError):
-            pass
+        except (TypeError, ValueError) as exc:
+            log.debug("Invalid pulses_per_rev config value ignored: %s", exc)
 
     op_raw = raw.get("operator_lock") if isinstance(raw.get("operator_lock"), dict) else {}
     raw_op_pin = str(op_raw.get("pin", DEFAULT_INSTRUCTOR_PIN)).strip() or DEFAULT_INSTRUCTOR_PIN
@@ -280,8 +283,8 @@ def _merge_config_dict(raw: dict[str, Any]) -> dict[str, Any]:
         if ui_raw.get("font_size") is not None:
             try:
                 ui_cfg["font_size"] = max(11, min(18, int(ui_raw["font_size"])))
-            except (TypeError, ValueError):
-                pass
+            except (TypeError, ValueError) as exc:
+                log.debug("Invalid ui_customization.font_size config value ignored: %s", exc)
         for bool_key in (
             "touch_mode",
             "show_hw_mimic",
@@ -359,8 +362,8 @@ class ConfigManager:
         if isinstance(raw, dict) and _has_plaintext_pins(raw):
             try:
                 self.save(merged)
-            except OSError:
-                pass
+            except OSError as exc:
+                log.debug("Config PIN migration save failed: %s", exc)
         return merged
 
     def save(self, data: dict[str, Any]) -> None:

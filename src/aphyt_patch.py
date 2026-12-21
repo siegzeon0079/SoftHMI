@@ -81,8 +81,8 @@ def patch_aphyt_eip(connect_timeout: float = 3.0, reply_timeout: float = 5.0) ->
             if writer is not None:
                 try:
                     writer.close()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    log.debug("aphyt writer close on connect failure ignored: %s", exc)
                 self.stream_writer = None
                 self.stream_reader = None
             raise
@@ -117,8 +117,8 @@ def patch_aphyt_eip(connect_timeout: float = 3.0, reply_timeout: float = 5.0) ->
                     if writer is not None:
                         try:
                             writer.close()
-                        except Exception:
-                            pass
+                        except Exception as close_exc:
+                            log.debug("aphyt writer close on reply timeout ignored: %s", close_exc)
                     raise TimeoutError(
                         f"CIP reply timed out after {timeout:.1f}s "
                         "(verify NJ301 is in RUN mode and Sysmac transfer is complete)"
