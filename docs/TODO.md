@@ -304,6 +304,35 @@ When preparing a SoftHMI layout for a Sysmac project, use SoftHMI's `.smc2` impo
 
 Commissioning procedures are in the [hardware checklist](../sysmac_plc/Commissioning_Checklist.md) and [WinUSB setup guide](WINUSB_SETUP.md).
 
+## Architectural Reference & Parked Roadmap
+
+### Verified `.smc2` Layout Notes (v1.30–v1.64)
+
+- **Dual format support in `tools/smc2_tool.py`:** Supports Sysmac Studio v1.30 XML and v1.40–v1.64 `[SLWD]` variable tables (`Project.tables()` unified with `is_slwd=True`) as well as NDJSON ladder bodies.
+- **Four linked axis locations:**
+  1. `.oem`: `AxesRootEntity` → `AxisSettingEntity` (`DN="{name} ({num})"`).
+  2. `{oem_dir}/{axes_root_id}.xml`: `<VariablesData><Entity ... /></VariablesData>`.
+  3. `VAR_GLOBAL` (XML or `[SLWD]`): `_sAXIS_REF` with `Address="MC://_MC_AX[{num}]"`, `IsReadOnly="true"`, `IsConstant="true"`.
+  4. `{oem_dir}/{axis_id}.xml`: `NexAxisGeneralSetting`, `NexAxisScaling`, `NexAxisDynamics`, `NexAxisStopOptions`, `NexAxisLimits`, `NexAxisHoming`, and `NexAxisCount`.
+- **Verified v1.30 XML generation rules:** See [SMC2_LADDER_SPEC.md §8](SMC2_LADDER_SPEC.md#8-verified-sysmac-studio-v130-rules-from-f7-testing-2026-12-21) for the 6 verified Sysmac Studio `F7` (`0 Errors`) v1.30 XML POU/ladder generation rules.
+- **Archive size guard:** Keep `MAX_SMC2_TOTAL_BYTES = 100 MB` intact as a zip-bomb cap; archives with heavy embedded 3D CAD meshes exceeding 100 MB are intentionally rejected by default.
+
+### Sysmac 3D Simulation Notes (Reference Only — Out of Scope for SoftHMI)
+
+- **Reference manual:** Omron `W618-E1-10` (*Sysmac Studio 3D Simulation Function Operation Manual*, April 2023). Requires Sysmac Studio 64-bit v1.40+ and the `SYSMAC-SA401L-64` option license. *(Reference only; not implemented in SoftHMI.)*
+- **Archive structure:**
+  - `.oem` nodes: `Simulation` / `VirtualDisplaySetting` / `PhrEquipmentObjectCad`.
+  - `{solution_id}/CAD/{cad_id}/`: stores Wavefront `.obj`/`.mtl` + `.extobj` assets (imported from STEP AP203/214/242 or IGES 5.3+).
+  - `{solution_id}/{cad_id}.xml`: `<ModelData>` uses right-handed `(X, Y, Z)` mm coordinates and Z-Y-Z Euler `(yaw, pitch, roll)` degrees, binding `MC_Axis*` via `AxisTrackingId`.
+- **Sections of interest if an external simulator bridge is ever revisited:** Section 7 (*Behaviors Settings*) and Appendix A-2 (simulator caveats).
+- **Hard boundary:** SoftHMI's `StageVisualizerDialog` remains strictly 2D and 3D-mesh-free (`CAD/` and `PhrEquipmentObjectCad` stay excluded).
+
+### Post-Wave-2 & Post-Hardware-Gate Roadmap (Parked)
+
+- **Hold current layout:** Keep the existing single-app layout until Wave 2 (`chore/wave2-quality-hygiene`) and live Hardware Gates `A2 → A3 → A4 → B1 → C` complete. *(All items below are parked post-gates and not yet implemented.)*
+- **Planned monorepo entry-point split (post-gates):** Separate entry points for the `SoftHMI` runtime, `USB Direct Service` (from `src_usb/`), and an `SMC2 Utility` GUI backed by a modularized `smc2_tool` library (retiring `src/smc2_reader.py`).
+- **Long-term trajectory:** `HMI-to-SMC2` → `Python-to-SMC2 DSL` → `Natural Language → Python/IR → SMC2 + HMI`.
+
 ## Completed work
 
 ### Build iteration speed
