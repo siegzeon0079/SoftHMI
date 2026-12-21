@@ -2,7 +2,7 @@
 
 **Status:** Draft Specification (Pre-Phase 1)  
 **Target Hardware:** Omron NJ301-1100 (CPU v1.09, `192.168.250.1`) + Accurax G5 EtherCAT Servo (`R88D-KN02H-ECT` / `R88M-K20030H-BS2`, `1,048,576 pls/rev`) + CJ-Series Digital I/O  
-**Target Toolchain:** Python 3 / PySide6 standalone app, Sysmac Studio v1.30–v1.60 (dual-target `.smc2` export)
+**Target Toolchain:** Python 3 / PySide6 standalone app, Sysmac Studio v1.30–v1.64 (dual-target `.smc2` export: v1.30 XML `<LadderDiagram>` / XML tables and v1.33–v1.64 `[SLWD]` / NDJSON)
 
 ## 1. Vision & Scope
 
@@ -11,7 +11,7 @@
 Core design commitments:
 - **Dual-Target from Day One:** A single canonical Ladder Intermediate Representation (`playground_ir.json`) compiles to both:
   1. **Mini-VM Bytecode** — pushed over `NativeCipTransport` in `< 100 ms` to a resident NJ301 ST engine (`PlaygroundVM.st`) with zero Sysmac Studio involvement, or executed scan-for-scan by the built-in local Python simulator.
-  2. **Native Sysmac Studio `.smc2`** — exported through `tools/smc2_tool.py` using verified v1.30 `<LadderDiagram>` XML rules (`Build Controller (F7)` = 0 errors across Sysmac Studio v1.30–v1.60).
+  2. **Native Sysmac Studio `.smc2`** — exported through `tools/smc2_tool.py` using `F7`-verified v1.30 `<LadderDiagram>` XML rules (`Build Controller (F7)` = 0 errors verified on `F7_Val_ST_Only.smc2`, `F7_Val_Mixed_ST_LD.smc2`, `F7_Val_LD_Only.smc2`, and `F7_Val_Parallel_Cases.smc2`) plus v1.33–v1.64 `[SLWD]` variable-table and NDJSON compatibility.
 - **Visual Ladder + Live ST Preview:** Students edit rungs visually on a Ladder canvas while a synchronized side pane renders equivalent IEC 61131-3 Structured Text in real time.
 - **Full v1 Instruction Set:** NO/NC contacts, series/parallel branches, coils/latches (`OUT`, `SET`, `RST`), timers (`TON`, `TOF`, `TP`), counters (`CTU`, `CTD`), math & comparators (`=`, `<>`, `<`, `<=`, `>`, `>=`, `+`, `-`, `*`, `/`, `MOV`), virtual HMI buttons/lamps, physical CJ-series I/O, and single-/multi-axis `MC_*` motion blocks.
 - **Standalone & Decoupled:** Runs independently of SoftHMI's HMI UI while reusing SoftHMI's low-level `NativeCipTransport` and `tools/smc2_tool.py`. All runtime communication passes through a `RuntimeBackend` abstraction so Playground, SoftHMI, and future 2D/3D digital twins can interconnect later without refactoring.
@@ -231,9 +231,10 @@ All tags below are published as `Publish Only` globals on the NJ301 so `NativeCi
   - `PG_Reg_D[0..31]` (`ARRAY[0..31] OF LREAL`)
   - `PG_Axis_Pos[0..2]`, `PG_Axis_Vel[0..2]` (`ARRAY[0..2] OF LREAL`)
 - **Safety Precedence (Non-Overridable in `PlaygroundVM.st`):**
-  1. Hardware E-Stop (`HMI_Sts_EStop`) or `NOT MC_Axis000.DrvStatus.Ready` (avoiding `_EC_PDActive` per NJ301 v1.09 rules) immediately forces `DO[0..15] := FALSE`, triggers `MC_Stop` on all active axes, and latches `PG_VM_State := Faulted`.
-  2. Watchdog timeout (`PG_Watchdog` stagnant for `> 1000 ms` while `Running`) executes the same safe stop.
-  3. On `PG_VM_Commit`, the PLC rejects writes while `Running` and validates `PG_VM_Len`, every opcode, stack depth (`0..7`), register indices, and axis bounds before latching `PG_VM_ActiveCRC`.
+  1. Hardware E-Stop (`HMI_Sts_EStop`) or lost EtherCAT / drive readiness (`NOT (_EC_PDActive AND (_EC_ErrSta = 16#0000))` or `NOT MC_Axis000.DrvStatus.Ready`) immediately forces `DO[0..15] := FALSE`, triggers a two-path stop (`MC_Stop` when `NOT Axis.Status.ErrorStop`, `MC_ImmediateStop` when `Axis.Status.ErrorStop`), and latches `PG_VM_State := Faulted`. (Declare `_EC_PDActive` and `_EC_ErrSta` in `VAR_EXTERNAL` with `IsConstant="true"` inherited from `VAR_GLOBAL`, verified `0 Errors` in Sysmac Studio v1.30 `F7`.)
+  2. Parameter validation before motion execution uses Omron W502 **4-parameter** `CheckReal(In := val, Nan => chkNan, PosInfinite => chkPosInf, NegInfinite => chkNegInf);` syntax (never 1-argument `CheckReal(val)`).
+  3. Watchdog timeout (`PG_Watchdog` stagnant for `> 1000 ms` while `Running`) executes the same safe stop.
+  4. On `PG_VM_Commit`, the PLC rejects writes while `Running` and validates `PG_VM_Len`, every opcode, stack depth (`0..7`), register indices, and axis bounds before latching `PG_VM_ActiveCRC`.
 
 ## 6. `RuntimeBackend` Interface (Simulator + Live PLC + Future Twin)
 
@@ -253,12 +254,39 @@ class RuntimeBackend(Protocol):
 
 ## 7. Dual-Target `.smc2` Export Mapping
 
-When the user clicks **Export `.smc2`**, `core/smc2_exporter.py` compiles the same `playground_ir.json` into a native Sysmac Studio project via `tools/smc2_tool.py`:
-- Starts from a locked **station base `.smc2`** (NJ301-1100 v1.09, EtherCAT topology, Accurax G5 PDOs, and `1,048,576 pls/rev` axis scaling) so user logic never corrupts hardware setup.
-- Enforces all verified v1.30 XML `<LadderDiagram>` rules: `z:Size = num_elements + num_edges`, `<Comment z:Id="3" />` interning, emitting `z:Id="3"` on the outer `<DiagramElement>` before building `in_cp`/`out_cp`, pure-series `(S)`/`(R)` rungs (avoiding broken `<Connection>` junctions across v1.30→v1.40+), `VAR_EXTERNAL` mirroring, typed `LREAL#` literals, `("Axis", "_sAXIS_REF", is_inout=True)` on `MC_*` FBs, and `MC_Axis000.DrvStatus.Ready` instead of `_EC_PDActive`.
+When the user clicks **Export `.smc2`**, `core/smc2_exporter.py` compiles the same `playground_ir.json` into a native Sysmac Studio project via `tools/smc2_tool.py` (see [`SMC2_TOOL.md`](SMC2_TOOL.md) and [`SMC2_LADDER_SPEC.md`](SMC2_LADDER_SPEC.md)):
+- Starts from a locked **station base `.smc2`** (NJ301-1100 v1.09, EtherCAT topology, Accurax G5 PDOs, and `1,048,576 pls/rev` axis scaling) so user logic never corrupts hardware setup. Physical EtherCAT slave/PDO binding stays in Sysmac Studio.
+- Leverages the existing `tools/smc2_tool.py` CLI/API capabilities (S1–S6a):
+  - **POU & task authoring:** `add-ld-pou` / `sync-ld` / `export-ld` (declarative JSON rung specs: `series`, `parallel_or`, `fb`, `move`), `add-st-pou` / `sync-st` / `export-st`, and `set-task` (`--assign` / `--unassign`).
+  - **Variable lifecycle:** `add-var`, `remove-var`, `publish`, `unpublish`, and `sync` across `VAR_GLOBAL`, `VAR_EXTERNAL`, and POU local `VAR` tables.
+  - **Axis authoring:** `list-axes`, `set-axis` (unit, scaling, limits, homing, count mode), and `add-axis` (virtual or cloned axes with `_sAXIS_REF` `MC://_MC_AX[n]`).
+  - **Dual-format compatibility:** v1.30 XML (`<VariableGroup>` + `<LadderDiagram>`) and v1.33–v1.64 `[SLWD version=1.0]` (`++D=...\tN=...` key=value variable tables + NDJSON Ladder).
+- Enforces all **`F7`-verified Sysmac Studio v1.30 rules** ([`SMC2_LADDER_SPEC.md` §8](SMC2_LADDER_SPEC.md#8-verified-sysmac-studio-v130-rules-from-f7-testing-2026-12-21)):
+  - **`.oem` parent group:** Insert new `Program` POUs under `<Entity type="Group" subtype="IecPrograms">` (`POUs → Programs`), never directly under `IecPous`.
+  - **Unique element GUIDs & `POUTrackingId`:** Generate a fresh `guid_prefix` per `LadderBuilder` instance and include `<CxilVariableGroup POUTrackingId="{prog_track}" />` in `PouBodySourceHolder`.
+  - **FB `ConnectionPoints` pin order:** `_sAXIS_REF` motion FBs place `Axis` at index `0` and `PowerPin` at index `1`; standard IEC FBs (`TON`, `CTU`, etc.) place `PowerPin` (`In`/`Q`) at index `0`.
+  - **Verified Parallel OR (`<Connection>`) XML:** Stubs only (branch last contacts in forward order + downstream target), `<Name />` after `</ConnectionPoints>`, serialized after `RightPowerRail`, downstream element owns the incoming `EDGE`, and `LeftPowerRail` lists branch first-contact stubs in `reversed(branch_ids)` order. Verified `0 Errors` in `F7` for 2-branch OR, 3-branch OR, 3-wire seal-in with `post_contacts`, unequal-length (2/1/2) branches, and rising-edge/NC branches feeding a Set coil.
+  - **General XML & `VAR_EXTERNAL` hygiene:** `z:Size = num_elements + num_edges`, `<Comment z:Id="3" />` interning, typed `LREAL#` literals, `IsConstant="true"` inherited from `VAR_GLOBAL` on `VAR_EXTERNAL`, and preserving `_`-prefixed controller globals (`_EC_PDActive`, `_EC_ErrSta`) when syncing externals.
 - Stamps a unique `HMI_Prog_BuildID` into the exported globals so Playground can detect when Sysmac Studio finishes downloading and transitions the NJ301 back to `RUN`.
 
-## 8. Phased Implementation Roadmap
+## 8. Sysmac Studio 3D Simulation Capabilities & Digital Twin Boundary
+
+Inspection of Sysmac Studio `.smc2` project archives confirms how Sysmac manages built-in 3D machine simulation natively:
+
+| Archive Structure | Role in Sysmac Studio 3D Simulation |
+| :--- | :--- |
+| `Simulation/MachineModelConfiguration` | Root configuration for the 3D machine model hierarchy and simulation links. |
+| `VirtualDisplaySetting/3DVisualizerSettings` | 3D viewport camera, display, and visualizer preferences. |
+| `PhrEquipmentObject/PhrEquipmentObjectCad` | Equipment mechanism definitions tying CAD geometry to simulated axes/IO. |
+| `CAD/{cad_id}/*.obj`, `*.mtl`, `*.extobj` | Wavefront geometry meshes (`.obj`), materials (`.mtl`), and Sysmac extended-object metadata (`.extobj`). |
+| `{cad_id}.xml` (`<ModelData>`) | Maps CAD part kinematics to PLC `_sAXIS_REF` variables via `AxisTrackingId`. |
+
+### Implications & Policy Boundary for SoftHMI Playground
+- **Decoupled digital twin path:** Playground should **not** attempt to synthesize Sysmac Studio `MachineModelConfiguration` / `CAD/` / `AxisTrackingId` XML inside `tools/smc2_tool.py` (keep 3D modeling inside Sysmac Studio if needed). Instead, Playground's `RuntimeBackend` emits plain serializable `VmSnapshot` data (`PG_BitMask[0..4]`, `PG_Reg_D[0..31]`, `PG_Axis_Pos[0..2]`, `PG_Axis_Vel[0..2]`) so a lightweight 2D/3D viewer can subscribe over local IPC/WebSocket using original or user-supplied meshes.
+- **What stays valid from 3D samples:** High-level control/HMI concepts (independent X/Y/Z/Θ command ownership, manual/auto priority, interlocks) summarized in [`SMC2_ST_AGENT_GUIDE.md`](SMC2_ST_AGENT_GUIDE.md#english-manual-planning-extracts).
+- **Strict asset boundary:** Per [`SMC2_ST_AGENT_GUIDE.md`](SMC2_ST_AGENT_GUIDE.md#omron-3d-simulation-reference-boundary), **no 3D data, CAD geometry, `.obj`/`.mtl`/`.extobj` models, shape scripts, or 3D-simulation project assets from `SMC2 samples/Omron Samples/`** may be copied, redistributed, or embedded in SoftHMI or Playground. Those sample archives also omit error processing and physical safety logic and must never be treated as physical-device templates.
+
+## 9. Phased Implementation Roadmap
 
 ### Phase 1 — Canonical IR, Bytecode Compiler, ST Renderer & Local Python Simulator
 - Implement `core/ir.py` (schema + validator), `core/st_renderer.py` (rung-indexed ST generator), `core/bytecode.py` (IR → IL bytecode + stack-depth validator), and `runtime/sim_vm.py` (full opcode set + kinematic multi-axis model).
@@ -269,9 +297,14 @@ When the user clicks **Export `.smc2`**, `core/smc2_exporter.py` compiles the sa
 - **Exit Gate:** A user can author the 3-wire + servo velocity example from scratch in the GUI, watch ST update live, run/pause/single-scan in the simulator, and see live green power flow and moving axis gauges.
 
 ### Phase 3 — NJ301 Resident Engine (`PlaygroundVM.st`) & Live CIP Push
-- Author `plc/PlaygroundVM.st` + global variable table for NJ301-1100 v1.09, build with 0 errors in Sysmac Studio, and implement `runtime/cip_backend.py` over `NativeCipTransport`.
+- Author `plc/PlaygroundVM.st` + global variable table for NJ301-1100 v1.09 (using W502 4-parameter `CheckReal`, two-path `MC_Stop`/`MC_ImmediateStop`, and `IsConstant="true"` on `_EC_*` externals), build with 0 errors in Sysmac Studio, and implement `runtime/cip_backend.py` over `NativeCipTransport`.
 - **Exit Gate:** Same `.json` programs from Phase 1/2 push to live NJ301 in `< 200 ms`, match simulator behavior 1-to-1 on the Accurax G5 bench, and pass physical E-Stop, soft-limit clamp, and watchdog-trip safety tests.
 
 ### Phase 4 — Dual-Target `.smc2` Export & Sysmac Studio Handoff
-- Wire `core/smc2_exporter.py` to `tools/smc2_tool.py`, extending the verified Ladder XML emitter for timers, counters, comparators/math, and multi-axis `MC_*` blocks, plus one-click `.smc2` launch and `HMI_Prog_BuildID` post-download verification.
-- **Exit Gate:** Exported `.smc2` opens cleanly in Sysmac Studio v1.30–v1.60, passes `Build Controller (F7)` with 0 errors, and verifies live on the NJ301 after Synchronize/Transfer.
+- **Already complete in `tools/smc2_tool.py` (S1–S6a):** `add-ld-pou`/`sync-ld`/`export-ld`, `add-st-pou`/`sync-st`/`export-st`, `set-task`, `add-var`/`remove-var`/`publish`/`unpublish`, `list-axes`/`set-axis`/`add-axis`, `F7`-verified parallel OR `<Connection>` XML (4/4 `0 Errors` in v1.30), and `[SLWD]` variable-table parity.
+- **Remaining:** Wire `core/smc2_exporter.py` to lower Playground IR into declarative `--ld <spec.json>` / ST output, `F7`-verify timers (`TOF`/`TP`), counters (`CTU`/`CTD`), and math/comparator XML emission, add one-click `.smc2` launch, and add `HMI_Prog_BuildID` post-download verification.
+- **Exit Gate:** Exported `.smc2` opens cleanly in Sysmac Studio v1.30–v1.64, passes `Build Controller (F7)` with 0 errors, and verifies live on the NJ301 after Synchronize/Transfer.
+
+### Phase 5 (Optional) — Digital Twin / 3D Visualization Bridge
+- Add a local IPC/WebSocket publisher streaming `VmSnapshot` (`MC_Axis*` position/velocity + `PG_BitMask`) to a decoupled 2D/3D viewer using original or user-supplied geometry (strictly excluding vendor CAD assets from `SMC2 samples/Omron Samples/`).
+- **Exit Gate:** Live or simulated multi-axis motion animates smoothly in the external viewer with zero coupling to the VM scan loop.

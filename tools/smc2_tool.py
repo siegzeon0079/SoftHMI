@@ -43,6 +43,7 @@ import sys
 import uuid
 import zipfile
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -132,6 +133,102 @@ class Var:
     attrs: dict[str, str]
 
 
+_AXIS_UNIT_ENUM_TO_NAME: dict[str, str] = {
+    "EnumElement1": "pulse",
+    "EnumElement2": "mm",
+    "EnumElement3": "um",
+    "EnumElement4": "nm",
+    "EnumElement5": "deg",
+    "EnumElement6": "inch",
+}
+_AXIS_UNIT_NAME_TO_ENUM: dict[str, str] = {v: k for k, v in _AXIS_UNIT_ENUM_TO_NAME.items()}
+
+_AXIS_TYPE_NAME_TO_ENUM: dict[str, str] = {
+    "servo": "NexAxisServoType",
+    "virtual-servo": "NexAxisVirtualServoType",
+    "encoder": "NexAxisEncoderType",
+    "virtual-encoder": "NexAxisVirtualEncoderType",
+}
+_AXIS_TYPE_ENUM_TO_NAME: dict[str, str] = {v: k for k, v in _AXIS_TYPE_NAME_TO_ENUM.items()}
+
+_AXIS_USE_NAME_TO_ENUM: dict[str, str] = {
+    "using": "NexAxisUsingAxis",
+    "unused": "NexAxisNotUsingAxisChangable",
+}
+_AXIS_USE_ENUM_TO_NAME: dict[str, str] = {v: k for k, v in _AXIS_USE_NAME_TO_ENUM.items()}
+
+_AXIS_COUNT_MODE_NAME_TO_ENUM: dict[str, str] = {
+    "linear": "EnumElement1",
+    "rotary": "EnumElement2",
+}
+_AXIS_COUNT_MODE_ENUM_TO_NAME: dict[str, str] = {v: k for k, v in _AXIS_COUNT_MODE_NAME_TO_ENUM.items()}
+
+_AXIS_SOFT_LIMIT_NAME_TO_ENUM: dict[str, str] = {
+    "invalid": "NexAxisInvalid",
+    "cmd-decel": "NexAxisValidForSpecifiedValueDecreaseStop",
+    "cmd-imm": "NexAxisValidForSpecifiedValueImmediateStop",
+    "fb-decel": "NexAxisValidForFeedbackValueDecreaseStop",
+    "fb-imm": "NexAxisValidForFeedbackValueImmediateStop",
+}
+_AXIS_SOFT_LIMIT_ENUM_TO_NAME: dict[str, str] = {v: k for k, v in _AXIS_SOFT_LIMIT_NAME_TO_ENUM.items()}
+
+_AXIS_UNIT_VALUE2_TAGS: tuple[tuple[str, str], ...] = (
+    ("NexAxisUnitsDenominatorValue2", "{unit}/rev"),
+    ("NexAxisPulseDenominatorValue2", "{unit}/pulse"),
+    ("NexAxisMaxVelocityValue2", "{unit}/s"),
+    ("NexAxisStartVelocityValue2", "{unit}/s"),
+    ("NexAxisMaxJogVelocityValue2", "{unit}/s"),
+    ("NexAxisHomingVelocityValue2", "{unit}/s"),
+    ("NexAxisHomingApproachVelocityValue2", "{unit}/s"),
+    ("NexAxisMaxAccelerationValue2", "{unit}/s^2"),
+    ("NexAxisMaxDecelerationValue2", "{unit}/s^2"),
+    ("NexAxisHomingAccelerationValue2", "{unit}/s^2"),
+    ("NexAxisPositiveSoftwareLimitValue2", "{unit}"),
+    ("NexAxisNegativeSoftwareLimitValue2", "{unit}"),
+    ("NexAxisFollowingErrorLimitValue2", "{unit}"),
+    ("NexAxisFollowingErrorAlarmLimitValue2", "{unit}"),
+    ("NexAxisModuloMAXPositionValue2", "{unit}"),
+    ("NexAxisModuloMINPositionValue2", "{unit}"),
+)
+
+
+@dataclass
+class AxisInfo:
+    name: str
+    axis_number: int
+    entity_id: str
+    xml_entry: str
+    axis_type: str
+    use_axis: str
+    output_device: str
+    unit: str
+    pulses_per_rev: str
+    travel_per_rev: str
+    max_velocity: str
+    max_jog_velocity: str
+    max_accel: str
+    max_decel: str
+    max_torque_pos: str
+    max_torque_neg: str
+    soft_limit_mode: str
+    soft_limit_pos: str
+    soft_limit_neg: str
+    homing_mode: str
+    homing_velocity: str
+    count_mode: str
+    encoder_type: str
+
+
+@dataclass
+class PouInfo:
+    name: str
+    subtype: str
+    program_id: str
+    var_table_id: str
+    body_entries: list[tuple[str, str, str]]  # (entry_path, subtype, name)
+    tasks: list[str]
+
+
 @dataclass
 class VarTable:
     entry: str          # zip entry name
@@ -140,6 +237,8 @@ class VarTable:
     text: str
     bom: bool
     vars: list[Var]
+    pou_name: str = ""  # resolved from .oem (<Entity type="Program" name="...">)
+    is_slwd: bool = False
 
 
 def _parse_vars(text: str) -> list[Var]:
@@ -194,19 +293,85 @@ class Project:
         except zipfile.BadZipFile as exc:
             raise Smc2Error(f"{path} is not a valid .smc2 (zip) archive: {exc}") from exc
         self.edited: dict[str, bytes] = {}
+        self.added: dict[str, bytes] = {}
+        self.removed: set[str] = set()
 
-    # -- variable tables -------------------------------------------------
-    def tables(self) -> list[VarTable]:
-        tables: list[VarTable] = []
+    def _iter_entries(self) -> list[tuple[str, bytes]]:
+        entries: list[tuple[str, bytes]] = []
         for info in self.infos:
             name = info.filename
-            if not name.lower().endswith(".xml"):
+            if name in self.removed:
                 continue
-            raw = self.edited.get(name, self.data[name])
+            entries.append((name, self.edited.get(name, self.data[name])))
+        for name, raw in self.added.items():
+            if name in self.removed:
+                continue
+            entries.append((name, self.edited.get(name, raw)))
+        return entries
+
+    def _oem_entry(self) -> tuple[str, bytes]:
+        for name, raw in self._iter_entries():
+            if name.lower().endswith(".oem"):
+                return name, raw
+        raise Smc2Error("No .oem project metadata entry found in archive.")
+
+    # -- .oem & variable tables ------------------------------------------
+    def _oem_var_table_to_pou(self) -> dict[str, str]:
+        """Map child ``<Entity type="Variables" id="...">`` UUIDs (lowercase) to Program names."""
+        mapping: dict[str, str] = {}
+        for info in self.infos:
+            if not info.filename.lower().endswith(".oem"):
+                continue
+            raw = self.edited.get(info.filename, self.data[info.filename])
+            try:
+                root = _safe_xml_fromstring(raw)
+            except ET.ParseError:
+                continue
+            for ent in root.iter("Entity"):
+                if ent.attrib.get("type") != "Program":
+                    continue
+                prog_name = ent.attrib.get("name", "").strip()
+                if not prog_name:
+                    continue
+                for child in ent.iter("Entity"):
+                    if child is ent:
+                        continue
+                    if child.attrib.get("type") == "Variables":
+                        vid = child.attrib.get("id", "").strip().lower()
+                        if vid:
+                            mapping[vid] = prog_name
+        return mapping
+
+    def tables(self) -> list[VarTable]:
+        id_to_pou = self._oem_var_table_to_pou()
+        tables: list[VarTable] = []
+        for name, raw in self._iter_entries():
+            if not name.lower().endswith((".xml", ".slwd")):
+                continue
             bom = raw.startswith(b"\xef\xbb\xbf")
             try:
                 text = raw.decode("utf-8-sig")
             except UnicodeDecodeError:
+                continue
+            if is_slwd_text(text) and "_EN=Variables" in text:
+                primary_group, slwd_vars = _parse_slwd_var_objects(text)
+                is_global = primary_group == "VAR_GLOBAL"
+                stem = Path(name).stem.lower()
+                pou_name = "" if is_global else id_to_pou.get(stem, "")
+                tables.append(
+                    VarTable(
+                        name,
+                        primary_group,
+                        is_global,
+                        text,
+                        bom,
+                        slwd_vars,
+                        pou_name=pou_name,
+                        is_slwd=True,
+                    )
+                )
+                continue
+            if not name.lower().endswith(".xml"):
                 continue
             m = GROUP_RE.search(text)
             if not m or "<VariableGroup" not in text[:2000]:
@@ -214,7 +379,10 @@ class Project:
             group = m.group(1)
             if group not in ("VAR_GLOBAL", "VAR"):
                 continue
-            tables.append(VarTable(name, group, group == "VAR_GLOBAL", text, bom, _parse_vars(text)))
+            is_global = group == "VAR_GLOBAL"
+            stem = Path(name).stem.lower()
+            pou_name = "" if is_global else id_to_pou.get(stem, "")
+            tables.append(VarTable(name, group, is_global, text, bom, _parse_vars(text), pou_name=pou_name))
         return tables
 
     def global_table(self) -> VarTable:
@@ -226,12 +394,179 @@ class Project:
     def local_tables(self) -> list[VarTable]:
         return [t for t in self.tables() if not t.is_global]
 
+    def pou_var_table(self, pou_name: str) -> VarTable:
+        """Resolve a POU local variable table by Program name from ``.oem`` (with stem fallback)."""
+        target = pou_name.strip().lower()
+        ltables = self.local_tables()
+        if not ltables:
+            raise Smc2Error("No POU local variable table found in archive.")
+        for tbl in ltables:
+            if tbl.pou_name and tbl.pou_name.lower() == target:
+                return tbl
+        # Graceful fallback when .oem is absent (or user supplies the entry filename stem).
+        for tbl in ltables:
+            if Path(tbl.entry).stem.lower() == target:
+                return tbl
+        available = [t.pou_name or Path(t.entry).stem for t in ltables]
+        raise Smc2Error(
+            f"POU variable table for '{pou_name}' not found. Available: {', '.join(available)}."
+        )
+
+    def pous(self) -> list[PouInfo]:
+        """Return structured Program POU metadata resolved from ``.oem``."""
+        all_entries = self._iter_entries()
+        xml_by_stem = {
+            name.rsplit("/", 1)[-1].rsplit(".", 1)[0].lower(): name
+            for name, _raw in all_entries
+            if name.lower().endswith(".xml")
+        }
+        tasks_by_pou: dict[str, list[str]] = {}
+        pous: list[PouInfo] = []
+
+        for name, raw in all_entries:
+            if not name.lower().endswith(".oem"):
+                continue
+            try:
+                root = _safe_xml_fromstring(raw)
+            except ET.ParseError:
+                continue
+
+            for ent in root.iter("Entity"):
+                if ent.attrib.get("type") == "NexTask":
+                    task_name = ent.attrib.get("name", "").strip()
+                    if not task_name:
+                        continue
+                    for child in ent.iter("Entity"):
+                        if child is ent:
+                            continue
+                        if child.attrib.get("type") == "NexAssociatedProgram":
+                            assoc_name = child.attrib.get("name", "").strip()
+                            if assoc_name:
+                                bucket = tasks_by_pou.setdefault(assoc_name.lower(), [])
+                                if task_name not in bucket:
+                                    bucket.append(task_name)
+
+            for ent in root.iter("Entity"):
+                if ent.attrib.get("type") != "Program":
+                    continue
+                prog_name = ent.attrib.get("name", "").strip()
+                if not prog_name:
+                    continue
+                var_table_id = ""
+                body_entries: list[tuple[str, str, str]] = []
+                for child in ent.iter("Entity"):
+                    if child is ent:
+                        continue
+                    ctype = child.attrib.get("type", "")
+                    if ctype == "Variables" and not var_table_id:
+                        var_table_id = child.attrib.get("id", "").strip()
+                    elif ctype == "PouBody":
+                        bid = child.attrib.get("id", "").strip()
+                        entry_path = xml_by_stem.get(bid.lower(), "")
+                        body_entries.append(
+                            (entry_path, child.attrib.get("subtype", ""), child.attrib.get("name", ""))
+                        )
+                pous.append(
+                    PouInfo(
+                        name=prog_name,
+                        subtype=ent.attrib.get("subtype", ""),
+                        program_id=ent.attrib.get("id", "").strip(),
+                        var_table_id=var_table_id,
+                        body_entries=body_entries,
+                        tasks=[],
+                    )
+                )
+
+        for pou in pous:
+            pou.tasks = list(tasks_by_pou.get(pou.name.lower(), []))
+        return pous
+
+    def axes(self) -> list[AxisInfo]:
+        """Return structured axis settings metadata resolved from ``.oem`` and axis XMLs."""
+        all_entries = dict(self._iter_entries())
+        out: list[AxisInfo] = []
+
+        for name, raw in all_entries.items():
+            if not name.lower().endswith(".oem"):
+                continue
+            oem_dir = name.rsplit("/", 1)[0] if "/" in name else ""
+            try:
+                root = _safe_xml_fromstring(raw)
+            except ET.ParseError:
+                continue
+            for root_ent in root.iter("Entity"):
+                if root_ent.attrib.get("type") != "AxesRootEntity":
+                    continue
+                for ent in root_ent.iter("Entity"):
+                    if ent.attrib.get("type") != "AxisSettingEntity":
+                        continue
+                    ax_name = ent.attrib.get("name", "").strip()
+                    ax_id = ent.attrib.get("id", "").strip()
+                    if not ax_name or not ax_id:
+                        continue
+                    ax_xml_entry = f"{oem_dir}/{ax_id}.xml" if oem_dir else f"{ax_id}.xml"
+                    ax_vals: dict[str, str] = {}
+                    ax_raw = all_entries.get(ax_xml_entry)
+                    if ax_raw is not None:
+                        try:
+                            ax_root = _safe_xml_fromstring(ax_raw)
+                            for el in ax_root.iter():
+                                tag = el.tag.rsplit("}", 1)[-1]
+                                cv = el.findtext("CurrentValue")
+                                if cv is not None:
+                                    ax_vals[tag] = cv.strip()
+                        except ET.ParseError:
+                            pass
+                    try:
+                        ax_num = int(ax_vals.get("NexAxisAxisNumber", "0") or "0")
+                    except ValueError:
+                        ax_num = 0
+                    unit_raw = ax_vals.get("NexAxisUnitsConversion") or ax_vals.get("NexAxisUnit", "")
+                    unit = _AXIS_UNIT_ENUM_TO_NAME.get(unit_raw, unit_raw)
+                    axis_type_raw = ax_vals.get("NexAxisAxisType", "")
+                    use_axis_raw = ax_vals.get("NexAxisUseAxis", "")
+                    soft_raw = ax_vals.get("NexAxisSoftwareLimitMode", "")
+                    count_raw = ax_vals.get("NexAxisCountMode", "")
+                    out.append(
+                        AxisInfo(
+                            name=ax_name,
+                            axis_number=ax_num,
+                            entity_id=ax_id,
+                            xml_entry=ax_xml_entry,
+                            axis_type=_AXIS_TYPE_ENUM_TO_NAME.get(axis_type_raw, axis_type_raw),
+                            use_axis=_AXIS_USE_ENUM_TO_NAME.get(use_axis_raw, use_axis_raw),
+                            output_device=ax_vals.get("NexAxisOutputDevice1", ""),
+                            unit=unit,
+                            pulses_per_rev=ax_vals.get("NexAxisUnitsNumerator", ""),
+                            travel_per_rev=ax_vals.get("NexAxisUnitsDenominator", ""),
+                            max_velocity=ax_vals.get("NexAxisMaxVelocity", ""),
+                            max_jog_velocity=ax_vals.get("NexAxisMaxJogVelocity", ""),
+                            max_accel=ax_vals.get("NexAxisMaxAcceleration", ""),
+                            max_decel=ax_vals.get("NexAxisMaxDeceleration", ""),
+                            max_torque_pos=ax_vals.get("NexAxisMaxPositiveTorqueLimit", ""),
+                            max_torque_neg=ax_vals.get("NexAxisMaxNegativeTorqueLimit", ""),
+                            soft_limit_mode=_AXIS_SOFT_LIMIT_ENUM_TO_NAME.get(soft_raw, soft_raw),
+                            soft_limit_pos=ax_vals.get("NexAxisPositiveSoftwareLimit", ""),
+                            soft_limit_neg=ax_vals.get("NexAxisNegativeSoftwareLimit", ""),
+                            homing_mode=ax_vals.get("NexAxisHomingMode", ""),
+                            homing_velocity=ax_vals.get("NexAxisHomingVelocity", ""),
+                            count_mode=_AXIS_COUNT_MODE_ENUM_TO_NAME.get(count_raw, count_raw),
+                            encoder_type=ax_vals.get("NexAxisEncoderTypes") or ax_vals.get("NexAxisEncoderType", ""),
+                        )
+                    )
+        return out
+
     def _store(self, table: VarTable, text: str) -> None:
-        try:
-            _safe_xml_fromstring(text.encode("utf-8"))
-        except ET.ParseError as exc:
-            raise Smc2Error(f"Refusing to write malformed XML for {table.entry}: {exc}") from exc
-        self.edited[table.entry] = (b"\xef\xbb\xbf" if table.bom else b"") + text.encode("utf-8")
+        if not table.is_slwd:
+            try:
+                _safe_xml_fromstring(text.encode("utf-8"))
+            except ET.ParseError as exc:
+                raise Smc2Error(f"Refusing to write malformed XML for {table.entry}: {exc}") from exc
+        payload = (b"\xef\xbb\xbf" if table.bom else b"") + text.encode("utf-8")
+        if table.entry in self.added:
+            self.added[table.entry] = payload
+        else:
+            self.edited[table.entry] = payload
 
     def save(self, out: Path, force: bool = False) -> None:
         if out.resolve() == self.path.resolve():
@@ -242,12 +577,22 @@ class Project:
             raise Smc2Error("Output file must end with .smc2")
         tmp = out.with_suffix(".smc2.tmp")
         with zipfile.ZipFile(tmp, "w") as zf:
+            existing_names: set[str] = set()
             for info in self.infos:
+                if info.filename in self.removed:
+                    continue
+                existing_names.add(info.filename)
                 zi = zipfile.ZipInfo(info.filename, info.date_time)
                 zi.compress_type = info.compress_type
                 zi.external_attr = info.external_attr
                 zi.create_system = info.create_system
                 zf.writestr(zi, self.edited.get(info.filename, self.data[info.filename]))
+            for name, raw in self.added.items():
+                if name in self.removed or name in existing_names:
+                    continue
+                zi = zipfile.ZipInfo(name)
+                zi.compress_type = zipfile.ZIP_DEFLATED
+                zf.writestr(zi, self.edited.get(name, raw))
         problems = verify_archive(tmp)
         if problems:
             tmp.unlink(missing_ok=True)
@@ -381,11 +726,86 @@ def _publication_xml(tsv_value: str, publish_value: str) -> str:
 # ---------------------------------------------------------------------------
 # operations
 # ---------------------------------------------------------------------------
-def op_publish(proj: Project, names: list[str], publish_value: str) -> list[str]:
+def op_unpublish(proj: Project, names: list[str]) -> list[str]:
+    """Set ``NetworkPublication="NoPublication"`` on named global variables (XML or ``[SLWD]``)."""
+    if not names:
+        raise Smc2Error("At least one variable name is required.")
+    for n in names:
+        if n.startswith("_"):
+            raise Smc2Error(f"Refusing to unpublish system variable '{n}'.")
+
+    wanted = {n.lower() for n in names}
+    if not any(not t.is_slwd for t in proj.tables()):
+        slwd = _resolve_slwd_table(proj, "global", None)
+        g_rows = {
+            r["Name"].lower(): r
+            for r in parse_slwd_variables(slwd["text"])
+            if r["Group"] == "VAR_GLOBAL"
+        }
+        missing = wanted - set(g_rows)
+        if missing:
+            raise Smc2Error("Not found in global variables: " + ", ".join(sorted(missing)))
+        updates = [
+            {
+                "Name": g_rows[k]["Name"],
+                "Data Type": g_rows[k]["Data Type"],
+                "Initial Value": g_rows[k].get("Initial Value", ""),
+                "Network Publish": "NoPublication",
+                "Comment": g_rows[k].get("Comment", ""),
+            }
+            for k in sorted(wanted)
+        ]
+        patched = patch_slwd_variables(slwd["text"], "VAR_GLOBAL", updates, update=True)
+        _store_slwd(proj, slwd["entry"], patched, slwd["bom"])
+        return [f"unpublished {g_rows[k]['Name']}" for k in sorted(wanted)]
+
     table = proj.global_table()
     text = table.text
     log: list[str] = []
+    found: set[str] = set()
+    for var in reversed(table.vars):
+        if var.name.lower() in wanted:
+            if var.is_system:
+                raise Smc2Error(f"Refusing to unpublish system variable '{var.name}'.")
+            found.add(var.name.lower())
+            elem = text[var.span[0]: var.span[1]]
+            new = _set_attrs(elem, NetworkPublication="NoPublication")
+            text = text[: var.span[0]] + new + text[var.span[1]:]
+            log.append(f"unpublished {var.name}")
+    missing = wanted - found
+    if missing:
+        raise Smc2Error("Not found in global variables: " + ", ".join(sorted(missing)))
+    proj._store(table, text)
+    return log
+
+
+def op_publish(proj: Project, names: list[str], publish_value: str) -> list[str]:
+    table = proj.global_table()
     wanted = {n.lower() for n in names}
+    if table.is_slwd:
+        g_rows = {
+            r["Name"].lower(): r
+            for r in parse_slwd_variables(table.text)
+            if r["Group"] == "VAR_GLOBAL"
+        }
+        missing = wanted - set(g_rows)
+        if missing:
+            raise Smc2Error("Not found in global variables: " + ", ".join(sorted(missing)))
+        updates = [
+            {
+                "Name": g_rows[k]["Name"],
+                "Data Type": g_rows[k]["Data Type"],
+                "Initial Value": g_rows[k].get("Initial Value", ""),
+                "Network Publish": publish_value,
+                "Comment": g_rows[k].get("Comment", ""),
+            }
+            for k in sorted(wanted)
+        ]
+        patched = patch_slwd_variables(table.text, "VAR_GLOBAL", updates, update=True)
+        proj._store(table, patched)
+        return [f"published {g_rows[k]['Name']}" for k in sorted(wanted)]
+    text = table.text
+    log: list[str] = []
     found: set[str] = set()
     for var in reversed(table.vars):  # edit back-to-front so spans stay valid
         if var.name.lower() in wanted:
@@ -586,6 +1006,7 @@ def op_sync(
     publish_value: str,
     *,
     scope: str = "global",
+    pou: str | None = None,
 ) -> list[str]:
     if scope not in ("global", "external", "all"):
         raise Smc2Error(f"Invalid sync scope '{scope}' (expected global, external, or all).")
@@ -594,8 +1015,9 @@ def op_sync(
     if scope in ("global", "all"):
         log.extend(_op_sync_global(proj, rows, publish_value))
     if scope in ("external", "all"):
+        local_entry = proj.pou_var_table(pou).entry if pou else None
         row_names = {r["Name"] for r in rows if r.get("Name")}
-        log.extend(_sync_var_external(proj, row_names))
+        log.extend(_sync_var_external(proj, row_names, local_entry=local_entry))
     return log
 
 
@@ -823,7 +1245,10 @@ class LadderBuilder:
     - ``<ReduceSizeFormat />`` one-way edge serialization + back-reference stubs.
     """
 
-    def __init__(self, *, guid_prefix: str = "4cf346b7-0d54-4783-8f41-8d830000", start_id: int = 0x6001) -> None:
+    def __init__(self, *, guid_prefix: str | None = None, start_id: int = 0x6001) -> None:
+        if guid_prefix is None:
+            hx = uuid.uuid4().hex
+            guid_prefix = f"{hx[:8]}-{hx[8:12]}-{hx[12:16]}-{hx[16:20]}-{hx[20:28]}"
         self._guid_prefix = guid_prefix
         self._next_id = start_id
         self._first_empty_comment_used = False
@@ -1181,23 +1606,28 @@ class LadderBuilder:
             elements.append(self._var_element_xml(vid, var_name, cp))
 
         # 5. FunctionBlockElement ConnectionPoints (all stubs in exact pin order)
-        # In all Motion Control FBs, Axis is input[0] and output[0], PowerPin is input[1] and output[1].
+        # Motion Control FBs place Axis (IN_OUT _sAXIS_REF) at index 0 and PowerPin at index 1;
+        # standard IEC FBs (e.g. TON, CTU) place PowerPin (In/Q) at index 0.
         fb_cps: list[str] = []
-        if in_var_ids:
+        if in_var_ids and norm_in_pins[0][3]:
             fb_cps.append(self._stub_cp(in_var_ids[0]))
             fb_cps.append(self._stub_cp(contact_ids[-1]))
             for vid in in_var_ids[1:]:
                 fb_cps.append(self._stub_cp(vid))
         else:
             fb_cps.append(self._stub_cp(contact_ids[-1]))
+            for vid in in_var_ids:
+                fb_cps.append(self._stub_cp(vid))
 
-        if out_var_ids:
+        if out_var_ids and norm_out_pins[0][3]:
             fb_cps.append(self._stub_cp(out_var_ids[0]))
             fb_cps.append(self._stub_cp(coil_id))
             for vid in out_var_ids[1:]:
                 fb_cps.append(self._stub_cp(vid))
         else:
             fb_cps.append(self._stub_cp(coil_id))
+            for vid in out_var_ids:
+                fb_cps.append(self._stub_cp(vid))
 
         elements.append(
             f'<DiagramElement i:type="FunctionBlockElement">{self._empty_comment()}'
@@ -1348,10 +1778,10 @@ class LadderBuilder:
             raise Smc2Error("add_parallel_or_rung requires at least 2 non-empty branches.")
 
         rung_id = self.next_guid()
-        conn_id = self.next_guid()
         coil_id = self.next_guid()
         left_id = self.next_guid()
         right_id = self.next_guid()
+        conn_id = self.next_guid()
 
         norm_branches = [[_normalize_contact(c) for c in b] for b in branches]
         branch_ids = [[self.next_guid() for _ in b] for b in norm_branches]
@@ -1381,23 +1811,28 @@ class LadderBuilder:
                     self._contact_xml(cid, var_name, nc=nc, pos_edge=pos_edge, in_cp=in_cp, out_cp=out_cp)
                 )
 
-        # Connection junction: N branch input stubs + 1 output edge to post_ids[0] or coil_id
+        # Match real Sysmac Studio v1.30 XML (parallel sample.smc2):
+        # Connection holds STUBs only, downstream element owns the incoming EDGE (src=conn_id),
+        # and Connection is serialized after RightPowerRail.
         conn_out_target = post_ids[0] if post_ids else coil_id
-        conn_cps = "".join(self._stub_cp(b_ids[-1]) for b_ids in branch_ids) + self._edge_cp(
-            is_input_cp=False,
-            target_xml=self._ref_node("Target", conn_out_target, is_input_conn=True),
-        )
-        n_edges += 1
-        elements.append(
+        conn_cps = "".join(self._stub_cp(b_ids[-1]) for b_ids in branch_ids) + self._stub_cp(conn_out_target)
+        conn_xml = (
             f'<DiagramElement i:type="Connection">{self._empty_comment()}'
             f"<Id>{conn_id}</Id>"
             f'<ConnectionPoints z:Size="{len(branch_ids) + 1}">{conn_cps}</ConnectionPoints>'
+            f"<Name />"
             f"</DiagramElement>"
         )
 
         for idx, ((var_name, nc, pos_edge), cid) in enumerate(zip(norm_post, post_ids)):
-            prev_id = conn_id if idx == 0 else post_ids[idx - 1]
-            in_cp = self._stub_cp(prev_id)
+            if idx == 0:
+                in_cp = self._edge_cp(
+                    is_input_cp=True,
+                    source_xml=self._ref_node("Source", conn_id, is_input_conn=False),
+                )
+                n_edges += 1
+            else:
+                in_cp = self._stub_cp(post_ids[idx - 1])
             next_id = post_ids[idx + 1] if idx + 1 < len(post_ids) else coil_id
             out_cp = self._edge_cp(
                 is_input_cp=False,
@@ -1408,8 +1843,14 @@ class LadderBuilder:
                 self._contact_xml(cid, var_name, nc=nc, pos_edge=pos_edge, in_cp=in_cp, out_cp=out_cp)
             )
 
-        coil_prev = post_ids[-1] if post_ids else conn_id
-        coil_in_cp = self._stub_cp(coil_prev)
+        if post_ids:
+            coil_in_cp = self._stub_cp(post_ids[-1])
+        else:
+            coil_in_cp = self._edge_cp(
+                is_input_cp=True,
+                source_xml=self._ref_node("Source", conn_id, is_input_conn=False),
+            )
+            n_edges += 1
         coil_out_cp = self._edge_cp(
             is_input_cp=False,
             target_xml=self._ref_node("Target", right_id, is_input_conn=True),
@@ -1427,8 +1868,9 @@ class LadderBuilder:
             )
         )
 
-        # LeftPowerRail connects to first contact of each branch
-        left_cps = "".join(self._stub_cp(b_ids[0]) for b_ids in branch_ids)
+        # LeftPowerRail lists branch first-contact stubs in reverse order (verified against Sysmac Studio v1.30
+        # parallel sample.smc2 and F7_Val_LD_Only_7.smc2).
+        left_cps = "".join(self._stub_cp(b_ids[0]) for b_ids in reversed(branch_ids))
         elements.append(
             f'<DiagramElement i:type="LeftPowerRail">{self._empty_comment()}'
             f"<Id>{left_id}</Id>"
@@ -1443,6 +1885,7 @@ class LadderBuilder:
             f"<Name />"
             f"</DiagramElement>"
         )
+        elements.append(conn_xml)
         self._wrap_rung(rung_id, comment, elements, n_edges, height=max(81.4, 42.0 * len(branch_ids)))
 
     def to_xml(self) -> str:
@@ -1674,35 +2117,203 @@ def is_slwd_text(text: str) -> bool:
     return text.lstrip().startswith("[SLWD ")
 
 
-def parse_slwd_variables(text: str) -> list[dict[str, str]]:
-    """Parse ``[SLWD version=1.0]`` tab-separated variable tables (``+GN=...``)."""
-    current_group = ""
-    out: list[dict[str, str]] = []
+def _slwd_uses_kv_syntax(text: str) -> bool:
     for line in text.splitlines():
-        if line.startswith("+GN="):
-            current_group = line[4:].split("\t", 1)[0].strip()
-            continue
-        if not line or line.startswith(("[", "_", "+", ";")):
-            continue
-        cols = line.split("\t")
-        if len(cols) >= 2 and cols[0].strip():
-            out.append(
-                {
-                    "Name": cols[0].strip(),
-                    "Data Type": cols[1].strip(),
-                    "Initial Value": cols[2].strip() if len(cols) > 2 else "",
-                    "Network Publish": cols[6].strip() if len(cols) > 6 else "NoPublication",
-                    "Group": current_group,
-                }
-            )
+        if line.startswith("++") and "\tN=" in line:
+            return True
+        if line.startswith("+GN=") and "GVT=" in line:
+            return True
+    return False
+
+
+def _parse_slwd_kv_line(line: str) -> dict[str, str]:
+    tokens = line[2:].split("\t") if line.startswith("++") else line.split("\t")
+    out: dict[str, str] = {}
+    for tok in tokens:
+        if "=" in tok:
+            k, v = tok.split("=", 1)
+            out[k.strip()] = v.strip()
     return out
 
 
-def patch_slwd_variables(text: str, group_name: str, vars_to_add: list[dict[str, str]]) -> str:
-    """Append missing variables into ``+GN=<group_name>`` of an ``[SLWD version=1.0]`` file."""
+def _parse_slwd_var_objects(text: str) -> tuple[str, list[Var]]:
+    """Parse an ``[SLWD version=1.0]`` table into ``(primary_group, list[Var])``."""
+    current_group = ""
+    groups_seen: list[str] = []
+    out: list[Var] = []
+    pos = 0
+    for raw_line in text.splitlines(keepends=True):
+        line = raw_line.rstrip("\r\n")
+        span = (pos, pos + len(line))
+        pos += len(raw_line)
+        if line.startswith("+GN="):
+            current_group = line[4:].split("\t", 1)[0].strip()
+            if current_group and current_group not in groups_seen:
+                groups_seen.append(current_group)
+            continue
+        if not line or line.startswith(("[", "_", "+", ";")) and not line.startswith("++"):
+            continue
+        if line.startswith("++"):
+            kv = _parse_slwd_kv_line(line)
+            name = kv.get("N", "")
+            dtype = kv.get("D", "")
+            if not name or not dtype:
+                continue
+            grp = kv.get("G") or current_group
+            pub = kv.get("NP") or kv.get("NPub") or "NoPublication"
+            init = kv.get("IV", "")
+            comment = kv.get("Com", "")
+            is_ro = kv.get("RO", "") in ("1", "true", "TRUE")
+            is_const = kv.get("Const", "") in ("1", "true", "TRUE")
+            is_ret = kv.get("R", kv.get("Ret", "")) in ("1", "true", "TRUE")
+            attrs: dict[str, str] = {
+                "Name": name,
+                "DataTypeName": dtype,
+                "Address": kv.get("AT", ""),
+                "InitialValue": init,
+                "Comment": comment,
+                "NetworkPublication": pub,
+                "IsReadOnly": str(is_ro).lower(),
+                "IsConstant": str(is_const).lower(),
+                "Retained": str(is_ret).lower(),
+                "Id": kv.get("Id", ""),
+                "Group": grp,
+            }
+            out.append(
+                Var(
+                    name=name,
+                    data_type=dtype,
+                    publication=pub,
+                    group=grp,
+                    initial=init,
+                    comment=comment,
+                    is_system=name.startswith("_"),
+                    span=span,
+                    attrs=attrs,
+                )
+            )
+            continue
+        cols = line.split("\t")
+        if len(cols) >= 2 and cols[0].strip():
+            name = cols[0].strip()
+            dtype = cols[1].strip()
+            init = cols[2].strip() if len(cols) > 2 else ""
+            pub = cols[6].strip() if len(cols) > 6 and cols[6].strip() else "NoPublication"
+            comment = cols[7].strip() if len(cols) > 7 else ""
+            attrs = {
+                "Name": name,
+                "DataTypeName": dtype,
+                "InitialValue": init,
+                "Comment": comment,
+                "NetworkPublication": pub,
+                "Group": current_group,
+            }
+            out.append(
+                Var(
+                    name=name,
+                    data_type=dtype,
+                    publication=pub,
+                    group=current_group,
+                    initial=init,
+                    comment=comment,
+                    is_system=name.startswith("_"),
+                    span=span,
+                    attrs=attrs,
+                )
+            )
+    primary_group = "VAR_GLOBAL" if "VAR_GLOBAL" in groups_seen else (groups_seen[0] if groups_seen else "VAR")
+    return primary_group, out
+
+
+def parse_slwd_variables(text: str) -> list[dict[str, str]]:
+    """Parse ``[SLWD version=1.0]`` variable tables (both ``++D=...`` KV and legacy TSV rows)."""
+    _primary, vars_list = _parse_slwd_var_objects(text)
+    return [
+        {
+            "Name": v.name,
+            "Data Type": v.data_type,
+            "Initial Value": v.initial,
+            "Network Publish": v.publication,
+            "Comment": v.comment,
+            "Group": v.group,
+        }
+        for v in vars_list
+    ]
+
+
+def patch_slwd_variables(
+    text: str,
+    group_name: str,
+    vars_to_add: list[dict[str, str]],
+    *,
+    update: bool = False,
+) -> str:
+    """Append (or update when ``update=True``) variables in ``+GN=<group_name>`` of an ``[SLWD version=1.0]`` file."""
     existing = {v["Name"].lower() for v in parse_slwd_variables(text)}
     lines = text.splitlines()
     nl = "\r\n" if "\r\n" in text else "\n"
+    use_kv = _slwd_uses_kv_syntax(text)
+
+    def _format_slwd_row(row: dict[str, str]) -> str:
+        name = row["Name"]
+        dtype = row["Data Type"]
+        init = row.get("Initial Value", "")
+        pub = row.get("Network Publish", "NoPublication")
+        comment = row.get("Comment", "")
+        if use_kv:
+            parts = [f"++D={dtype}", f"N={name}"]
+            if row.get("Address"):
+                parts.append(f"AT={row['Address']}")
+            if init:
+                parts.append(f"IV={init}")
+            if row.get("ReadOnly"):
+                parts.append("RO=1")
+            if row.get("Constant"):
+                parts.append("Const=1")
+            if pub and pub != "NoPublication":
+                parts.append(f"NP={pub}")
+            if comment:
+                parts.append(f"Com={comment}")
+            parts.append(f"G={group_name}")
+            return "\t".join(parts)
+        return f"{name}\t{dtype}\t{init}\t\tFALSE\tFALSE\t{pub}\t{comment}"
+
+    rows_by_lower = {r["Name"].lower(): r for r in vars_to_add}
+    if update:
+        current_group = ""
+        for idx, ln in enumerate(lines):
+            if ln.startswith("+GN="):
+                current_group = ln[4:].split("\t", 1)[0].strip()
+                continue
+            if not ln or (ln.startswith(("[", "_", "+", ";")) and not ln.startswith("++")):
+                continue
+            if current_group != group_name:
+                continue
+            if ln.startswith("++"):
+                kv = _parse_slwd_kv_line(ln)
+                key = kv.get("N", "").lower()
+                if key in rows_by_lower:
+                    row = rows_by_lower[key]
+                    merged = dict(row)
+                    merged.setdefault("Address", kv.get("AT", ""))
+                    if kv.get("RO") == "1":
+                        merged["ReadOnly"] = True
+                    if kv.get("Const") == "1":
+                        merged["Constant"] = True
+                    lines[idx] = _format_slwd_row(merged)
+                continue
+            cols = ln.split("\t")
+            key = cols[0].strip().lower()
+            if key in rows_by_lower:
+                row = rows_by_lower[key]
+                while len(cols) < 8:
+                    cols.append("")
+                cols[0] = row["Name"]
+                cols[1] = row["Data Type"]
+                cols[2] = row.get("Initial Value", "")
+                cols[6] = row.get("Network Publish", "NoPublication")
+                cols[7] = row.get("Comment", "")
+                lines[idx] = "\t".join(cols)
 
     new_lines: list[str] = []
     for row in vars_to_add:
@@ -1710,25 +2321,21 @@ def patch_slwd_variables(text: str, group_name: str, vars_to_add: list[dict[str,
         if name.lower() in existing:
             continue
         existing.add(name.lower())
-        dtype = row["Data Type"]
-        init = row.get("Initial Value", "")
-        pub = row.get("Network Publish", "NoPublication")
-        comment = row.get("Comment", "")
-        new_lines.append(f"{name}\t{dtype}\t{init}\t\tFALSE\tFALSE\t{pub}\t{comment}")
+        new_lines.append(_format_slwd_row(row))
 
     if not new_lines:
-        return text
+        return nl.join(lines) + nl if update else text
 
     target_hdr = f"+GN={group_name}"
     insert_idx: int | None = None
     in_group = False
     for idx, ln in enumerate(lines):
-        if ln.startswith(target_hdr):
+        if ln.startswith("+GN=") and ln[4:].split("\t", 1)[0].strip() == group_name:
             in_group = True
             insert_idx = idx + 1
             continue
         if in_group:
-            if ln.startswith("+GN=") or ln.startswith("_EN="):
+            if (ln.startswith("+GN=") or ln.startswith("_EN=")) and not ln.startswith("++"):
                 insert_idx = idx
                 break
             insert_idx = idx + 1
@@ -1739,6 +2346,42 @@ def patch_slwd_variables(text: str, group_name: str, vars_to_add: list[dict[str,
     else:
         lines = lines[:insert_idx] + new_lines + lines[insert_idx:]
     return nl.join(lines) + nl
+
+
+def remove_slwd_variables(
+    text: str,
+    group_name: str,
+    names_to_remove: set[str],
+) -> tuple[str, list[str]]:
+    """Remove matching variables from ``+GN=<group_name>`` of an ``[SLWD version=1.0]`` file."""
+    wanted = {n.lower() for n in names_to_remove}
+    lines = text.splitlines()
+    nl = "\r\n" if "\r\n" in text else "\n"
+    current_group = ""
+    kept: list[str] = []
+    removed: list[str] = []
+    for ln in lines:
+        if ln.startswith("+GN="):
+            current_group = ln[4:].split("\t", 1)[0].strip()
+            kept.append(ln)
+            continue
+        if current_group == group_name and ln:
+            if ln.startswith("++"):
+                kv = _parse_slwd_kv_line(ln)
+                var_name = kv.get("N", "")
+                if var_name.lower() in wanted:
+                    removed.append(var_name)
+                    continue
+            elif not ln.startswith(("[", "_", "+", ";")):
+                cols = ln.split("\t")
+                var_name = cols[0].strip()
+                if var_name.lower() in wanted:
+                    removed.append(var_name)
+                    continue
+        kept.append(ln)
+    if not removed:
+        return text, removed
+    return nl.join(kept) + nl, removed
 
 
 def _update_section_mc_mcr(proj: Project, *, using_mc_mcr: bool = False) -> list[str]:
@@ -2642,7 +3285,7 @@ def op_build_ladder(
                 }
             )
 
-    has_xml_tables = any(t.is_global for t in proj.tables())
+    has_xml_tables = any(t.is_global and not t.is_slwd for t in proj.tables())
     if has_xml_tables and template in ("servo", "3wire-servo"):
         global_vars = {v.name: v for t in proj.tables() if t.is_global for v in t.vars}
         if axis_name not in global_vars:
@@ -3023,6 +3666,131 @@ def audit_project(
                 "detail": "No EtherCAT servo drive detected in .smc2.",
             }
         )
+
+    # 6. POU Task Assignment & same-task MC_Axis* overlap (F7 Warning 64 / dual-owner check)
+    pous = proj.pous()
+    if pous:
+        unassigned_pous = [p.name for p in pous if not p.tasks]
+        task_axis_owners: dict[str, dict[str, list[str]]] = {}
+        for p in pous:
+            if not p.tasks:
+                continue
+            axes_used: set[str] = set()
+            for entry_path, _bsub, _bname in p.body_entries:
+                if not entry_path or entry_path not in proj.data:
+                    continue
+                raw_b = proj.data[entry_path]
+                txt_b = raw_b.decode("utf-8-sig", errors="ignore")
+                if "<LadderDiagram" in txt_b:
+                    try:
+                        b_root = _safe_xml_fromstring(raw_b)
+                    except ET.ParseError:
+                        continue
+                    for el in b_root.findall(".//Variable"):
+                        val = (el.text or "").strip()
+                        if val:
+                            base = val.split(".", 1)[0].split("[", 1)[0].strip()
+                            if re.fullmatch(r"MC_Axis\w*", base):
+                                axes_used.add(base)
+                elif "<StructuredText" in txt_b or "<Text>" in txt_b:
+                    st_txt = ""
+                    try:
+                        b_root = _safe_xml_fromstring(raw_b)
+                        st_txt = "\n".join(
+                            el.text for el in b_root.iter() if el.tag.rsplit("}", 1)[-1] == "Text" and el.text
+                        )
+                    except ET.ParseError:
+                        st_txt = txt_b
+                    cleaned_st = re.sub(r"\(\*.*?\*\)", " ", st_txt, flags=re.DOTALL)
+                    cleaned_st = re.sub(r"//.*", " ", cleaned_st)
+                    axes_used.update(re.findall(r"\bMC_Axis\w*\b", cleaned_st))
+                elif txt_b.lstrip().startswith(('{"CMT"', '{"CLs"')):
+                    axes_used.update(re.findall(r"\bMC_Axis\w*\b", txt_b))
+            for tname in p.tasks:
+                by_axis = task_axis_owners.setdefault(tname, {})
+                for ax in axes_used:
+                    owners = by_axis.setdefault(ax, [])
+                    if p.name not in owners:
+                        owners.append(p.name)
+
+        axis_conflicts = [
+            f"task '{tname}': {ax} referenced by {', '.join(owners)}"
+            for tname, by_axis in sorted(task_axis_owners.items())
+            for ax, owners in sorted(by_axis.items())
+            if len(owners) > 1
+        ]
+        task_issues: list[str] = []
+        if unassigned_pous:
+            task_issues.append(f"unassigned POU(s): {', '.join(unassigned_pous)} (Sysmac F7 Warning 64)")
+        task_issues.extend(axis_conflicts)
+        results.append(
+            {
+                "check": "POU Task Assignment",
+                "status": "PASS" if not task_issues else "WARN",
+                "detail": "All Program POUs assigned to tasks without same-task MC_Axis* overlap."
+                if not task_issues
+                else "; ".join(task_issues),
+            }
+        )
+
+    # 7. ST W502 4-parameter CheckReal syntax check
+    st_scanned = 0
+    bad_checkreal: list[str] = []
+    for info in proj.infos:
+        if not info.filename.lower().endswith(".xml"):
+            continue
+        raw_b = proj.data[info.filename]
+        txt_b = raw_b.decode("utf-8-sig", errors="ignore")
+        if "<StructuredText" not in txt_b and "<Text>" not in txt_b:
+            continue
+        st_bodies: list[str] = []
+        try:
+            st_root = _safe_xml_fromstring(raw_b)
+            for el in st_root.iter():
+                if el.tag.rsplit("}", 1)[-1] == "Text" and el.text:
+                    st_bodies.append(el.text)
+        except ET.ParseError:
+            continue
+        if not st_bodies:
+            continue
+        st_scanned += 1
+        short_name = Path(info.filename).name
+        for body in st_bodies:
+            cleaned = re.sub(r"\(\*.*?\*\)", " ", body, flags=re.DOTALL)
+            cleaned = re.sub(r"//.*", " ", cleaned)
+            for m in re.finditer(r"\bCheckReal\s*\(", cleaned, re.IGNORECASE):
+                depth = 1
+                pos = m.end()
+                while pos < len(cleaned) and depth > 0:
+                    ch = cleaned[pos]
+                    if ch == "(":
+                        depth += 1
+                    elif ch == ")":
+                        depth -= 1
+                    pos += 1
+                args_text = cleaned[m.end(): pos - 1]
+                missing_pins = [
+                    pin
+                    for pin in ("Nan", "PosInfinite", "NegInfinite")
+                    if not re.search(rf"\b{pin}\s*=>", args_text, re.IGNORECASE)
+                ]
+                if missing_pins:
+                    bad_checkreal.append(
+                        f"{short_name}: CheckReal(...) missing {', '.join(missing_pins)}"
+                    )
+                    break
+
+    if st_scanned > 0:
+        results.append(
+            {
+                "check": "ST W502 CheckReal Syntax",
+                "status": "PASS" if not bad_checkreal else "WARN",
+                "detail": "All CheckReal(...) calls use Omron W502 4-parameter syntax."
+                if not bad_checkreal
+                else "; ".join(bad_checkreal)
+                + " (use Omron W502 4-parameter syntax: CheckReal(In := ..., Nan => ..., PosInfinite => ..., NegInfinite => ...))",
+            }
+        )
     return results
 
 
@@ -3036,13 +3804,20 @@ def _cmd_info(args: argparse.Namespace) -> int:
         user = [v for v in t.vars if not v.is_system]
         kind = "GLOBAL" if t.is_global else "POU-LOCAL"
         pub = sum(1 for v in t.vars if v.publication != "NoPublication")
-        print(f"  [{kind}] {t.entry.split('/')[-1]}: {len(t.vars)} vars ({len(user)} user), {pub} published")
+        fmt_tag = "[SLWD]" if t.is_slwd else "[XML]"
+        print(f"  [{kind}]{fmt_tag} {t.entry.split('/')[-1]}: {len(t.vars)} vars ({len(user)} user), {pub} published")
     return 0
 
 
 def _cmd_list(args: argparse.Namespace) -> int:
     proj = Project(Path(args.project))
-    for t in proj.tables():
+    if getattr(args, "pou", None):
+        if args.scope == "global":
+            raise Smc2Error("--pou cannot be combined with --scope global.")
+        tables = [proj.pou_var_table(args.pou)]
+    else:
+        tables = proj.tables()
+    for t in tables:
         if args.scope and (args.scope == "global") != t.is_global:
             continue
         for v in t.vars:
@@ -3070,15 +3845,2496 @@ def _finish(proj: Project, args: argparse.Namespace, log: list[str]) -> int:
     return 0
 
 
+def _is_valid_ident(name: str) -> bool:
+    return bool(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name))
+
+
+def _is_local_supported_type(dtype: str) -> bool:
+    return _is_supported_type(dtype) or bool(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(?:\[\d+\])?", dtype))
+
+
+def _new_local_element(
+    name: str,
+    dtype: str,
+    initial: str = "",
+    comment: str = "",
+    *,
+    template: str | None = None,
+    var_id: str | None = None,
+) -> str:
+    new_id = var_id or str(uuid.uuid4())
+    if template:
+        return _set_attrs(
+            template,
+            DataTypeName=dtype,
+            Name=name,
+            Address="",
+            Length="",
+            Retained="false",
+            InitialValue=initial,
+            Comment=comment,
+            NetworkPublication="NoPublication",
+            IsReadOnlyNetwork="false",
+            Edge="NoEdge",
+            Id=new_id,
+            Order="",
+            IsControllerVariable="false",
+            IsReadOnly="false",
+            IsConstant="false",
+            Group="VAR",
+            IsAddedInOnlineEdit="false",
+            InitialValueArrayLength="",
+        )
+    return (
+        f'<Variable DataTypeName="{_attr(dtype)}" Name="{_attr(name)}" Address="" Length="" '
+        f'Retained="false" InitialValue="{_attr(initial)}" Comment="{_attr(comment)}" '
+        f'NetworkPublication="NoPublication" IsReadOnlyNetwork="false" Edge="NoEdge" '
+        f'Id="{new_id}" Order="" IsControllerVariable="false" IsReadOnly="false" '
+        f'IsConstant="false" Group="VAR" IsAddedInOnlineEdit="false" '
+        f'InitialValueArrayLength="" />'
+    )
+
+
+def _resolve_pou_table(proj: Project, pou: str | None) -> VarTable:
+    ltables = proj.local_tables()
+    if not ltables:
+        raise Smc2Error("No POU local variable table found in archive.")
+    if pou:
+        return proj.pou_var_table(pou)
+    if len(ltables) == 1:
+        return ltables[0]
+    available = [t.pou_name or Path(t.entry).stem for t in ltables]
+    raise Smc2Error(
+        f"--pou is required when more than one POU variable table exists. Available: {', '.join(available)}."
+    )
+
+
+def _slwd_var_tables(proj: Project) -> list[dict[str, Any]]:
+    id_to_pou = proj._oem_var_table_to_pou()
+    out: list[dict[str, Any]] = []
+    for info in proj.infos:
+        raw = proj.edited.get(info.filename, proj.data[info.filename])
+        bom = raw.startswith(b"\xef\xbb\xbf")
+        txt = raw.decode("utf-8-sig", errors="ignore")
+        if not is_slwd_text(txt) or "_EN=Variables" not in txt:
+            continue
+        is_global = "+GN=VAR_GLOBAL" in txt
+        stem = Path(info.filename).stem.lower()
+        pou_name = "" if is_global else id_to_pou.get(stem, "")
+        out.append({"entry": info.filename, "text": txt, "bom": bom, "is_global": is_global, "pou_name": pou_name})
+    return out
+
+
+def _resolve_slwd_table(proj: Project, scope: str, pou: str | None) -> dict[str, Any]:
+    tables = _slwd_var_tables(proj)
+    if scope == "global":
+        found = [t for t in tables if t["is_global"]]
+        if len(found) != 1:
+            raise Smc2Error(f"Expected exactly one global variable table, found {len(found)}.")
+        return found[0]
+    ltables = [t for t in tables if not t["is_global"]]
+    if not ltables:
+        raise Smc2Error("No POU local [SLWD] variable table found in archive.")
+    if pou:
+        target = pou.strip().lower()
+        for tbl in ltables:
+            if tbl["pou_name"] and tbl["pou_name"].lower() == target:
+                return tbl
+        for tbl in ltables:
+            if Path(tbl["entry"]).stem.lower() == target:
+                return tbl
+        available = [t["pou_name"] or Path(t["entry"]).stem for t in ltables]
+        raise Smc2Error(
+            f"POU variable table for '{pou}' not found. Available: {', '.join(available)}."
+        )
+    if len(ltables) == 1:
+        return ltables[0]
+    available = [t["pou_name"] or Path(t["entry"]).stem for t in ltables]
+    raise Smc2Error(
+        f"--pou is required when more than one POU variable table exists. Available: {', '.join(available)}."
+    )
+
+
+def _store_slwd(proj: Project, entry: str, text: str, bom: bool) -> None:
+    proj.edited[entry] = (b"\xef\xbb\xbf" if bom else b"") + text.encode("utf-8")
+
+
+def _insert_xml_var_into_group(text: str, group_name: str, elem: str, existing_in_group: list[Var], entry: str) -> str:
+    nl = "\r\r\n" if "\r\r\n" in text else ("\r\n" if "\r\n" in text else "\n")
+    group_re = re.compile(
+        rf'(<VariableGroup\b[^>]*\bName="{re.escape(group_name)}"[^>]*?)(/>|>.*?</VariableGroup>)',
+        re.DOTALL,
+    )
+    m = group_re.search(text)
+    if m:
+        if m.group(2) == "/>":
+            sep = f"{nl}    "
+            replacement = f"{m.group(1)}>{sep}{elem}{nl}  </VariableGroup>"
+            return text[: m.start()] + replacement + text[m.end():]
+        if existing_in_group:
+            last_v = existing_in_group[-1]
+            sep = _separator(text, last_v)
+            insert_at = last_v.span[1]
+            return text[:insert_at] + sep + elem + text[insert_at:]
+        close_idx = text.rfind("</VariableGroup>", m.start(), m.end())
+        sep = f"{nl}    "
+        return text[:close_idx] + sep + elem + nl + "  " + text[close_idx:]
+
+    if group_name == "VAR_EXTERNAL":
+        data_close = text.rfind("</data>")
+        if data_close == -1:
+            raise Smc2Error(f"Malformed local variable XML (missing </data>) in {entry}")
+        sep = f"{nl}    "
+        block = (
+            f'  <VariableGroup Name="VAR_EXTERNAL" Attribute="External" ViewType="ExternalGroup">{sep}'
+            f"{elem}{nl}  </VariableGroup>{nl}"
+        )
+        return text[:data_close] + block + text[data_close:]
+    raise Smc2Error(f'No <VariableGroup Name="{group_name}"> found in {entry}')
+
+
+def op_add_var(
+    proj: Project,
+    name: str,
+    dtype: str,
+    *,
+    scope: str = "global",
+    pou: str | None = None,
+    initial: str = "",
+    comment: str = "",
+    publish: bool = False,
+    publish_value: str = DEFAULT_PUBLISH_VALUE,
+    update: bool = False,
+) -> list[str]:
+    """Add (or update with ``update=True``) a single variable in XML or ``[SLWD]`` tables."""
+    if scope not in ("global", "external", "local"):
+        raise Smc2Error(f"Invalid scope '{scope}' (expected global, external, or local).")
+    if not _is_valid_ident(name):
+        raise Smc2Error(f"Invalid variable name '{name}'.")
+    if publish and scope != "global":
+        raise Smc2Error("--publish is only valid with --scope global.")
+    if scope == "global":
+        if not _is_supported_type(dtype):
+            raise Smc2Error(f"{name}: only elementary or STRING[N] types are supported for {scope}, got {dtype}.")
+    else:
+        if not _is_local_supported_type(dtype):
+            raise Smc2Error(f"{name}: unsupported {scope} data type '{dtype}'.")
+
+    pub = publish_value if (scope == "global" and publish) else "NoPublication"
+    target_group = "VAR_GLOBAL" if scope == "global" else ("VAR_EXTERNAL" if scope == "external" else "VAR")
+    eff_initial = "" if scope == "external" else initial
+
+    has_xml_tables = any(not t.is_slwd for t in proj.tables())
+    if not has_xml_tables:
+        slwd = _resolve_slwd_table(proj, scope, pou)
+        existing_rows = parse_slwd_variables(slwd["text"])
+        key = name.lower()
+        match_row = next((r for r in existing_rows if r["Name"].lower() == key), None)
+        if match_row is not None:
+            if match_row["Group"] != target_group:
+                raise Smc2Error(
+                    f"{name} already exists in group {match_row['Group']} of {Path(slwd['entry']).name}."
+                )
+            if not update:
+                raise Smc2Error(f"{name} already exists in {target_group} (pass --update to modify it).")
+            if name.startswith("_"):
+                raise Smc2Error(f"{name} is a system variable and cannot be modified.")
+        row = {
+            "Name": name,
+            "Data Type": dtype,
+            "Initial Value": eff_initial,
+            "Network Publish": pub,
+            "Comment": comment,
+        }
+        patched = patch_slwd_variables(slwd["text"], target_group, [row], update=update)
+        _store_slwd(proj, slwd["entry"], patched, slwd["bom"])
+        action = "updated" if match_row is not None else "added"
+        target_label = slwd["pou_name"] or Path(slwd["entry"]).name
+        return [f"{action} {scope} SLWD var {name} ({dtype}, {pub}) in {target_label}"]
+
+    used_ids = _collect_existing_ids(proj)
+    table = proj.global_table() if scope == "global" else _resolve_pou_table(proj, pou)
+    text = table.text
+    key = name.lower()
+    existing = next((v for v in table.vars if v.name.lower() == key), None)
+    label = table.pou_name or Path(table.entry).name
+
+    if existing is not None:
+        if scope != "global" and existing.group != target_group:
+            raise Smc2Error(f"{name} already exists in {existing.group} of {label}.")
+        if existing.is_system:
+            raise Smc2Error(f"{existing.name} is a system variable and cannot be modified.")
+        if not update:
+            raise Smc2Error(f"{name} already exists in {target_group} of {label} (pass --update to modify it).")
+        elem = text[existing.span[0]: existing.span[1]]
+        changes: dict[str, str] = {
+            "DataTypeName": dtype,
+            "InitialValue": eff_initial,
+            "Comment": comment,
+        }
+        if scope == "global":
+            changes["NetworkPublication"] = pub
+        elif scope == "external":
+            gvar = next((gv for gv in proj.global_table().vars if gv.name.lower() == key), None)
+            if gvar is not None:
+                changes["IsConstant"] = "true" if gvar.attrs.get("IsConstant") == "true" else "false"
+        new_elem = _set_attrs(elem, **changes)
+        text = text[: existing.span[0]] + new_elem + text[existing.span[1]:]
+        proj._store(table, text)
+        return [f"updated {scope} {existing.name} ({dtype}, {pub}) in {label}"]
+
+    in_group = [v for v in table.vars if v.group == target_group]
+    template = text[in_group[-1].span[0]: in_group[-1].span[1]] if in_group else (
+        text[table.vars[-1].span[0]: table.vars[-1].span[1]] if table.vars else None
+    )
+    new_id = _fresh_uuid(used_ids)
+    if scope == "global":
+        new_elem = _new_global_element(
+            name, dtype, eff_initial, comment, pub, template=template, var_id=new_id
+        )
+    elif scope == "external":
+        gvar = next((gv for gv in proj.global_table().vars if gv.name.lower() == key), None)
+        ext_const = gvar is not None and gvar.attrs.get("IsConstant") == "true"
+        new_elem = _new_external_element(
+            name, dtype, comment, constant=ext_const, template=template, var_id=new_id
+        )
+    else:
+        new_elem = _new_local_element(name, dtype, eff_initial, comment, template=template, var_id=new_id)
+
+    text = _insert_xml_var_into_group(text, target_group, new_elem, in_group, table.entry)
+    proj._store(table, text)
+    return [f"added {scope} {name} ({dtype}, {pub}) in {label}"]
+
+
+def _find_var_references(proj: Project, names_lower: set[str]) -> dict[str, list[str]]:
+    """Scan LD ``<Variable>`` / FB instance names, NDJSON ladders, and ST ``<Text>`` tokens."""
+    refs: dict[str, list[str]] = {}
+
+    def _add(var_l: str, where: str) -> None:
+        if var_l in names_lower:
+            bucket = refs.setdefault(var_l, [])
+            if where not in bucket:
+                bucket.append(where)
+
+    def _collect_expr_tokens(expr: str, where: str) -> None:
+        for tok in re.findall(r"\b[A-Za-z_][A-Za-z0-9_]*\b", expr):
+            _add(tok.lower(), where)
+
+    for info in proj.infos:
+        low_name = info.filename.lower()
+        raw = proj.edited.get(info.filename, proj.data[info.filename])
+        short = Path(info.filename).name
+        if not low_name.endswith((".xml", ".txt", ".ld", ".st", ".json")):
+            continue
+        txt = raw.decode("utf-8-sig", errors="ignore")
+        stripped = txt.lstrip()
+
+        if "<LadderDiagram" in txt:
+            try:
+                root = _safe_xml_fromstring(raw)
+            except ET.ParseError:
+                continue
+            for el in root.findall(".//Variable"):
+                val = (el.text or "").strip()
+                if val:
+                    base = val.split(".", 1)[0].split("[", 1)[0].strip().lower()
+                    _add(base, f"LD:{short}")
+            for el in root.iter():
+                if el.tag == "DiagramElement" and el.attrib.get(
+                    "{http://www.w3.org/2001/XMLSchema-instance}type"
+                ) == "FunctionBlockElement":
+                    inst = (el.findtext("Name") or "").strip().lower()
+                    if inst:
+                        _add(inst, f"LD:{short}")
+            continue
+
+        if stripped.startswith('{"CMT"') or stripped.startswith('{"CLs"'):
+            try:
+                rungs = NdjsonLadderBuilder.parse_ndjson(txt)
+            except (Smc2Error, ValueError):
+                continue
+            for rung in rungs:
+                for cl in rung.get("CLs", []):
+                    for key in ("V", "I"):
+                        val = cl.get(key)
+                        if isinstance(val, str) and val.strip():
+                            base = val.split(".", 1)[0].split("[", 1)[0].strip().lower()
+                            _add(base, f"LD:{short}")
+                    for pin_key in ("IN", "OUT"):
+                        val = cl.get(pin_key)
+                        if isinstance(val, str) and val.strip():
+                            _collect_expr_tokens(val, f"LD:{short}")
+                        elif isinstance(val, list):
+                            for pin in val:
+                                if isinstance(pin, list) and len(pin) >= 3 and isinstance(pin[2], str):
+                                    _collect_expr_tokens(pin[2], f"LD:{short}")
+            continue
+
+        if "<StructuredText" in txt or "<Text>" in txt:
+            st_bodies: list[str] = []
+            try:
+                root = _safe_xml_fromstring(raw)
+                for el in root.iter():
+                    local_tag = el.tag.rsplit("}", 1)[-1]
+                    if local_tag == "Text" and el.text:
+                        st_bodies.append(el.text)
+            except ET.ParseError:
+                for m in re.finditer(r"<Text>(.*?)</Text>", txt, re.DOTALL):
+                    st_bodies.append(html.unescape(m.group(1)))
+            for body in st_bodies:
+                cleaned = re.sub(r"\(\*.*?\*\)", " ", body, flags=re.DOTALL)
+                cleaned = re.sub(r"//.*", " ", cleaned)
+                _collect_expr_tokens(cleaned, f"ST:{short}")
+
+    return refs
+
+
+def op_remove_var(
+    proj: Project,
+    names: list[str],
+    *,
+    scope: str = "global",
+    pou: str | None = None,
+    allow_referenced: bool = False,
+) -> list[str]:
+    """Remove one or more variables from XML or ``[SLWD]`` tables with safety checks."""
+    if scope not in ("global", "external", "local"):
+        raise Smc2Error(f"Invalid scope '{scope}' (expected global, external, or local).")
+    if not names:
+        raise Smc2Error("At least one variable name is required.")
+
+    for name in names:
+        if name.startswith("_"):
+            raise Smc2Error(f"Refusing to remove system variable '{name}'.")
+
+    target_group = "VAR_GLOBAL" if scope == "global" else ("VAR_EXTERNAL" if scope == "external" else "VAR")
+    wanted_lower = {n.lower() for n in names}
+
+    has_xml_tables = any(not t.is_slwd for t in proj.tables())
+    if not has_xml_tables:
+        slwd = _resolve_slwd_table(proj, scope, pou)
+        existing_in_group = {
+            r["Name"].lower(): r["Name"]
+            for r in parse_slwd_variables(slwd["text"])
+            if r["Group"] == target_group
+        }
+        missing = sorted(wanted_lower - set(existing_in_group))
+        if missing:
+            raise Smc2Error(
+                f"Not found in {target_group} of {Path(slwd['entry']).name}: " + ", ".join(missing)
+            )
+        if not allow_referenced:
+            refs = _find_var_references(proj, wanted_lower)
+            if refs:
+                details = "; ".join(f"{existing_in_group[k]} ({', '.join(v)})" for k, v in sorted(refs.items()))
+                raise Smc2Error(
+                    f"Refusing to remove referenced variable(s): {details} (pass --allow-referenced to override)."
+                )
+        new_text, removed = remove_slwd_variables(slwd["text"], target_group, wanted_lower)
+        _store_slwd(proj, slwd["entry"], new_text, slwd["bom"])
+        label = slwd["pou_name"] or Path(slwd["entry"]).name
+        return [f"removed {scope} SLWD var {n} from {label}" for n in removed]
+
+    table = proj.global_table() if scope == "global" else _resolve_pou_table(proj, pou)
+    label = table.pou_name or Path(table.entry).name
+    in_group = {v.name.lower(): v for v in table.vars if v.group == target_group}
+    missing = sorted(wanted_lower - set(in_group))
+    if missing:
+        raise Smc2Error(f"Not found in {target_group} of {label}: " + ", ".join(missing))
+
+    for key in sorted(wanted_lower):
+        var = in_group[key]
+        if var.is_system:
+            raise Smc2Error(f"Refusing to remove system variable '{var.name}'.")
+
+    if not allow_referenced:
+        refs = _find_var_references(proj, wanted_lower)
+        if refs:
+            details = "; ".join(f"{in_group[k].name} ({', '.join(v)})" for k, v in sorted(refs.items()))
+            raise Smc2Error(
+                f"Refusing to remove referenced variable(s): {details} (pass --allow-referenced to override)."
+            )
+
+    text = table.text
+    log: list[str] = []
+    targets = sorted((in_group[k] for k in wanted_lower), key=lambda v: -v.span[0])
+    for var in targets:
+        start, end = var.span
+        # Remove leading whitespace (line indentation/CRLF) belonging to this element when possible.
+        ws_start = start
+        while ws_start > 0 and text[ws_start - 1] in (" ", "\t", "\r", "\n"):
+            ws_start -= 1
+        text = text[:ws_start] + text[end:]
+        log.append(f"removed {scope} {var.name} from {label}")
+    proj._store(table, text)
+    return log
+
+
+def _cmd_add_var(args: argparse.Namespace) -> int:
+    proj = Project(Path(args.project))
+    return _finish(
+        proj,
+        args,
+        op_add_var(
+            proj,
+            args.name,
+            args.dtype,
+            scope=args.scope,
+            pou=args.pou,
+            initial=args.initial,
+            comment=args.comment,
+            publish=args.publish,
+            publish_value=args.publish_value,
+            update=args.update,
+        ),
+    )
+
+
+def _cmd_remove_var(args: argparse.Namespace) -> int:
+    proj = Project(Path(args.project))
+    return _finish(
+        proj,
+        args,
+        op_remove_var(
+            proj,
+            args.names,
+            scope=args.scope,
+            pou=args.pou,
+            allow_referenced=args.allow_referenced,
+        ),
+    )
+
+
+def _read_local_tsv(path: Path) -> list[dict[str, str]]:
+    """Read a variable TSV requiring only ``Name`` and ``Data Type`` columns."""
+    lines = path.read_text(encoding="utf-8-sig").splitlines()
+    if not lines:
+        raise Smc2Error(f"{path} is empty")
+    header = [h.strip() for h in lines[0].split("\t")]
+    need = {"Name", "Data Type"}
+    if not need <= set(header):
+        raise Smc2Error(f"{path} must have columns {sorted(need)}; found {header}")
+    rows = []
+    for line in lines[1:]:
+        if not line.strip():
+            continue
+        cells = line.split("\t")
+        cells += [""] * (len(header) - len(cells))
+        rows.append(dict(zip(header, (c.strip() for c in cells), strict=False)))
+    return rows
+
+
+def _pou_short_type(subtype: str) -> str:
+    low = subtype.lower()
+    if "ladder" in low:
+        return "LD"
+    if "structuredtext" in low:
+        return "ST"
+    return subtype or "?"
+
+
+def _resolve_st_body(proj: Project, pou_name: str) -> tuple[PouInfo, str]:
+    pous = proj.pous()
+    if not pous:
+        raise Smc2Error("No Program POUs found (missing or empty .oem metadata).")
+    target = pou_name.strip().lower()
+    pou = next((p for p in pous if p.name.lower() == target), None)
+    if pou is None:
+        available = ", ".join(p.name for p in pous)
+        raise Smc2Error(f"POU '{pou_name}' not found. Available: {available}.")
+    st_entries = [
+        entry_path
+        for entry_path, subtype, _bname in pou.body_entries
+        if subtype == "StructuredText" and entry_path
+    ]
+    if not st_entries:
+        raise Smc2Error(
+            f"POU '{pou.name}' ({_pou_short_type(pou.subtype)}) has no StructuredText body entry."
+        )
+    return pou, st_entries[0]
+
+
+def op_export_st(proj: Project, pou_name: str) -> tuple[PouInfo, str]:
+    """Extract unescaped UTF-8 ST source (``\\n`` line endings) from ``pou_name``."""
+    pou, entry_path = _resolve_st_body(proj, pou_name)
+    raw = proj.edited.get(entry_path, proj.data[entry_path])
+    try:
+        root = _safe_xml_fromstring(raw)
+    except ET.ParseError as exc:
+        raise Smc2Error(f"Malformed ST XML in {entry_path}: {exc}") from exc
+    text_el = next((el for el in root.iter() if el.tag.rsplit("}", 1)[-1] == "Text"), None)
+    if text_el is None:
+        raise Smc2Error(f"No <Text> element found in ST entry {entry_path}.")
+    body = (text_el.text or "").replace("\r\n", "\n").replace("\r", "\n")
+    return pou, body
+
+
+def op_sync_st(
+    proj: Project,
+    pou_name: str,
+    st_source: str,
+    *,
+    globals_tsv: Path | None = None,
+    externals_tsv: Path | None = None,
+    internals_tsv: Path | None = None,
+    publish_value: str = DEFAULT_PUBLISH_VALUE,
+) -> list[str]:
+    """Replace ``<Text>`` in ``pou_name``'s ``<StructuredTextModel>`` and optionally sync TSVs."""
+    pou, entry_path = _resolve_st_body(proj, pou_name)
+    raw = proj.edited.get(entry_path, proj.data[entry_path])
+    bom = raw.startswith(b"\xef\xbb\xbf")
+    xml_txt = raw.decode("utf-8-sig")
+
+    normalized = st_source.replace("\r\n", "\n").replace("\r", "\n")
+    escaped = _xml_text(normalized).replace("\n", "&#xD;\n")
+    text_re = re.compile(r"(<Text\b[^>]*>.*?</Text>|<Text\b[^>]*/>)", re.DOTALL)
+    if not text_re.search(xml_txt):
+        raise Smc2Error(f"No <Text> element found in ST entry {entry_path}.")
+    updated_xml = text_re.sub(lambda _m: f"<Text>{escaped}</Text>", xml_txt, count=1)
+
+    out_bytes = (b"\xef\xbb\xbf" if bom else b"") + updated_xml.encode("utf-8")
+    try:
+        _safe_xml_fromstring(out_bytes)
+    except ET.ParseError as exc:
+        raise Smc2Error(f"Refusing to write malformed ST XML for {entry_path}: {exc}") from exc
+    proj.edited[entry_path] = out_bytes
+    log = [f"updated ST body in {pou.name} ({Path(entry_path).name}, {len(normalized.splitlines())} lines)"]
+
+    if globals_tsv is not None:
+        g_rows = read_tsv(globals_tsv)
+        log.extend(_op_sync_global(proj, g_rows, publish_value))
+    if externals_tsv is not None:
+        ext_rows = _read_local_tsv(externals_tsv)
+        for row in ext_rows:
+            name = row["Name"]
+            if not name or name.startswith("_"):
+                continue
+            log.extend(
+                op_add_var(
+                    proj,
+                    name,
+                    row["Data Type"],
+                    scope="external",
+                    pou=pou.name,
+                    comment=row.get("Comment", ""),
+                    update=True,
+                )
+            )
+    if internals_tsv is not None:
+        int_rows = _read_local_tsv(internals_tsv)
+        for row in int_rows:
+            name = row["Name"]
+            if not name or name.startswith("_"):
+                continue
+            log.extend(
+                op_add_var(
+                    proj,
+                    name,
+                    row["Data Type"],
+                    scope="local",
+                    pou=pou.name,
+                    initial=row.get("Initial Value", ""),
+                    comment=row.get("Comment", ""),
+                    update=True,
+                )
+            )
+    return log
+
+
+def _format_compact_number(value: float) -> str:
+    if not math.isfinite(value):
+        raise Smc2Error(f"Numeric value must be finite (got {value!r}).")
+    if value == int(value):
+        return str(int(value))
+    return f"{value:.12g}"
+
+
+def _parse_axis_number(value: str | float, label: str, *, require_positive: bool = False) -> float:
+    try:
+        num = float(value)
+    except (TypeError, ValueError) as exc:
+        raise Smc2Error(f"Invalid numeric value for {label}: {value!r}") from exc
+    if not math.isfinite(num):
+        raise Smc2Error(f"{label} must be finite (got {value!r}).")
+    if require_positive and num <= 0:
+        raise Smc2Error(f"{label} must be > 0 (got {value!r}).")
+    return num
+
+
+def _set_axis_xml_field(
+    xml_text: str,
+    tag: str,
+    *,
+    current_value: str | None = None,
+    is_enabled: bool | None = None,
+) -> tuple[str, bool]:
+    """Update ``<CurrentValue>`` and/or ``<IsEnabled>`` inside ``<tag>...</tag>`` textually."""
+    pattern = re.compile(rf"(<{re.escape(tag)}\b[^>]*>)(.*?)(</{re.escape(tag)}>)", re.DOTALL)
+    m = pattern.search(xml_text)
+    if not m:
+        return xml_text, False
+    body = m.group(2)
+    changed = False
+    if current_value is not None:
+        esc = _xml_text(current_value)
+        cv_re = re.compile(r"(<CurrentValue>)(.*?)(</CurrentValue>|<CurrentValue\s*/>)", re.DOTALL)
+        if cv_re.search(body):
+            new_body = cv_re.sub(lambda cm: f"{cm.group(1)}{esc}</CurrentValue>", body, count=1)
+        else:
+            cv_self = re.compile(r"<CurrentValue\s*/>")
+            if not cv_self.search(body):
+                return xml_text, False
+            new_body = cv_self.sub(f"<CurrentValue>{esc}</CurrentValue>", body, count=1)
+        if new_body != body:
+            body = new_body
+            changed = True
+    if is_enabled is not None:
+        en_str = "true" if is_enabled else "false"
+        en_re = re.compile(r"(<IsEnabled>)(?:true|false)(</IsEnabled>)")
+        if en_re.search(body):
+            new_body = en_re.sub(rf"\g<1>{en_str}\g<2>", body, count=1)
+            if new_body != body:
+                body = new_body
+                changed = True
+    if not changed:
+        return xml_text, False
+    return xml_text[: m.start(2)] + body + xml_text[m.end(2):], True
+
+
+def _get_axis_xml_value(xml_text: str, tag: str) -> str:
+    pattern = re.compile(rf"<{re.escape(tag)}\b[^>]*>(.*?)</{re.escape(tag)}>", re.DOTALL)
+    m = pattern.search(xml_text)
+    if not m:
+        return ""
+    cv = re.search(r"<CurrentValue>(.*?)</CurrentValue>", m.group(1), re.DOTALL)
+    return html.unescape(cv.group(1).strip()) if cv else ""
+
+
+def _get_axis_xml_options(xml_text: str, tag: str) -> list[str]:
+    pattern = re.compile(rf"<{re.escape(tag)}\b[^>]*>(.*?)</{re.escape(tag)}>", re.DOTALL)
+    m = pattern.search(xml_text)
+    if not m:
+        return []
+    return [html.unescape(opt.strip()) for opt in re.findall(r"<Option>(.*?)</Option>", m.group(1), re.DOTALL)]
+
+
+def _apply_axis_xml_updates(
+    xml_text: str,
+    *,
+    unit: str | None = None,
+    pulses_per_rev: str | float | None = None,
+    travel_per_rev: str | float | None = None,
+    max_vel: str | float | None = None,
+    max_jog_vel: str | float | None = None,
+    max_accel: str | float | None = None,
+    max_decel: str | float | None = None,
+    max_torque_pos: str | float | None = None,
+    max_torque_neg: str | float | None = None,
+    soft_limit_mode: str | None = None,
+    soft_limit_pos: str | float | None = None,
+    soft_limit_neg: str | float | None = None,
+    homing_mode: str | None = None,
+    homing_vel: str | float | None = None,
+    count_mode: str | None = None,
+    axis_type: str | None = None,
+    use_axis: str | None = None,
+) -> tuple[str, list[str]]:
+    """Apply validated settings changes to an axis XML document, returning ``(xml, log)``."""
+    log: list[str] = []
+    text = xml_text
+
+    def _set(tag: str, val: str, desc: str | None = None, *, is_enabled: bool | None = None) -> None:
+        nonlocal text
+        new_text, ok = _set_axis_xml_field(text, tag, current_value=val, is_enabled=is_enabled)
+        if ok:
+            text = new_text
+            log.append(desc or f"{tag} -> {val}")
+
+    if unit is not None:
+        unit_key = unit.strip().lower()
+        if unit_key not in _AXIS_UNIT_NAME_TO_ENUM:
+            raise Smc2Error(
+                f"Invalid unit '{unit}'. Expected one of: {', '.join(_AXIS_UNIT_NAME_TO_ENUM)}."
+            )
+        unit_enum = _AXIS_UNIT_NAME_TO_ENUM[unit_key]
+        unit_tag = "NexAxisUnitsConversion" if "<NexAxisUnitsConversion>" in text else "NexAxisUnit"
+        _set(unit_tag, unit_enum, f"unit -> {unit_key} ({unit_enum})")
+        for label_tag, fmt in _AXIS_UNIT_VALUE2_TAGS:
+            new_text, ok = _set_axis_xml_field(text, label_tag, current_value=fmt.format(unit=unit_key))
+            if ok:
+                text = new_text
+
+    ppr_num: float | None = None
+    tpr_num: float | None = None
+    if pulses_per_rev is not None:
+        ppr_num = _parse_axis_number(pulses_per_rev, "--pulses-per-rev", require_positive=True)
+        _set("NexAxisUnitsNumerator", _format_compact_number(ppr_num), f"pulses_per_rev -> {_format_compact_number(ppr_num)}")
+    if travel_per_rev is not None:
+        tpr_num = _parse_axis_number(travel_per_rev, "--travel-per-rev", require_positive=True)
+        _set("NexAxisUnitsDenominator", _format_compact_number(tpr_num), f"travel_per_rev -> {_format_compact_number(tpr_num)}")
+    if ppr_num is not None or tpr_num is not None:
+        eff_ppr = ppr_num if ppr_num is not None else _parse_axis_number(
+            _get_axis_xml_value(text, "NexAxisUnitsNumerator") or "1",
+            "NexAxisUnitsNumerator",
+            require_positive=True,
+        )
+        eff_tpr = tpr_num if tpr_num is not None else _parse_axis_number(
+            _get_axis_xml_value(text, "NexAxisUnitsDenominator") or "1",
+            "NexAxisUnitsDenominator",
+            require_positive=True,
+        )
+        ratio_str = _format_compact_number(eff_tpr / eff_ppr)
+        _set("NexAxisPulseDenominator", ratio_str, f"pulse_denominator -> {ratio_str}")
+
+    if max_vel is not None:
+        v = _parse_axis_number(max_vel, "--max-vel", require_positive=True)
+        _set("NexAxisMaxVelocity", _format_compact_number(v), f"max_vel -> {_format_compact_number(v)}")
+    if max_jog_vel is not None:
+        v = _parse_axis_number(max_jog_vel, "--max-jog-vel", require_positive=True)
+        _set("NexAxisMaxJogVelocity", _format_compact_number(v), f"max_jog_vel -> {_format_compact_number(v)}")
+    if max_accel is not None:
+        v = _parse_axis_number(max_accel, "--max-accel")
+        if v < 0:
+            raise Smc2Error(f"--max-accel must be >= 0 (got {max_accel!r}).")
+        _set("NexAxisMaxAcceleration", _format_compact_number(v), f"max_accel -> {_format_compact_number(v)}")
+    if max_decel is not None:
+        v = _parse_axis_number(max_decel, "--max-decel")
+        if v < 0:
+            raise Smc2Error(f"--max-decel must be >= 0 (got {max_decel!r}).")
+        _set("NexAxisMaxDeceleration", _format_compact_number(v), f"max_decel -> {_format_compact_number(v)}")
+    if max_torque_pos is not None:
+        v = _parse_axis_number(max_torque_pos, "--max-torque-pos", require_positive=True)
+        _set("NexAxisMaxPositiveTorqueLimit", _format_compact_number(v), f"max_torque_pos -> {_format_compact_number(v)}")
+    if max_torque_neg is not None:
+        v = _parse_axis_number(max_torque_neg, "--max-torque-neg", require_positive=True)
+        _set("NexAxisMaxNegativeTorqueLimit", _format_compact_number(v), f"max_torque_neg -> {_format_compact_number(v)}")
+
+    if soft_limit_mode is not None:
+        sl_key = soft_limit_mode.strip()
+        if sl_key.lower() in _AXIS_SOFT_LIMIT_NAME_TO_ENUM:
+            sl_enum = _AXIS_SOFT_LIMIT_NAME_TO_ENUM[sl_key.lower()]
+        elif sl_key in _AXIS_SOFT_LIMIT_ENUM_TO_NAME:
+            sl_enum = sl_key
+        else:
+            valid = ", ".join(list(_AXIS_SOFT_LIMIT_NAME_TO_ENUM) + list(_AXIS_SOFT_LIMIT_ENUM_TO_NAME))
+            raise Smc2Error(f"Invalid --soft-limit-mode '{soft_limit_mode}'. Expected: {valid}.")
+        _set("NexAxisSoftwareLimitMode", sl_enum, f"soft_limit_mode -> {sl_enum}")
+        enable_limits = sl_enum != "NexAxisInvalid"
+        for lim_tag in ("NexAxisPositiveSoftwareLimit", "NexAxisNegativeSoftwareLimit"):
+            new_text, ok = _set_axis_xml_field(text, lim_tag, is_enabled=enable_limits)
+            if ok:
+                text = new_text
+                log.append(f"{lim_tag}.IsEnabled -> {str(enable_limits).lower()}")
+
+    if soft_limit_pos is not None:
+        v = _parse_axis_number(soft_limit_pos, "--soft-limit-pos")
+        _set("NexAxisPositiveSoftwareLimit", _format_compact_number(v), f"soft_limit_pos -> {_format_compact_number(v)}")
+    if soft_limit_neg is not None:
+        v = _parse_axis_number(soft_limit_neg, "--soft-limit-neg")
+        _set("NexAxisNegativeSoftwareLimit", _format_compact_number(v), f"soft_limit_neg -> {_format_compact_number(v)}")
+
+    if homing_mode is not None:
+        hm = homing_mode.strip()
+        opts = _get_axis_xml_options(text, "NexAxisHomingMode")
+        if opts and hm not in opts and hm != "OriginPreset":
+            raise Smc2Error(
+                f"Invalid --homing-mode '{homing_mode}'. Valid options: {', '.join(opts)}."
+            )
+        _set("NexAxisHomingMode", hm, f"homing_mode -> {hm}")
+    if homing_vel is not None:
+        v = _parse_axis_number(homing_vel, "--homing-vel", require_positive=True)
+        _set("NexAxisHomingVelocity", _format_compact_number(v), f"homing_vel -> {_format_compact_number(v)}")
+
+    if count_mode is not None:
+        cm_key = count_mode.strip().lower()
+        if cm_key not in _AXIS_COUNT_MODE_NAME_TO_ENUM:
+            raise Smc2Error(
+                f"Invalid --count-mode '{count_mode}'. Expected: {', '.join(_AXIS_COUNT_MODE_NAME_TO_ENUM)}."
+            )
+        cm_enum = _AXIS_COUNT_MODE_NAME_TO_ENUM[cm_key]
+        _set("NexAxisCountMode", cm_enum, f"count_mode -> {cm_key} ({cm_enum})")
+
+    if axis_type is not None:
+        at_key = axis_type.strip().lower()
+        if at_key not in _AXIS_TYPE_NAME_TO_ENUM:
+            raise Smc2Error(
+                f"Invalid --axis-type '{axis_type}'. Expected: {', '.join(_AXIS_TYPE_NAME_TO_ENUM)}."
+            )
+        at_enum = _AXIS_TYPE_NAME_TO_ENUM[at_key]
+        _set("NexAxisAxisType", at_enum, f"axis_type -> {at_key} ({at_enum})")
+
+    if use_axis is not None:
+        ua_key = use_axis.strip().lower()
+        if ua_key not in _AXIS_USE_NAME_TO_ENUM:
+            raise Smc2Error(
+                f"Invalid --use-axis '{use_axis}'. Expected: {', '.join(_AXIS_USE_NAME_TO_ENUM)}."
+            )
+        ua_enum = _AXIS_USE_NAME_TO_ENUM[ua_key]
+        _set("NexAxisUseAxis", ua_enum, f"use_axis -> {ua_key} ({ua_enum})")
+
+    return text, log
+
+
+def op_set_axis(
+    proj: Project,
+    axis_name: str,
+    *,
+    unit: str | None = None,
+    pulses_per_rev: str | float | None = None,
+    travel_per_rev: str | float | None = None,
+    max_vel: str | float | None = None,
+    max_jog_vel: str | float | None = None,
+    max_accel: str | float | None = None,
+    max_decel: str | float | None = None,
+    max_torque_pos: str | float | None = None,
+    max_torque_neg: str | float | None = None,
+    soft_limit_mode: str | None = None,
+    soft_limit_pos: str | float | None = None,
+    soft_limit_neg: str | float | None = None,
+    homing_mode: str | None = None,
+    homing_vel: str | float | None = None,
+    count_mode: str | None = None,
+    axis_type: str | None = None,
+    use_axis: str | None = None,
+) -> list[str]:
+    """Update one or more settings on an existing axis XML entry."""
+    options = (
+        unit,
+        pulses_per_rev,
+        travel_per_rev,
+        max_vel,
+        max_jog_vel,
+        max_accel,
+        max_decel,
+        max_torque_pos,
+        max_torque_neg,
+        soft_limit_mode,
+        soft_limit_pos,
+        soft_limit_neg,
+        homing_mode,
+        homing_vel,
+        count_mode,
+        axis_type,
+        use_axis,
+    )
+    if all(v is None for v in options):
+        raise Smc2Error("Specify at least one setting flag for set-axis.")
+
+    axes = proj.axes()
+    target = next((a for a in axes if a.name.lower() == axis_name.strip().lower()), None)
+    if target is None:
+        avail = ", ".join(a.name for a in axes) if axes else "none"
+        raise Smc2Error(f"Axis '{axis_name}' not found. Available: {avail}.")
+
+    all_entries = dict(proj._iter_entries())
+    raw = all_entries.get(target.xml_entry)
+    if raw is None:
+        raise Smc2Error(f"Axis XML entry '{target.xml_entry}' not found in archive.")
+    bom = raw.startswith(b"\xef\xbb\xbf")
+    xml_text = raw.decode("utf-8-sig")
+
+    updated, log = _apply_axis_xml_updates(
+        xml_text,
+        unit=unit,
+        pulses_per_rev=pulses_per_rev,
+        travel_per_rev=travel_per_rev,
+        max_vel=max_vel,
+        max_jog_vel=max_jog_vel,
+        max_accel=max_accel,
+        max_decel=max_decel,
+        max_torque_pos=max_torque_pos,
+        max_torque_neg=max_torque_neg,
+        soft_limit_mode=soft_limit_mode,
+        soft_limit_pos=soft_limit_pos,
+        soft_limit_neg=soft_limit_neg,
+        homing_mode=homing_mode,
+        homing_vel=homing_vel,
+        count_mode=count_mode,
+        axis_type=axis_type,
+        use_axis=use_axis,
+    )
+    out_bytes = (b"\xef\xbb\xbf" if bom else b"") + updated.encode("utf-8")
+    try:
+        _safe_xml_fromstring(out_bytes)
+    except ET.ParseError as exc:
+        raise Smc2Error(f"Refusing to write malformed axis XML ({target.xml_entry}): {exc}") from exc
+    if target.xml_entry in proj.added:
+        proj.added[target.xml_entry] = out_bytes
+    else:
+        proj.edited[target.xml_entry] = out_bytes
+    return [f"axis {target.name}: {line}" for line in (log or ["no values changed"])]
+
+
+def op_add_axis(
+    proj: Project,
+    axis_name: str,
+    *,
+    axis_number: int | None = None,
+    from_axis: str | None = None,
+    axis_type: str = "virtual-servo",
+    output_device: str | None = None,
+    unit: str | None = None,
+    pulses_per_rev: str | float | None = None,
+    travel_per_rev: str | float | None = None,
+    max_vel: str | float | None = None,
+    max_jog_vel: str | float | None = None,
+    soft_limit_mode: str | None = None,
+    soft_limit_pos: str | float | None = None,
+    soft_limit_neg: str | float | None = None,
+    homing_mode: str | None = None,
+    count_mode: str | None = None,
+) -> list[str]:
+    """Create a new virtual (or cloned) axis across ``.oem``, axis XML, VariablesData, and ``VAR_GLOBAL``."""
+    if not _is_valid_ident(axis_name):
+        raise Smc2Error(f"Invalid axis name '{axis_name}'.")
+    at_key = axis_type.strip().lower()
+    if at_key not in _AXIS_TYPE_NAME_TO_ENUM:
+        raise Smc2Error(
+            f"Invalid --axis-type '{axis_type}'. Expected: {', '.join(_AXIS_TYPE_NAME_TO_ENUM)}."
+        )
+    if at_key in ("servo", "encoder") and not output_device:
+        raise Smc2Error(
+            f"Creating a physical '{at_key}' axis requires --output-device <uuid>. "
+            "Physical EtherCAT slave binding must be done in Sysmac Studio."
+        )
+
+    existing_axes = proj.axes()
+    if any(a.name.lower() == axis_name.lower() for a in existing_axes):
+        raise Smc2Error(f"Axis '{axis_name}' already exists in .oem.")
+
+    if not any(t.is_global for t in proj.tables()):
+        raise Smc2Error("XML VAR_GLOBAL table is required for add-axis ([SLWD] global tables are not supported).")
+    gtable = proj.global_table()
+    if any(v.name.lower() == axis_name.lower() for v in gtable.vars):
+        raise Smc2Error(f"Global variable '{axis_name}' already exists in VAR_GLOBAL.")
+
+    oem_path, oem_raw = proj._oem_entry()
+    oem_bom = oem_raw.startswith(b"\xef\xbb\xbf")
+    oem_text = oem_raw.decode("utf-8-sig")
+    oem_dir = oem_path.rsplit("/", 1)[0] if "/" in oem_path else ""
+
+    axes_root_span = _find_entity_span(oem_text, "AxesRootEntity")
+    if axes_root_span is None:
+        raise Smc2Error('No <Entity type="AxesRootEntity"> found in .oem.')
+    if not existing_axes:
+        raise Smc2Error("No template axis found in AxesRootEntity to clone.")
+
+    root_id_m = re.search(r'\bid="([^"]+)"', oem_text[axes_root_span[0]: axes_root_span[1]])
+    if not root_id_m:
+        raise Smc2Error("AxesRootEntity in .oem is missing an id attribute.")
+    axes_root_id = root_id_m.group(1)
+
+    if from_axis:
+        tpl_axis = next((a for a in existing_axes if a.name.lower() == from_axis.strip().lower()), None)
+        if tpl_axis is None:
+            avail = ", ".join(a.name for a in existing_axes)
+            raise Smc2Error(f"Template axis '{from_axis}' not found. Available: {avail}.")
+    else:
+        tpl_axis = existing_axes[0]
+
+    used_numbers = {a.axis_number for a in existing_axes}
+    if axis_number is None:
+        chosen_num = next((n for n in range(64) if n not in used_numbers), None)
+        if chosen_num is None:
+            raise Smc2Error("All axis numbers 0..63 are already in use.")
+    else:
+        if not (0 <= axis_number <= 63):
+            raise Smc2Error(f"--axis-number must be between 0 and 63 (got {axis_number}).")
+        if axis_number in used_numbers:
+            raise Smc2Error(f"Axis number {axis_number} is already in use.")
+        chosen_num = axis_number
+
+    all_entries = dict(proj._iter_entries())
+    tpl_raw = all_entries.get(tpl_axis.xml_entry)
+    if tpl_raw is None:
+        raise Smc2Error(f"Template axis XML '{tpl_axis.xml_entry}' not found in archive.")
+    tpl_bom = tpl_raw.startswith(b"\xef\xbb\xbf")
+    cloned_xml = tpl_raw.decode("utf-8-sig")
+
+    # Apply identity, type, and output-device bindings
+    cloned_xml, _ = _set_axis_xml_field(cloned_xml, "NexAxisAxisNumber", current_value=str(chosen_num))
+    cloned_xml, _ = _set_axis_xml_field(
+        cloned_xml, "NexAxisAxisType", current_value=_AXIS_TYPE_NAME_TO_ENUM[at_key]
+    )
+    if at_key in ("virtual-servo", "virtual-encoder"):
+        cloned_xml, _ = _set_axis_xml_field(cloned_xml, "NexAxisOutputDevice1", current_value="")
+        cloned_xml, _ = _set_axis_xml_field(cloned_xml, "UsedPDONumber", current_value="0")
+    elif output_device:
+        cloned_xml, _ = _set_axis_xml_field(cloned_xml, "NexAxisOutputDevice1", current_value=output_device)
+
+    cloned_xml, override_log = _apply_axis_xml_updates(
+        cloned_xml,
+        unit=unit,
+        pulses_per_rev=pulses_per_rev,
+        travel_per_rev=travel_per_rev,
+        max_vel=max_vel,
+        max_jog_vel=max_jog_vel,
+        soft_limit_mode=soft_limit_mode,
+        soft_limit_pos=soft_limit_pos,
+        soft_limit_neg=soft_limit_neg,
+        homing_mode=homing_mode,
+        count_mode=count_mode,
+    )
+
+    used_ids = _collect_all_guids(proj)
+    new_axis_id = _fresh_uuid(used_ids)
+    new_track_id = _fresh_uuid(used_ids)
+    new_var_id = _fresh_uuid(used_ids)
+    now_str = datetime.now().strftime("%m/%d/%Y %H:%M:%S")
+
+    # 1) Add new axis XML entry
+    new_axis_entry = f"{oem_dir}/{new_axis_id}.xml" if oem_dir else f"{new_axis_id}.xml"
+    new_axis_bytes = (b"\xef\xbb\xbf" if tpl_bom else b"") + cloned_xml.encode("utf-8")
+    try:
+        _safe_xml_fromstring(new_axis_bytes)
+    except ET.ParseError as exc:
+        raise Smc2Error(f"Generated malformed axis XML: {exc}") from exc
+    proj.added[new_axis_entry] = new_axis_bytes
+
+    # 2) Append AxisSettingEntity under AxesRootEntity/ChildEntities in .oem
+    ax_entity_xml = (
+        f'<Entity type="AxisSettingEntity" subtype="" id="{new_axis_id}" name="{_attr(axis_name)}" '
+        f'version="0" dateCreated="{now_str}" dateLastModified="{now_str}" '
+        f'trackingId="{new_track_id}" DN="{_attr(axis_name)} ({chosen_num})">\n'
+        f"  <AccessInfos />\n"
+        f"  <ChildEntities />\n"
+        f"</Entity>"
+    )
+    oem_text = _insert_into_child_entities(oem_text, axes_root_span, ax_entity_xml)
+    _store_oem(proj, oem_path, oem_text, oem_bom)
+
+    # 3) Append <Entity EntityName=... VariableId=... /> to <VariablesData> in {axes_root_id}.xml
+    vdata_entry = f"{oem_dir}/{axes_root_id}.xml" if oem_dir else f"{axes_root_id}.xml"
+    vdata_raw = all_entries.get(vdata_entry)
+    if vdata_raw is None:
+        if not gtable.is_slwd:
+            raise Smc2Error(f"AxesRootEntity VariablesData entry '{vdata_entry}' not found in archive.")
+    else:
+        vdata_bom = vdata_raw.startswith(b"\xef\xbb\xbf")
+        vdata_text = vdata_raw.decode("utf-8-sig")
+        vdata_nl = "\r\n" if "\r\n" in vdata_text else "\n"
+        vdata_close = vdata_text.rfind("</VariablesData>")
+        if vdata_close == -1:
+            raise Smc2Error(f"Malformed VariablesData XML (missing </VariablesData>) in {vdata_entry}.")
+        vdata_line = f'  <Entity EntityName="{_attr(axis_name)}" VariableId="{new_var_id}" />{vdata_nl}'
+        vdata_updated = vdata_text[:vdata_close] + vdata_line + vdata_text[vdata_close:]
+        vdata_bytes = (b"\xef\xbb\xbf" if vdata_bom else b"") + vdata_updated.encode("utf-8")
+        try:
+            _safe_xml_fromstring(vdata_bytes)
+        except ET.ParseError as exc:
+            raise Smc2Error(f"Generated malformed VariablesData XML ({vdata_entry}): {exc}") from exc
+        proj.edited[vdata_entry] = vdata_bytes
+
+    # 4) Insert _sAXIS_REF global variable into VAR_GLOBAL (XML or [SLWD])
+    if gtable.is_slwd:
+        axis_row = {
+            "Name": axis_name,
+            "Data Type": "_sAXIS_REF",
+            "Address": f"MC://_MC_AX[{chosen_num}]",
+            "ReadOnly": True,
+            "Constant": True,
+            "Network Publish": "NoPublication",
+        }
+        patched_g = patch_slwd_variables(gtable.text, "VAR_GLOBAL", [axis_row])
+        proj._store(gtable, patched_g)
+    else:
+        var_elem = (
+            f'<Variable DataTypeName="_sAXIS_REF" Name="{_attr(axis_name)}" '
+            f'Address="MC://_MC_AX[{chosen_num}]" Length="" Retained="false" InitialValue="" '
+            f'Comment="" NetworkPublication="NoPublication" IsReadOnlyNetwork="false" Edge="NoEdge" '
+            f'Id="{new_var_id}" Order="" IsControllerVariable="false" IsReadOnly="true" '
+            f'IsConstant="true" Group="VAR_GLOBAL" IsAddedInOnlineEdit="false" '
+            f'InitialValueArrayLength="" />'
+        )
+        gtext = _insert_xml_var_into_group(gtable.text, "VAR_GLOBAL", var_elem, gtable.vars, gtable.entry)
+        proj._store(gtable, gtext)
+
+    log = [
+        f"added axis {axis_name} (num={chosen_num}, type={at_key}, cloned={tpl_axis.name}, xml={new_axis_id}.xml)",
+        f"added VAR_GLOBAL {axis_name} (_sAXIS_REF, Address=MC://_MC_AX[{chosen_num}])",
+    ]
+    log.extend(f"  {line}" for line in override_log)
+    return log
+
+
+def _cmd_list_axes(args: argparse.Namespace) -> int:
+    proj = Project(Path(args.project))
+    axes = proj.axes()
+    if args.json:
+        payload = [
+            {
+                "name": a.name,
+                "axis_number": a.axis_number,
+                "entity_id": a.entity_id,
+                "xml_entry": a.xml_entry,
+                "axis_type": a.axis_type,
+                "use_axis": a.use_axis,
+                "output_device": a.output_device,
+                "unit": a.unit,
+                "pulses_per_rev": a.pulses_per_rev,
+                "travel_per_rev": a.travel_per_rev,
+                "max_velocity": a.max_velocity,
+                "max_jog_velocity": a.max_jog_velocity,
+                "max_accel": a.max_accel,
+                "max_decel": a.max_decel,
+                "max_torque_pos": a.max_torque_pos,
+                "max_torque_neg": a.max_torque_neg,
+                "soft_limit_mode": a.soft_limit_mode,
+                "soft_limit_pos": a.soft_limit_pos,
+                "soft_limit_neg": a.soft_limit_neg,
+                "homing_mode": a.homing_mode,
+                "homing_velocity": a.homing_velocity,
+                "count_mode": a.count_mode,
+                "encoder_type": a.encoder_type,
+            }
+            for a in axes
+        ]
+        print(json.dumps(payload, indent=2))
+        return 0
+    if not axes:
+        print("No axes found.")
+        return 0
+    print(
+        f"{'#':<3} {'Name':<14} {'Type':<16} {'Use':<7} {'Unit':<6} "
+        f"{'Pls/Rev':<10} {'Trv/Rev':<10} {'MaxVel':<12} {'MaxJogVel':<11} "
+        f"{'SoftLimits':<12} {'Homing':<14} {'Count':<7} {'OutputDevice'}"
+    )
+    for a in axes:
+        print(
+            f"{a.axis_number:<3} {a.name:<14} {a.axis_type:<16} {a.use_axis:<7} {a.unit:<6} "
+            f"{a.pulses_per_rev:<10} {a.travel_per_rev:<10} {a.max_velocity:<12} {a.max_jog_velocity:<11} "
+            f"{a.soft_limit_mode:<12} {a.homing_mode:<14} {a.count_mode:<7} {a.output_device}"
+        )
+    return 0
+
+
+def _cmd_set_axis(args: argparse.Namespace) -> int:
+    proj = Project(Path(args.project))
+    log = op_set_axis(
+        proj,
+        args.axis_name,
+        unit=args.unit,
+        pulses_per_rev=args.pulses_per_rev,
+        travel_per_rev=args.travel_per_rev,
+        max_vel=args.max_vel,
+        max_jog_vel=args.max_jog_vel,
+        max_accel=args.max_accel,
+        max_decel=args.max_decel,
+        max_torque_pos=args.max_torque_pos,
+        max_torque_neg=args.max_torque_neg,
+        soft_limit_mode=args.soft_limit_mode,
+        soft_limit_pos=args.soft_limit_pos,
+        soft_limit_neg=args.soft_limit_neg,
+        homing_mode=args.homing_mode,
+        homing_vel=args.homing_vel,
+        count_mode=args.count_mode,
+        axis_type=args.axis_type,
+        use_axis=args.use_axis,
+    )
+    return _finish(proj, args, log)
+
+
+def _cmd_add_axis(args: argparse.Namespace) -> int:
+    proj = Project(Path(args.project))
+    log = op_add_axis(
+        proj,
+        args.axis_name,
+        axis_number=args.axis_number,
+        from_axis=args.from_axis,
+        axis_type=args.axis_type,
+        output_device=args.output_device,
+        unit=args.unit,
+        pulses_per_rev=args.pulses_per_rev,
+        travel_per_rev=args.travel_per_rev,
+        max_vel=args.max_vel,
+        max_jog_vel=args.max_jog_vel,
+        soft_limit_mode=args.soft_limit_mode,
+        soft_limit_pos=args.soft_limit_pos,
+        soft_limit_neg=args.soft_limit_neg,
+        homing_mode=args.homing_mode,
+        count_mode=args.count_mode,
+    )
+    return _finish(proj, args, log)
+
+
+def _cmd_list_pous(args: argparse.Namespace) -> int:
+    proj = Project(Path(args.project))
+    pous = proj.pous()
+    if args.json:
+        payload = [
+            {
+                "name": p.name,
+                "subtype": p.subtype,
+                "type": _pou_short_type(p.subtype),
+                "program_id": p.program_id,
+                "var_table_id": p.var_table_id,
+                "body_entries": [
+                    {"entry": e, "subtype": s, "name": n} for e, s, n in p.body_entries
+                ],
+                "tasks": p.tasks,
+            }
+            for p in pous
+        ]
+        print(json.dumps(payload, indent=2))
+        return 0
+    if not pous:
+        print("No Program POUs found.")
+        return 0
+    print(f"{'POU':<20} {'Type':<6} {'Var Table GUID':<38} {'Bodies':<24} {'Tasks'}")
+    for p in pous:
+        bodies = f"{len(p.body_entries)}: " + ", ".join(n or s for _e, s, n in p.body_entries)
+        tasks = ", ".join(p.tasks) if p.tasks else "unassigned"
+        print(f"{p.name:<20} {_pou_short_type(p.subtype):<6} {p.var_table_id:<38} {bodies:<24} {tasks}")
+    return 0
+
+
+def _cmd_export_st(args: argparse.Namespace) -> int:
+    proj = Project(Path(args.project))
+    _pou, body = op_export_st(proj, args.pou)
+    if args.output:
+        out = Path(args.output)
+        if out.exists() and not args.force:
+            raise Smc2Error(f"{out} already exists; pass --force to overwrite it.")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(body, encoding="utf-8", newline="\n")
+        print(f"Exported ST source for '{args.pou}' to {out}")
+    else:
+        print(body, end="")
+    return 0
+
+
+def _collect_all_guids(proj: Project) -> set[str]:
+    """Collect GUIDs from all variable tables and ``.oem`` entities to guarantee uniqueness."""
+    used = _collect_existing_ids(proj)
+    for name, raw in proj._iter_entries():
+        if not name.lower().endswith(".oem"):
+            continue
+        txt = raw.decode("utf-8-sig", errors="ignore")
+        for m in re.finditer(r'\b(?:id|trackingId)="([0-9a-fA-F-]{36})"', txt):
+            used.add(m.group(1).lower())
+    return used
+
+
+_ENTITY_TAG_RE = re.compile(r"<(/?)Entity\b([^>]*?)(/?)>")
+
+
+def _find_entity_span(
+    oem_text: str,
+    entity_type: str,
+    *,
+    subtype: str | None = None,
+    name: str | None = None,
+    start_pos: int = 0,
+    end_pos: int | None = None,
+) -> tuple[int, int] | None:
+    """Locate the ``(start, end)`` span of a balanced ``<Entity ...>...</Entity>`` block."""
+    search_end = len(oem_text) if end_pos is None else end_pos
+    target_name = name.lower() if name is not None else None
+    pos = start_pos
+    while True:
+        m = _ENTITY_TAG_RE.search(oem_text, pos, search_end)
+        if not m:
+            return None
+        is_close, attr_str, is_self = m.group(1) == "/", m.group(2), m.group(3) == "/"
+        if is_close:
+            pos = m.end()
+            continue
+        attrs = dict(ATTR_RE.findall(attr_str))
+        if (
+            attrs.get("type") == entity_type
+            and (subtype is None or attrs.get("subtype") == subtype)
+            and (target_name is None or attrs.get("name", "").lower() == target_name)
+        ):
+            if is_self:
+                return m.start(), m.end()
+            depth = 1
+            scan = m.end()
+            while depth > 0:
+                nm = _ENTITY_TAG_RE.search(oem_text, scan, search_end)
+                if not nm:
+                    return None
+                if nm.group(1) == "/":
+                    depth -= 1
+                elif nm.group(3) != "/":
+                    depth += 1
+                scan = nm.end()
+            return m.start(), scan
+        pos = m.end()
+
+
+def _insert_into_child_entities(oem_text: str, parent_span: tuple[int, int], child_xml: str) -> str:
+    """Insert ``child_xml`` inside ``parent_span``'s ``<ChildEntities>`` element."""
+    p_start, p_end = parent_span
+    block = oem_text[p_start:p_end]
+    nl = "\r\n" if "\r\n" in oem_text else "\n"
+    # Match the parent's own ChildEntities tag (last one at parent's closing edge)
+    ce_close = block.rfind("</ChildEntities>")
+    if ce_close != -1:
+        line_start = block.rfind("\n", 0, ce_close)
+        indent = block[line_start + 1: ce_close] if line_start != -1 else ""
+        if indent.strip():
+            indent = ""
+        indented_child = nl.join((indent + "  " + ln) if ln else ln for ln in child_xml.splitlines())
+        insert_at = p_start + ce_close
+        return oem_text[:insert_at] + indented_child + nl + indent + oem_text[insert_at:]
+
+    ce_self_re = re.compile(r"<ChildEntities\s*/>")
+    matches = list(ce_self_re.finditer(block))
+    if not matches:
+        raise Smc2Error("Parent <Entity> has no <ChildEntities> element in .oem.")
+    m = matches[-1]
+    line_start = block.rfind("\n", 0, m.start())
+    indent = block[line_start + 1: m.start()] if line_start != -1 else ""
+    if indent.strip():
+        indent = ""
+    indented_child = nl.join((indent + "  " + ln) if ln else ln for ln in child_xml.splitlines())
+    replacement = f"<ChildEntities>{nl}{indented_child}{nl}{indent}</ChildEntities>"
+    return oem_text[: p_start + m.start()] + replacement + oem_text[p_start + m.end():]
+
+
+def _store_oem(proj: Project, oem_path: str, oem_text: str, bom: bool) -> None:
+    out_bytes = (b"\xef\xbb\xbf" if bom else b"") + oem_text.encode("utf-8")
+    try:
+        _safe_xml_fromstring(out_bytes)
+    except ET.ParseError as exc:
+        raise Smc2Error(f"Refusing to write malformed .oem XML ({oem_path}): {exc}") from exc
+    proj.edited[oem_path] = out_bytes
+
+
+_ASSOC_PROG_XML = (
+    '<AssociatedProgramModel '
+    'xmlns="http://schemas.datacontract.org/2004/07/Omron.Cxap.Modules.TaskConfiguration.Models" '
+    'xmlns:i="http://www.w3.org/2001/XMLSchema-instance">'
+    "<PouInstanceName/></AssociatedProgramModel>"
+)
+
+_BOOKMARK_GROUP_XML = (
+    '<BookmarkGroup '
+    'xmlns="http://schemas.datacontract.org/2004/07/Omron.Cxap.Modules.Programming.Core" '
+    'xmlns:i="http://www.w3.org/2001/XMLSchema-instance">'
+    "<Bookmarks/></BookmarkGroup>"
+)
+
+
+def op_set_task(
+    proj: Project,
+    task_name: str,
+    *,
+    assign: list[str] | None = None,
+    unassign: list[str] | None = None,
+) -> list[str]:
+    """Assign and/or unassign Program POUs on a ``NexTask`` in ``.oem``."""
+    assign_list = list(assign or [])
+    unassign_list = list(unassign or [])
+    if not assign_list and not unassign_list:
+        raise Smc2Error("Specify at least one --assign or --unassign POU.")
+
+    oem_path, oem_raw = proj._oem_entry()
+    bom = oem_raw.startswith(b"\xef\xbb\xbf")
+    oem_text = oem_raw.decode("utf-8-sig")
+    oem_dir = oem_path.rsplit("/", 1)[0] if "/" in oem_path else ""
+
+    task_span = _find_entity_span(oem_text, "NexTask", name=task_name)
+    if task_span is None:
+        try:
+            root = _safe_xml_fromstring(oem_raw)
+            avail = [
+                e.attrib.get("name", "")
+                for e in root.iter("Entity")
+                if e.attrib.get("type") == "NexTask" and e.attrib.get("name")
+            ]
+        except ET.ParseError:
+            avail = []
+        raise Smc2Error(
+            f"Task '{task_name}' not found in .oem."
+            + (f" Available: {', '.join(avail)}." if avail else "")
+        )
+
+    pous_by_name = {p.name.lower(): p for p in proj.pous()}
+    used_ids = _collect_all_guids(proj)
+    now_str = datetime.now().strftime("%m/%d/%Y %H:%M:%S")
+    log: list[str] = []
+
+    for pou_name in unassign_list:
+        if pou_name.lower() not in pous_by_name:
+            raise Smc2Error(
+                f"POU '{pou_name}' not found. Available: {', '.join(p.name for p in pous_by_name.values())}."
+            )
+        task_span = _find_entity_span(oem_text, "NexTask", name=task_name)
+        assert task_span is not None
+        assoc_span = _find_entity_span(
+            oem_text,
+            "NexAssociatedProgram",
+            name=pou_name,
+            start_pos=task_span[0],
+            end_pos=task_span[1],
+        )
+        if assoc_span is None:
+            log.append(f"POU '{pou_name}' is not assigned to task '{task_name}' (skipped)")
+            continue
+        assoc_block = oem_text[assoc_span[0]: assoc_span[1]]
+        id_match = re.search(r'\bid="([^"]+)"', assoc_block)
+        ws_start = assoc_span[0]
+        while ws_start > 0 and oem_text[ws_start - 1] in (" ", "\t", "\r", "\n"):
+            ws_start -= 1
+        oem_text = oem_text[:ws_start] + oem_text[assoc_span[1]:]
+        if id_match:
+            assoc_id = id_match.group(1)
+            assoc_entry = f"{oem_dir}/{assoc_id}.xml" if oem_dir else f"{assoc_id}.xml"
+            if assoc_entry in proj.data or assoc_entry in proj.added:
+                proj.removed.add(assoc_entry)
+                proj.added.pop(assoc_entry, None)
+                proj.edited.pop(assoc_entry, None)
+        log.append(f"unassigned {pous_by_name[pou_name.lower()].name} from task {task_name}")
+
+    for pou_name in assign_list:
+        pou = pous_by_name.get(pou_name.lower())
+        if pou is None:
+            raise Smc2Error(
+                f"POU '{pou_name}' not found. Available: {', '.join(p.name for p in pous_by_name.values())}."
+            )
+        task_span = _find_entity_span(oem_text, "NexTask", name=task_name)
+        assert task_span is not None
+        existing_assoc = _find_entity_span(
+            oem_text,
+            "NexAssociatedProgram",
+            name=pou.name,
+            start_pos=task_span[0],
+            end_pos=task_span[1],
+        )
+        if existing_assoc is not None:
+            log.append(f"POU '{pou.name}' already assigned to task '{task_name}' (skipped)")
+            continue
+        assoc_id = _fresh_uuid(used_ids)
+        track_id = _fresh_uuid(used_ids)
+        assoc_xml = (
+            f'<Entity type="NexAssociatedProgram" subtype="{_attr(pou.subtype)}" id="{assoc_id}" '
+            f'name="{_attr(pou.name)}" version="0" dateCreated="{now_str}" '
+            f'dateLastModified="{now_str}" trackingId="{track_id}" DN="{_attr(pou.name)}">\n'
+            f"  <AccessInfos />\n"
+            f"  <ChildEntities />\n"
+            f"</Entity>"
+        )
+        oem_text = _insert_into_child_entities(oem_text, task_span, assoc_xml)
+        assoc_entry = f"{oem_dir}/{assoc_id}.xml" if oem_dir else f"{assoc_id}.xml"
+        proj.added[assoc_entry] = _ASSOC_PROG_XML.encode("utf-8")
+        proj.removed.discard(assoc_entry)
+        log.append(f"assigned {pou.name} -> task {task_name} ({assoc_id})")
+
+    _store_oem(proj, oem_path, oem_text, bom)
+    return log
+
+
+def op_add_st_pou(
+    proj: Project,
+    pou_name: str,
+    st_source: str,
+    *,
+    globals_tsv: Path | None = None,
+    externals_tsv: Path | None = None,
+    internals_tsv: Path | None = None,
+    task: str | None = None,
+    unassign_pou: str | None = None,
+    publish_value: str = DEFAULT_PUBLISH_VALUE,
+) -> list[str]:
+    """Create a new Structured Text ``Program`` POU in ``.oem`` and sync optional TSVs/task."""
+    if not _is_valid_ident(pou_name):
+        raise Smc2Error(f"Invalid POU name '{pou_name}'.")
+    if unassign_pou and not task:
+        raise Smc2Error("--unassign-pou requires --task.")
+
+    existing_pous = proj.pous()
+    if any(p.name.lower() == pou_name.lower() for p in existing_pous):
+        raise Smc2Error(f"POU '{pou_name}' already exists in archive (use sync-st to update it).")
+
+    oem_path, oem_raw = proj._oem_entry()
+    bom = oem_raw.startswith(b"\xef\xbb\xbf")
+    oem_text = oem_raw.decode("utf-8-sig")
+    oem_dir = oem_path.rsplit("/", 1)[0] if "/" in oem_path else ""
+
+    iec_span = _find_entity_span(oem_text, "Group", subtype="IecPrograms")
+    if iec_span is None:
+        iec_span = _find_entity_span(oem_text, "Group", subtype="IecPous")
+    if iec_span is None:
+        raise Smc2Error('No <Entity type="Group" subtype="IecPrograms"> found in .oem.')
+
+    used_ids = _collect_all_guids(proj)
+    now_str = datetime.now().strftime("%m/%d/%Y %H:%M:%S")
+    prog_id = _fresh_uuid(used_ids)
+    prog_track = _fresh_uuid(used_ids)
+    dbg_id = _fresh_uuid(used_ids)
+    dbg_track = _fresh_uuid(used_ids)
+    var_id = _fresh_uuid(used_ids)
+    var_track = _fresh_uuid(used_ids)
+    var_src_id = _fresh_uuid(used_ids)
+    var_src_track = _fresh_uuid(used_ids)
+    body_id = _fresh_uuid(used_ids)
+    body_track = _fresh_uuid(used_ids)
+    body_src_id = _fresh_uuid(used_ids)
+    body_src_track = _fresh_uuid(used_ids)
+    body_psrc_id = _fresh_uuid(used_ids)
+    body_psrc_track = _fresh_uuid(used_ids)
+
+    prog_xml = (
+        f'<Entity type="Program" subtype="StructuredText" id="{prog_id}" name="{_attr(pou_name)}" '
+        f'version="0" dateCreated="{now_str}" dateLastModified="{now_str}" author="Admin" '
+        f'trackingId="{prog_track}" DN="{_attr(pou_name)}">\n'
+        f"  <AccessInfos />\n"
+        f"  <ChildEntities>\n"
+        f'    <Entity type="DebugProgramSetting" subtype="" id="{dbg_id}" '
+        f'name="DebugProgramSetting0.00" version="0" dateCreated="{now_str}" '
+        f'dateLastModified="{now_str}" trackingId="{dbg_track}">\n'
+        f"      <AccessInfos />\n"
+        f"      <ChildEntities />\n"
+        f"    </Entity>\n"
+        f'    <Entity type="Variables" subtype="StructuredText" id="{var_id}" name="Variables" '
+        f'version="0" dateCreated="{now_str}" dateLastModified="{now_str}" trackingId="{var_track}">\n'
+        f"      <AccessInfos />\n"
+        f"      <ChildEntities>\n"
+        f'        <Entity type="SourceHolder" subtype="" id="{var_src_id}" name="Source" '
+        f'version="0" dateCreated="{now_str}" dateLastModified="{now_str}" trackingId="{var_src_track}">\n'
+        f"          <AccessInfos />\n"
+        f"          <ChildEntities />\n"
+        f"        </Entity>\n"
+        f"      </ChildEntities>\n"
+        f"    </Entity>\n"
+        f'    <Entity type="PouBody" subtype="StructuredText" id="{body_id}" name="Program Body" '
+        f'version="0.2" dateCreated="{now_str}" dateLastModified="{now_str}" trackingId="{body_track}">\n'
+        f"      <AccessInfos />\n"
+        f"      <ChildEntities>\n"
+        f'        <Entity type="SourceHolder" subtype="" id="{body_src_id}" name="Source" '
+        f'version="0" dateCreated="{now_str}" dateLastModified="{now_str}" trackingId="{body_src_track}">\n'
+        f"          <AccessInfos />\n"
+        f"          <ChildEntities />\n"
+        f"        </Entity>\n"
+        f'        <Entity type="PouBodySourceHolder" subtype="" id="{body_psrc_id}" '
+        f'name="PouBodySourceHolder" version="0" dateCreated="{now_str}" '
+        f'dateLastModified="{now_str}" trackingId="{body_psrc_track}">\n'
+        f"          <AccessInfos />\n"
+        f"          <ChildEntities />\n"
+        f"        </Entity>\n"
+        f"      </ChildEntities>\n"
+        f"    </Entity>\n"
+        f"  </ChildEntities>\n"
+        f"</Entity>"
+    )
+    oem_text = _insert_into_child_entities(oem_text, iec_span, prog_xml)
+    _store_oem(proj, oem_path, oem_text, bom)
+
+    # Create variable table XML (clone system vars from an existing local VarTable when available)
+    ltables = proj.local_tables()
+    sys_elems: list[str] = []
+    if ltables:
+        src_lt = ltables[0]
+        for v in src_lt.vars:
+            if v.group == "VAR" and v.is_system:
+                elem = src_lt.text[v.span[0]: v.span[1]]
+                sys_elems.append(_set_attrs(elem, Id=_fresh_uuid(used_ids)))
+
+    var_body = "\r\n".join(f"    {e}" for e in sys_elems)
+    if var_body:
+        var_xml = (
+            '<?xml version="1.0" encoding="utf-8"?>\r\n'
+            "<data>\r\n"
+            '  <VariableGroup Name="VAR" Attribute="" ViewType="DefaultGroup">\r\n'
+            f"{var_body}\r\n"
+            "  </VariableGroup>\r\n"
+            '  <VariableGroup Name="VAR_EXTERNAL" Attribute="External" ViewType="ExternalGroup">\r\n'
+            "  </VariableGroup>\r\n"
+            "</data>\r\n"
+        )
+    else:
+        var_xml = (
+            '<?xml version="1.0" encoding="utf-8"?>\r\n'
+            "<data>\r\n"
+            '  <VariableGroup Name="VAR" Attribute="" ViewType="DefaultGroup">\r\n'
+            "  </VariableGroup>\r\n"
+            '  <VariableGroup Name="VAR_EXTERNAL" Attribute="External" ViewType="ExternalGroup">\r\n'
+            "  </VariableGroup>\r\n"
+            "</data>\r\n"
+        )
+    var_entry = f"{oem_dir}/{var_id}.xml" if oem_dir else f"{var_id}.xml"
+    var_bytes = var_xml.encode("utf-8")
+    _safe_xml_fromstring(var_bytes)
+    proj.added[var_entry] = var_bytes
+
+    # Create StructuredTextModel XML + companion BookmarkGroup
+    normalized = st_source.replace("\r\n", "\n").replace("\r", "\n")
+    escaped = _xml_text(normalized).replace("\n", "&#xD;\n")
+    body_xml = (
+        '<StructuredTextModel '
+        'xmlns="http://schemas.datacontract.org/2004/07/Omron.Cxap.Modules.StructuredText.Core" '
+        'xmlns:i="http://www.w3.org/2001/XMLSchema-instance">'
+        f"<Text>{escaped}</Text></StructuredTextModel>"
+    )
+    body_entry = f"{oem_dir}/{body_id}.xml" if oem_dir else f"{body_id}.xml"
+    body_bytes = body_xml.encode("utf-8")
+    _safe_xml_fromstring(body_bytes)
+    proj.added[body_entry] = body_bytes
+
+    bm_entry = f"{oem_dir}/{body_id}.BookmarkGroup" if oem_dir else f"{body_id}.BookmarkGroup"
+    proj.added[bm_entry] = _BOOKMARK_GROUP_XML.encode("utf-8")
+
+    log = [
+        f"added ST POU {pou_name} (vars={var_id}.xml, body={body_id}.xml, {len(normalized.splitlines())} lines)"
+    ]
+
+    if globals_tsv is not None:
+        g_rows = read_tsv(globals_tsv)
+        log.extend(_op_sync_global(proj, g_rows, publish_value))
+    if externals_tsv is not None:
+        ext_rows = _read_local_tsv(externals_tsv)
+        for row in ext_rows:
+            name = row["Name"]
+            if not name:
+                continue
+            log.extend(
+                op_add_var(
+                    proj,
+                    name,
+                    row["Data Type"],
+                    scope="external",
+                    pou=pou_name,
+                    comment=row.get("Comment", ""),
+                    update=True,
+                )
+            )
+    if internals_tsv is not None:
+        int_rows = _read_local_tsv(internals_tsv)
+        for row in int_rows:
+            name = row["Name"]
+            if not name or name.startswith("_"):
+                continue
+            log.extend(
+                op_add_var(
+                    proj,
+                    name,
+                    row["Data Type"],
+                    scope="local",
+                    pou=pou_name,
+                    initial=row.get("Initial Value", ""),
+                    comment=row.get("Comment", ""),
+                    update=True,
+                )
+            )
+
+    if task:
+        log.extend(
+            op_set_task(
+                proj,
+                task,
+                assign=[pou_name],
+                unassign=[unassign_pou] if unassign_pou else None,
+            )
+        )
+    return log
+
+
+def _cmd_add_st_pou(args: argparse.Namespace) -> int:
+    st_path = Path(args.st)
+    if not st_path.is_file():
+        raise Smc2Error(f"ST file not found: {st_path}")
+    st_source = st_path.read_text(encoding="utf-8-sig")
+    proj = Project(Path(args.project))
+    log = op_add_st_pou(
+        proj,
+        args.pou,
+        st_source,
+        globals_tsv=Path(args.globals_tsv) if args.globals_tsv else None,
+        externals_tsv=Path(args.externals_tsv) if args.externals_tsv else None,
+        internals_tsv=Path(args.internals_tsv) if args.internals_tsv else None,
+        task=args.task,
+        unassign_pou=args.unassign_pou,
+        publish_value=args.publish_value,
+    )
+    return _finish(proj, args, log)
+
+
+def _cmd_set_task(args: argparse.Namespace) -> int:
+    proj = Project(Path(args.project))
+    log = op_set_task(proj, args.task, assign=args.assign, unassign=args.unassign)
+    return _finish(proj, args, log)
+
+
+def _sync_pou_tsvs(
+    proj: Project,
+    pou_name: str,
+    *,
+    globals_tsv: Path | None = None,
+    externals_tsv: Path | None = None,
+    internals_tsv: Path | None = None,
+    publish_value: str = DEFAULT_PUBLISH_VALUE,
+) -> list[str]:
+    """Sync optional globals/externals/internals TSV files into a POU."""
+    log: list[str] = []
+    if globals_tsv is not None:
+        g_rows = read_tsv(globals_tsv)
+        log.extend(_op_sync_global(proj, g_rows, publish_value))
+    if externals_tsv is not None:
+        ext_rows = _read_local_tsv(externals_tsv)
+        for row in ext_rows:
+            name = row["Name"]
+            if not name:
+                continue
+            log.extend(
+                op_add_var(
+                    proj,
+                    name,
+                    row["Data Type"],
+                    scope="external",
+                    pou=pou_name,
+                    comment=row.get("Comment", ""),
+                    update=True,
+                )
+            )
+    if internals_tsv is not None:
+        int_rows = _read_local_tsv(internals_tsv)
+        for row in int_rows:
+            name = row["Name"]
+            if not name or name.startswith("_"):
+                continue
+            log.extend(
+                op_add_var(
+                    proj,
+                    name,
+                    row["Data Type"],
+                    scope="local",
+                    pou=pou_name,
+                    initial=row.get("Initial Value", ""),
+                    comment=row.get("Comment", ""),
+                    update=True,
+                )
+            )
+    return log
+
+
+def _spec_parse_contact(item: Any, rung_idx: int) -> tuple[str, bool, bool]:
+    if isinstance(item, str):
+        s = item.strip()
+        if not s:
+            raise Smc2Error(f"Rung {rung_idx}: empty contact name.")
+        if s.startswith("!"):
+            return s[1:].strip(), True, False
+        return s, False, False
+    if isinstance(item, dict):
+        var = str(item.get("var", "")).strip()
+        if not var:
+            raise Smc2Error(f"Rung {rung_idx}: contact dict missing 'var'.")
+        return var, bool(item.get("nc", False)), bool(item.get("pos_edge", False))
+    if isinstance(item, (list, tuple)):
+        return _normalize_contact(tuple(item))
+    raise Smc2Error(f"Rung {rung_idx}: invalid contact spec {item!r}.")
+
+
+def _spec_parse_coil(item: Any, rung_idx: int) -> tuple[str, bool, bool, bool]:
+    if isinstance(item, str):
+        var = item.strip()
+        if not var:
+            raise Smc2Error(f"Rung {rung_idx}: empty coil name.")
+        return var, False, False, False
+    if isinstance(item, dict):
+        var = str(item.get("var", "")).strip()
+        if not var:
+            raise Smc2Error(f"Rung {rung_idx}: coil dict missing 'var'.")
+        return (
+            var,
+            bool(item.get("set", False)),
+            bool(item.get("reset", False)),
+            bool(item.get("negated", False)),
+        )
+    raise Smc2Error(f"Rung {rung_idx}: invalid coil spec {item!r}.")
+
+
+def _spec_parse_pin(item: Any, rung_idx: int) -> tuple[str, ...]:
+    if isinstance(item, dict):
+        pname = str(item.get("name", "")).strip()
+        dtype = str(item.get("type", "")).strip()
+        var = str(item.get("var", "")).strip()
+        if not pname or not dtype:
+            raise Smc2Error(f"Rung {rung_idx}: FB pin dict requires 'name' and 'type'.")
+        if "inout" in item:
+            return (pname, dtype, var, bool(item["inout"]))
+        return (pname, dtype, var)
+    if isinstance(item, (list, tuple)):
+        return _normalize_pin(tuple(item))
+    raise Smc2Error(f"Rung {rung_idx}: invalid FB pin spec {item!r}.")
+
+
+def _compile_ld_spec(spec: dict[str, Any] | list[dict[str, Any]], *, ndjson: bool = False) -> str:
+    """Compile a declarative JSON Ladder rung spec into v1.30 XML or v1.40+ NDJSON."""
+    if isinstance(spec, dict):
+        if "rungs" not in spec or not isinstance(spec["rungs"], list):
+            raise Smc2Error('Ladder spec object must contain a "rungs" list.')
+        rungs = spec["rungs"]
+    elif isinstance(spec, list):
+        rungs = spec
+    else:
+        raise Smc2Error("Ladder spec must be a JSON object with 'rungs' or a list of rung dicts.")
+
+    if not rungs:
+        raise Smc2Error("Ladder spec 'rungs' list cannot be empty.")
+
+    lb: LadderBuilder | NdjsonLadderBuilder = NdjsonLadderBuilder() if ndjson else LadderBuilder()
+    for idx, rung in enumerate(rungs):
+        if not isinstance(rung, dict):
+            raise Smc2Error(f"Rung {idx}: expected dict, got {type(rung).__name__}.")
+        kind = str(rung.get("kind", "")).strip().lower()
+        comment = str(rung.get("comment", ""))
+
+        if kind == "series":
+            raw_contacts = rung.get("contacts")
+            if not isinstance(raw_contacts, list) or not raw_contacts:
+                raise Smc2Error(f"Rung {idx} (series): missing non-empty 'contacts' list.")
+            if "coil" not in rung:
+                raise Smc2Error(f"Rung {idx} (series): missing required 'coil'.")
+            contacts = [_spec_parse_contact(c, idx) for c in raw_contacts]
+            coil_var, set_c, rst_c, neg_c = _spec_parse_coil(rung["coil"], idx)
+            lb.add_series_rung(
+                comment,
+                contacts,
+                coil_var,
+                set_coil=set_c,
+                reset_coil=rst_c,
+                negated_coil=neg_c,
+            )
+        elif kind == "parallel_or":
+            raw_branches = rung.get("branches")
+            if not isinstance(raw_branches, list) or len(raw_branches) < 2:
+                raise Smc2Error(f"Rung {idx} (parallel_or): 'branches' must have >= 2 branch lists.")
+            if "coil" not in rung:
+                raise Smc2Error(f"Rung {idx} (parallel_or): missing required 'coil'.")
+            branches = [[_spec_parse_contact(c, idx) for c in b] for b in raw_branches]
+            raw_post = rung.get("post_contacts") or []
+            post_contacts = [_spec_parse_contact(c, idx) for c in raw_post]
+            coil_var, set_c, rst_c, neg_c = _spec_parse_coil(rung["coil"], idx)
+            lb.add_parallel_or_rung(
+                comment,
+                branches,
+                coil_var,
+                post_contacts=post_contacts,
+                set_coil=set_c,
+                reset_coil=rst_c,
+                negated_coil=neg_c,
+            )
+        elif kind == "fb":
+            fb_type = str(rung.get("fb_type") or rung.get("definition") or "").strip()
+            instance = str(rung.get("instance", "")).strip()
+            if not fb_type or not instance:
+                raise Smc2Error(f"Rung {idx} (fb): requires 'fb_type' and 'instance'.")
+            if "inputs" not in rung or "outputs" not in rung:
+                raise Smc2Error(f"Rung {idx} (fb): requires 'inputs' and 'outputs' lists.")
+            raw_en = rung.get("enable_contacts")
+            contacts = (
+                [_spec_parse_contact(c, idx) for c in raw_en]
+                if isinstance(raw_en, list) and raw_en
+                else [("P_On", False, False)]
+            )
+            in_pins = [_spec_parse_pin(p, idx) for p in rung["inputs"]]
+            out_pins = [_spec_parse_pin(p, idx) for p in rung["outputs"]]
+            out_coil = str(rung.get("out_coil", "")).strip() or f"{instance}_Done"
+            in_power_pin = str(rung.get("in_power_pin", "Enable")).strip() or "Enable"
+            out_power_pin = str(rung.get("out_power_pin", "Done")).strip() or "Done"
+            lb.add_fb_rung(
+                comment,
+                contacts,
+                fb_type,
+                instance,
+                in_pins,
+                out_pins,
+                out_coil,
+                in_power_pin=in_power_pin,
+                out_power_pin=out_power_pin,
+            )
+        elif kind == "move":
+            src = str(rung.get("src") if "src" in rung else rung.get("in", "")).strip()
+            dst = str(rung.get("dst") if "dst" in rung else rung.get("out", "")).strip()
+            if not src or not dst:
+                raise Smc2Error(f"Rung {idx} (move): requires 'src' and 'dst'.")
+            dtype = str(rung.get("data_type", "LREAL")).strip() or "LREAL"
+            raw_en = rung.get("enable_contacts")
+            if isinstance(raw_en, list) and raw_en:
+                c_var, c_nc, _c_pe = _spec_parse_contact(raw_en[0], idx)
+            else:
+                c_var, c_nc = "P_On", False
+            lb.add_move_rung(comment, src, dst, data_type=dtype, contact_var=c_var, contact_nc=c_nc)
+        else:
+            raise Smc2Error(
+                f"Rung {idx}: unsupported kind '{kind}' (expected series, parallel_or, fb, or move)."
+            )
+
+    return lb.to_ndjson() if isinstance(lb, NdjsonLadderBuilder) else lb.to_xml()
+
+
+def _resolve_ld_section(
+    proj: Project,
+    pou_name: str,
+    section: str | None = None,
+) -> tuple[PouInfo, str, str]:
+    pous = proj.pous()
+    if not pous:
+        raise Smc2Error("No Program POUs found (missing or empty .oem metadata).")
+    target = pou_name.strip().lower()
+    pou = next((p for p in pous if p.name.lower() == target), None)
+    if pou is None:
+        available = ", ".join(p.name for p in pous)
+        raise Smc2Error(f"POU '{pou_name}' not found. Available: {available}.")
+    ld_entries = [
+        (entry_path, bname or "Section0")
+        for entry_path, subtype, bname in pou.body_entries
+        if subtype == "Ladder" and entry_path
+    ]
+    if not ld_entries:
+        raise Smc2Error(
+            f"POU '{pou.name}' ({_pou_short_type(pou.subtype)}) has no Ladder body entry."
+        )
+    if section:
+        sec_l = section.strip().lower()
+        match = next(((ep, bn) for ep, bn in ld_entries if bn.lower() == sec_l), None)
+        if match is None:
+            avail = ", ".join(bn for _ep, bn in ld_entries)
+            raise Smc2Error(f"Ladder section '{section}' not found in '{pou.name}'. Available: {avail}.")
+        return pou, match[0], match[1]
+    if len(ld_entries) == 1:
+        return pou, ld_entries[0][0], ld_entries[0][1]
+    avail = ", ".join(bn for _ep, bn in ld_entries)
+    raise Smc2Error(
+        f"--section is required when POU '{pou.name}' has multiple Ladder sections. Available: {avail}."
+    )
+
+
+def op_export_ld(
+    proj: Project,
+    pou_name: str,
+    *,
+    section: str | None = None,
+) -> dict[str, Any]:
+    """Parse an XML or NDJSON Ladder section into a structured dict."""
+    pou, entry_path, sec_name = _resolve_ld_section(proj, pou_name, section=section)
+    all_entries = dict(proj._iter_entries())
+    raw = all_entries.get(entry_path)
+    if raw is None:
+        raise Smc2Error(f"Ladder entry '{entry_path}' not found in archive.")
+    txt = raw.decode("utf-8-sig", errors="ignore")
+    stripped = txt.lstrip()
+
+    rungs_out: list[dict[str, Any]] = []
+    if stripped.startswith(('{"CMT"', '{"CLs"')):
+        fmt = "ndjson"
+        for idx, r in enumerate(NdjsonLadderBuilder.parse_ndjson(txt)):
+            contacts = []
+            coils = []
+            fbs = []
+            functions = []
+            for cl in r.get("CLs", []):
+                t = cl.get("T")
+                if t == "C":
+                    contacts.append(
+                        {"var": cl.get("V", ""), "nc": bool(cl.get("NC")), "pos_edge": bool(cl.get("PE"))}
+                    )
+                elif t == "O":
+                    coils.append(
+                        {
+                            "var": cl.get("V", ""),
+                            "set": bool(cl.get("S")),
+                            "reset": bool(cl.get("R")),
+                            "negated": bool(cl.get("N")),
+                        }
+                    )
+                elif t == "FB":
+                    fbs.append(
+                        {
+                            "definition": cl.get("D", ""),
+                            "instance": cl.get("I", ""),
+                            "inputs": cl.get("IN", []),
+                            "outputs": cl.get("OUT", []),
+                        }
+                    )
+                elif t == "FN":
+                    functions.append(
+                        {
+                            "name": cl.get("D", ""),
+                            "data_type": cl.get("DT", ""),
+                            "in": cl.get("IN", ""),
+                            "out": cl.get("OUT", ""),
+                        }
+                    )
+            rungs_out.append(
+                {
+                    "index": idx,
+                    "comment": r.get("CMT", ""),
+                    "contacts": contacts,
+                    "coils": coils,
+                    "fbs": fbs,
+                    "functions": functions,
+                    "inline_st": [],
+                }
+            )
+    else:
+        fmt = "xml"
+        try:
+            root = _safe_xml_fromstring(raw)
+        except ET.ParseError as exc:
+            raise Smc2Error(f"Malformed Ladder XML in {entry_path}: {exc}") from exc
+        xsi_type = "{http://www.w3.org/2001/XMLSchema-instance}type"
+        elements = root.find("Elements")
+        rung_els = [el for el in (elements if elements is not None else []) if el.attrib.get(xsi_type) == "Rung"]
+        for idx, rel in enumerate(rung_els):
+            comment = (rel.findtext("Comment") or "").strip()
+            contacts = []
+            coils = []
+            fbs = []
+            functions = []
+            inline_st = []
+            children = rel.find("Elements")
+            for c in (children if children is not None else []):
+                ctype = c.attrib.get(xsi_type, "")
+                if ctype == "Contact":
+                    contacts.append(
+                        {
+                            "var": (c.findtext("Variable") or "").strip(),
+                            "nc": (c.findtext("NormallyClosed") or "").lower() == "true",
+                            "pos_edge": (c.findtext("PositiveTransitionSensing") or "").lower() == "true",
+                        }
+                    )
+                elif ctype == "Coil":
+                    coils.append(
+                        {
+                            "var": (c.findtext("Variable") or "").strip(),
+                            "set": (c.findtext("Set") or "").lower() == "true",
+                            "reset": (c.findtext("Reset") or "").lower() == "true",
+                            "negated": (c.findtext("Negated") or "").lower() == "true",
+                        }
+                    )
+                elif ctype == "FunctionBlockElement":
+                    fbs.append(
+                        {
+                            "definition": (c.findtext("Definition") or "").strip(),
+                            "instance": (c.findtext("Name") or "").strip(),
+                        }
+                    )
+                elif ctype == "FunctionElement":
+                    functions.append({"name": (c.findtext("Name") or "").strip()})
+                elif ctype == "InlineST":
+                    inline_st.append((c.findtext("Text") or c.findtext("Program") or "").strip())
+            rungs_out.append(
+                {
+                    "index": idx,
+                    "comment": comment,
+                    "contacts": contacts,
+                    "coils": coils,
+                    "fbs": fbs,
+                    "functions": functions,
+                    "inline_st": inline_st,
+                }
+            )
+
+    return {
+        "pou": pou.name,
+        "section": sec_name,
+        "format": fmt,
+        "rung_count": len(rungs_out),
+        "rungs": rungs_out,
+    }
+
+
+def _format_ld_export_text(data: dict[str, Any]) -> str:
+    lines = [
+        f"POU: {data['pou']}  Section: {data['section']}  Format: {data['format']}  Rungs: {data['rung_count']}"
+    ]
+    for r in data["rungs"]:
+        hdr = f"  [{r['index']:02d}]" + (f" {r['comment']}" if r["comment"] else "")
+        lines.append(hdr)
+        parts: list[str] = []
+        if r["contacts"]:
+            c_txt = " & ".join(
+                ("!" if c["nc"] else "") + c["var"] + ("(P)" if c["pos_edge"] else "")
+                for c in r["contacts"]
+            )
+            parts.append(f"IF {c_txt}")
+        if r["fbs"]:
+            parts.append("FB(" + ", ".join(f"{f['definition']}:{f['instance']}" for f in r["fbs"]) + ")")
+        if r["functions"]:
+            parts.append("FN(" + ", ".join(f["name"] for f in r["functions"]) + ")")
+        if r["coils"]:
+            o_txt = ", ".join(
+                f"{o['var']}"
+                + ("(S)" if o["set"] else "(R)" if o["reset"] else "(/)" if o["negated"] else "")
+                for o in r["coils"]
+            )
+            parts.append(f"-> {o_txt}")
+        if r["inline_st"]:
+            parts.append(f"InlineST({len(r['inline_st'])})")
+        if parts:
+            lines.append("       " + "  ".join(parts))
+    return "\n".join(lines) + "\n"
+
+
+def _project_uses_ndjson_ld(proj: Project) -> bool:
+    for name, raw in proj._iter_entries():
+        if not name.lower().endswith((".xml", ".txt", ".ld", ".json")):
+            continue
+        txt = raw.decode("utf-8-sig", errors="ignore")
+        stripped = txt.lstrip()
+        if stripped.startswith(('{"CMT"', '{"CLs"')):
+            return True
+    return False
+
+
+def op_sync_ld(
+    proj: Project,
+    pou_name: str,
+    ld_spec: dict[str, Any] | list[dict[str, Any]],
+    *,
+    section: str | None = None,
+    globals_tsv: Path | None = None,
+    externals_tsv: Path | None = None,
+    internals_tsv: Path | None = None,
+    publish_value: str = DEFAULT_PUBLISH_VALUE,
+) -> list[str]:
+    """Replace an existing Ladder section with a compiled declarative JSON spec."""
+    pou, entry_path, sec_name = _resolve_ld_section(proj, pou_name, section=section)
+    all_entries = dict(proj._iter_entries())
+    raw = all_entries.get(entry_path)
+    if raw is None:
+        raise Smc2Error(f"Ladder entry '{entry_path}' not found in archive.")
+    is_ndjson = raw.decode("utf-8-sig", errors="ignore").lstrip().startswith(('{"CMT"', '{"CLs"'))
+
+    compiled = _compile_ld_spec(ld_spec, ndjson=is_ndjson)
+    if is_ndjson:
+        NdjsonLadderBuilder.parse_ndjson(compiled)
+        out_bytes = compiled.encode("utf-8")
+        rung_count = len(compiled.splitlines())
+    else:
+        out_bytes = compiled.encode("utf-8-sig")
+        _safe_xml_fromstring(compiled.encode("utf-8"))
+        rung_count = len(ld_spec["rungs"] if isinstance(ld_spec, dict) else ld_spec)
+
+    if entry_path in proj.added:
+        proj.added[entry_path] = out_bytes
+    else:
+        proj.edited[entry_path] = out_bytes
+
+    fmt = "ndjson" if is_ndjson else "xml"
+    log = [f"updated LD section {sec_name} in {pou.name} ({fmt}, {rung_count} rungs)"]
+    log.extend(
+        _sync_pou_tsvs(
+            proj,
+            pou.name,
+            globals_tsv=globals_tsv,
+            externals_tsv=externals_tsv,
+            internals_tsv=internals_tsv,
+            publish_value=publish_value,
+        )
+    )
+    return log
+
+
+def op_add_ld_pou(
+    proj: Project,
+    pou_name: str,
+    *,
+    ld_spec: dict[str, Any] | list[dict[str, Any]] | None = None,
+    preset: str | None = None,
+    section_name: str = "Section0",
+    axis_name: str = "MC_Axis000",
+    globals_tsv: Path | None = None,
+    externals_tsv: Path | None = None,
+    internals_tsv: Path | None = None,
+    task: str | None = None,
+    unassign_pou: str | None = None,
+    publish_value: str = DEFAULT_PUBLISH_VALUE,
+) -> list[str]:
+    """Create a new ``MultipartLadder`` Program POU in ``.oem`` with optional TSVs and task."""
+    if not _is_valid_ident(pou_name):
+        raise Smc2Error(f"Invalid POU name '{pou_name}'.")
+    if (ld_spec is None) == (preset is None):
+        raise Smc2Error("Specify exactly one of --ld <spec.json> or --preset <preset>.")
+    if unassign_pou and not task:
+        raise Smc2Error("--unassign-pou requires --task.")
+    if any(p.name.lower() == pou_name.lower() for p in proj.pous()):
+        raise Smc2Error(f"POU '{pou_name}' already exists in archive (use sync-ld to update it).")
+
+    use_ndjson = _project_uses_ndjson_ld(proj)
+    preset_globals: list[dict[str, str]] = []
+    preset_locals: list[tuple[str, str]] = []
+    if ld_spec is not None:
+        compiled = _compile_ld_spec(ld_spec, ndjson=use_ndjson)
+        rung_count = len(ld_spec["rungs"] if isinstance(ld_spec, dict) else ld_spec)
+    else:
+        assert preset is not None
+        valid_presets = ("3wire", "servo", "3wire-servo", "3servo-sequence")
+        if preset not in valid_presets:
+            raise Smc2Error(f"Unknown preset '{preset}' (expected {', '.join(valid_presets)}).")
+        lb: LadderBuilder | NdjsonLadderBuilder = NdjsonLadderBuilder() if use_ndjson else LadderBuilder()
+        if preset in ("3wire", "3wire-servo"):
+            _add_3wire_rungs(lb, parallel_latch=use_ndjson)
+            for name, dtype, init, comment in THREE_WIRE_GLOBALS:
+                preset_globals.append(
+                    {"Name": name, "Data Type": dtype, "Initial Value": init, "Network Publish": "Publish Only", "Comment": comment}
+                )
+        if preset in ("servo", "3wire-servo"):
+            _add_servo_rungs(lb, axis_name, include_3wire=(preset == "3wire-servo"))
+            preset_globals.extend(_standard_hmi_global_rows())
+            preset_locals.extend(SERVO_LOCAL_VARS)
+        if preset == "3servo-sequence":
+            _add_three_servo_sequence_rungs(lb, max_rpm=3000.0, pulses_per_rev=1_048_576.0, ramp_seconds=10.0)
+            preset_globals.extend(_three_servo_sequence_global_rows())
+            preset_locals.extend(_three_servo_sequence_local_vars())
+        compiled = lb.to_ndjson() if isinstance(lb, NdjsonLadderBuilder) else lb.to_xml()
+        rung_count = len(lb._rungs)
+
+    oem_path, oem_raw = proj._oem_entry()
+    bom = oem_raw.startswith(b"\xef\xbb\xbf")
+    oem_text = oem_raw.decode("utf-8-sig")
+    oem_dir = oem_path.rsplit("/", 1)[0] if "/" in oem_path else ""
+
+    iec_span = _find_entity_span(oem_text, "Group", subtype="IecPrograms")
+    if iec_span is None:
+        iec_span = _find_entity_span(oem_text, "Group", subtype="IecPous")
+    if iec_span is None:
+        raise Smc2Error('No <Entity type="Group" subtype="IecPrograms"> found in .oem.')
+
+    used_ids = _collect_all_guids(proj)
+    now_str = datetime.now().strftime("%m/%d/%Y %H:%M:%S")
+    prog_id = _fresh_uuid(used_ids)
+    prog_track = _fresh_uuid(used_ids)
+    dbg_id = _fresh_uuid(used_ids)
+    dbg_track = _fresh_uuid(used_ids)
+    var_id = _fresh_uuid(used_ids)
+    var_track = _fresh_uuid(used_ids)
+    var_src_id = _fresh_uuid(used_ids)
+    var_src_track = _fresh_uuid(used_ids)
+    body_id = _fresh_uuid(used_ids)
+    body_track = _fresh_uuid(used_ids)
+    body_src_id = _fresh_uuid(used_ids)
+    body_src_track = _fresh_uuid(used_ids)
+    pbsh_id = _fresh_uuid(used_ids)
+    pbsh_track = _fresh_uuid(used_ids)
+
+    prog_xml = (
+        f'<Entity type="Program" subtype="MultipartLadder" id="{prog_id}" name="{_attr(pou_name)}" '
+        f'version="0" dateCreated="{now_str}" dateLastModified="{now_str}" author="Admin" '
+        f'trackingId="{prog_track}" DN="{_attr(pou_name)}">\n'
+        f"  <AccessInfos />\n"
+        f"  <ChildEntities>\n"
+        f'    <Entity type="DebugProgramSetting" subtype="" id="{dbg_id}" '
+        f'name="DebugProgramSetting0.00" version="0" dateCreated="{now_str}" '
+        f'dateLastModified="{now_str}" trackingId="{dbg_track}">\n'
+        f"      <AccessInfos />\n"
+        f"      <ChildEntities />\n"
+        f"    </Entity>\n"
+        f'    <Entity type="Variables" subtype="Ladder" id="{var_id}" name="Variables" '
+        f'version="0" dateCreated="{now_str}" dateLastModified="{now_str}" trackingId="{var_track}">\n'
+        f"      <AccessInfos />\n"
+        f"      <ChildEntities>\n"
+        f'        <Entity type="SourceHolder" subtype="" id="{var_src_id}" name="Source" '
+        f'version="0" dateCreated="{now_str}" dateLastModified="{now_str}" trackingId="{var_src_track}">\n'
+        f"          <AccessInfos />\n"
+        f"          <ChildEntities />\n"
+        f"        </Entity>\n"
+        f"      </ChildEntities>\n"
+        f"    </Entity>\n"
+        f'    <Entity type="PouBody" subtype="Ladder" id="{body_id}" name="{_attr(section_name)}" '
+        f'version="0" dateCreated="{now_str}" dateLastModified="{now_str}" trackingId="{body_track}" '
+        f'DN="{_attr(section_name)}">\n'
+        f"      <AccessInfos />\n"
+        f"      <ChildEntities>\n"
+        f'        <Entity type="SourceHolder" subtype="" id="{body_src_id}" name="Source" '
+        f'version="0" dateCreated="{now_str}" dateLastModified="{now_str}" trackingId="{body_src_track}">\n'
+        f"          <AccessInfos />\n"
+        f"          <ChildEntities />\n"
+        f"        </Entity>\n"
+        f'        <Entity type="PouBodySourceHolder" subtype="" id="{pbsh_id}" '
+        f'name="PouBodySourceHolder" version="0" dateCreated="{now_str}" '
+        f'dateLastModified="{now_str}" trackingId="{pbsh_track}">\n'
+        f"          <AccessInfos />\n"
+        f"          <ChildEntities />\n"
+        f"        </Entity>\n"
+        f"      </ChildEntities>\n"
+        f"    </Entity>\n"
+        f"  </ChildEntities>\n"
+        f"</Entity>"
+    )
+    oem_text = _insert_into_child_entities(oem_text, iec_span, prog_xml)
+    _store_oem(proj, oem_path, oem_text, bom)
+
+    def _p(name: str) -> str:
+        return f"{oem_dir}/{name}" if oem_dir else name
+
+    # DebugProgramSetting XML
+    dbg_xml = '<?xml version="1.0" encoding="utf-8"?>\r\n<data>\r\n  <DebugProgramSetting Flag="False" />\r\n</data>'
+    proj.added[_p(f"{dbg_id}.xml")] = dbg_xml.encode("utf-8")
+
+    # Variables XML (clone system vars if an existing local table exists)
+    ltables = proj.local_tables()
+    sys_elems: list[str] = []
+    if ltables:
+        src_lt = ltables[0]
+        for v in src_lt.vars:
+            if v.group == "VAR" and v.is_system:
+                elem = src_lt.text[v.span[0]: v.span[1]]
+                sys_elems.append(_set_attrs(elem, Id=_fresh_uuid(used_ids)))
+    var_body = "\r\n".join(f"    {e}" for e in sys_elems)
+    if var_body:
+        var_xml = (
+            '<?xml version="1.0" encoding="utf-8"?>\r\n<data>\r\n'
+            '  <VariableGroup Name="VAR" Attribute="" ViewType="DefaultGroup">\r\n'
+            f"{var_body}\r\n  </VariableGroup>\r\n"
+            '  <VariableGroup Name="VAR_EXTERNAL" Attribute="External" ViewType="ExternalGroup">\r\n'
+            "  </VariableGroup>\r\n</data>\r\n"
+        )
+    else:
+        var_xml = (
+            '<?xml version="1.0" encoding="utf-8"?>\r\n<data>\r\n'
+            '  <VariableGroup Name="VAR" Attribute="" ViewType="DefaultGroup">\r\n'
+            "  </VariableGroup>\r\n"
+            '  <VariableGroup Name="VAR_EXTERNAL" Attribute="External" ViewType="ExternalGroup">\r\n'
+            "  </VariableGroup>\r\n</data>\r\n"
+        )
+    var_bytes = var_xml.encode("utf-8")
+    _safe_xml_fromstring(var_bytes)
+    proj.added[_p(f"{var_id}.xml")] = var_bytes
+
+    # Ladder body + BookmarkGroup + PouBodySourceHolder
+    if use_ndjson:
+        NdjsonLadderBuilder.parse_ndjson(compiled)
+        proj.added[_p(f"{body_id}.xml")] = compiled.encode("utf-8")
+    else:
+        _safe_xml_fromstring(compiled.encode("utf-8"))
+        proj.added[_p(f"{body_id}.xml")] = compiled.encode("utf-8-sig")
+    proj.added[_p(f"{body_id}.BookmarkGroup")] = _BOOKMARK_GROUP_XML.encode("utf-8")
+    pbsh_xml = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        f'<data><SectionUsingMCOrMcr>false</SectionUsingMCOrMcr>'
+        f'<CxilVariableGroup POUTrackingId="{prog_track}" /></data>'
+    )
+    proj.added[_p(f"{pbsh_id}.xml")] = pbsh_xml.encode("utf-8")
+
+    fmt = "ndjson" if use_ndjson else "xml"
+    log = [
+        f"added LD POU {pou_name} (section={section_name}, fmt={fmt}, {rung_count} rungs, vars={var_id}.xml, body={body_id}.xml)"
+    ]
+
+    if preset_globals and any(t.is_global and not t.is_slwd for t in proj.tables()):
+        log.extend(_op_sync_global(proj, preset_globals, publish_value))
+        if preset_locals:
+            for lname, ltype in preset_locals:
+                log.extend(op_add_var(proj, lname, ltype, scope="local", pou=pou_name, update=True))
+    log.extend(
+        _sync_pou_tsvs(
+            proj,
+            pou_name,
+            globals_tsv=globals_tsv,
+            externals_tsv=externals_tsv,
+            internals_tsv=internals_tsv,
+            publish_value=publish_value,
+        )
+    )
+    if task:
+        log.extend(
+            op_set_task(
+                proj,
+                task,
+                assign=[pou_name],
+                unassign=[unassign_pou] if unassign_pou else None,
+            )
+        )
+    return log
+
+
+def _load_ld_spec(path: Path) -> dict[str, Any] | list[dict[str, Any]]:
+    if not path.is_file():
+        raise Smc2Error(f"Ladder spec file not found: {path}")
+    try:
+        return json.loads(path.read_text(encoding="utf-8-sig"))
+    except json.JSONDecodeError as exc:
+        raise Smc2Error(f"Invalid JSON in ladder spec '{path}': {exc}") from exc
+
+
+def _cmd_export_ld(args: argparse.Namespace) -> int:
+    proj = Project(Path(args.project))
+    data = op_export_ld(proj, args.pou_name, section=args.section)
+    rendered = json.dumps(data, indent=2) + "\n" if args.format == "json" else _format_ld_export_text(data)
+    if args.output:
+        out = Path(args.output)
+        if out.exists() and not args.force:
+            raise Smc2Error(f"{out} already exists; pass --force to overwrite it.")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(rendered, encoding="utf-8", newline="\n")
+        print(f"Exported LD section '{data['section']}' of '{data['pou']}' to {out}")
+    else:
+        print(rendered, end="")
+    return 0
+
+
+def _cmd_sync_ld(args: argparse.Namespace) -> int:
+    spec = _load_ld_spec(Path(args.ld))
+    proj = Project(Path(args.project))
+    log = op_sync_ld(
+        proj,
+        args.pou,
+        spec,
+        section=args.section,
+        globals_tsv=Path(args.globals_tsv) if args.globals_tsv else None,
+        externals_tsv=Path(args.externals_tsv) if args.externals_tsv else None,
+        internals_tsv=Path(args.internals_tsv) if args.internals_tsv else None,
+        publish_value=args.publish_value,
+    )
+    return _finish(proj, args, log)
+
+
+def _cmd_add_ld_pou(args: argparse.Namespace) -> int:
+    spec = _load_ld_spec(Path(args.ld)) if args.ld else None
+    proj = Project(Path(args.project))
+    log = op_add_ld_pou(
+        proj,
+        args.pou,
+        ld_spec=spec,
+        preset=args.preset,
+        section_name=args.section,
+        axis_name=args.axis,
+        globals_tsv=Path(args.globals_tsv) if args.globals_tsv else None,
+        externals_tsv=Path(args.externals_tsv) if args.externals_tsv else None,
+        internals_tsv=Path(args.internals_tsv) if args.internals_tsv else None,
+        task=args.task,
+        unassign_pou=args.unassign_pou,
+        publish_value=args.publish_value,
+    )
+    return _finish(proj, args, log)
+
+
+def _cmd_sync_st(args: argparse.Namespace) -> int:
+    st_path = Path(args.st)
+    if not st_path.is_file():
+        raise Smc2Error(f"ST file not found: {st_path}")
+    st_source = st_path.read_text(encoding="utf-8-sig")
+    proj = Project(Path(args.project))
+    log = op_sync_st(
+        proj,
+        args.pou,
+        st_source,
+        globals_tsv=Path(args.globals_tsv) if args.globals_tsv else None,
+        externals_tsv=Path(args.externals_tsv) if args.externals_tsv else None,
+        internals_tsv=Path(args.internals_tsv) if args.internals_tsv else None,
+        publish_value=args.publish_value,
+    )
+    return _finish(proj, args, log)
+
+
 def _cmd_publish(args: argparse.Namespace) -> int:
     proj = Project(Path(args.project))
     return _finish(proj, args, op_publish(proj, args.names, args.publish_value))
 
 
+def _cmd_unpublish(args: argparse.Namespace) -> int:
+    proj = Project(Path(args.project))
+    return _finish(proj, args, op_unpublish(proj, args.names))
+
+
 def _cmd_sync(args: argparse.Namespace) -> int:
     proj = Project(Path(args.project))
     rows = read_tsv(Path(args.tsv))
-    return _finish(proj, args, op_sync(proj, rows, args.publish_value, scope=args.scope))
+    return _finish(proj, args, op_sync(proj, rows, args.publish_value, scope=args.scope, pou=args.pou))
 
 
 def _cmd_fix_section0(args: argparse.Namespace) -> int:
@@ -3366,6 +6622,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("list")
     p.add_argument("project")
     p.add_argument("--scope", choices=["global", "local"])
+    p.add_argument("--pou", default=None, help="filter local variables to a specific Program (from .oem)")
     p.add_argument("--published", action="store_true")
     p.add_argument("--all", action="store_true", help="include system variables")
     p.set_defaults(fn=_cmd_list)
@@ -3376,6 +6633,34 @@ def build_parser() -> argparse.ArgumentParser:
     add_edit_args(p)
     p.set_defaults(fn=_cmd_publish)
 
+    p = sub.add_parser("unpublish")
+    p.add_argument("project")
+    p.add_argument("names", nargs="+")
+    add_edit_args(p)
+    p.set_defaults(fn=_cmd_unpublish)
+
+    p = sub.add_parser("add-var")
+    p.add_argument("project")
+    p.add_argument("name")
+    p.add_argument("dtype")
+    p.add_argument("--scope", choices=["global", "external", "local"], default="global")
+    p.add_argument("--pou", default=None, help="target Program name (resolved from .oem)")
+    p.add_argument("--initial", default="", help="initial value")
+    p.add_argument("--comment", default="", help="variable comment")
+    p.add_argument("--publish", action="store_true", help="publish global variable (global scope only)")
+    p.add_argument("--update", action="store_true", help="update existing variable if present")
+    add_edit_args(p)
+    p.set_defaults(fn=_cmd_add_var)
+
+    p = sub.add_parser("remove-var")
+    p.add_argument("project")
+    p.add_argument("names", nargs="+")
+    p.add_argument("--scope", choices=["global", "external", "local"], default="global")
+    p.add_argument("--pou", default=None, help="target Program name (resolved from .oem)")
+    p.add_argument("--allow-referenced", action="store_true", help="allow removing variables referenced in LD/ST")
+    add_edit_args(p)
+    p.set_defaults(fn=_cmd_remove_var)
+
     p = sub.add_parser("sync")
     p.add_argument("project")
     p.add_argument("--tsv", required=True)
@@ -3383,8 +6668,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--scope",
         choices=["global", "external", "all"],
         default="global",
-        help="sync target: global (default), external (Program0 VAR_EXTERNAL), or all",
+        help="sync target: global (default), external (POU VAR_EXTERNAL), or all",
     )
+    p.add_argument("--pou", default=None, help="target Program name for external/all sync (from .oem)")
     add_edit_args(p)
     p.set_defaults(fn=_cmd_sync)
 
@@ -3454,6 +6740,149 @@ def build_parser() -> argparse.ArgumentParser:
     add_edit_args(p)
     p.set_defaults(fn=_cmd_build_ladder)
 
+    p = sub.add_parser("list-axes")
+    p.add_argument("project")
+    p.add_argument("--json", action="store_true", help="emit machine-readable JSON")
+    p.set_defaults(fn=_cmd_list_axes)
+
+    p = sub.add_parser("set-axis")
+    p.add_argument("project")
+    p.add_argument("axis_name")
+    p.add_argument("--unit", choices=list(_AXIS_UNIT_NAME_TO_ENUM), default=None)
+    p.add_argument("--pulses-per-rev", default=None, help="NexAxisUnitsNumerator")
+    p.add_argument("--travel-per-rev", default=None, help="NexAxisUnitsDenominator")
+    p.add_argument("--max-vel", default=None, help="NexAxisMaxVelocity")
+    p.add_argument("--max-jog-vel", default=None, help="NexAxisMaxJogVelocity")
+    p.add_argument("--max-accel", default=None, help="NexAxisMaxAcceleration")
+    p.add_argument("--max-decel", default=None, help="NexAxisMaxDeceleration")
+    p.add_argument("--max-torque-pos", default=None, help="NexAxisMaxPositiveTorqueLimit")
+    p.add_argument("--max-torque-neg", default=None, help="NexAxisMaxNegativeTorqueLimit")
+    p.add_argument(
+        "--soft-limit-mode",
+        default=None,
+        help="invalid, cmd-decel, cmd-imm, fb-decel, fb-imm, or raw Sysmac enum",
+    )
+    p.add_argument("--soft-limit-pos", default=None, help="NexAxisPositiveSoftwareLimit")
+    p.add_argument("--soft-limit-neg", default=None, help="NexAxisNegativeSoftwareLimit")
+    p.add_argument("--homing-mode", default=None, help="NexAxisHomingMode")
+    p.add_argument("--homing-vel", default=None, help="NexAxisHomingVelocity")
+    p.add_argument("--count-mode", choices=list(_AXIS_COUNT_MODE_NAME_TO_ENUM), default=None)
+    p.add_argument("--axis-type", choices=list(_AXIS_TYPE_NAME_TO_ENUM), default=None)
+    p.add_argument("--use-axis", choices=list(_AXIS_USE_NAME_TO_ENUM), default=None)
+    add_edit_args(p)
+    p.set_defaults(fn=_cmd_set_axis)
+
+    p = sub.add_parser("add-axis")
+    p.add_argument("project")
+    p.add_argument("axis_name")
+    p.add_argument("--axis-number", type=int, default=None, help="axis number 0..63 (default: lowest unused)")
+    p.add_argument("--from-axis", default=None, help="existing axis name to clone (default: first axis)")
+    p.add_argument(
+        "--axis-type",
+        choices=["virtual-servo", "virtual-encoder", "servo", "encoder"],
+        default="virtual-servo",
+    )
+    p.add_argument("--output-device", default=None, help="EtherCAT slave device UUID (required for physical servo/encoder)")
+    p.add_argument("--unit", choices=list(_AXIS_UNIT_NAME_TO_ENUM), default=None)
+    p.add_argument("--pulses-per-rev", default=None, help="NexAxisUnitsNumerator")
+    p.add_argument("--travel-per-rev", default=None, help="NexAxisUnitsDenominator")
+    p.add_argument("--max-vel", default=None, help="NexAxisMaxVelocity")
+    p.add_argument("--max-jog-vel", default=None, help="NexAxisMaxJogVelocity")
+    p.add_argument(
+        "--soft-limit-mode",
+        default=None,
+        help="invalid, cmd-decel, cmd-imm, fb-decel, fb-imm, or raw Sysmac enum",
+    )
+    p.add_argument("--soft-limit-pos", default=None, help="NexAxisPositiveSoftwareLimit")
+    p.add_argument("--soft-limit-neg", default=None, help="NexAxisNegativeSoftwareLimit")
+    p.add_argument("--homing-mode", default=None, help="NexAxisHomingMode")
+    p.add_argument("--count-mode", choices=list(_AXIS_COUNT_MODE_NAME_TO_ENUM), default=None)
+    add_edit_args(p)
+    p.set_defaults(fn=_cmd_add_axis)
+
+    p = sub.add_parser("list-pous")
+    p.add_argument("project")
+    p.add_argument("--json", action="store_true", help="emit machine-readable JSON")
+    p.set_defaults(fn=_cmd_list_pous)
+
+    p = sub.add_parser("export-st")
+    p.add_argument("project")
+    p.add_argument("--pou", required=True, help="target ST Program name (resolved from .oem)")
+    p.add_argument("-o", "--output", help="write ST source to file (default: stdout)")
+    p.add_argument("--force", action="store_true", help="overwrite output file if it exists")
+    p.set_defaults(fn=_cmd_export_st)
+
+    p = sub.add_parser("add-st-pou")
+    p.add_argument("project")
+    p.add_argument("--pou", required=True, help="new ST Program POU name")
+    p.add_argument("--st", required=True, help="path to UTF-8 .st source file")
+    p.add_argument("--globals-tsv", default=None, help="optional TSV to sync into VAR_GLOBAL")
+    p.add_argument("--externals-tsv", default=None, help="optional TSV to sync into POU VAR_EXTERNAL")
+    p.add_argument("--internals-tsv", default=None, help="optional TSV to sync into POU local VAR")
+    p.add_argument("--task", default=None, help="optional NexTask name to assign the new POU to")
+    p.add_argument("--unassign-pou", default=None, help="optional existing POU to unassign from --task")
+    add_edit_args(p)
+    p.set_defaults(fn=_cmd_add_st_pou)
+
+    p = sub.add_parser("set-task")
+    p.add_argument("project")
+    p.add_argument("--task", required=True, help="target NexTask name in .oem")
+    p.add_argument("--assign", nargs="+", default=None, help="POU name(s) to assign to the task")
+    p.add_argument("--unassign", nargs="+", default=None, help="POU name(s) to unassign from the task")
+    add_edit_args(p)
+    p.set_defaults(fn=_cmd_set_task)
+
+    p = sub.add_parser("export-ld")
+    p.add_argument("project")
+    p.add_argument("pou_name")
+    p.add_argument("--section", default=None, help="Ladder section name (required if >1 section)")
+    p.add_argument("--format", choices=["text", "json"], default="text")
+    p.add_argument("-o", "--output", default=None, help="write exported output to file (default: stdout)")
+    p.add_argument("--force", action="store_true", help="overwrite output file if it exists")
+    p.set_defaults(fn=_cmd_export_ld)
+
+    p = sub.add_parser("sync-ld")
+    p.add_argument("project")
+    p.add_argument("--pou", required=True, help="target LD Program name (resolved from .oem)")
+    p.add_argument("--ld", required=True, help="path to declarative JSON Ladder rung spec")
+    p.add_argument("--section", default=None, help="Ladder section name (required if >1 section)")
+    p.add_argument("--globals-tsv", default=None, help="optional TSV to sync into VAR_GLOBAL")
+    p.add_argument("--externals-tsv", default=None, help="optional TSV to sync into POU VAR_EXTERNAL")
+    p.add_argument("--internals-tsv", default=None, help="optional TSV to sync into POU local VAR")
+    add_edit_args(p)
+    p.set_defaults(fn=_cmd_sync_ld)
+
+    p = sub.add_parser("add-ld-pou")
+    p.add_argument("project")
+    p.add_argument("--pou", required=True, help="new MultipartLadder Program POU name")
+    ld_src = p.add_mutually_exclusive_group(required=True)
+    ld_src.add_argument("--ld", default=None, help="path to declarative JSON Ladder rung spec")
+    ld_src.add_argument(
+        "--preset",
+        choices=["3wire", "servo", "3wire-servo", "3servo-sequence"],
+        default=None,
+        help="built-in pure-ladder preset",
+    )
+    p.add_argument("--section", default="Section0", help="Ladder section name (default: Section0)")
+    p.add_argument("--axis", default="MC_Axis000", help="target axis name for presets (default: MC_Axis000)")
+    p.add_argument("--globals-tsv", default=None, help="optional TSV to sync into VAR_GLOBAL")
+    p.add_argument("--externals-tsv", default=None, help="optional TSV to sync into POU VAR_EXTERNAL")
+    p.add_argument("--internals-tsv", default=None, help="optional TSV to sync into POU local VAR")
+    p.add_argument("--task", default=None, help="optional NexTask name to assign the new POU to")
+    p.add_argument("--unassign-pou", default=None, help="optional existing POU to unassign from --task")
+    add_edit_args(p)
+    p.set_defaults(fn=_cmd_add_ld_pou)
+
+    p = sub.add_parser("sync-st")
+    p.add_argument("project")
+    p.add_argument("--pou", required=True, help="target ST Program name (resolved from .oem)")
+    p.add_argument("--st", required=True, help="path to UTF-8 .st source file")
+    p.add_argument("--globals-tsv", default=None, help="optional TSV to sync into VAR_GLOBAL")
+    p.add_argument("--externals-tsv", default=None, help="optional TSV to sync into POU VAR_EXTERNAL")
+    p.add_argument("--internals-tsv", default=None, help="optional TSV to sync into POU local VAR")
+    add_edit_args(p)
+    p.set_defaults(fn=_cmd_sync_st)
+
     p = sub.add_parser("gen-multiaxis")
     p.add_argument("--axes", type=int, default=3, help="Number of servo axes (default: 3)")
     p.add_argument(
@@ -3470,7 +6899,26 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    if getattr(args, "output", None) is None and args.cmd in ("publish", "sync", "fix-section0", "build-ladder") and not args.dry_run:
+    if (
+        getattr(args, "output", None) is None
+        and args.cmd in (
+            "publish",
+            "unpublish",
+            "sync",
+            "fix-section0",
+            "build-ladder",
+            "add-var",
+            "remove-var",
+            "sync-st",
+            "add-st-pou",
+            "set-task",
+            "set-axis",
+            "add-axis",
+            "sync-ld",
+            "add-ld-pou",
+        )
+        and not args.dry_run
+    ):
         print("error: -o/--output is required (the source file is never modified)", file=sys.stderr)
         return 2
     try:

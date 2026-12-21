@@ -9,16 +9,18 @@ An `.smc2` file is a Sysmac Studio project archive, not a standalone ST source f
 `tools/smc2_tool.py` currently:
 
 - Catalogs version/edit-numbered `.smc2` sample families and identifies the highest suffix as a latest-candidate preference.
-- Inspects, audits, verifies, publishes, and synchronizes `.smc2` variable tables.
+- Resolves `.oem` Program POUs and task assignments (`list-pous`, `--pou` scoping), and inspects, audits (`POU Task Assignment`, `ST W502 CheckReal Syntax`), verifies, publishes/unpublishes, adds/removes (`add-var`, `remove-var`), and synchronizes `.smc2` variable tables.
+- Exports, updates, and creates Structured Text POUs, Ladder POUs, and task assignments offline (`export-st`, `sync-st`, `add-st-pou`, `export-ld`, `sync-ld`, `add-ld-pou`, `set-task` with optional `--globals-tsv`, `--externals-tsv`, `--internals-tsv`; plus `tools/gen_f7_validation_samples.py` for reproducible LD/ST/Mixed `F7` test archives).
+- Inspects and edits axis settings (`list-axes`, `set-axis`) and creates virtual or cloned axes (`add-axis`; physical EtherCAT slave/PDO binding stays in Sysmac Studio).
 - Generates and replaces a pure-Ladder section using `build-ladder`.
-- Does **not** create or edit an ST POU body, create task assignments, compile an ST project, or prove that an ST example builds in Sysmac Studio.
+- Does **not** compile an ST/LD project or prove that an archive builds in Sysmac Studio (`Build Controller (F7)` is always required).
 
 Therefore:
 
 1. Make ST logic changes in the `.st` source file and update its directly related variable tables or documentation.
-2. Do not claim that a changed `.st` file is integrated into an `.smc2` project.
-3. If the requested deliverable is an integrated project, use Sysmac Studio to create/update the POU, add variables, assign it to the correct task, and build it. Preserve an untouched copy of the input project.
-4. Do not have ST and LD both command the same motion FB instance or write the same output tag. Choose one execution owner for each behavior.
+2. When integrating into a baseline `.smc2`, use `sync-st` (existing ST POU) or `add-st-pou` / `set-task` (new ST POU + task assignment), followed by `verify` and `audit`, then open in Sysmac Studio and run `Build Controller (F7)`. Do not claim that a generated archive builds or is hardware-ready without `F7`.
+3. Always preserve an untouched copy of the input `.smc2` project (`-o` is required on all edit commands).
+4. Do not have ST and LD both command the same motion FB instance or write the same output tag in the same task. Choose one execution owner for each behavior (use `set-task --unassign` or `add-st-pou --unassign-pou` if migrating control from LD to ST).
 
 For archive-level Ladder generation, see the [LD generation specification](SMC2_LADDER_SPEC.md). For full `tools/smc2_tool.py` CLI usage, capabilities, and limits, see [`SMC2_TOOL.md`](SMC2_TOOL.md).
 

@@ -99,21 +99,22 @@ Edite el diseño visualmente en Qt Designer:
 
 ## 3b. Herramientas CLI sin Conexión y de Diagnóstico (`tools/`)
 
-Consulte [tools/README.md](tools/README.md) para la referencia completa de comandos. Los proyectos `.smc2` son archivos ZIP de XML; `smc2_tool.py` edita únicamente las **tablas de variables** y nunca modifica el archivo origen:
+Consulte [tools/README.md](tools/README.md) y [docs/SMC2_TOOL.md](docs/SMC2_TOOL.md) para la referencia completa de comandos. Los proyectos `.smc2` son archivos ZIP de Sysmac Studio; los comandos de edición de `smc2_tool.py` requieren una ruta de salida separada (`-o`) y nunca modifican el archivo origen:
 
 ```powershell
-.venv\Scripts\python.exe tools\smc2_tool.py info   project.smc2
-.venv\Scripts\python.exe tools\smc2_tool.py list   project.smc2 --scope local
-.venv\Scripts\python.exe tools\smc2_tool.py sync   project.smc2 --tsv sysmac_plc\TestLadder_GlobalVariables.tsv -o project_synced.smc2
-.venv\Scripts\python.exe tools\smc2_tool.py verify project.smc2 project_synced.smc2
-.venv\Scripts\python.exe tools\smc2_tool.py audit  project_synced.smc2
+.venv\Scripts\python.exe tools\smc2_tool.py info      project.smc2
+.venv\Scripts\python.exe tools\smc2_tool.py list-pous project.smc2
+.venv\Scripts\python.exe tools\smc2_tool.py list      project.smc2 --scope local
+.venv\Scripts\python.exe tools\smc2_tool.py sync      project.smc2 --tsv sysmac_plc\TestLadder_GlobalVariables.tsv -o project_synced.smc2
+.venv\Scripts\python.exe tools\smc2_tool.py verify    project.smc2 project_synced.smc2
+.venv\Scripts\python.exe tools\smc2_tool.py audit     project_synced.smc2
 .venv\Scripts\python.exe tools\smc2_tool.py gen-multiaxis --axes 3 -o sysmac_plc\MultiAxis_3Axes_GlobalVariables.tsv
 .venv\Scripts\python.exe tools\fins_diag_tool.py --ip 192.168.250.1 --status --clock --errors
 .venv\Scripts\python.exe tools\usb_direct_tool.py scan
 .venv\Scripts\python.exe tools\usb_direct_tool.py driver-check
 ```
 
-`sync` publica cada variable del TSV como global (`Publish Only`): las globales existentes se republicán, las locales de POU se promueven (el POU conserva `VAR_EXTERNAL`) y las faltantes se crean. Use `--dry-run` para vista previa. Los cuerpos Ladder/ST **no** se editan (realice los cambios de escalones en Sysmac Studio según la guía de Section0). Abra siempre el resultado en Sysmac Studio, presione `F7` y conserve el original; el valor XML para `Publish Only` es `PublicationOnly` (verificado en Sysmac Studio v1.30; modificable con `--publish-value`).
+`sync` publica variables del TSV como globales (`Publish Only`), `add-var`/`remove-var`/`publish`/`unpublish` gestionan variables individuales, `export-st`/`sync-st` actualizan cuerpos ST existentes y `build-ladder` reemplaza una sección Ladder (no crea nuevos POUs ST ni asignaciones de tareas). Use `--dry-run` para vista previa. Abra siempre el resultado en Sysmac Studio, presione `F7` y conserve el original.
 
 ## 4. Pruebas y Recompilación de `SoftHMI.exe`
 ```powershell
