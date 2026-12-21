@@ -162,10 +162,10 @@ Keep motion-control and simulation work on a non-release feature branch until th
 - [x] **S4b (`6909473`):** Add `test_s4_list_and_set_axis` and `test_s4_add_axis_virtual_and_guards` in `tests/test_smc2_tool.py` and sync `docs/SMC2_TOOL.md`, `docs/SMC2_ST_AGENT_GUIDE.md`, `tools/README.md`, `CHANGELOG.md`, and `docs/TODO.md`.
 - [x] **S5a (`a26ec40`):** Declarative JSON rung compiler (`_compile_ld_spec` for `series`/`parallel_or`/`fb`/`move`), `export-ld` (`text`/`json` on XML/NDJSON), `sync-ld`, and `add-ld-pou` (`MultipartLadder` `.oem` + companion XMLs, TSVs, `--task`).
 - [x] **S5b (`aa0d706`, `a7d620a`):** Add `tools/gen_f7_validation_samples.py` (`F7_Val_LD_Only.smc2`, `F7_Val_ST_Only.smc2`, `F7_Val_Mixed_ST_LD.smc2`), S5 unit tests in `tests/test_smc2_tool.py`, and sync `docs/SMC2_TOOL.md`, `docs/SMC2_LADDER_SPEC.md`, `docs/SMC2_ST_AGENT_GUIDE.md`, `tools/README.md`, `CHANGELOG.md`, and `docs/TODO.md`.
-  - **Sysmac Studio `F7` verification (2026-12-21):**
+  - **Sysmac Studio `F7` verification (2026-12-21 — 3/3 `0 Errors`):**
     - `F7_Val_ST_Only.smc2` (`add-st-pou` `HMI_Interface` on `PrimaryTask`, `Program0` unassigned, `add-axis MC_Axis001` virtual-servo, `_EC_PDActive`/`_EC_ErrSta`/`MC_Axis000` `VAR_EXTERNAL`, `HMI_SDO_*` globals) compiled with **`0 Errors`, `107 Warnings`** (`Publish Only` concurrency advisories).
     - `F7_Val_Mixed_ST_LD.smc2` (`HMI_Interface` ST + `AuxLogicLD` LD with `series` + `TON` FB on `PrimaryTask`, `Program0` unassigned, `MC_Axis001` virtual-servo scaled to `mm`/`1048576`/`5`) compiled with **`0 Errors`, `110 Warnings`**.
-    - `F7_Val_LD_Only.smc2` Rungs 0 (`series`), 2 (`move`), and 3 (`TON` FB) rendered cleanly; Rung 1 (`parallel_or`) pending re-check after adding `<Name />` on `<Connection>` (matching `parallel sample.smc2`).
+    - `F7_Val_LD_Only.smc2` (`CustomLD` with `series`, `parallel_or`, `move`, and `TON` FB on `PrimaryTask`, `MC_Axis001` virtual-servo) compiled with **`0 Errors`** after fixing `LeftPowerRail` reversed stub order + `<Connection><Name /></Connection>` (matching `parallel sample.smc2` and `F7_Val_LD_Only_7.smc2`, `9f88432`).
 
 ### Phase 20 — Pure-ladder `.smc2` generator
 
