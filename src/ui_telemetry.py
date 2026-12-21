@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pyqtgraph as pg
+import shiboken6
 from PySide6.QtCore import Qt, Slot
 from PySide6.QtWidgets import (
     QFileDialog,
@@ -14,6 +15,9 @@ from PySide6.QtWidgets import (
 )
 
 from app_paths import writable_app_dir
+from error_codes import decode_error_id, decode_g5_warning
+from g5_catalog import CIA402_MODES
+from i18n import t
 from lab_report import LabReportData, export_lab_report
 from maintenance_tracker import DriveMaintenanceRecord, summarize_maintenance_records
 from plc_transport import DEFAULT_BACKEND
@@ -345,3 +349,243 @@ class TelemetryToolsMixin:
             parent=self.window,
         )
         dlg.exec()
+
+    # --- Telemetry presentation helpers (called by SoftHMIController._on_telemetry_updated) ---
+
+    def _update_telemetry_readouts(
+        self,
+        snap: Any,
+        disp_pos: float,
+        disp_vel: float,
+        actual_rpm: float,
+        pos_dec: int,
+        vel_dec: int,
+    ) -> None:
+        self.lcd_actual_pos.display(f"{disp_pos:10.{pos_dec}f}")
+        self.lcd_actual_vel.display(f"{disp_vel:9.{vel_dec}f}")
+        self.lbl_actual_vel_rpm.setText(f"{actual_rpm:,.1f} RPM")
+        self.lcd_actual_torque.display(f"{snap.actual_torque:6.1f}")
+
+        self.lbl_sts_servo.setText(t("sts.enabled") if snap.servo_on else t("sts.disabled"))
+        self.lbl_sts_homed.setText(t("sts.homed") if snap.homed else t("sts.not_homed"))
+        self.lbl_sts_busy.setText(t("sts.busy") if snap.busy else t("sts.idle"))
+        self.lbl_sts_pos_quick.setText(f"{disp_pos:,.{pos_dec}f} {self._scaler.unit}")
+        self.lbl_sts_vel_quick.setText(
+            f"{disp_vel:,.{vel_dec}f} {self._scaler.unit}/s ({actual_rpm:,.1f} RPM)"
+        )
+        mode_abbr = CIA402_MODES.get(snap.cia402_mode, (f"Mode {snap.cia402_mode}", ""))[0]
+        if snap.torque_limit_active:
+            self.lbl_sts_cia_mode.setText(f"{mode_abbr} | TLIMT")
+            self.lbl_sts_cia_mode.setStyleSheet("color: #fbbf24; font-weight: 700;")
+        else:
+            self.lbl_sts_cia_mode.setText(mode_abbr)
+            self.lbl_sts_cia_mode.setStyleSheet("color: #38bdf8; font-weight: 600;")
+
+    def _handle_telemetry_fault_edges(self, snap: Any, estop_active: bool) -> bool:
+        self._sync_toggle_button(
+            "mc_en",
+            self.btn_mc_enable,
+            snap.mc_en,
+            "MC ENABLE did not stick on PLC (check Sysmac Force or ladder write on MC_en).",
+        )
+        self._sync_toggle_button(
+            "startpg",
+            self.btn_start_pg,
+            snap.startpg,
+            "START PG did not stick on PLC (check Sysmac Force or ladder write on startpg).",
+        )
+        self._sync_toggle_button(
+            "servo_on",
+            self.btn_servo_on,
+            snap.servo_on,
+            "Servo power (pwr_Status) did not change (check DrvStatus.Ready, startpg, or Rung 1 HMI_Cmd_ServoOn).",
+        )
+        self.btn_servo_on.setText(
+            t("btn.servo_on") if self.btn_servo_on.isChecked() else t("btn.servo_off")
+        )
+
+        has_fault = snap.axis_error or snap.drive_fault or snap.error_id != 0 or estop_active
+        self._set_fault_banner(has_fault, snap.fault_message)
+        if estop_active and not getattr(self, "_last_estop_active", False):
+            self._append_alarm("ALARM", "ESTOP", "Hardwired E-Stop activated — servo power inhibited.")
+        elif not estop_active and getattr(self, "_last_estop_active", False):
+            self._append_alarm("INFO", "ESTOP", "Hardwired E-Stop released.")
+        self._last_estop_active = estop_active
+
+        axis_fault = snap.axis_error or snap.drive_fault or snap.error_id != 0
+        if axis_fault and not self._last_fault_active:
+            info = decode_error_id(snap.error_id)
+            detail = (
+                f"{snap.fault_message} | Action: {info.action}"
+                if info is not None
+                else snap.fault_message
+            )
+            self._append_alarm("FAULT", "AXIS", detail)
+        elif not axis_fault and self._last_fault_active:
+            self._append_alarm("INFO", "AXIS", "Fault cleared.")
+        self._last_fault_active = axis_fault
+
+        wd_trip = bool(getattr(snap, "wd_trip", False))
+        if wd_trip and not getattr(self, "_last_wd_trip", False):
+            self._append_alarm("ALARM", "WDOG", "PLC watchdog tripped: axis stopped, motion commands cleared.")
+        elif not wd_trip and getattr(self, "_last_wd_trip", False):
+            self._append_alarm("INFO", "WDOG", "PLC watchdog recovered.")
+        self._last_wd_trip = wd_trip
+
+        travel_blocked = bool(getattr(snap, "travel_blocked", False))
+        if travel_blocked and not getattr(self, "_last_travel_blocked", False):
+            self._append_alarm("WARN", "LIMIT", "PLC travel clamp blocked move beyond +/-TRAVEL_LIMIT.")
+        self._last_travel_blocked = travel_blocked
+        return bool(has_fault)
+
+    def _update_telemetry_visuals(
+        self,
+        snap: Any,
+        disp_pos: float,
+        disp_vel: float,
+        has_fault: bool,
+        estop_active: bool,
+    ) -> None:
+        self._set_lamp(self.led_mc_en, "blue" if snap.mc_en else "off")
+        self._set_lamp(self.led_drv_ready, "green" if snap.drv_ready else "amber")
+        self._set_lamp(self.led_lock1, "green" if snap.lock1 else "off")
+        self._set_lamp(self.led_pwr_status, "green" if snap.servo_on else "off")
+        self._set_lamp(self.led_home_done, "green" if snap.home_done else "off")
+        self._set_lamp(self.led_move_done, "green" if snap.move_done else "off")
+        self._set_lamp(self.led_axis_busy, "blue" if snap.busy else "off")
+        self._set_lamp(self.led_axis_fault, "red" if has_fault else "off")
+
+        self.hw_topology.update_state(
+            conn_state=self._conn_state,
+            ip_address=self.line_plc_ip.text().strip(),
+            poll_ms=snap.poll_ms,
+            plc_run=snap.plc_run,
+            ecat_ok=snap.ecat_ok,
+            drv_main_pwr=snap.drv_main_pwr,
+            drv_ready=snap.drv_ready,
+            servo_on=snap.servo_on,
+            drive_fault=snap.drive_fault,
+            axis_error=snap.axis_error,
+            error_id=snap.error_id,
+            drv_pot=snap.drv_pot,
+            drv_not=snap.drv_not,
+            busy=snap.busy,
+            homed=snap.homed,
+            torque=snap.actual_torque,
+            estop_active=estop_active,
+            sto_active=snap.sto_active,
+        )
+        if snap.active_warning:
+            warn_info = decode_g5_warning(snap.active_warning)
+            warn_txt = warn_info.name if warn_info is not None else f"Warning 0x{snap.active_warning:04X}"
+            self.lbl_g5_warn_banner.setText(warn_txt)
+            self.lbl_g5_warn_banner.setStyleSheet(
+                "color: #fbbf24; background-color: #451a03; padding: 2px 6px; border-radius: 3px; font-weight: 600;"
+            )
+        else:
+            self.lbl_g5_warn_banner.setText(t("g5.warn_none"))
+            self.lbl_g5_warn_banner.setStyleSheet("color: #94a3b8;")
+        if snap.sto_active:
+            self.lbl_g5_sto_pill.setText(t("g5.sto_active"))
+            self.lbl_g5_sto_pill.setStyleSheet("color: #ef4444; font-weight: 700;")
+        else:
+            self.lbl_g5_sto_pill.setText(t("g5.sto_safe"))
+            self.lbl_g5_sto_pill.setStyleSheet("color: #10b981; font-weight: 600;")
+        self.motor_gauge.update_state(
+            pos=disp_pos if self._scaler.unit == "rev" else snap.actual_pos,
+            vel=disp_vel,
+            target_vel=float(self.spin_target_vel.value()),
+            torque=snap.actual_torque,
+            servo_on=snap.servo_on,
+            busy=snap.busy,
+            fault=has_fault,
+            homed=snap.homed,
+            units_per_rev=1.0 if self._scaler.unit == "rev" else self._scaler.pulses_per_rev,
+        )
+        self.travel_bar.update_state(
+            pos_pls=snap.actual_pos,
+            limit_pls=self._travel_limit_pls,
+            display_scale=self._scaler.effective_scale,
+            unit=self._scaler.unit,
+            drv_pot=snap.drv_pot,
+            drv_not=snap.drv_not,
+            homed=snap.homed,
+            fault=has_fault,
+        )
+
+    def _update_telemetry_trends(self, snap: Any, disp_vel: float) -> tuple[float, float]:
+        if abs(snap.actual_vel) > self._peak_vel_pls:
+            self._peak_vel_pls = abs(snap.actual_vel)
+        if abs(snap.actual_torque) > self._peak_torque:
+            self._peak_torque = abs(snap.actual_torque)
+        follow_err = float(getattr(snap, "follow_err", 0.0) or 0.0)
+        if abs(follow_err) > self._peak_follow_err_pls:
+            self._peak_follow_err_pls = abs(follow_err)
+        self._refresh_peak_stats_label()
+
+        t_rel = snap.timestamp - self._start_monotonic
+        self._time_buf.append(t_rel)
+        self._vel_buf.append(disp_vel)
+        self._torque_buf.append(snap.actual_torque)
+        self._follow_err_buf.append(self._scaler.to_display(follow_err))
+        for ax in self._get_axes_list():
+            aid = str(ax.get("axis_id", ""))
+            if not aid or aid == self._active_axis_id:
+                continue
+            buf = self._axis_vel_bufs.setdefault(aid, deque(maxlen=TREND_HISTORY_POINTS))
+            while len(buf) + 1 < len(self._time_buf):
+                buf.append(0.0)
+            st = snap.all_axes_status.get(aid)
+            vel_val = self._scaler.to_display(float(st.get("vel", 0.0) or 0.0)) if st is not None else 0.0
+            buf.append(vel_val)
+
+        if not self._trend_paused:
+            t_list = list(self._time_buf)
+            self.curve_vel.setData(t_list, list(self._vel_buf))
+            self.curve_torque.setData(t_list, list(self._torque_buf))
+            if (
+                hasattr(self, "curve_follow_err")
+                and self.chk_show_follow_err.isChecked()
+                and len(self._follow_err_buf) == len(t_list)
+            ):
+                self.curve_follow_err.setData(t_list, list(self._follow_err_buf))
+            if hasattr(self, "chk_show_all_axes_trend") and self.chk_show_all_axes_trend.isChecked():
+                self._refresh_multi_axis_trend_curves(t_list)
+
+        if self._tuning_dialog is not None and shiboken6.isValid(self._tuning_dialog):
+            self._tuning_dialog.update_following_error(follow_err, self._peak_follow_err_pls)
+        return t_rel, follow_err
+
+    def _record_telemetry_csv_row(
+        self,
+        snap: Any,
+        t_rel: float,
+        disp_pos: float,
+        disp_vel: float,
+        pos_dec: int,
+        vel_dec: int,
+    ) -> None:
+        if self._csv_writer is None:
+            return
+        self._csv_writer.writerow(
+            [
+                datetime.now().isoformat(timespec="milliseconds"),
+                f"{t_rel:.3f}",
+                f"{snap.actual_pos:.2f}",
+                f"{snap.actual_vel:.2f}",
+                self._scaler.unit,
+                f"{disp_pos:.{pos_dec}f}",
+                f"{disp_vel:.{vel_dec}f}",
+                f"{snap.actual_torque:.2f}",
+                int(snap.servo_on),
+                int(snap.homed),
+                int(snap.busy),
+                f"0x{snap.error_id:04X}",
+            ]
+        )
+        self._csv_rows += 1
+        if self._csv_rows % 10 == 0 and self._csv_path is not None:
+            self._csv_file.flush()
+            self.lbl_record_status.setText(
+                f"Recording: {self._csv_path.name} ({self._csv_rows} rows)"
+            )

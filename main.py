@@ -26,25 +26,11 @@ from PySide6.QtGui import QIcon, QKeySequence, QShortcut
 from PySide6.QtUiTools import QUiLoader
 from PySide6.QtWidgets import (
     QApplication,
-    QCheckBox,
-    QComboBox,
-    QDoubleSpinBox,
-    QFormLayout,
-    QFrame,
-    QGridLayout,
-    QGroupBox,
-    QHBoxLayout,
     QHeaderView,
     QLabel,
-    QLCDNumber,
-    QLineEdit,
     QMainWindow,
     QMessageBox,
     QPushButton,
-    QSizePolicy,
-    QSpinBox,
-    QStatusBar,
-    QTableWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -55,13 +41,11 @@ from app_paths import bundled_resource_path, resource_path, writable_app_dir  # 
 from commissioning_wizard import CommissioningState
 from config_manager import DEFAULT_UI_CUSTOMIZATION, ConfigManager
 from designer_launcher import find_designer_executable
-from error_codes import decode_error_id, decode_g5_warning
-from g5_catalog import CIA402_MODES
 from hmi_designer import generate_theme_qss
 from hmi_widgets import AxisTravelBarWidget, HardwareTopologyWidget, ServoMotorGaugeWidget
 from i18n import t
 from lab_exercises import LabSessionTracker
-from plc_transport import BACKEND_APHYT, BACKEND_NATIVE_CIP, DEFAULT_BACKEND
+from plc_transport import DEFAULT_BACKEND
 from plc_worker import DEFAULT_TAG_PROFILE, MotionSimulator, PlcWorker, TelemetrySnapshot
 from sequence_runner import (
     DEFAULT_SEQUENCE,
@@ -78,6 +62,7 @@ from ui_sequence import SequenceTabMixin
 from ui_smc2_drives import Smc2DrivesMixin
 from ui_telemetry import TelemetryToolsMixin
 from ui_units import UnitsMixin
+from ui_widget_binder import bind_controller_widgets, get_required_widget
 from unit_scaler import DEFAULT_PULSES_PER_REV, DEFAULT_SCALES_BY_UNIT, UnitScaler
 from user_roles import (
     ROLE_ENGINEER,
@@ -289,283 +274,10 @@ class SoftHMIController(
         self.window.setStyleSheet(themed_qss)
 
     def _get(self, cls: type[TWidget], object_name: str) -> TWidget:
-        widget = self.window.findChild(cls, object_name)
-        if widget is None:
-            raise LookupError(f"Required widget '{object_name}' ({cls.__name__}) not found in main_window.ui")
-        return widget
+        return get_required_widget(self.window, cls, object_name)
 
     def _bind_widgets(self) -> None:
-        # Header
-        self.lbl_app_title = self._get(QLabel, "lbl_app_title")
-        self.cbo_tag_profile = self._get(QComboBox, "cbo_tag_profile")
-        self.line_plc_ip = self._get(QLineEdit, "line_plc_ip")
-        self.chk_sim_mode = self._get(QCheckBox, "chk_sim_mode")
-        self.chk_sim_mode.setVisible(False)
-        self.cbo_conn_mode = QComboBox(self.chk_sim_mode.parentWidget())
-        self.cbo_conn_mode.setObjectName("cbo_conn_mode")
-        self.cbo_conn_mode.setMaximumWidth(168)
-        self.cbo_conn_mode.setToolTip(t("conn_mode.tooltip"))
-        self.cbo_conn_mode.addItem(t("conn_mode.sim"), "sim")
-        self.cbo_conn_mode.addItem(t("conn_mode.native_cip"), BACKEND_NATIVE_CIP)
-        self.cbo_conn_mode.addItem(t("conn_mode.aphyt"), BACKEND_APHYT)
-        header_lay = (
-            self.chk_sim_mode.parentWidget().layout()
-            if self.chk_sim_mode.parentWidget() is not None
-            else None
-        )
-        if header_lay is not None:
-            idx_sim = header_lay.indexOf(self.chk_sim_mode)
-            if idx_sim >= 0:
-                header_lay.insertWidget(idx_sim, self.cbo_conn_mode)
-            else:
-                header_lay.addWidget(self.cbo_conn_mode)
-        self.btn_connect = self._get(QPushButton, "btn_connect")
-        self.lbl_conn_status = self._get(QLabel, "lbl_conn_status")
-        self.lbl_fault_banner = self._get(QLabel, "lbl_fault_banner")
-        self.cbo_display_unit = self._get(QComboBox, "cbo_display_unit")
-        self.spin_pulses_per_unit = self._get(QDoubleSpinBox, "spin_pulses_per_unit")
-        self.spin_pulses_per_rev = self._get(QDoubleSpinBox, "spin_pulses_per_rev")
-        self.lbl_scale_hint = self._get(QLabel, "lbl_scale_hint")
-        self.btn_open_designer = self._get(QPushButton, "btn_open_designer")
-        self.btn_reload_ui = self._get(QPushButton, "btn_reload_ui")
-        self.btn_operator_lock = self._get(QPushButton, "btn_operator_lock")
-        self.frame_axis_bar = self._get(QFrame, "frame_axis_bar")
-        self.cbo_active_axis = self._get(QComboBox, "cbo_active_axis")
-        self.lbl_axis_summary = self._get(QLabel, "lbl_axis_summary")
-        self.btn_manage_axes = self._get(QPushButton, "btn_manage_axes")
-        self.btn_axis_overview = QPushButton(t("btn.axis_overview"), self.frame_axis_bar)
-        self.btn_axis_overview.setObjectName("btn_axis_overview")
-        self.btn_stop_all_axes = QPushButton(t("btn.stop_all_axes"), self.frame_axis_bar)
-        self.btn_stop_all_axes.setObjectName("btn_stop_all_axes")
-        self.btn_stop_all_axes.setStyleSheet(
-            "background-color: #b91c1c; color: #ffffff; font-weight: 700; padding: 3px 10px;"
-        )
-        axis_lay = self.frame_axis_bar.layout()
-        if axis_lay is not None:
-            idx_mgr = axis_lay.indexOf(self.btn_manage_axes)
-            if idx_mgr >= 0:
-                axis_lay.insertWidget(idx_mgr, self.btn_axis_overview)
-                axis_lay.insertWidget(idx_mgr + 1, self.btn_stop_all_axes)
-            else:
-                axis_lay.addWidget(self.btn_axis_overview)
-                axis_lay.addWidget(self.btn_stop_all_axes)
-        self.frame_hw_status = self._get(QFrame, "frame_hw_status")
-
-        # Tab 1: Motion Control & Interlocks
-        self.tab_motion = self._get(QWidget, "tab_motion")
-        self.motion_grid_host = (
-            self.window.findChild(QWidget, "scroll_motion_contents") or self.tab_motion
-        )
-        self.grp_axis_power = self._get(QGroupBox, "grp_axis_power")
-        self.grp_jog_control = self._get(QGroupBox, "grp_jog_control")
-        self.grp_move_relative = self._get(QGroupBox, "grp_move_relative")
-        self.grp_motion_status = self._get(QGroupBox, "grp_motion_status")
-        grp_cw = self.window.findChild(QGroupBox, "grp_custom_widgets")
-        if grp_cw is None:
-            grp_cw = QGroupBox("Custom Station Controls", self.motion_grid_host)
-            grp_cw.setObjectName("grp_custom_widgets")
-            grp_cw.setLayout(QGridLayout(grp_cw))
-            grid = self.motion_grid_host.layout()
-            if isinstance(grid, QGridLayout):
-                grid.addWidget(grp_cw, 3, 0, 1, 2)
-        self.grp_custom_widgets = grp_cw
-        self.btn_mc_enable = self._get(QPushButton, "btn_mc_enable")
-        self.btn_start_pg = self._get(QPushButton, "btn_start_pg")
-        self.btn_servo_on = self._get(QPushButton, "btn_servo_on")
-        self.btn_reset = self._get(QPushButton, "btn_reset")
-        self.btn_home = self._get(QPushButton, "btn_home")
-        self.btn_stop = self._get(QPushButton, "btn_stop")
-        self.btn_jog_fwd = self._get(QPushButton, "btn_jog_fwd")
-        self.btn_jog_rev = self._get(QPushButton, "btn_jog_rev")
-        self.cbo_preset = self._get(QComboBox, "cbo_preset")
-        self.btn_save_preset = self._get(QPushButton, "btn_save_preset")
-        self.lbl_target_pos = self._get(QLabel, "lbl_target_pos")
-        self.cbo_move_mode = self._get(QComboBox, "cbo_move_mode")
-        self.spin_target_pos = self._get(QDoubleSpinBox, "spin_target_pos")
-        self.spin_target_vel = self._get(QDoubleSpinBox, "spin_target_vel")
-        self.lbl_target_vel_rpm = self._get(QLabel, "lbl_target_vel_rpm")
-        self.lbl_accel = self._get(QLabel, "lbl_accel")
-        self.spin_accel = self._get(QDoubleSpinBox, "spin_accel")
-        self.lbl_decel = self._get(QLabel, "lbl_decel")
-        self.spin_decel = self._get(QDoubleSpinBox, "spin_decel")
-        self.lbl_jerk = self._get(QLabel, "lbl_jerk")
-        self.spin_jerk = self._get(QDoubleSpinBox, "spin_jerk")
-        self.btn_move_rel = self._get(QPushButton, "btn_move_rel")
-        self.btn_profile_preview = self._get(QPushButton, "btn_profile_preview")
-        self.frame_travel_bar = self._get(QFrame, "frame_travel_bar")
-
-        # Pilot Lamps
-        self.led_mc_en = self._get(QLabel, "led_mc_en")
-        self.led_drv_ready = self._get(QLabel, "led_drv_ready")
-        self.led_lock1 = self._get(QLabel, "led_lock1")
-        self.led_pwr_status = self._get(QLabel, "led_pwr_status")
-        self.led_home_done = self._get(QLabel, "led_home_done")
-        self.led_move_done = self._get(QLabel, "led_move_done")
-        self.led_axis_busy = self._get(QLabel, "led_axis_busy")
-        self.led_axis_fault = self._get(QLabel, "led_axis_fault")
-
-        # Quick Status Labels
-        self.lbl_sts_servo = self._get(QLabel, "lbl_sts_servo")
-        self.lbl_sts_homed = self._get(QLabel, "lbl_sts_homed")
-        self.lbl_sts_busy = self._get(QLabel, "lbl_sts_busy")
-        self.lbl_sts_pos_quick = self._get(QLabel, "lbl_sts_pos_quick")
-        self.lbl_sts_vel_quick = self._get(QLabel, "lbl_sts_vel_quick")
-        self.lbl_sts_cia_mode = self._get(QLabel, "lbl_sts_cia_mode")
-        self.frame_motor_visual = self._get(QFrame, "frame_motor_visual")
-
-        # Prevent dynamic telemetry text width changes from shifting neighboring cards
-        for _lbl, _min_w in (
-            (self.lbl_sts_pos_quick, 215),
-            (self.lbl_sts_vel_quick, 215),
-            (self.lbl_sts_servo, 140),
-            (self.lbl_sts_homed, 140),
-            (self.lbl_sts_busy, 140),
-            (self.lbl_sts_cia_mode, 140),
-        ):
-            _lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-            _lbl.setMinimumWidth(_min_w)
-        self.lbl_axis_summary.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        self.lbl_axis_summary.setMinimumWidth(160)
-
-        _form_status = self.grp_motion_status.findChild(QFormLayout, "layout_motion_status")
-        if _form_status is not None:
-            _form_status.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
-        _split_status = self.grp_motion_status.layout()
-        if isinstance(_split_status, QHBoxLayout) and _split_status.count() >= 2:
-            _split_status.setStretch(0, 1)
-            _split_status.setStretch(1, 0)
-        if isinstance(self.motion_grid_host.layout(), QGridLayout):
-            _motion_grid = self.motion_grid_host.layout()
-            _motion_grid.setColumnStretch(0, 1)
-            _motion_grid.setColumnStretch(1, 1)
-
-        # Tab 2: Telemetry
-        self.grp_actual_pos = self._get(QWidget, "grp_actual_pos")
-        self.grp_actual_vel = self._get(QWidget, "grp_actual_vel")
-        self.lcd_actual_pos = self._get(QLCDNumber, "lcd_actual_pos")
-        self.lcd_actual_vel = self._get(QLCDNumber, "lcd_actual_vel")
-        self.lbl_actual_vel_rpm = self._get(QLabel, "lbl_actual_vel_rpm")
-        self.lcd_actual_torque = self._get(QLCDNumber, "lcd_actual_torque")
-        self.btn_record_csv = self._get(QPushButton, "btn_record_csv")
-        self.lbl_record_status = self._get(QLabel, "lbl_record_status")
-        self.btn_pause_trend = self._get(QPushButton, "btn_pause_trend")
-        self.chk_show_follow_err = self._get(QCheckBox, "chk_show_follow_err")
-        self.chk_show_all_axes_trend = QCheckBox(
-            t("chk.all_axes_trend"),
-            self.chk_show_follow_err.parentWidget(),
-        )
-        self.chk_show_all_axes_trend.setObjectName("chk_show_all_axes_trend")
-        trend_bar_lay = (
-            self.chk_show_follow_err.parentWidget().layout()
-            if self.chk_show_follow_err.parentWidget() is not None
-            else None
-        )
-        if trend_bar_lay is not None:
-            idx_fe = trend_bar_lay.indexOf(self.chk_show_follow_err)
-            if idx_fe >= 0:
-                trend_bar_lay.insertWidget(idx_fe + 1, self.chk_show_all_axes_trend)
-            else:
-                trend_bar_lay.addWidget(self.chk_show_all_axes_trend)
-        self.chk_show_all_axes_trend.setVisible(len(self._get_axes_list()) > 1)
-        self.btn_export_chart = self._get(QPushButton, "btn_export_chart")
-        self.btn_load_csv = self._get(QPushButton, "btn_load_csv")
-        self.btn_export_report = self._get(QPushButton, "btn_export_report")
-        self.lbl_cursor_readout = self._get(QLabel, "lbl_cursor_readout")
-        self.lbl_cursor_readout.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self.lbl_cursor_readout.setMinimumWidth(160)
-        self.lbl_peak_stats = self._get(QLabel, "lbl_peak_stats")
-        self.lbl_peak_stats.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
-        self.btn_reset_peaks = self._get(QPushButton, "btn_reset_peaks")
-        self.frame_trend_chart = self._get(QFrame, "frame_trend_chart")
-
-        # Tab 3: FB Diagnostics & Alarm Log
-        self.lbl_fb_pwr_status = self._get(QLabel, "lbl_fb_pwr_status")
-        self.lbl_fb_pwr_busy = self._get(QLabel, "lbl_fb_pwr_busy")
-        self.lbl_fb_pwr_err = self._get(QLabel, "lbl_fb_pwr_err")
-        self.lbl_fb_pwr_errid = self._get(QLabel, "lbl_fb_pwr_errid")
-
-        self.lbl_fb_hm_done = self._get(QLabel, "lbl_fb_hm_done")
-        self.lbl_fb_hm_busy = self._get(QLabel, "lbl_fb_hm_busy")
-        self.lbl_fb_hm_aborted = self._get(QLabel, "lbl_fb_hm_aborted")
-        self.lbl_fb_hm_err = self._get(QLabel, "lbl_fb_hm_err")
-        self.lbl_fb_hm_errid = self._get(QLabel, "lbl_fb_hm_errid")
-
-        self.lbl_fb_mv_done = self._get(QLabel, "lbl_fb_mv_done")
-        self.lbl_fb_mv_busy = self._get(QLabel, "lbl_fb_mv_busy")
-        self.lbl_fb_mv_active = self._get(QLabel, "lbl_fb_mv_active")
-        self.lbl_fb_mv_aborted = self._get(QLabel, "lbl_fb_mv_aborted")
-        self.lbl_fb_mv_err = self._get(QLabel, "lbl_fb_mv_err")
-        self.lbl_fb_mv_errid = self._get(QLabel, "lbl_fb_mv_errid")
-
-        self.btn_sim_fault_limit = self._get(QPushButton, "btn_sim_fault_limit")
-        self.btn_sim_fault_drive = self._get(QPushButton, "btn_sim_fault_drive")
-        self.btn_sim_toggle_ready = self._get(QPushButton, "btn_sim_toggle_ready")
-        self.btn_sim_toggle_ecat = self._get(QPushButton, "btn_sim_toggle_ecat")
-        self.btn_sim_toggle_estop = self._get(QPushButton, "btn_sim_toggle_estop")
-        self.tbl_alarm_log = self._get(QTableWidget, "tbl_alarm_log")
-        self.btn_verify_tags = self._get(QPushButton, "btn_verify_tags")
-        self.btn_clear_log = self._get(QPushButton, "btn_clear_log")
-        self.btn_load_smc2 = self._get(QPushButton, "btn_load_smc2")
-        self.btn_drive_params = self._get(QPushButton, "btn_drive_params")
-        self.btn_tag_watch = self._get(QPushButton, "btn_tag_watch")
-        self.btn_scan_drives = self._get(QPushButton, "btn_scan_drives")
-        self.btn_fins_diag = QPushButton(t("btn.fins_diag"), self.btn_scan_drives.parentWidget())
-        self.btn_fins_diag.setObjectName("btn_fins_diag")
-        diag_bar_lay = self.window.findChild(QHBoxLayout, "layout_plc_tools_bar")
-        if diag_bar_lay is None and self.btn_scan_drives.parentWidget() is not None:
-            diag_bar_lay = self.btn_scan_drives.parentWidget().layout()
-        if diag_bar_lay is not None:
-            idx_scan = diag_bar_lay.indexOf(self.btn_scan_drives)
-            if idx_scan >= 0:
-                diag_bar_lay.insertWidget(idx_scan + 1, self.btn_fins_diag)
-            else:
-                diag_bar_lay.addWidget(self.btn_fins_diag)
-        self.lbl_g5_state_pill = self._get(QLabel, "lbl_g5_state_pill")
-        self.lbl_g5_sto_pill = self._get(QLabel, "lbl_g5_sto_pill")
-        self.lbl_g5_warn_banner = self._get(QLabel, "lbl_g5_warn_banner")
-        self.btn_refresh_drive_io = self._get(QPushButton, "btn_refresh_drive_io")
-        self.btn_drive_history = self._get(QPushButton, "btn_drive_history")
-        self.btn_commissioning_wizard = self._get(QPushButton, "btn_commissioning_wizard")
-        self.btn_lab_exercises = self._get(QPushButton, "btn_lab_exercises")
-        self.lbl_unacked_count = self._get(QLabel, "lbl_unacked_count")
-        self.chk_require_ack = self._get(QCheckBox, "chk_require_ack")
-        self.btn_ack_selected = self._get(QPushButton, "btn_ack_selected")
-        self.btn_ack_all = self._get(QPushButton, "btn_ack_all")
-        self.btn_export_alarms = self._get(QPushButton, "btn_export_alarms")
-
-        # Tab 4: Sequence & Teach
-        self.cbo_seq_type = self._get(QComboBox, "cbo_seq_type")
-        self.spin_seq_dist = self._get(QDoubleSpinBox, "spin_seq_dist")
-        self.spin_seq_vel = self._get(QDoubleSpinBox, "spin_seq_vel")
-        self.spin_seq_dwell = self._get(QDoubleSpinBox, "spin_seq_dwell")
-        self.line_seq_tag = self._get(QLineEdit, "line_seq_tag")
-        self.cbo_seq_op = self._get(QComboBox, "cbo_seq_op")
-        self.line_seq_val = self._get(QLineEdit, "line_seq_val")
-        self.spin_seq_jump = self._get(QSpinBox, "spin_seq_jump")
-        self.btn_seq_add = self._get(QPushButton, "btn_seq_add")
-        self.btn_seq_teach = self._get(QPushButton, "btn_seq_teach")
-        self.btn_seq_remove = self._get(QPushButton, "btn_seq_remove")
-        self.btn_seq_up = self._get(QPushButton, "btn_seq_up")
-        self.btn_seq_down = self._get(QPushButton, "btn_seq_down")
-        self.tbl_sequence = self._get(QTableWidget, "tbl_sequence")
-        self.btn_seq_run = self._get(QPushButton, "btn_seq_run")
-        self.btn_seq_stop = self._get(QPushButton, "btn_seq_stop")
-        self.chk_seq_loop = self._get(QCheckBox, "chk_seq_loop")
-        self.lbl_seq_status = self._get(QLabel, "lbl_seq_status")
-        self.btn_seq_save = self._get(QPushButton, "btn_seq_save")
-        self.btn_seq_load = self._get(QPushButton, "btn_seq_load")
-        self.btn_seq_demo = QPushButton(t("btn.seq_demo"), self.btn_seq_load.parentWidget())
-        self.btn_seq_demo.setObjectName("btn_seq_demo")
-        seq_ctrl_lay = self.window.findChild(QHBoxLayout, "layout_seq_controls")
-        if seq_ctrl_lay is not None:
-            idx_load = seq_ctrl_lay.indexOf(self.btn_seq_load)
-            if idx_load >= 0:
-                seq_ctrl_lay.insertWidget(idx_load + 1, self.btn_seq_demo)
-            else:
-                seq_ctrl_lay.addWidget(self.btn_seq_demo)
-        self._rebuild_demo_recipe_menu()
-
-        self.statusbar = self._get(QStatusBar, "statusbar")
+        bind_controller_widgets(self)
 
     def _apply_icons(self) -> None:
         ico_path = resource_path("assets/softhmi.ico")
@@ -1146,155 +858,11 @@ class SoftHMIController(
         pos_dec = self._scaler.pos_decimals()
         vel_dec = self._scaler.vel_decimals()
 
-        # Digital LCDs
-        self.lcd_actual_pos.display(f"{disp_pos:10.{pos_dec}f}")
-        self.lcd_actual_vel.display(f"{disp_vel:9.{vel_dec}f}")
-        self.lbl_actual_vel_rpm.setText(f"{actual_rpm:,.1f} RPM")
-        self.lcd_actual_torque.display(f"{snap.actual_torque:6.1f}")
+        self._update_telemetry_readouts(snap, disp_pos, disp_vel, actual_rpm, pos_dec, vel_dec)
 
-        # Quick status labels on Tab 1
-        self.lbl_sts_servo.setText(t("sts.enabled") if snap.servo_on else t("sts.disabled"))
-        self.lbl_sts_homed.setText(t("sts.homed") if snap.homed else t("sts.not_homed"))
-        self.lbl_sts_busy.setText(t("sts.busy") if snap.busy else t("sts.idle"))
-        self.lbl_sts_pos_quick.setText(f"{disp_pos:,.{pos_dec}f} {self._scaler.unit}")
-        self.lbl_sts_vel_quick.setText(
-            f"{disp_vel:,.{vel_dec}f} {self._scaler.unit}/s ({actual_rpm:,.1f} RPM)"
-        )
-        mode_abbr = CIA402_MODES.get(snap.cia402_mode, (f"Mode {snap.cia402_mode}", ""))[0]
-        if snap.torque_limit_active:
-            self.lbl_sts_cia_mode.setText(f"{mode_abbr} | TLIMT")
-            self.lbl_sts_cia_mode.setStyleSheet("color: #fbbf24; font-weight: 700;")
-        else:
-            self.lbl_sts_cia_mode.setText(mode_abbr)
-            self.lbl_sts_cia_mode.setStyleSheet("color: #38bdf8; font-weight: 600;")
-
-        # Sync toggle buttons from PLC feedback without triggering clicked()
-        self._sync_toggle_button(
-            "mc_en",
-            self.btn_mc_enable,
-            snap.mc_en,
-            "MC ENABLE did not stick on PLC (check Sysmac Force or ladder write on MC_en).",
-        )
-        self._sync_toggle_button(
-            "startpg",
-            self.btn_start_pg,
-            snap.startpg,
-            "START PG did not stick on PLC (check Sysmac Force or ladder write on startpg).",
-        )
-        self._sync_toggle_button(
-            "servo_on",
-            self.btn_servo_on,
-            snap.servo_on,
-            "Servo power (pwr_Status) did not change (check DrvStatus.Ready, startpg, or Rung 1 HMI_Cmd_ServoOn).",
-        )
-        self.btn_servo_on.setText(
-            t("btn.servo_on") if self.btn_servo_on.isChecked() else t("btn.servo_off")
-        )
-
-        # Fault banner & Alarm log edge detection
         estop_active = bool(getattr(snap, "estop_active", False))
-        has_fault = snap.axis_error or snap.drive_fault or snap.error_id != 0 or estop_active
-        self._set_fault_banner(has_fault, snap.fault_message)
-        if estop_active and not getattr(self, "_last_estop_active", False):
-            self._append_alarm("ALARM", "ESTOP", "Hardwired E-Stop activated — servo power inhibited.")
-        elif not estop_active and getattr(self, "_last_estop_active", False):
-            self._append_alarm("INFO", "ESTOP", "Hardwired E-Stop released.")
-        self._last_estop_active = estop_active
-
-        axis_fault = snap.axis_error or snap.drive_fault or snap.error_id != 0
-        if axis_fault and not self._last_fault_active:
-            info = decode_error_id(snap.error_id)
-            detail = (
-                f"{snap.fault_message} | Action: {info.action}"
-                if info is not None
-                else snap.fault_message
-            )
-            self._append_alarm("FAULT", "AXIS", detail)
-        elif not axis_fault and self._last_fault_active:
-            self._append_alarm("INFO", "AXIS", "Fault cleared.")
-        self._last_fault_active = axis_fault
-
-        # PLC watchdog trip (heartbeat stale on the PLC side)
-        wd_trip = bool(getattr(snap, "wd_trip", False))
-        if wd_trip and not getattr(self, "_last_wd_trip", False):
-            self._append_alarm("ALARM", "WDOG", "PLC watchdog tripped: axis stopped, motion commands cleared.")
-        elif not wd_trip and getattr(self, "_last_wd_trip", False):
-            self._append_alarm("INFO", "WDOG", "PLC watchdog recovered.")
-        self._last_wd_trip = wd_trip
-
-        travel_blocked = bool(getattr(snap, "travel_blocked", False))
-        if travel_blocked and not getattr(self, "_last_travel_blocked", False):
-            self._append_alarm("WARN", "LIMIT", "PLC travel clamp blocked move beyond +/-TRAVEL_LIMIT.")
-        self._last_travel_blocked = travel_blocked
-
-        # Pilot lamps
-        self._set_lamp(self.led_mc_en, "blue" if snap.mc_en else "off")
-        self._set_lamp(self.led_drv_ready, "green" if snap.drv_ready else "amber")
-        self._set_lamp(self.led_lock1, "green" if snap.lock1 else "off")
-        self._set_lamp(self.led_pwr_status, "green" if snap.servo_on else "off")
-        self._set_lamp(self.led_home_done, "green" if snap.home_done else "off")
-        self._set_lamp(self.led_move_done, "green" if snap.move_done else "off")
-        self._set_lamp(self.led_axis_busy, "blue" if snap.busy else "off")
-        self._set_lamp(self.led_axis_fault, "red" if has_fault else "off")
-
-        # Animated Hardware Topology Mimic & Servo Motor Gauge
-        self.hw_topology.update_state(
-            conn_state=self._conn_state,
-            ip_address=self.line_plc_ip.text().strip(),
-            poll_ms=snap.poll_ms,
-            plc_run=snap.plc_run,
-            ecat_ok=snap.ecat_ok,
-            drv_main_pwr=snap.drv_main_pwr,
-            drv_ready=snap.drv_ready,
-            servo_on=snap.servo_on,
-            drive_fault=snap.drive_fault,
-            axis_error=snap.axis_error,
-            error_id=snap.error_id,
-            drv_pot=snap.drv_pot,
-            drv_not=snap.drv_not,
-            busy=snap.busy,
-            homed=snap.homed,
-            torque=snap.actual_torque,
-            estop_active=estop_active,
-            sto_active=snap.sto_active,
-        )
-        if snap.active_warning:
-            warn_info = decode_g5_warning(snap.active_warning)
-            warn_txt = warn_info.name if warn_info is not None else f"Warning 0x{snap.active_warning:04X}"
-            self.lbl_g5_warn_banner.setText(warn_txt)
-            self.lbl_g5_warn_banner.setStyleSheet(
-                "color: #fbbf24; background-color: #451a03; padding: 2px 6px; border-radius: 3px; font-weight: 600;"
-            )
-        else:
-            self.lbl_g5_warn_banner.setText(t("g5.warn_none"))
-            self.lbl_g5_warn_banner.setStyleSheet("color: #94a3b8;")
-        if snap.sto_active:
-            self.lbl_g5_sto_pill.setText(t("g5.sto_active"))
-            self.lbl_g5_sto_pill.setStyleSheet("color: #ef4444; font-weight: 700;")
-        else:
-            self.lbl_g5_sto_pill.setText(t("g5.sto_safe"))
-            self.lbl_g5_sto_pill.setStyleSheet("color: #10b981; font-weight: 600;")
-        self.motor_gauge.update_state(
-            pos=disp_pos if self._scaler.unit == "rev" else snap.actual_pos,
-            vel=disp_vel,
-            target_vel=float(self.spin_target_vel.value()),
-            torque=snap.actual_torque,
-            servo_on=snap.servo_on,
-            busy=snap.busy,
-            fault=has_fault,
-            homed=snap.homed,
-            units_per_rev=1.0 if self._scaler.unit == "rev" else self._scaler.pulses_per_rev,
-        )
-        self.travel_bar.update_state(
-            pos_pls=snap.actual_pos,
-            limit_pls=self._travel_limit_pls,
-            display_scale=self._scaler.effective_scale,
-            unit=self._scaler.unit,
-            drv_pot=snap.drv_pot,
-            drv_not=snap.drv_not,
-            homed=snap.homed,
-            fault=has_fault,
-        )
+        has_fault = self._handle_telemetry_fault_edges(snap, estop_active)
+        self._update_telemetry_visuals(snap, disp_pos, disp_vel, has_fault, estop_active)
 
         # Tab 3 Function Block Diagnostics & Custom PLC Widgets
         self._update_fb_diagnostics(snap)
@@ -1302,47 +870,7 @@ class SoftHMIController(
         if self._tag_watch_dialog is not None and shiboken6.isValid(self._tag_watch_dialog):
             self._tag_watch_dialog.update_values(snap.custom_values)
 
-        # Live trend chart & Lab Peak Hold
-        if abs(snap.actual_vel) > self._peak_vel_pls:
-            self._peak_vel_pls = abs(snap.actual_vel)
-        if abs(snap.actual_torque) > self._peak_torque:
-            self._peak_torque = abs(snap.actual_torque)
-        follow_err = float(getattr(snap, "follow_err", 0.0) or 0.0)
-        if abs(follow_err) > self._peak_follow_err_pls:
-            self._peak_follow_err_pls = abs(follow_err)
-        self._refresh_peak_stats_label()
-
-        t_rel = snap.timestamp - self._start_monotonic
-        self._time_buf.append(t_rel)
-        self._vel_buf.append(disp_vel)
-        self._torque_buf.append(snap.actual_torque)
-        self._follow_err_buf.append(self._scaler.to_display(follow_err))
-        for ax in self._get_axes_list():
-            aid = str(ax.get("axis_id", ""))
-            if not aid or aid == self._active_axis_id:
-                continue
-            buf = self._axis_vel_bufs.setdefault(aid, deque(maxlen=TREND_HISTORY_POINTS))
-            while len(buf) + 1 < len(self._time_buf):
-                buf.append(0.0)
-            st = snap.all_axes_status.get(aid)
-            vel_val = self._scaler.to_display(float(st.get("vel", 0.0) or 0.0)) if st is not None else 0.0
-            buf.append(vel_val)
-
-        if not self._trend_paused:
-            t_list = list(self._time_buf)
-            self.curve_vel.setData(t_list, list(self._vel_buf))
-            self.curve_torque.setData(t_list, list(self._torque_buf))
-            if (
-                hasattr(self, "curve_follow_err")
-                and self.chk_show_follow_err.isChecked()
-                and len(self._follow_err_buf) == len(t_list)
-            ):
-                self.curve_follow_err.setData(t_list, list(self._follow_err_buf))
-            if hasattr(self, "chk_show_all_axes_trend") and self.chk_show_all_axes_trend.isChecked():
-                self._refresh_multi_axis_trend_curves(t_list)
-
-        if self._tuning_dialog is not None and shiboken6.isValid(self._tuning_dialog):
-            self._tuning_dialog.update_following_error(follow_err, self._peak_follow_err_pls)
+        t_rel, _follow_err = self._update_telemetry_trends(snap, disp_vel)
 
         self._update_maintenance_counters(snap)
         if self._multi_axis_dialog is not None and shiboken6.isValid(self._multi_axis_dialog):
@@ -1355,32 +883,10 @@ class SoftHMIController(
             if self._lab_dialog is not None and shiboken6.isValid(self._lab_dialog):
                 self._lab_dialog.refresh_ui()
 
-        # Sequence Runner state machine tick
         if self._seq_runner.is_running:
             self._tick_sequence_runner(snap)
 
-        # CSV Telemetry Recorder
-        if self._csv_writer is not None:
-            self._csv_writer.writerow([
-                datetime.now().isoformat(timespec="milliseconds"),
-                f"{t_rel:.3f}",
-                f"{snap.actual_pos:.2f}",
-                f"{snap.actual_vel:.2f}",
-                self._scaler.unit,
-                f"{disp_pos:.{pos_dec}f}",
-                f"{disp_vel:.{vel_dec}f}",
-                f"{snap.actual_torque:.2f}",
-                int(snap.servo_on),
-                int(snap.homed),
-                int(snap.busy),
-                f"0x{snap.error_id:04X}",
-            ])
-            self._csv_rows += 1
-            if self._csv_rows % 10 == 0 and self._csv_path is not None:
-                self._csv_file.flush()
-                self.lbl_record_status.setText(
-                    f"Recording: {self._csv_path.name} ({self._csv_rows} rows)"
-                )
+        self._record_telemetry_csv_row(snap, t_rel, disp_pos, disp_vel, pos_dec, vel_dec)
 
         self.statusbar.showMessage(
             f"Poll: {snap.poll_ms:.1f} ms | Pos: {disp_pos:,.{pos_dec}f} {self._scaler.unit} | "

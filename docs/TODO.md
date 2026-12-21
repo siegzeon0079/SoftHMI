@@ -144,11 +144,11 @@ Keep motion-control and simulation work on a non-release feature branch until th
 
 ##### T6 — Decompose runtime monolith hotspots
 
-- [ ] Split `src_usb/usb_direct_dialog.py` tab/panel construction into focused widget classes.
-- [ ] Extract `src/plc_worker.py` command dispatch from `_drain_write_queue()`.
-- [ ] Extract `main.py` widget binding and telemetry presentation helpers.
-- [ ] Preserve external Qt signals and public APIs.
-- [ ] Re-run lint and the full offscreen test suite after behavior-preserving refactors.
+- [x] Split `src_usb/usb_direct_dialog.py` tab/panel construction into focused widget classes (`05b970e`, `src_usb/usb_direct_panels.py`).
+- [x] Extract `src/plc_worker.py` command dispatch from `_drain_write_queue()` (`0cc29cd`).
+- [x] Extract `main.py` widget binding and telemetry presentation helpers (`src/ui_widget_binder.py`, `src/ui_telemetry.py`).
+- [x] Preserve external Qt signals and public APIs.
+- [x] Re-run lint and the full offscreen test suite after behavior-preserving refactors.
 
 ### Phase 20 — Pure-ladder `.smc2` generator
 
@@ -275,7 +275,7 @@ When preparing a SoftHMI layout for a Sysmac project, use SoftHMI's `.smc2` impo
   - [x] T2a/T2b complete for offline work: `T2a` (W502 4-parameter `CheckReal`, `MC_ImmediateStop`, `sdoWrArmed`, TSV/guide/checklist fixes) and `T2b` (`smc2_tool.py`) all passed Sysmac Studio `F7` with `0 Errors` on 2026-12-21 (`SoftHMI_3Servo_Seq_F7_Test.smc2`, `SoftHMI_3Wire_Servo_F7_Test.smc2`, `SoftHMI_NJ301_G5_ST_SDO_F7_Test_v2.smc2`). Numeric motion limits remain gated on A2/A3.
   - [x] T3 complete: CIP reply validation, separate poll timeout, and `plc_tag_checker.py` exit codes are implemented and tested.
   - [ ] T4a complete: `T4a` + `T4c` code, USB/CI checks, `INT16` fix, `[SLWD]`/reader/simulator alignment, Windows build-script failure-path env restoration, and Markdown link validation pass; pinning `WDI_SIMPLE_SHA256` (`--print-sha256` online) remains pending.
-  - [ ] Wave 2 complete only if the optional T4b/T5/T6 follow-ups are selected and independently verified.
+  - [x] Wave 2 complete: optional `T4b` (ruff `I`/`B`/`UP`), `T5` (silent `except: pass` logging breadcrumbs), and `T6` (`usb_direct_dialog.py`, `plc_worker.py`, `main.py` decompositions) are implemented and verified.
 
 - **Approved starting limits:** calibration drift uses `max(0.5, 0.001 * pulses_per_rev)` native axis units; invalid HMI parameters refuse motion; completed calibration review is preserved; steady-state CIP timeout is `1.5 s`; A3 permits at most `1.0%` directional difference; initial three-servo commissioning is `60 RPM` with a `0.5 s` ramp.
 - **Live-hardware values pending:** `0x6064`, `0x6091:01/:02`, Sysmac pulses/revolution, Sysmac axis units/revolution, `MAX_ACCEL`, `MAX_DECEL`, final jog distance, position/velocity bounds, and travel-limit margin.
