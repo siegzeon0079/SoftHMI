@@ -85,6 +85,8 @@ def _build_ld_only(base_path: Path, out_path: Path) -> None:
 
 def _build_st_only(base_path: Path, out_path: Path) -> None:
     proj = st.Project(base_path)
+    sdo_tsv = _REPO_ROOT / "sysmac_plc" / "SDO_Mailbox_GlobalVariables.tsv"
+    st._op_sync_global(proj, st.read_tsv(sdo_tsv), st.DEFAULT_PUBLISH_VALUE)
     st_src = (_REPO_ROOT / "sysmac_plc" / "HMI_Interface.st").read_text(encoding="utf-8-sig")
     st.op_add_st_pou(
         proj,
@@ -102,6 +104,8 @@ def _build_st_only(base_path: Path, out_path: Path) -> None:
 
 def _build_mixed_st_ld(base_path: Path, out_path: Path) -> None:
     proj = st.Project(base_path)
+    sdo_tsv = _REPO_ROOT / "sysmac_plc" / "SDO_Mailbox_GlobalVariables.tsv"
+    st._op_sync_global(proj, st.read_tsv(sdo_tsv), st.DEFAULT_PUBLISH_VALUE)
     st_src = (_REPO_ROOT / "sysmac_plc" / "HMI_Interface.st").read_text(encoding="utf-8-sig")
     st.op_add_st_pou(
         proj,

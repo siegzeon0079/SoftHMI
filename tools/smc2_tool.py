@@ -3876,6 +3876,10 @@ def op_add_var(
         }
         if scope == "global":
             changes["NetworkPublication"] = pub
+        elif scope == "external":
+            gvar = next((gv for gv in proj.global_table().vars if gv.name.lower() == key), None)
+            if gvar is not None:
+                changes["IsConstant"] = "true" if gvar.attrs.get("IsConstant") == "true" else "false"
         new_elem = _set_attrs(elem, **changes)
         text = text[: existing.span[0]] + new_elem + text[existing.span[1]:]
         proj._store(table, text)
@@ -3891,7 +3895,11 @@ def op_add_var(
             name, dtype, eff_initial, comment, pub, template=template, var_id=new_id
         )
     elif scope == "external":
-        new_elem = _new_external_element(name, dtype, comment, template=template, var_id=new_id)
+        gvar = next((gv for gv in proj.global_table().vars if gv.name.lower() == key), None)
+        ext_const = gvar is not None and gvar.attrs.get("IsConstant") == "true"
+        new_elem = _new_external_element(
+            name, dtype, comment, constant=ext_const, template=template, var_id=new_id
+        )
     else:
         new_elem = _new_local_element(name, dtype, eff_initial, comment, template=template, var_id=new_id)
 
