@@ -166,6 +166,7 @@ Keep motion-control and simulation work on a non-release feature branch until th
     - `F7_Val_ST_Only.smc2` (`add-st-pou` `HMI_Interface` on `PrimaryTask`, `Program0` unassigned, `add-axis MC_Axis001` virtual-servo, `_EC_PDActive`/`_EC_ErrSta`/`MC_Axis000` `VAR_EXTERNAL`, `HMI_SDO_*` globals) compiled with **`0 Errors`, `107 Warnings`** (`Publish Only` concurrency advisories).
     - `F7_Val_Mixed_ST_LD.smc2` (`HMI_Interface` ST + `AuxLogicLD` LD with `series` + `TON` FB on `PrimaryTask`, `Program0` unassigned, `MC_Axis001` virtual-servo scaled to `mm`/`1048576`/`5`) compiled with **`0 Errors`, `110 Warnings`**.
     - `F7_Val_LD_Only.smc2` (`CustomLD` with `series`, `parallel_or`, `move`, and `TON` FB on `PrimaryTask`, `MC_Axis001` virtual-servo) compiled with **`0 Errors`** after fixing `LeftPowerRail` reversed stub order + `<Connection><Name /></Connection>` (matching `parallel sample.smc2` and `F7_Val_LD_Only_7.smc2`, `9f88432`).
+    - `F7_Val_Parallel_Cases.smc2` (`ParallelLD`: 3-branch OR, 3-wire seal-in with `post_contacts`, unequal-length 2/1/2 OR, rising-edge + NC Set coil) compiled with **`0 Errors`**. Verified rules recorded in [`SMC2_LADDER_SPEC.md` §8](SMC2_LADDER_SPEC.md#8-verified-sysmac-studio-v130-rules-from-f7-testing-2026-12-21).
 
 ### Phase 20 — Pure-ladder `.smc2` generator
 

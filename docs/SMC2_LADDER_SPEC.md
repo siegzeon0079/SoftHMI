@@ -263,3 +263,21 @@ For declarative JSON Ladder specs (`export-ld`, `sync-ld`, `add-ld-pou`), `{"run
 - FB pin dicts use `{"name": "PT", "type": "TIME", "var": "T#500ms"}` (for `TON`, set `"in_power_pin": "In"` and `"out_power_pin": "Q"`).
 
 To generate reproducible LD-only, ST-only, and Mixed ST+LD validation archives for Sysmac Studio `F7` testing, run `tools/gen_f7_validation_samples.py --out-dir <dir>` (see [`SMC2_TOOL.md`](SMC2_TOOL.md)).
+
+## 8. Verified Sysmac Studio v1.30 Rules (from `F7` Testing, 2026-12-21)
+
+Confirmed across `F7_Val_ST_Only.smc2` (`0 Errors`, `107` warnings), `F7_Val_Mixed_ST_LD.smc2` (`0 Errors`, `110` warnings), `F7_Val_LD_Only.smc2` (`0 Errors`), and `F7_Val_Parallel_Cases.smc2` (`0 Errors`):
+
+- **`.oem` parent group:** Insert new `Program` POUs (`MultipartLadder` or `StructuredText`) under `<Entity type="Group" subtype="IecPrograms">` (`POUs → Programs`), never directly under `IecPous`.
+- **Unique element GUIDs per section:** Generate a fresh `guid_prefix` per `LadderBuilder` instance so multiple LD POUs in the same `.smc2` archive never share `DiagramElement` IDs.
+- **`PouBodySourceHolder` link:** Include `<CxilVariableGroup POUTrackingId="{prog_track}" />` alongside `<SectionUsingMCOrMcr>false</SectionUsingMCOrMcr>`.
+- **FB `ConnectionPoints` pin order:** Motion Control FBs (first pin `IN_OUT` `_sAXIS_REF`) place `Axis` at index `0` and `PowerPin` at index `1`; standard IEC FBs (`TON`, `CTU`, etc.) place `PowerPin` (`In`/`Q`) at index `0`.
+- **Parallel OR (`<Connection>`) XML rules** (verified against `parallel sample.smc2`, `F7_Val_LD_Only_7.smc2`, and `F7_Val_Parallel_Cases.smc2`):
+  - `<Connection>` holds **stubs only** (branch last contacts in forward order + downstream target), includes `<Name />` after `</ConnectionPoints>`, and is serialized *after* `RightPowerRail`.
+  - The downstream element (`Coil` or first `post_contact`) owns the incoming `EDGE` (`source=conn_id`).
+  - `LeftPowerRail` lists branch first-contact stubs in **reverse branch order** (`reversed(branch_ids)`).
+  - Verified cases: 2-branch OR, 3-branch OR (top/middle/bottom), 3-wire seal-in with `post_contacts`, unequal-length branches (2/1/2), and rising-edge/NC branches feeding a Set coil.
+- **`VAR_EXTERNAL` & system globals:**
+  - `VAR_EXTERNAL` entries must inherit `IsConstant="true"` from matching `VAR_GLOBAL` entries (e.g., `MC_Axis000`, `_EC_PDActive`, `_EC_ErrSta`).
+  - Do not skip `_`-prefixed controller globals (`_EC_PDActive`, `_EC_ErrSta`) when syncing `--externals-tsv`.
+  - When injecting `HMI_Interface.st`, ensure `SDO_Mailbox_GlobalVariables.tsv` (`HMI_SDO_*`) is synced into `VAR_GLOBAL`.

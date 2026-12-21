@@ -117,7 +117,7 @@ See [`SMC2_LADDER_SPEC.md`](SMC2_LADDER_SPEC.md) for complete rung-by-rung, XML,
 - **JSON rung spec (`{"rungs": [...]}`):** Supports `"kind"` values `"series"`, `"parallel_or"`, `"fb"`, and `"move"`.
   - Contacts accept `"var"`, `"!var"` (NC), or `{"var": "...", "nc": false, "pos_edge": false}`; coils accept `"var"` or `{"var": "...", "set": false, "reset": false, "negated": false}`.
   - FB pin dicts use `{"name": "PT", "type": "TIME", "var": "T#500ms"}` (for `TON`, set `"in_power_pin": "In"` and `"out_power_pin": "Q"`).
-- **Reproducible `F7` validation samples:** Run `.venv\Scripts\python.exe tools\gen_f7_validation_samples.py --out-dir build\f7_samples` to generate `F7_Val_LD_Only.smc2`, `F7_Val_ST_Only.smc2`, and `F7_Val_Mixed_ST_LD.smc2` and verify each with `verify_archive()` and `audit_project()`. (All 3 verified in Sysmac Studio `F7` on 2026-12-21 with **`0 Errors`**: `ST_Only` `107` warnings, `Mixed_ST_LD` `110` warnings, `LD_Only` `0 Errors` after `9f88432`.)
+- **Reproducible `F7` validation samples:** Run `.venv\Scripts\python.exe tools\gen_f7_validation_samples.py --out-dir build\f7_samples` to generate `F7_Val_LD_Only.smc2`, `F7_Val_ST_Only.smc2`, and `F7_Val_Mixed_ST_LD.smc2` and verify each with `verify_archive()` and `audit_project()`. (All 3 + `F7_Val_Parallel_Cases.smc2` verified in Sysmac Studio `F7` on 2026-12-21 with **`0 Errors`**: `ST_Only` `107` warnings, `Mixed_ST_LD` `110` warnings, `LD_Only` & `Parallel_Cases` `0 Errors` after `9f88432`. See [`SMC2_LADDER_SPEC.md` §8](SMC2_LADDER_SPEC.md#8-verified-sysmac-studio-v130-rules-from-f7-testing-2026-12-21).)
 
 ### `F7`-Verified Baselines (`SMC2 samples/`)
 - **`SoftHMI_3Servo_Seq_F7_Test.smc2`** — 3-servo sequential CW/CCW pure-LD baseline (Sysmac Studio `F7`: `0 Errors`).
