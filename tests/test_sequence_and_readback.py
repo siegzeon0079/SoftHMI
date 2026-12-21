@@ -213,7 +213,7 @@ def test_param_write_readback_mismatch_sim_and_mocked_live(tmp_path: Path) -> No
     finally:
         worker.stop_worker()
         worker.wait(2000)
-        for name, mod in zip(("aphyt", "aphyt.omron"), orig):
+        for name, mod in zip(("aphyt", "aphyt.omron"), orig, strict=True):
             if mod is not None:
                 sys.modules[name] = mod
             else:

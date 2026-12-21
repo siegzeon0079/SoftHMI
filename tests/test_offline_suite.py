@@ -306,7 +306,7 @@ def test_worker_reconnects_after_link_loss() -> None:
     finally:
         worker.stop_worker()
         worker.wait(2000)
-        for name, mod in zip(("aphyt", "aphyt.omron"), orig):
+        for name, mod in zip(("aphyt", "aphyt.omron"), orig, strict=True):
             if mod is not None:
                 sys.modules[name] = mod
             else:
@@ -402,7 +402,7 @@ def test_worker_writes_heartbeat_and_clears_commands_on_connect() -> None:
     finally:
         worker.stop_worker()
         worker.wait(2000)
-        for name, mod in zip(("aphyt", "aphyt.omron"), orig):
+        for name, mod in zip(("aphyt", "aphyt.omron"), orig, strict=True):
             if mod is not None:
                 sys.modules[name] = mod
             else:
@@ -695,7 +695,7 @@ def test_cip_word_bytes_and_case_insensitive_tag_resolution() -> None:
     finally:
         worker.stop_worker()
         worker.wait(2000)
-        for name, mod in zip(("aphyt", "aphyt.omron"), orig):
+        for name, mod in zip(("aphyt", "aphyt.omron"), orig, strict=True):
             if mod is not None:
                 sys.modules[name] = mod
             else:
@@ -898,7 +898,7 @@ def test_toggle_write_readback_warning() -> None:
     finally:
         worker.stop_worker()
         worker.wait(2000)
-        for name, mod in zip(("aphyt", "aphyt.omron"), orig):
+        for name, mod in zip(("aphyt", "aphyt.omron"), orig, strict=True):
             if mod is not None:
                 sys.modules[name] = mod
             else:

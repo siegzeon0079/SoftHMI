@@ -234,7 +234,7 @@ class PositionCalibrationDialog(QDialog):
             or bool(getattr(snapshot, "estop_active", False))
         ):
             raise ValueError("Resolve active axis, drive, or E-Stop faults before measuring.")
-        value = float(getattr(snapshot, "actual_pos"))
+        value = float(snapshot.actual_pos)
         if not math.isfinite(value):
             raise ValueError("Sysmac axis position is not finite.")
         return value

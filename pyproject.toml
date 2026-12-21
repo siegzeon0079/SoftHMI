@@ -3,7 +3,7 @@ line-length = 120
 extend-exclude = [".venv", "build", "dist"]
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I"]
+select = ["E", "F", "W", "I", "B"]
 ignore = ["E501"]
 
 [tool.pytest.ini_options]

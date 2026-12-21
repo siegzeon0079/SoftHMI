@@ -1439,7 +1439,7 @@ class LadderBuilder:
 
         elements: list[str] = []
         n_edges = 0
-        for idx, ((var_name, nc, pos_edge), cid) in enumerate(zip(contact_specs, contact_ids)):
+        for idx, ((var_name, nc, pos_edge), cid) in enumerate(zip(contact_specs, contact_ids, strict=True)):
             if idx == 0:
                 in_cp = self._edge_cp(
                     is_input_cp=True,
@@ -1508,7 +1508,7 @@ class LadderBuilder:
         n_edges = 0
 
         # 1. Input contact chain
-        for idx, ((var_name, nc, pos_edge), cid) in enumerate(zip(contact_specs, contact_ids)):
+        for idx, ((var_name, nc, pos_edge), cid) in enumerate(zip(contact_specs, contact_ids, strict=True)):
             if idx == 0:
                 in_cp = self._edge_cp(
                     is_input_cp=True,
@@ -1569,7 +1569,7 @@ class LadderBuilder:
         )
 
         # 3. Input VariableElements
-        for (pin_name, dtype, var_name, is_inout), vid in zip(norm_in_pins, in_var_ids):
+        for (pin_name, dtype, var_name, is_inout), vid in zip(norm_in_pins, in_var_ids, strict=True):
             cp = self._edge_cp(
                 is_input_cp=False,
                 target_xml=self._fn_ref_node(
@@ -1587,7 +1587,7 @@ class LadderBuilder:
             elements.append(self._var_element_xml(vid, var_name, cp))
 
         # 4. Output VariableElements
-        for (pin_name, dtype, var_name, is_inout), vid in zip(norm_out_pins, out_var_ids):
+        for (pin_name, dtype, var_name, is_inout), vid in zip(norm_out_pins, out_var_ids, strict=True):
             cp = self._edge_cp(
                 is_input_cp=True,
                 source_xml=self._fn_ref_node(
@@ -1790,8 +1790,8 @@ class LadderBuilder:
         elements: list[str] = []
         n_edges = 0
 
-        for b_specs, b_ids in zip(norm_branches, branch_ids):
-            for idx, ((var_name, nc, pos_edge), cid) in enumerate(zip(b_specs, b_ids)):
+        for b_specs, b_ids in zip(norm_branches, branch_ids, strict=True):
+            for idx, ((var_name, nc, pos_edge), cid) in enumerate(zip(b_specs, b_ids, strict=True)):
                 if idx == 0:
                     in_cp = self._edge_cp(
                         is_input_cp=True,
@@ -1823,7 +1823,7 @@ class LadderBuilder:
             f"</DiagramElement>"
         )
 
-        for idx, ((var_name, nc, pos_edge), cid) in enumerate(zip(norm_post, post_ids)):
+        for idx, ((var_name, nc, pos_edge), cid) in enumerate(zip(norm_post, post_ids, strict=True)):
             if idx == 0:
                 in_cp = self._edge_cp(
                     is_input_cp=True,
@@ -6425,7 +6425,7 @@ def catalog_smc2_directory(directory: Path) -> list[dict[str, Any]]:
         grouped.setdefault(base, []).append(entry)
 
     catalog: list[dict[str, Any]] = []
-    for base, entries in sorted(grouped.items(), key=lambda item: item[0].lower()):
+    for _base, entries in sorted(grouped.items(), key=lambda item: item[0].lower()):
         latest = max(entries, key=lambda entry: entry["rank"])
         for entry in entries:
             entry["latest"] = entry["path"] == latest["path"]

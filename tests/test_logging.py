@@ -172,7 +172,7 @@ def test_ui_alarm_mirrored_and_plc_worker_live_logging(tmp_path: Path, caplog: A
     finally:
         worker.stop_worker()
         worker.wait(2000)
-        for name, mod in zip(("aphyt", "aphyt.omron"), orig):
+        for name, mod in zip(("aphyt", "aphyt.omron"), orig, strict=True):
             if mod is not None:
                 sys.modules[name] = mod
             else:

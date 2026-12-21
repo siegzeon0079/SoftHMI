@@ -285,7 +285,7 @@ def test_live_sdo_mailbox_with_mocked_aphyt() -> None:
     finally:
         worker.stop_worker()
         worker.wait(2000)
-        for name, mod in zip(("aphyt", "aphyt.omron"), orig):
+        for name, mod in zip(("aphyt", "aphyt.omron"), orig, strict=True):
             if mod is not None:
                 sys.modules[name] = mod
             else:
