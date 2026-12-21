@@ -21,6 +21,10 @@
     wd_trip   : BOOL;
     cmdOk     : BOOL;     // motion permissive (no watchdog trip, no stop, no E-Stop)
     paramsValid : BOOL;   // TRUE only when all HMI_Param_* are finite and within range
+    chkNan      : BOOL;   // CheckReal Nan output
+    chkPosInf   : BOOL;   // CheckReal PosInfinite output
+    chkNegInf   : BOOL;   // CheckReal NegInfinite output
+    decelFinite : BOOL;   // TRUE when HMI_Param_Decel is finite (used by stopDecel)
     sdoWrArmed  : BOOL;   // latches new SDO write request when fbCoEWrite is not busy
     rtHome    : R_TRIG;   // rising-edge detector for HMI_Cmd_Home
     rtMoveRel : R_TRIG;   // rising-edge detector for HMI_Cmd_MoveRel
@@ -109,14 +113,25 @@ fbReset(
     Execute := HMI_Cmd_Reset AND NOT wd_trip AND NOT HMI_Sts_EStop
 );
 
-// Validate motion parameters with Omron CheckReal (W502) BEFORE any ABS() or range checks.
+// Validate motion parameters with Omron CheckReal (W502 4-parameter syntax) BEFORE any range checks.
 // Refuse invalid motion commands (paramsValid := FALSE) instead of silently substituting fallbacks.
-paramsValid :=
-    CheckReal(HMI_Param_TargetVel)
-    AND CheckReal(HMI_Param_Accel)
-    AND CheckReal(HMI_Param_Decel)
-    AND CheckReal(HMI_Param_Jerk)
-    AND CheckReal(HMI_Param_TargetPos);
+paramsValid := TRUE;
+
+CheckReal(In := HMI_Param_TargetVel, Nan => chkNan, PosInfinite => chkPosInf, NegInfinite => chkNegInf);
+IF chkNan OR chkPosInf OR chkNegInf THEN paramsValid := FALSE; END_IF;
+
+CheckReal(In := HMI_Param_Accel, Nan => chkNan, PosInfinite => chkPosInf, NegInfinite => chkNegInf);
+IF chkNan OR chkPosInf OR chkNegInf THEN paramsValid := FALSE; END_IF;
+
+CheckReal(In := HMI_Param_Decel, Nan => chkNan, PosInfinite => chkPosInf, NegInfinite => chkNegInf);
+decelFinite := NOT (chkNan OR chkPosInf OR chkNegInf);
+IF NOT decelFinite THEN paramsValid := FALSE; END_IF;
+
+CheckReal(In := HMI_Param_Jerk, Nan => chkNan, PosInfinite => chkPosInf, NegInfinite => chkNegInf);
+IF chkNan OR chkPosInf OR chkNegInf THEN paramsValid := FALSE; END_IF;
+
+CheckReal(In := HMI_Param_TargetPos, Nan => chkNan, PosInfinite => chkPosInf, NegInfinite => chkNegInf);
+IF chkNan OR chkPosInf OR chkNegInf THEN paramsValid := FALSE; END_IF;
 
 IF paramsValid THEN
     IF (HMI_Param_TargetVel <= LREAL#0.0) OR (HMI_Param_TargetVel > MAX_VEL) THEN
@@ -144,7 +159,7 @@ END_IF;
 
 // Keep stopDecel safe even if HMI_Param_Decel is NaN/Inf or invalid so controlled stop still decelerates.
 stopDecel := LREAL#1000.0;
-IF CheckReal(HMI_Param_Decel) THEN
+IF decelFinite THEN
     IF HMI_Param_Decel >= LREAL#1000.0 THEN
         stopDecel := HMI_Param_Decel * LREAL#2.0;
     END_IF;

@@ -287,7 +287,8 @@ def test_hmi_interface_st_safety_hardening() -> None:
     assert "rtMoveRel(CLK := HMI_Cmd_MoveRel);" in st
     assert "rtMoveAbs(CLK := HMI_Cmd_MoveAbs);" in st
     assert "Execute := rtMoveRel.Q" in st
-    assert "CheckReal(HMI_Param_TargetVel)" in st
+    assert "CheckReal(In := HMI_Param_TargetVel, Nan => chkNan, PosInfinite => chkPosInf, NegInfinite => chkNegInf);" in st
+    assert "decelFinite" in st
     assert "paramsValid" in st
     assert "MC_ImmediateStop" in st
     assert "startpg := FALSE;" in st
