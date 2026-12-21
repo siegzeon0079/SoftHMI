@@ -16,6 +16,7 @@ for _dir in (_ROOT_DIR / "src_usb", _ROOT_DIR / "src"):
     if _dir.is_dir() and str(_dir) not in sys.path:
         sys.path.insert(0, str(_dir))
 
+import shiboken6  # noqa: E402
 from PySide6.QtCore import Qt, Slot  # noqa: E402
 from PySide6.QtGui import QCloseEvent, QIcon  # noqa: E402
 from PySide6.QtWidgets import (  # noqa: E402
@@ -30,15 +31,14 @@ from PySide6.QtWidgets import (  # noqa: E402
     QVBoxLayout,
     QWidget,
 )
-import shiboken6  # noqa: E402
+from usb_direct_dialog import UsbDirectDialog  # noqa: E402
+from usb_discovery import OmronUsbDevice, enumerate_omron_usb_devices  # noqa: E402
+from usb_transport import UsbDirectTransport, create_usb_transport  # noqa: E402
 
 from app_logging import install_exception_hooks, log_session_banner, setup_logging  # noqa: E402
 from app_paths import resource_path  # noqa: E402
 from fins_diag_dialog import FinsDiagDialog  # noqa: E402
 from i18n import get_language, normalize_language, set_language, t  # noqa: E402
-from usb_discovery import OmronUsbDevice, enumerate_omron_usb_devices  # noqa: E402
-from usb_transport import UsbDirectTransport, create_usb_transport  # noqa: E402
-from usb_direct_dialog import UsbDirectDialog  # noqa: E402
 
 FORBIDDEN_STANDALONE_MODULES = (
     "pyqtgraph",

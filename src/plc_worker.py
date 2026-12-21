@@ -31,7 +31,7 @@ from motion_simulator import (
     MultiAxisSimulator,
     ThreeServoSequenceSimulator,
 )  # noqa: F401
-from plc_transport import AphytCipTransport, DEFAULT_BACKEND, PlcTransport, TagNotFoundError, create_transport
+from plc_transport import DEFAULT_BACKEND, AphytCipTransport, PlcTransport, TagNotFoundError, create_transport
 from sdo_mailbox import SdoMailboxMixin
 from tag_profiles import (  # noqa: F401
     CIA402_MODE_TAG,

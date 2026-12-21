@@ -792,6 +792,7 @@ def test_t2b_audit_project_multi_drive_pairing(tmp_path: Path, monkeypatch: pyte
         zf.writestr("globals.xml", g_xml)
 
     from types import SimpleNamespace
+
     import smc2_reader
 
     fake_summary = SimpleNamespace(
@@ -1115,6 +1116,7 @@ def test_s2_audit_pou_task_and_checkreal_checks(
 
     # Synthetic dual-POU same-task MC_Axis000 overlap + legacy 1-arg CheckReal vs 4-arg CheckReal
     from types import SimpleNamespace
+
     import smc2_reader
 
     monkeypatch.setattr(smc2_reader, "read_smc2", lambda _p: SimpleNamespace(drives=[]))

@@ -15,7 +15,7 @@ if str(ROOT_DIR) not in sys.path:
 
 from PySide6.QtWidgets import QApplication, QTabWidget
 
-from config_manager import ConfigManager, DEFAULT_UI_CUSTOMIZATION
+from config_manager import DEFAULT_UI_CUSTOMIZATION, ConfigManager
 from drive_snapshots import DriveSnapshot, diff_drive_snapshots, export_diff_markdown
 from error_codes import decode_error_id, format_fault_banner
 from i18n import CATALOGS, set_language, t

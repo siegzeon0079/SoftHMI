@@ -36,6 +36,7 @@ def test_usb_bench_smoke_test_and_no_heavy_imports() -> None:
 
 def test_usb_bench_window_en_es_1024x720_and_fins_usb(qapp: Any) -> None:
     from PySide6.QtWidgets import QApplication
+
     import usb_bench_main
 
     win = usb_bench_main.UsbBenchWindow(mock_bench=True)

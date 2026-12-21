@@ -522,6 +522,7 @@ def test_controller_two_axis_smc2_import_switch_and_dialog(tmp_path: Path) -> No
 
 def test_smc2_primary_axis_nonzero_number_remains_unprefixed() -> None:
     from types import SimpleNamespace
+
     from axis_manager import axis_configs_from_smc2
 
     ax = SimpleNamespace(

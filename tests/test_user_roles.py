@@ -123,6 +123,7 @@ def test_user_roles_controller_and_persistence(tmp_path: Path) -> None:
 
 def test_pbkdf2_iteration_cap_and_600k_default() -> None:
     import hashlib
+
     from user_roles import (
         PIN_PBKDF2_ITERATIONS,
         hash_pin,

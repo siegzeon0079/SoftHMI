@@ -2,10 +2,19 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import ipaddress
 import struct
+from dataclasses import dataclass
 from typing import Any
+
+from usb_discovery import OmronUsbDevice
+from usb_transport import (
+    UsbDirectTransport,
+    UsbDriverNotReadyError,
+    UsbTransportError,
+    resolve_usb_backend_and_target,
+    unwrap_usb_transport,
+)
 
 from fins_diag import (
     FINS_AREA_CODES,
@@ -18,14 +27,6 @@ from fins_diag import (
     _bcd_to_int,
     pack_fins_header,
     unpack_fins_header,
-)
-from usb_discovery import OmronUsbDevice
-from usb_transport import (
-    UsbDirectTransport,
-    UsbDriverNotReadyError,
-    UsbTransportError,
-    resolve_usb_backend_and_target,
-    unwrap_usb_transport,
 )
 
 FINS_CMD_EIP_IP_READ = (0x05, 0x02)

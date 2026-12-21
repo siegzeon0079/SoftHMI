@@ -8,9 +8,9 @@ proprietary kernel drivers.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import re
 import sys
+from dataclasses import dataclass
 from typing import Any
 
 OMRON_VID = 0x0590
@@ -153,8 +153,8 @@ def _resolve_interface_path(setupapi: Any, instance_id: str, pid: int) -> str:
         return ""
     try:
         import ctypes
-        from ctypes import wintypes
         import uuid
+        from ctypes import wintypes
 
         DIGCF_PRESENT = 0x00000002
         DIGCF_DEVICEINTERFACE = 0x00000010

@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 import threading
+from datetime import datetime
 from typing import Any, Callable
 
+import shiboken6
 from PySide6.QtCore import QThread, Signal, Slot
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
@@ -23,7 +24,6 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-import shiboken6
 
 from fins_diag import FINS_AREA_CODES, FINS_DEFAULT_PORT, FinsDiagnosticClient
 from i18n import t

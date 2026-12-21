@@ -8,12 +8,12 @@ symbolic Read/Write Tag (``0x4C`` / ``0x4D``), and Multiple Service Packet
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import logging
 import re
 import socket
 import struct
 import time
+from dataclasses import dataclass
 from typing import Any
 
 from plc_transport import BACKEND_NATIVE_CIP, TagNotFoundError, TransportError

@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
 import sys
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -104,7 +104,7 @@ def test_usb_transport_factory_and_mock_operations() -> None:
 
 def test_g5_usb_direct_protocol_snapshot_and_safety_locks(tmp_path: Path) -> None:
     import struct
-    from drive_snapshots import load_drive_snapshot
+
     from g5_usb_direct import (
         G5_USB_CMD_ALARM_HISTORY,
         G5_USB_CMD_DRIVE_INFO,
@@ -113,6 +113,8 @@ def test_g5_usb_direct_protocol_snapshot_and_safety_locks(tmp_path: Path) -> Non
         pack_g5_frame,
         unpack_g5_frame,
     )
+
+    from drive_snapshots import load_drive_snapshot
 
     frame = pack_g5_frame(0, 0, G5_USB_CMD_DRIVE_INFO, b"\x01\x02")
     assert unpack_g5_frame(frame) == (0, 0, G5_USB_CMD_DRIVE_INFO, b"\x01\x02")
@@ -173,8 +175,10 @@ def test_g5_usb_direct_protocol_snapshot_and_safety_locks(tmp_path: Path) -> Non
 
 def test_plc_usb_direct_fins_over_usb_and_cli(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     import struct
-    from fins_diag import pack_fins_header, unpack_fins_header
+
     from plc_usb_direct import PlcUsbDirectClient, probe_usb_device
+
+    from fins_diag import pack_fins_header, unpack_fins_header
     from tools.usb_direct_tool import run_cli
 
     def _on_plc_transact(req: bytes) -> bytes:
@@ -229,8 +233,9 @@ def test_usb_direct_dialog_role_gating_1024x720_and_packaging(
     qapp: Any, wait_until: Any, tmp_path: Path
 ) -> None:
     from PySide6.QtWidgets import QTabWidget
-    from main import SoftHMIController
     from usb_direct_dialog import UsbDirectDialog
+
+    from main import SoftHMIController
     from user_roles import ROLE_ENGINEER, ROLE_OPERATOR
 
     dev_g5 = build_omron_device_from_record(
@@ -292,7 +297,7 @@ def test_usb_direct_dialog_role_gating_1024x720_and_packaging(
 
 def test_g5_usb_disable_cn1_preset_backup_guards_restore_and_cli(tmp_path: Path, qapp: Any) -> None:
     import struct
-    from g5_catalog import lookup_coe_object, validate_sdo_write
+
     from g5_usb_direct import (
         G5_USB_CMD_DRIVE_INFO,
         G5_USB_CMD_READ_PARAM,
@@ -301,8 +306,10 @@ def test_g5_usb_disable_cn1_preset_backup_guards_restore_and_cli(tmp_path: Path,
         pack_g5_frame,
         unpack_g5_frame,
     )
-    from tools.usb_direct_tool import run_cli
     from usb_direct_dialog import UsbDirectDialog
+
+    from g5_catalog import lookup_coe_object, validate_sdo_write
+    from tools.usb_direct_tool import run_cli
 
     # 1. Catalog entries 3401h-3407h, 3410h, 6065h & Servo-ON attribute C blocking
     for idx in (0x3401, 0x3407, 0x3410, 0x6065):
@@ -449,15 +456,17 @@ def test_usb_direct_dialog_async_progress_and_cancel(
 ) -> None:
     import struct
     import threading
-    from PySide6.QtWidgets import QFileDialog
+
     from g5_usb_direct import (
         G5_USB_CMD_DRIVE_INFO,
         G5_USB_CMD_READ_PARAM,
         pack_g5_frame,
         unpack_g5_frame,
     )
-    from i18n import t
+    from PySide6.QtWidgets import QFileDialog
     from usb_direct_dialog import UsbDirectDialog
+
+    from i18n import t
 
     dev_g5 = build_omron_device_from_record(
         r"USB\VID_0590&PID_0085\001", driver_service="PTUDS7", interface_path=r"\\?\usb#g5"
@@ -568,10 +577,11 @@ def test_usb_direct_dialog_hotplug_auto_refresh(qapp: Any, wait_until: Any) -> N
 def test_usb_direct_mock_bench_toggle_and_safety(
     qapp: Any, wait_until: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from PySide6.QtWidgets import QFileDialog, QMessageBox
-    from drive_snapshots import DriveSnapshot, save_drive_snapshot
     from g5_usb_direct import G5UsbDirectClient
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
     from usb_direct_dialog import UsbDirectDialog
+
+    from drive_snapshots import DriveSnapshot, save_drive_snapshot
 
     # Real enumerator returns empty, real transport stays write-locked
     dlg = UsbDirectDialog(
@@ -645,14 +655,16 @@ def test_usb_snapshot_diff_preview_and_smc2_compare(
     qapp: Any, wait_until: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import zipfile
+
     from PySide6.QtWidgets import QDialog, QFileDialog
+    from usb_direct_dialog import UsbDirectDialog, UsbSnapshotDiffDialog
+
     from drive_snapshots import (
         DriveSnapshot,
         diff_drive_snapshots,
         save_drive_snapshot,
         summarize_snapshot_diff,
     )
-    from usb_direct_dialog import UsbDirectDialog, UsbSnapshotDiffDialog
 
     cur = DriveSnapshot(parameters={"Pn003": "12", "Pn100": "480", "Pn504": "0"})
     tgt = DriveSnapshot(parameters={"Pn003": "20", "Pn100": "480", "Pn101": "270"})
@@ -750,11 +762,12 @@ def test_usb_snapshot_diff_preview_and_smc2_compare(
 def test_g5_usb_pn_editor_eeprom_config_and_factory_restore(
     qapp: Any, wait_until: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from PySide6.QtWidgets import QMessageBox
-    from g5_catalog import list_writable_g5_usb_params
     from g5_usb_direct import G5UsbDirectClient
+    from PySide6.QtWidgets import QMessageBox
     from usb_direct_dialog import UsbDirectDialog
     from usb_transport import MockUsbBench
+
+    from g5_catalog import list_writable_g5_usb_params
 
     entries = list_writable_g5_usb_params()
     codes = [c for c, _ in entries]
@@ -832,11 +845,12 @@ def test_g5_usb_pn_editor_eeprom_config_and_factory_restore(
 def test_g5_usb_torque_cap_and_factory_cn1_presets_and_cli(
     qapp: Any, wait_until: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from PySide6.QtWidgets import QMessageBox
     from g5_usb_direct import G5UsbDirectClient
-    from tools.usb_direct_tool import run_cli
+    from PySide6.QtWidgets import QMessageBox
     from usb_direct_dialog import UsbDirectDialog
     from usb_transport import MockUsbBench
+
+    from tools.usb_direct_tool import run_cli
 
     bench = MockUsbBench()
     # Set CN1 disabled first so factory CN1 restore makes real changes
@@ -916,11 +930,12 @@ def test_g5_usb_torque_cap_and_factory_cn1_presets_and_cli(
 
 
 def test_g5_usb_live_status_and_alarm_history_tab(qapp: Any, wait_until: Any) -> None:
-    from error_codes import format_g5_alarm_code
     from g5_usb_direct import G5UsbDirectClient
-    from i18n import set_language
     from usb_direct_dialog import UsbDirectDialog
     from usb_transport import MockUsbBench
+
+    from error_codes import format_g5_alarm_code
+    from i18n import set_language
 
     assert format_g5_alarm_code(0) == "Normal"
     assert format_g5_alarm_code(0xF727) == "E.27.7"
@@ -969,12 +984,13 @@ def test_g5_usb_live_status_and_alarm_history_tab(qapp: Any, wait_until: Any) ->
 def test_g5_usb_three_drive_clone_workflow_and_cli(
     qapp: Any, wait_until: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from PySide6.QtWidgets import QFileDialog
-    from drive_snapshots import DriveSnapshot, save_drive_snapshot
     from g5_usb_direct import G5UsbDirectClient, sanitize_snapshot_for_clone
-    from tools.usb_direct_tool import run_cli
+    from PySide6.QtWidgets import QFileDialog
     from usb_direct_dialog import UsbDirectDialog
     from usb_transport import MockUsbBench
+
+    from drive_snapshots import DriveSnapshot, save_drive_snapshot
+    from tools.usb_direct_tool import run_cli
 
     src = DriveSnapshot(
         drive_model="R88D-KN02H-ECT",
@@ -1139,12 +1155,14 @@ def test_plc_usb_ip_recovery_cli_and_copy_to_main_hmi(
     qapp: Any, wait_until: Any, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     import ipaddress
-    from PySide6.QtWidgets import QApplication
-    from fins_diag import FinsError, pack_fins_header, unpack_fins_header
+
     from plc_usb_direct import PlcUsbDirectClient
-    from tools.usb_direct_tool import run_cli
-    import usb_bench_main
+    from PySide6.QtWidgets import QApplication
     from usb_transport import MockUsbBench
+
+    import usb_bench_main
+    from fins_diag import FinsError, pack_fins_header, unpack_fins_header
+    from tools.usb_direct_tool import run_cli
 
     # 1. Client read_ethernet_ip_config parses custom IPv4 triple and rejects 0.0.0.0
     bench = MockUsbBench()
@@ -1210,8 +1228,6 @@ def test_usb_hex_ioctl_trace_logger_cli_and_dialog(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     from PySide6.QtWidgets import QFileDialog
-    from drive_snapshots import DriveSnapshot, save_drive_snapshot
-    from tools.usb_direct_tool import run_cli
     from usb_direct_dialog import UsbDirectDialog
     from usb_transport import (
         MockUsbBench,
@@ -1219,6 +1235,9 @@ def test_usb_hex_ioctl_trace_logger_cli_and_dialog(
         UsbTraceLogger,
         unwrap_usb_transport,
     )
+
+    from drive_snapshots import DriveSnapshot, save_drive_snapshot
+    from tools.usb_direct_tool import run_cli
 
     # 1. TracingUsbTransport logs OPEN, TX, RX, IOCTL_TX, IOCTL_RX, CLOSE, and ERR hex lines
     trace_file = tmp_path / "unit_trace.log"
@@ -1288,11 +1307,12 @@ def test_usb_hex_ioctl_trace_logger_cli_and_dialog(
 
 
 def test_wave_c_protocol_transport_snapshot_and_cli_hardening(tmp_path: Path, monkeypatch: Any) -> None:
-    from drive_snapshots import DriveSnapshot, load_drive_snapshot, save_drive_snapshot
     from g5_usb_direct import G5UsbDirectClient, pack_g5_frame, unpack_g5_frame
+    from usb_transport import MockUsbTransport, PyUsbBulkTransport, UsbTransportError, Win32DeviceHandleTransport
+
+    from drive_snapshots import DriveSnapshot, load_drive_snapshot, save_drive_snapshot
     from smc2_reader import pn_to_coe
     from tools.usb_direct_tool import run_cli
-    from usb_transport import MockUsbTransport, PyUsbBulkTransport, UsbTransportError, Win32DeviceHandleTransport
 
     # 1. PnXYZ <-> CoE 0x3XYZ hex indexing
     assert pn_to_coe("Pn410") == (0x3410, 0)
@@ -1378,9 +1398,9 @@ def test_wave_c_dialog_lifecycle_guards_and_1024x720_layout(
 ) -> None:
     from PySide6.QtCore import QEvent
     from PySide6.QtWidgets import QMessageBox, QWidget
+    from usb_direct_dialog import UsbDirectDialog
 
     from main import SoftHMIController
-    from usb_direct_dialog import UsbDirectDialog
 
     # 1. Dialog Esc / reject() stops active jog & closes cleanly; dead-man focus loss clears jog
     dlg = UsbDirectDialog(enumerator=lambda: [], mock_bench=True)
@@ -1428,6 +1448,7 @@ def test_wave_c_dialog_lifecycle_guards_and_1024x720_layout(
 def test_win32_ioctl_negative_out_size_and_wait_overlapped_irp_drain(monkeypatch) -> None:
     import ctypes
     from unittest.mock import MagicMock
+
     import usb_transport
     from usb_transport import UsbTimeoutError, UsbTransportError, Win32DeviceHandleTransport
 
@@ -1484,6 +1505,7 @@ def test_wave_f1_core_isolation_driver_health_and_guide() -> None:
 def test_wave_f2_winusb_auto_routes_to_pyusb_and_not_win32() -> None:
     from usb_discovery import build_omron_device_from_record
     from usb_transport import MockUsbTransport, UsbDriverNotReadyError, resolve_usb_backend_and_target
+
     from tools import usb_direct_tool
 
     for svc in ("WinUSB", "WINUSB", "libusbK", "libusb0"):
@@ -1552,6 +1574,7 @@ def test_wave_f3_pyusb_hardening_meipass_endpoints_control_and_clear_halt(
     import sys
     import types
     from unittest.mock import MagicMock
+
     from usb_transport import PyUsbBulkTransport, UsbDriverNotReadyError, _find_libusb_library
 
     # 1. _find_libusb_library checks sys._MEIPASS when frozen
@@ -1666,6 +1689,7 @@ def test_wave_f4_usb_packaging_and_notices() -> None:
 
 def test_t4a_g5_read_parameter_int16_int8_sign_extension(monkeypatch: pytest.MonkeyPatch) -> None:
     from types import SimpleNamespace
+
     from g5_usb_direct import G5UsbDirectClient
     from usb_transport import MockUsbTransport
 
@@ -1684,8 +1708,9 @@ def test_t4a_g5_read_parameter_int16_int8_sign_extension(monkeypatch: pytest.Mon
 def test_t4a_fetch_libwdi_fails_closed_when_sha_empty(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from scripts import fetch_libwdi
     import winusb_installer
+
+    from scripts import fetch_libwdi
 
     src_bin = tmp_path / "src_wdi.exe"
     src_bin.write_bytes(b"fake-wdi-binary")

@@ -7,9 +7,9 @@ CPU error log (``2102``), and direct memory area word reads (``0101``).
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import socket
 import struct
+from dataclasses import dataclass
 from typing import Any
 
 FINS_DEFAULT_PORT = 9600

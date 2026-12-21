@@ -280,6 +280,7 @@ def test_drive_params_dialog_role_gated_sdo_write(tmp_path: Path) -> None:
 def test_sdo_mailbox_reset_failure_logged(caplog) -> None:
     import logging
     from unittest.mock import MagicMock
+
     from sdo_mailbox import SDO_MAILBOX_TAGS, SdoMailboxMixin
 
     class _DummyMailbox(SdoMailboxMixin):

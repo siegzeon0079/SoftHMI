@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import sys
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-import sys
-import threading
 from typing import Any, Callable
 
+import shiboken6
+from g5_usb_direct import G5UsbDirectClient, sanitize_snapshot_for_clone
+from plc_usb_direct import PlcUsbDirectClient, probe_usb_device
 from PySide6.QtCore import QEvent, QObject, Qt, QThread, QTimer, Signal, Slot
 from PySide6.QtGui import QCloseEvent, QColor, QHideEvent, QShowEvent
 from PySide6.QtWidgets import (
@@ -29,27 +32,12 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
-    QTabWidget,
     QTableWidget,
     QTableWidgetItem,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
-import shiboken6
-
-from app_paths import writable_app_dir
-from drive_snapshots import (
-    DriveSnapshot,
-    diff_drive_snapshots,
-    export_diff_markdown,
-    load_drive_snapshot,
-    save_drive_snapshot,
-    summarize_snapshot_diff,
-)
-from g5_catalog import list_writable_g5_usb_params
-from g5_usb_direct import G5UsbDirectClient, sanitize_snapshot_for_clone
-from i18n import t
-from plc_usb_direct import PlcUsbDirectClient, probe_usb_device
 from usb_discovery import OmronUsbDevice, enumerate_omron_usb_devices
 from usb_transport import (
     MockUsbBench,
@@ -71,6 +59,18 @@ from winusb_installer import (
     needs_winusb,
     revert_driver,
 )
+
+from app_paths import writable_app_dir
+from drive_snapshots import (
+    DriveSnapshot,
+    diff_drive_snapshots,
+    export_diff_markdown,
+    load_drive_snapshot,
+    save_drive_snapshot,
+    summarize_snapshot_diff,
+)
+from g5_catalog import list_writable_g5_usb_params
+from i18n import t
 
 
 class _UsbOperationThread(QThread):

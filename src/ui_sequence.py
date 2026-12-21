@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import shiboken6
 from PySide6.QtCore import Slot
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
@@ -10,7 +11,6 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QTableWidgetItem,
 )
-import shiboken6
 
 from app_paths import writable_app_dir
 from i18n import t

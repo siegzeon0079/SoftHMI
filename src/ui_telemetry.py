@@ -6,19 +6,19 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import pyqtgraph as pg
 from PySide6.QtCore import Qt, Slot
 from PySide6.QtWidgets import (
     QFileDialog,
     QMessageBox,
 )
-import pyqtgraph as pg
 
+from app_paths import writable_app_dir
 from lab_report import LabReportData, export_lab_report
 from maintenance_tracker import DriveMaintenanceRecord, summarize_maintenance_records
 from plc_transport import DEFAULT_BACKEND
 from plc_worker import DEFAULT_TAG_PROFILE
 from tag_audit_dialog import TagAuditDialog
-from app_paths import writable_app_dir
 from ui_constants import TREND_HISTORY_POINTS
 
 MULTI_AXIS_CURVE_COLORS: tuple[str, ...] = ("#34d399", "#a78bfa", "#fb7185", "#22d3ee", "#facc15")

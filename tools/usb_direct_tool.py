@@ -10,8 +10,8 @@ Usage:
 from __future__ import annotations
 
 import argparse
-from pathlib import Path
 import sys
+from pathlib import Path
 from typing import Callable
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -19,8 +19,6 @@ for _p in (ROOT_DIR / "src_usb", ROOT_DIR / "src", ROOT_DIR):
     if _p.is_dir() and str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from app_paths import writable_app_dir
-from drive_snapshots import load_drive_snapshot, save_drive_snapshot
 from g5_usb_direct import G5UsbDirectClient
 from plc_usb_direct import PlcUsbDirectClient, probe_usb_device
 from usb_discovery import OmronUsbDevice, enumerate_omron_usb_devices
@@ -38,6 +36,9 @@ from winusb_installer import (
     needs_winusb,
     revert_driver,
 )
+
+from app_paths import writable_app_dir
+from drive_snapshots import load_drive_snapshot, save_drive_snapshot
 
 
 def run_cli(

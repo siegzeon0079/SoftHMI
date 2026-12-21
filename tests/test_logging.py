@@ -93,6 +93,7 @@ def test_install_exception_hooks_logs_thread_crash(tmp_path: Path) -> None:
 def test_ui_alarm_mirrored_and_plc_worker_live_logging(tmp_path: Path, caplog: Any) -> None:
     """UI alarms mirror to softhmi.ui and live PlcWorker logs connect, state edges, writes, and stats."""
     from PySide6.QtWidgets import QApplication
+
     from main import SoftHMIController
     from plc_worker import PlcWorker, TelemetrySnapshot
 

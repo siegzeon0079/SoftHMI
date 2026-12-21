@@ -412,6 +412,7 @@ def test_worker_writes_heartbeat_and_clears_commands_on_connect() -> None:
 
 def test_designer_and_topology_widget() -> None:
     from PySide6.QtWidgets import QApplication
+
     from designer_launcher import ensure_editable_ui_files, find_designer_executable
     from hmi_widgets import HardwareTopologyWidget
 
@@ -563,6 +564,7 @@ def test_sequence_runner_and_recipes() -> None:
 
 def test_config_bundle_and_lock() -> None:
     import json
+
     from user_roles import is_pin_hashed, verify_pin
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -705,6 +707,7 @@ def test_aphyt_patch_per_loop_lock_and_reply_timeout() -> None:
     import asyncio
     pytest.importorskip("aphyt")
     from aphyt.eip import eip as eip_mod
+
     from aphyt_patch import patch_aphyt_eip
 
     assert patch_aphyt_eip(connect_timeout=0.5, reply_timeout=0.15) is True
@@ -746,6 +749,7 @@ def test_aphyt_patch_per_loop_lock_and_reply_timeout() -> None:
 
 def test_toggle_holdoff_prevents_stale_snapback_and_warns_on_rejection(tmp_path: Path) -> None:
     from PySide6.QtWidgets import QApplication
+
     from main import SoftHMIController
     from plc_worker import TelemetrySnapshot
 
@@ -823,7 +827,9 @@ def test_toggle_holdoff_prevents_stale_snapback_and_warns_on_rejection(tmp_path:
 
 def test_toggle_write_readback_warning() -> None:
     import types
+
     from PySide6.QtWidgets import QApplication
+
     from plc_worker import PlcWorker
 
     mem: dict[str, object] = {

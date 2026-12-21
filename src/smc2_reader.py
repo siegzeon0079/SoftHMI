@@ -13,7 +13,6 @@ import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-
 from xml.etree.ElementTree import Element as XmlElement  # noqa: S405
 
 try:

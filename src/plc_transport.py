@@ -79,6 +79,7 @@ class AphytCipTransport:
 
     def connect(self, ip: str, connect_timeout: float = 3.0, reply_timeout: float = 5.0) -> None:
         from aphyt import omron
+
         from aphyt_patch import patch_aphyt_eip
 
         patch_aphyt_eip(connect_timeout=connect_timeout, reply_timeout=reply_timeout)

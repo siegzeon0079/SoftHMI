@@ -9,15 +9,15 @@ Provides :class:`UsbDirectTransport` with:
 
 from __future__ import annotations
 
-from collections import deque
-from datetime import datetime, timezone
 import ipaddress
-from pathlib import Path
 import struct
 import sys
 import threading
-from typing import Any, Callable, Protocol, runtime_checkable
 import weakref
+from collections import deque
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable, Protocol, runtime_checkable
 
 
 class UsbTransportError(RuntimeError):

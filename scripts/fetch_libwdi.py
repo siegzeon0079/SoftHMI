@@ -13,10 +13,10 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-from pathlib import Path
 import shutil
 import sys
 import urllib.request
+from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 SRC_USB = ROOT_DIR / "src_usb"

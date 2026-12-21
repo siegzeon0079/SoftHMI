@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
 import socketserver
 import struct
 import sys
 import threading
 import time
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -242,8 +242,9 @@ def test_fins_diag_dialog_sim_live_and_1024x720(qapp: Any, tmp_path: Path) -> No
 
 
 def test_fins_diag_dialog_direct_usb_transport(qapp: Any, wait_until: Any) -> None:
-    from fins_diag_dialog import FinsDiagDialog
     from usb_transport import MockUsbBench
+
+    from fins_diag_dialog import FinsDiagDialog
 
     bench = MockUsbBench()
 
@@ -304,10 +305,11 @@ def test_fins_diag_dialog_direct_usb_transport(qapp: Any, wait_until: Any) -> No
 
 
 def test_wave_c_fins_usb_error_log_malformed_packet_and_retranslate(qapp: Any, wait_until: Any) -> None:
-    from fins_diag import FinsError
-    from fins_diag_dialog import FinsDiagDialog
     from plc_usb_direct import PlcUsbDirectClient
     from usb_transport import MockUsbBench, MockUsbTransport
+
+    from fins_diag import FinsError
+    from fins_diag_dialog import FinsDiagDialog
 
     # 1. PlcUsbDirectClient.read_error_log() over MockUsbBench
     bench = MockUsbBench()

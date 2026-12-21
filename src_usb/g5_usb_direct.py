@@ -8,11 +8,13 @@ default until Gate B live hardware trace verification).
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import math
-from pathlib import Path
 import struct
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Callable
+
+from usb_transport import UsbDirectTransport, UsbOperationCancelledError, UsbTransportError
 
 from drive_snapshots import DriveSnapshot, save_drive_snapshot
 from error_codes import decode_g5_sub_error, format_g5_alarm_code
@@ -34,7 +36,6 @@ from g5_decoders import (
     decode_g5_statusword1,
 )
 from smc2_reader import pn_to_coe
-from usb_transport import UsbDirectTransport, UsbOperationCancelledError, UsbTransportError
 
 # G5 / MINAS A5 CN7 USB command codes (verified against Gate B hardware trace)
 G5_USB_CMD_DRIVE_INFO = 0x01
