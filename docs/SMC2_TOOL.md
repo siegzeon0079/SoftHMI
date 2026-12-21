@@ -26,7 +26,7 @@ For pure-Ladder XML/NDJSON schemas and rung specifications, see [`SMC2_LADDER_SP
 | **Delete / remove variables** | **No** | No subcommand removes existing Global, External, or Local variables. |
 | **Network publishing** | **Yes** | `publish` and `sync` set `NetworkPublication` (default `PublicationOnly`, overridable via `--publish-value`). |
 | **Pure-Ladder (`LD`) generation & repair** | **Yes** | `build-ladder` replaces a Ladder section using `xml` (v1.30) or `ndjson` (v1.40+) with templates `3wire`, `servo`, `3wire-servo`, and `3servo-sequence`; `fix-section0` surgically patches `Section0` XML rungs. |
-| **Structured Text (`ST`) POU creation / editing** | **No** | Does not create, parse, or edit ST POU bodies (see [`SMC2_ST_AGENT_GUIDE.md`](SMC2_ST_AGENT_GUIDE.md) for ST adaptation). |
+| **Structured Text (`ST`) POU creation / editing** | **No** | Does not create, parse, or edit ST POU bodies (mixed ST + LD archives where ST already exists in the baseline `.smc2` are preserved and audited; see [`SMC2_ST_AGENT_GUIDE.md`](SMC2_ST_AGENT_GUIDE.md) for ST adaptation). |
 | **Multi-axis TSV generation** | **Yes** | `gen-multiaxis` generates paste-ready multi-axis Sysmac Global Variables TSV tables (`Standard (HMI_*)` or `Test Ladder (Section0)`). |
 | **Cataloging, auditing & verification** | **Yes** | `info`, `list`, `catalog`, `verify` (1-arg structural check vs. 2-arg archive diff), and `audit` (pre-transfer safety/readiness report). |
 

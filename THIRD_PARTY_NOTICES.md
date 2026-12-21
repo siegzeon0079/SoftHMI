@@ -30,7 +30,7 @@ This document summarizes the licenses of third-party dependencies and excluded v
 
 - **Omron USB Drivers (`Drivers/`, `*.sys`, `*.cat`, `*.inf`):** Proprietary Omron / Panasonic USB driver packages are excluded via `.gitignore` and never redistributed in this repository or in `SoftHMI.exe` / `SoftHMI-USB.exe` releases. Install official drivers directly from Omron (CX-Drive / Sysmac Studio) when using live hardware over USB.
 - **Omron User Manuals (`*.pdf`):** Proprietary Omron documentation (e.g., *i576*, *w508*) is excluded via `.gitignore` and not redistributed.
-- **Sysmac Studio Project Archives (`*.smc2`):** Site-specific `.smc2` project archives are excluded via `.gitignore` (explicit exception: the sanitized demo fixture `SMC2 samples/ThreeServo_Sequential_CW_CCW_Demo_v2.smc2`).
+- **Sysmac Studio Project Archives (`*.smc2`):** SoftHMI's own sanitized bench/demo `.smc2` archives in `SMC2 samples/` are tracked; site-specific root `*.smc2` archives and vendor sample archives in `SMC2 samples/Omron Samples/` are excluded via `.gitignore`.
 
 ## Development & Packaging Tools (`requirements-dev.txt`)
 

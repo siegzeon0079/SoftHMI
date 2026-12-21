@@ -6,7 +6,7 @@ dist/
 release/
 *.smc2
 !/SMC2 samples/**
-/SMC2 samples/Omron Samples/
+/SMC2 samples/Omron [Ss]amples/
 *.pdf
 logs/
 *.log
