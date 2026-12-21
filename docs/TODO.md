@@ -138,9 +138,9 @@ Keep motion-control and simulation work on a non-release feature branch until th
 
 ##### T5 — Replace silent exception swallowing
 
-- [ ] Replace silent `except ...: pass` blocks in transport, USB, and config layers with targeted `log.debug(...)` breadcrumbs.
-- [ ] Preserve documented socket-close cleanup behavior.
-- [ ] Re-run transport, USB, and config test coverage.
+- [x] Replace silent `except ...: pass` blocks in transport, USB, and config layers with targeted `log.debug(...)` breadcrumbs (`3c49034`, `src_usb/`).
+- [x] Preserve documented socket-close cleanup behavior.
+- [x] Re-run transport, USB, and config test coverage.
 
 ##### T6 — Decompose runtime monolith hotspots
 

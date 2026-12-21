@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import sys
 import threading
 from collections.abc import Callable, Iterator
@@ -71,6 +72,8 @@ from drive_snapshots import (
 )
 from g5_catalog import list_writable_g5_usb_params
 from i18n import t
+
+log = logging.getLogger(__name__)
 
 
 class _UsbOperationThread(QThread):
@@ -1490,14 +1493,14 @@ class UsbDirectDialog(QDialog):
             client.bench_test_jog_stop(
                 hardware_trace_verified=self._hardware_trace_verified or is_mock_tr,
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            log.debug("USB bench jog stop call ignored: %s", exc)
         finally:
             if tr is not None:
                 try:
                     tr.close()
-                except Exception:
-                    pass
+                except Exception as close_exc:
+                    log.debug("USB bench jog stop transport close ignored: %s", close_exc)
 
     def hideEvent(self, event: QHideEvent) -> None:
         self._hotplug_timer.stop()
@@ -1530,8 +1533,8 @@ class UsbDirectDialog(QDialog):
                     DBT_DEVICEREMOVECOMPLETE,
                 ):
                     QTimer.singleShot(150, self, self._on_hotplug_native_refresh)
-            except Exception:
-                pass
+            except Exception as exc:
+                log.debug("WM_DEVICECHANGE nativeEvent parse ignored: %s", exc)
         return super().nativeEvent(eventType, message)
 
     def _create_device_transport(self, dev: OmronUsbDevice) -> UsbDirectTransport:
@@ -1842,8 +1845,8 @@ class UsbDirectDialog(QDialog):
                     raise UsbOperationCancelledError("G5 parameter read cancelled.")
                 try:
                     params[code] = str(client.read_parameter(code))
-                except ValueError:
-                    pass
+                except ValueError as exc:
+                    log.debug("Skipping unreadable G5 parameter %s during target read: %s", code, exc)
                 progress_cb(idx, total, code)
             return DriveSnapshot(
                 source="usb_direct",
@@ -2067,12 +2070,12 @@ class UsbDirectDialog(QDialog):
         if worker is not None:
             try:
                 worker.progress.disconnect(self._on_worker_progress)
-            except Exception:
-                pass
+            except Exception as exc:
+                log.debug("Worker progress disconnect on shutdown ignored: %s", exc)
             try:
                 worker.finished_result.disconnect(self._on_worker_finished)
-            except Exception:
-                pass
+            except Exception as exc:
+                log.debug("Worker finished_result disconnect on shutdown ignored: %s", exc)
             if worker.isRunning():
                 worker.request_cancel()
                 if not worker.wait(2500):

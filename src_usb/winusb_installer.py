@@ -17,6 +17,7 @@ Safety invariants:
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import re
 import subprocess
@@ -35,6 +36,8 @@ from usb_discovery import (
     OmronUsbDevice,
 )
 from usb_transport import close_open_pyusb_transports
+
+log = logging.getLogger(__name__)
 
 WINUSB_ALLOWED_PIDS: frozenset[int] = frozenset(
     {
@@ -106,8 +109,8 @@ def _append_log(log_path: Path, text: str) -> None:
         log_path.parent.mkdir(parents=True, exist_ok=True)
         with log_path.open("a", encoding="utf-8") as fh:
             fh.write(f"[{ts}] {text.rstrip()}\n")
-    except OSError:
-        pass
+    except OSError as exc:
+        log.debug("WinUSB installer log append to %s failed: %s", log_path, exc)
 
 
 def is_allowed_omron_device(dev: OmronUsbDevice) -> bool:

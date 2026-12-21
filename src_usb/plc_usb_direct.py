@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
+import logging
 import struct
 from dataclasses import dataclass
 from typing import Any
@@ -28,6 +29,8 @@ from fins_diag import (
     pack_fins_header,
     unpack_fins_header,
 )
+
+log = logging.getLogger(__name__)
 
 FINS_CMD_EIP_IP_READ = (0x05, 0x02)
 
@@ -240,6 +243,6 @@ def probe_usb_device(
         finally:
             try:
                 transport.close()
-            except Exception:
-                pass
+            except Exception as close_exc:
+                log.debug("probe_usb_device transport close ignored: %s", close_exc)
     return result

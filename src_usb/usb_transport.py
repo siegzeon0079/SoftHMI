@@ -10,6 +10,7 @@ Provides :class:`UsbDirectTransport` with:
 from __future__ import annotations
 
 import ipaddress
+import logging
 import struct
 import sys
 import threading
@@ -19,6 +20,8 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
+
+log = logging.getLogger(__name__)
 
 
 class UsbTransportError(RuntimeError):
@@ -359,8 +362,8 @@ def _find_libusb_library(name: str = "libusb-1.0") -> str | None:
         found = libusb_package.find_library(name)
         if found:
             return str(found)
-    except Exception:
-        pass
+    except Exception as exc:
+        log.debug("libusb_package lookup failed for %s: %s", name, exc)
 
     import ctypes.util
 
@@ -431,8 +434,8 @@ def close_open_pyusb_transports(vid: int | None = None, pid: int | None = None) 
         try:
             tr.close()
             closed += 1
-        except Exception:
-            pass
+        except Exception as exc:
+            log.debug("PyUsbBulkTransport.close failed during close_open_pyusb_transports: %s", exc)
     return closed
 
 
@@ -497,14 +500,14 @@ class PyUsbBulkTransport:
         except UsbTransportError:
             try:
                 usb.util.dispose_resources(dev)
-            except Exception:
-                pass
+            except Exception as dispose_exc:
+                log.debug("dispose_resources after UsbTransportError ignored: %s", dispose_exc)
             raise
         except Exception as exc:
             try:
                 usb.util.dispose_resources(dev)
-            except Exception:
-                pass
+            except Exception as dispose_exc:
+                log.debug("dispose_resources after open failure ignored: %s", dispose_exc)
             raise UsbDriverNotReadyError(
                 f"Failed to open USB device 0x{vid:04X}:0x{pid:04X}: {exc}"
             ) from exc
@@ -521,8 +524,8 @@ class PyUsbBulkTransport:
                 import usb.util
 
                 usb.util.dispose_resources(self._dev)
-            except Exception:
-                pass
+            except Exception as exc:
+                log.debug("PyUsbBulkTransport.close dispose_resources ignored: %s", exc)
         self._dev = None
         self._ep_out = None
         self._ep_in = None
