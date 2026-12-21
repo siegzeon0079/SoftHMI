@@ -1767,14 +1767,12 @@ class LadderBuilder:
                     self._contact_xml(cid, var_name, nc=nc, pos_edge=pos_edge, in_cp=in_cp, out_cp=out_cp)
                 )
 
-        # Connection junction: N branch input stubs + 1 output edge to post_ids[0] or coil_id
+        # Match real Sysmac Studio v1.30 XML (parallel sample.smc2):
+        # Connection holds STUBs only, downstream element owns the incoming EDGE (src=conn_id),
+        # and Connection is serialized after RightPowerRail.
         conn_out_target = post_ids[0] if post_ids else coil_id
-        conn_cps = "".join(self._stub_cp(b_ids[-1]) for b_ids in branch_ids) + self._edge_cp(
-            is_input_cp=False,
-            target_xml=self._ref_node("Target", conn_out_target, is_input_conn=True),
-        )
-        n_edges += 1
-        elements.append(
+        conn_cps = "".join(self._stub_cp(b_ids[-1]) for b_ids in branch_ids) + self._stub_cp(conn_out_target)
+        conn_xml = (
             f'<DiagramElement i:type="Connection">{self._empty_comment()}'
             f"<Id>{conn_id}</Id>"
             f'<ConnectionPoints z:Size="{len(branch_ids) + 1}">{conn_cps}</ConnectionPoints>'
@@ -1782,8 +1780,14 @@ class LadderBuilder:
         )
 
         for idx, ((var_name, nc, pos_edge), cid) in enumerate(zip(norm_post, post_ids)):
-            prev_id = conn_id if idx == 0 else post_ids[idx - 1]
-            in_cp = self._stub_cp(prev_id)
+            if idx == 0:
+                in_cp = self._edge_cp(
+                    is_input_cp=True,
+                    source_xml=self._ref_node("Source", conn_id, is_input_conn=False),
+                )
+                n_edges += 1
+            else:
+                in_cp = self._stub_cp(post_ids[idx - 1])
             next_id = post_ids[idx + 1] if idx + 1 < len(post_ids) else coil_id
             out_cp = self._edge_cp(
                 is_input_cp=False,
@@ -1794,8 +1798,14 @@ class LadderBuilder:
                 self._contact_xml(cid, var_name, nc=nc, pos_edge=pos_edge, in_cp=in_cp, out_cp=out_cp)
             )
 
-        coil_prev = post_ids[-1] if post_ids else conn_id
-        coil_in_cp = self._stub_cp(coil_prev)
+        if post_ids:
+            coil_in_cp = self._stub_cp(post_ids[-1])
+        else:
+            coil_in_cp = self._edge_cp(
+                is_input_cp=True,
+                source_xml=self._ref_node("Source", conn_id, is_input_conn=False),
+            )
+            n_edges += 1
         coil_out_cp = self._edge_cp(
             is_input_cp=False,
             target_xml=self._ref_node("Target", right_id, is_input_conn=True),
@@ -1829,6 +1839,7 @@ class LadderBuilder:
             f"<Name />"
             f"</DiagramElement>"
         )
+        elements.append(conn_xml)
         self._wrap_rung(rung_id, comment, elements, n_edges, height=max(81.4, 42.0 * len(branch_ids)))
 
     def to_xml(self) -> str:
