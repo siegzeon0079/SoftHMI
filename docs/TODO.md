@@ -272,9 +272,9 @@ When preparing a SoftHMI layout for a Sysmac project, use SoftHMI's `.smc2` impo
 - **Remediation completion gates:**
   - [x] T0 complete: per-axis worker safety, SDO mailbox mutex, `TagNotFoundError`-only blacklist, fail-safe `False` snapshot defaults, and sequence runner guards are implemented and tested (T0 + T0b; ruff clean, full offscreen suite 275 passed / 6 skipped).
   - [x] T1 complete: calibration retargeting, servo-on/disconnect state handling, unit-aware drift, gate-aligned formula, `_sample_timeout` cleanup, and atomic final-sample retry are implemented and tested.
-  - [ ] T2a/T2b complete for offline work: stop and SDO interlocks, finite-value/range checks, TSV/guide/checklist fixes, and `smc2_tool.py` ladder fixes are reviewed and pass the Sysmac Studio build / offline audit.
+  - [ ] T2a/T2b complete for offline work: `T2b` (`smc2_tool.py`) is implemented and tested; `T2a` (ST stop/SDO interlocks, finite-value/range checks, TSV/guide/checklist fixes) and Sysmac Studio `F7` build verification remain pending.
   - [x] T3 complete: CIP reply validation, separate poll timeout, and `plc_tag_checker.py` exit codes are implemented and tested.
-  - [ ] T4a complete: build environment restoration, USB/CI packaging checks, `wdi-simple.exe` SHA-256/license handling, `g5_usb_direct.py` `INT16` fix, simulator/reader alignment, and Markdown link validation pass.
+  - [ ] T4a complete: `T4a` + `T4c` code, USB/CI checks, `INT16` fix, `[SLWD]`/reader/simulator alignment, and Markdown link validation pass; pinning `WDI_SIMPLE_SHA256` (`--print-sha256` online) and Windows build-script failure-path verification remain pending.
   - [ ] Wave 2 complete only if the optional T4b/T5/T6 follow-ups are selected and independently verified.
 
 - **Approved starting limits:** calibration drift uses `max(0.5, 0.001 * pulses_per_rev)` native axis units; invalid HMI parameters refuse motion; completed calibration review is preserved; steady-state CIP timeout is `1.5 s`; A3 permits at most `1.0%` directional difference; initial three-servo commissioning is `60 RPM` with a `0.5 s` ramp.
