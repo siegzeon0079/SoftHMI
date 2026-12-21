@@ -113,7 +113,7 @@ G5_PARAM_CATALOG: dict[str, tuple[str, str, str]] = {
     "Pn600": ("Regenerative resistor selection", "", "Power"),
     "Pn730": ("Positive torque limit (EtherCAT)", "%", "Torque"),
     "Pn731": ("Negative torque limit (EtherCAT)", "%", "Torque"),
-    "Pn739": ("Encoder / electronic gear denominator", "pulse", "Position"),
+    "Pn739": ("Following error window", "pulse", "Position"),
     "Pn753": ("Torque limit 2 positive", "%", "Torque"),
     "Pn754": ("Torque limit 2 negative", "%", "Torque"),
 }
@@ -449,16 +449,32 @@ def read_smc2(path: Path) -> Smc2Summary:
                     )
                 )
 
-    # Pair topology EtherCAT node addresses & axis entity names
-    axes.sort(key=lambda a: a.axis_number)
+    # Pair topology EtherCAT node addresses to drives deterministically
     for idx, drv in enumerate(drives):
         if idx < len(topo_nodes):
             drv.node_address = topo_nodes[idx]
+    drives.sort(key=lambda d: d.node_address)
+    axes.sort(key=lambda a: a.axis_number)
+
+    # Match MC_AxisNNN entity names by axis_number first so ZIP order cannot cross-wire names
+    names_by_num: dict[int, str] = {}
+    unmatched_names: list[str] = []
+    for nm in axis_names:
+        m = re.search(r"(\d+)$", nm)
+        if m:
+            names_by_num[int(m.group(1))] = nm
+        else:
+            unmatched_names.append(nm)
+    unmatched_iter = iter(unmatched_names)
     for idx, ax in enumerate(axes):
-        if idx < len(axis_names):
-            ax.axis_name = axis_names[idx]
-        elif not ax.axis_name:
-            ax.axis_name = f"MC_Axis{ax.axis_number:03d}"
+        if ax.axis_number in names_by_num:
+            ax.axis_name = names_by_num[ax.axis_number]
+        else:
+            fallback_name = next(unmatched_iter, "")
+            if fallback_name:
+                ax.axis_name = fallback_name
+            elif not ax.axis_name:
+                ax.axis_name = f"MC_Axis{ax.axis_number:03d}"
         if idx < len(drives):
             ax.ecat_node = drives[idx].node_address
 
