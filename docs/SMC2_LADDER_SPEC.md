@@ -1,6 +1,6 @@
 # Sysmac Studio `.smc2` Pure-Ladder (LD-Only) Generation Specification
 
-**Status:** Reference projects/schema behavior have been verified on Sysmac Studio v1.30–v1.60. The user confirmed `ThreeServo_Sequential_CW_CCW_Demo_v2.smc2` compiles; its Sysmac version and warning count were not reported. Other generated outputs still require their own `F7` build.
+**Status:** Reference projects/schema behavior verified on Sysmac Studio v1.30–v1.60. Generated Wave 1 outputs passed Sysmac Studio `F7` with **`0 Errors`** on 2026-12-21: `SoftHMI_3Wire_Servo_F7_Test.smc2` (`74` warnings: 55 concurrency + 19 unused-scratchpad-output advisories) and `SoftHMI_3Servo_Seq_F7_Test.smc2` (`77` warnings: standard `Publish Only` concurrency advisories). Other newly generated outputs still require their own `F7` build.
 **Target Hardware:** Omron NJ301-1100 (`v1.09` / `1.9.0`, `192.168.250.1`) + Accurax G5 EtherCAT (`R88D-KN02H-ECT` / `R88M-K20030H-BS2`)  
 **SoftHMI Compatibility:** 48 / 48 `Standard (HMI_*)` tag profile match + 5 3-wire tags (`53` `Publish Only` globals, zero ST POUs)  
 **Intended Target:** `tools/smc2_tool.py` (`build-ladder` subcommand, Phase 20 / offline `.smc2` tooling — full CLI & capability reference in [`SMC2_TOOL.md`](SMC2_TOOL.md))
