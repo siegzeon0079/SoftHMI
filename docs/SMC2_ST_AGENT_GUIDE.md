@@ -113,6 +113,39 @@ Useful planning requirements derived from the manuals:
 - Manual/demo sequences should have their own state and completion/error feedback. The samples do not provide adequate error processing or physical safety validation.
 - Use the English PDFs for function/interface planning only. If there is no matching English PDF, do not infer behavior from a Japanese duplicate or archive 3D assets.
 
+### 3D-free interface contracts (planned)
+
+> **Planned interface contracts (design reference; not yet implemented in PLC/HMI code).** No new PLC Function Blocks, actuator blocks, or 4-axis templates are implemented by this section. Keep all standing safety boundaries: no 3D/CAD import, no inferring axis order, units, or direction from 3D metadata, and no altering numeric motion limits (`TRAVEL_LIMIT`, `MAX_VEL`, `WD_TIMEOUT`).
+
+#### 1. Multi-axis `X/Y/Z/Theta/R` expansion (`FB_HMI_Axis` alignment)
+
+- **Explicit prefixing & mapping:** Keep the [FB_HMI_Axis.st](../sysmac_plc/FB_HMI_Axis.st) naming convention (`Axis 0 = HMI_*`, `Axis N = HMI_AxN_*`) mapped explicitly to `MC_Axis000..MC_Axis00N`. Never infer axis order, scaling, or physical direction from 3D-simulation metadata.
+- **Required per-axis profile:**
+  - **Ready / power & reset:** `Cmd_ServoOn`, `Sts_DrvReady`, `Sts_ServoOn`, `Cmd_Reset`
+  - **Edge-triggered motion:** rising-edge `Cmd_Home`, `Cmd_MoveRel`, `Cmd_MoveAbs`
+  - **Held jog (mutually exclusive):** `Cmd_JogFwd` / `Cmd_JogRev`
+  - **Stop:** `Cmd_Stop`
+  - **Telemetry & faults:** `Act_Pos`, `Act_Vel`, `Act_Torque`, `Act_FollowErr`, `Sts_ErrorID`, `Sts_TravelBlocked`
+- **Linear vs. rotary semantics:** Rotary axes (`Theta` / `R`) must explicitly declare count mode (`Modulo` vs. `Linear`), units (`deg` vs. `pulses`), and shortest-path/direction rules in both the HMI layout and Sysmac Studio axis settings rather than reusing linear `TravelLimit` blindly.
+
+#### 2. CKD-style preset-target / separate-execute profile
+
+- **Separate target from execution:** Split target selection (`Param_PresetIdx`, or `Param_TargetPos` + `Param_TargetVel`) from motion initiation (rising-edge `Cmd_PresetExec`, `Cmd_Home`, `Cmd_Stop`).
+- **No implicit motion:** Writing a preset index or target value alone must **never** initiate motion.
+- **Handshake & validation:** Expose explicit handshake outputs (`Sts_PresetActive`, `Sts_PresetBusy`, `Sts_PresetDone`, `Sts_PresetErr`, `Sts_PresetErrID`) and run finite-value validation (`CheckReal`, matching [HMI_Interface.st](../sysmac_plc/HMI_Interface.st)) before accepting any execute edge.
+
+#### 3. Level-controlled and opposed-command actuators (cylinders / grippers)
+
+- **Single-level profile (`HMI_ActN_*`):** Single boolean command (`Cmd_Active`: `TRUE` = extend/close, `FALSE` = retract/open) driven by a single cyclic owner (manual vs. auto/demo arbitration, never a raw OR of competing sources).
+- **Opposed-command profile:** Separate `Cmd_Extend` / `Cmd_Retract` (or `Cmd_Open` / `Cmd_Close`) inputs with mandatory mutual exclusion — if both are `TRUE` simultaneously, reject the command, hold the safe state, and raise `Sts_CmdConflict`.
+- **Feedback, timeout & safe state:** Every actuator contract must define end-sensor inputs (`Fb_Extended` / `Fb_Retracted` or `Fb_Opened` / `Fb_Closed`), a configurable move timeout (`Param_TimeoutMs`), latched fault flags (`Sts_TimeoutErr`, `Sts_FeedbackMismatch`), and an explicit safe stop state (de-energize or hold per valve type, approved by `Commissioning Engineer`).
+
+#### 4. Station dominance, ownership arbitration, and recovery
+
+- **Precedence hierarchy (highest → lowest):** `EStop` / STO → `WdTrip` (PLC watchdog) → `StationLock1` / hardware interlock → `Cmd_Stop` / axis or drive fault → Manual override → Auto/Demo sequence.
+- **Immediate trip behavior:** Any active dominance condition must immediately clear auto/demo sequence latches, block new motion and actuator commands, and execute controlled or immediate stop (`MC_Stop` when `ErrorStop` is false, `MC_ImmediateStop` when `ErrorStop` is active, matching [HMI_Interface.st](../sysmac_plc/HMI_Interface.st)).
+- **Explicit recovery:** Fault recovery requires clearing the root condition and issuing an explicit rising-edge `Cmd_Reset` — never auto-restart when the condition clears.
+
 ## Requirements to establish before changing motion logic
 
 Do not infer these machine-specific values from an example project. Find them in the project configuration or ask the user:
