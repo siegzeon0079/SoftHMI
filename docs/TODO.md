@@ -80,7 +80,7 @@ Keep motion-control and simulation work on a non-release feature branch until th
 - [ ] `[Post-Gate A2 — do not edit before live scaling verification]` Record approved `MAX_ACCEL`, `MAX_DECEL`, jog distance, position bounds, and velocity bounds after Gate A2.
 - [ ] `[Post-Gate A2 — do not edit before live scaling verification]` Apply the initial software planning limits: `0.25 rev` maximum jog distance and `60 RPM` maximum velocity until Gate A4.
 
-**T2a acceptance:** offline Sysmac Studio `Build Controller (F7)` reports 0 errors; live scaling and numeric limits remain gated until owner verification and A2/A3 sign-off.
+**T2a acceptance:** offline Sysmac Studio `Build Controller (F7)` reports 0 errors — **verified 2026-12-21** on `SoftHMI_NJ301_G5_ST_SDO_F7_Test_v2.smc2` (`0 Errors`, `64 Warnings`: 63 `Publish Only` concurrency advisories + 1 *"The program is not assigned to Task"* on `Program1`); live scaling and numeric limits remain gated until owner verification and A2/A3 sign-off.
 
 ##### T2b — Pure-ladder generator (`tools/smc2_tool.py`) safety fixes
 
@@ -91,7 +91,7 @@ Keep motion-control and simulation work on a non-release feature branch until th
 - [x] Wire `HMI_Sts_EStop` in `_add_servo_rungs()` (keep `HMI_Act_FollowErr` published-only in pure-LD until `SUB` XML is `F7`-verified; populated in ST `HMI_Interface.st`).
 - [x] Fix `op_build_ladder()` backend discovery / `--axis` validation, `verify_archive()` BOM-prefixed NDJSON, and `audit_project()` scoped literal regex & multi-drive pairing.
 - [x] Sync `docs/SMC2_LADDER_SPEC.md` and `tools/README.md`.
-- [ ] Run Sysmac Studio `F7` build verification on the regenerated pure-ladder `.smc2` archives.
+- [x] Run Sysmac Studio `F7` build verification on the regenerated pure-ladder `.smc2` archives *(verified 2026-12-21: `SoftHMI_3Servo_Seq_F7_Test.smc2` `0 Errors`, `77 Warnings`; `SoftHMI_3Wire_Servo_F7_Test.smc2` `0 Errors`, `74 Warnings` — 55 concurrency + 19 unused-scratchpad-output advisories)*.
 
 **T2b acceptance:** `tests/test_smc2_tool.py` and `tests/test_lab_exercises_and_audit.py` pass; generated `.smc2` archives pass `smc2_tool.py verify` and `audit`.
 
@@ -272,7 +272,7 @@ When preparing a SoftHMI layout for a Sysmac project, use SoftHMI's `.smc2` impo
 - **Remediation completion gates:**
   - [x] T0 complete: per-axis worker safety, SDO mailbox mutex, `TagNotFoundError`-only blacklist, fail-safe `False` snapshot defaults, and sequence runner guards are implemented and tested (T0 + T0b; ruff clean, full offscreen suite 275 passed / 6 skipped).
   - [x] T1 complete: calibration retargeting, servo-on/disconnect state handling, unit-aware drift, gate-aligned formula, `_sample_timeout` cleanup, and atomic final-sample retry are implemented and tested.
-  - [ ] T2a/T2b complete for offline work: `T2b` (`smc2_tool.py`) is implemented and tested; `T2a` (ST stop/SDO interlocks, finite-value/range checks, TSV/guide/checklist fixes) and Sysmac Studio `F7` build verification remain pending.
+  - [x] T2a/T2b complete for offline work: `T2a` (W502 4-parameter `CheckReal`, `MC_ImmediateStop`, `sdoWrArmed`, TSV/guide/checklist fixes) and `T2b` (`smc2_tool.py`) all passed Sysmac Studio `F7` with `0 Errors` on 2026-12-21 (`SoftHMI_3Servo_Seq_F7_Test.smc2`, `SoftHMI_3Wire_Servo_F7_Test.smc2`, `SoftHMI_NJ301_G5_ST_SDO_F7_Test_v2.smc2`). Numeric motion limits remain gated on A2/A3.
   - [x] T3 complete: CIP reply validation, separate poll timeout, and `plc_tag_checker.py` exit codes are implemented and tested.
   - [ ] T4a complete: `T4a` + `T4c` code, USB/CI checks, `INT16` fix, `[SLWD]`/reader/simulator alignment, and Markdown link validation pass; pinning `WDI_SIMPLE_SHA256` (`--print-sha256` online) and Windows build-script failure-path verification remain pending.
   - [ ] Wave 2 complete only if the optional T4b/T5/T6 follow-ups are selected and independently verified.
