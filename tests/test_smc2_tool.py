@@ -1182,3 +1182,111 @@ def test_s2_audit_pou_task_and_checkreal_checks(
     assert good_rows["ST W502 CheckReal Syntax"]["status"] == "PASS"
 
 
+def test_s3_add_st_pou_mixed_project_and_externals(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = Path(__file__).resolve().parent.parent
+    sample = repo / "SMC2 samples" / "SoftHMI_3Wire_Servo_F7_Test.smc2"
+    st_src = repo / "sysmac_plc" / "HMI_Interface.st"
+    g_tsv = repo / "sysmac_plc" / "TestLadder_GlobalVariables.tsv"
+    ext_tsv = repo / "sysmac_plc" / "HMI_Interface_Externals.tsv"
+    int_tsv = repo / "sysmac_plc" / "HMI_Interface_Internals.tsv"
+    if not sample.is_file():
+        pytest.skip("SoftHMI_3Wire_Servo_F7_Test.smc2 not present")
+
+    out = tmp_path / "mixed_s3.smc2"
+    rc = st.main(
+        [
+            "add-st-pou",
+            str(sample),
+            "--pou",
+            "HMI_Interface",
+            "--st",
+            str(st_src),
+            "--globals-tsv",
+            str(g_tsv),
+            "--externals-tsv",
+            str(ext_tsv),
+            "--internals-tsv",
+            str(int_tsv),
+            "--task",
+            "PrimaryTask",
+            "--unassign-pou",
+            "Program0",
+            "-o",
+            str(out),
+        ]
+    )
+    assert rc == 0
+    assert st.verify_archive(out) == []
+
+    # list-pous shows HMI_Interface assigned to PrimaryTask and Program0 unassigned
+    capsys.readouterr()
+    assert st.main(["list-pous", str(out), "--json"]) == 0
+    pous = {p["name"]: p for p in json.loads(capsys.readouterr().out)}
+    assert pous["HMI_Interface"]["type"] == "ST"
+    assert pous["HMI_Interface"]["tasks"] == ["PrimaryTask"]
+    assert pous["Program0"]["tasks"] == []
+
+    # MC_Axis000 : _sAXIS_REF present in HMI_Interface VAR_EXTERNAL
+    p_out = st.Project(out)
+    ext_vars = {
+        v.name: v.data_type
+        for v in p_out.pou_var_table("HMI_Interface").vars
+        if v.group == "VAR_EXTERNAL"
+    }
+    assert ext_vars.get("MC_Axis000") == "_sAXIS_REF"
+
+    # export-st round-trips cleanly
+    _pou, exported = st.op_export_st(p_out, "HMI_Interface")
+    assert exported == st_src.read_text(encoding="utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
+
+    # audit reports 0 dual-owner axis conflicts and 0 CheckReal warnings
+    audit_rows = {r["check"]: r for r in st.audit_project(out)}
+    assert audit_rows["ST W502 CheckReal Syntax"]["status"] == "PASS"
+    assert "MC_Axis000" not in audit_rows["POU Task Assignment"]["detail"]
+
+    # Duplicate POU name is refused
+    with pytest.raises(st.Smc2Error, match="already exists"):
+        st.op_add_st_pou(p_out, "HMI_Interface", "x := 1;\n")
+
+
+def test_s3_set_task_swap_and_error_guards(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sample = Path(__file__).resolve().parent.parent / "SMC2 samples" / "SoftHMI_NJ301_G5_ST_SDO_F7_Test_v2.smc2"
+    if not sample.is_file():
+        pytest.skip("SoftHMI_NJ301_G5_ST_SDO_F7_Test_v2.smc2 not present")
+
+    out = tmp_path / "task_swapped.smc2"
+    rc = st.main(
+        [
+            "set-task",
+            str(sample),
+            "--task",
+            "PrimaryTask",
+            "--assign",
+            "Program1",
+            "--unassign",
+            "Program0",
+            "-o",
+            str(out),
+        ]
+    )
+    assert rc == 0
+    assert st.verify_archive(out) == []
+
+    capsys.readouterr()
+    assert st.main(["list-pous", str(out), "--json"]) == 0
+    pous = {p["name"]: p for p in json.loads(capsys.readouterr().out)}
+    assert pous["Program1"]["tasks"] == ["PrimaryTask"]
+    assert pous["Program0"]["tasks"] == []
+
+    # Missing task and missing POU are refused cleanly
+    p_out = st.Project(out)
+    with pytest.raises(st.Smc2Error, match="Task 'NoSuchTask' not found"):
+        st.op_set_task(p_out, "NoSuchTask", assign=["Program1"])
+    with pytest.raises(st.Smc2Error, match="POU 'NoSuchPou' not found"):
+        st.op_set_task(p_out, "PrimaryTask", assign=["NoSuchPou"])
+
+

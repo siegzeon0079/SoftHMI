@@ -3649,12 +3649,12 @@ def op_add_var(
         raise Smc2Error(f"Invalid variable name '{name}'.")
     if publish and scope != "global":
         raise Smc2Error("--publish is only valid with --scope global.")
-    if scope in ("global", "external"):
+    if scope == "global":
         if not _is_supported_type(dtype):
             raise Smc2Error(f"{name}: only elementary or STRING[N] types are supported for {scope}, got {dtype}.")
     else:
         if not _is_local_supported_type(dtype):
-            raise Smc2Error(f"{name}: unsupported local data type '{dtype}'.")
+            raise Smc2Error(f"{name}: unsupported {scope} data type '{dtype}'.")
 
     pub = publish_value if (scope == "global" and publish) else "NoPublication"
     target_group = "VAR_GLOBAL" if scope == "global" else ("VAR_EXTERNAL" if scope == "external" else "VAR")
