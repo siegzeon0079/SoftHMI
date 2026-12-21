@@ -238,6 +238,7 @@ class VarTable:
     bom: bool
     vars: list[Var]
     pou_name: str = ""  # resolved from .oem (<Entity type="Program" name="...">)
+    is_slwd: bool = False
 
 
 def _parse_vars(text: str) -> list[Var]:
@@ -345,12 +346,32 @@ class Project:
         id_to_pou = self._oem_var_table_to_pou()
         tables: list[VarTable] = []
         for name, raw in self._iter_entries():
-            if not name.lower().endswith(".xml"):
+            if not name.lower().endswith((".xml", ".slwd")):
                 continue
             bom = raw.startswith(b"\xef\xbb\xbf")
             try:
                 text = raw.decode("utf-8-sig")
             except UnicodeDecodeError:
+                continue
+            if is_slwd_text(text) and "_EN=Variables" in text:
+                primary_group, slwd_vars = _parse_slwd_var_objects(text)
+                is_global = primary_group == "VAR_GLOBAL"
+                stem = Path(name).stem.lower()
+                pou_name = "" if is_global else id_to_pou.get(stem, "")
+                tables.append(
+                    VarTable(
+                        name,
+                        primary_group,
+                        is_global,
+                        text,
+                        bom,
+                        slwd_vars,
+                        pou_name=pou_name,
+                        is_slwd=True,
+                    )
+                )
+                continue
+            if not name.lower().endswith(".xml"):
                 continue
             m = GROUP_RE.search(text)
             if not m or "<VariableGroup" not in text[:2000]:
@@ -536,10 +557,11 @@ class Project:
         return out
 
     def _store(self, table: VarTable, text: str) -> None:
-        try:
-            _safe_xml_fromstring(text.encode("utf-8"))
-        except ET.ParseError as exc:
-            raise Smc2Error(f"Refusing to write malformed XML for {table.entry}: {exc}") from exc
+        if not table.is_slwd:
+            try:
+                _safe_xml_fromstring(text.encode("utf-8"))
+            except ET.ParseError as exc:
+                raise Smc2Error(f"Refusing to write malformed XML for {table.entry}: {exc}") from exc
         payload = (b"\xef\xbb\xbf" if table.bom else b"") + text.encode("utf-8")
         if table.entry in self.added:
             self.added[table.entry] = payload
@@ -713,7 +735,7 @@ def op_unpublish(proj: Project, names: list[str]) -> list[str]:
             raise Smc2Error(f"Refusing to unpublish system variable '{n}'.")
 
     wanted = {n.lower() for n in names}
-    if not proj.tables():
+    if not any(not t.is_slwd for t in proj.tables()):
         slwd = _resolve_slwd_table(proj, "global", None)
         g_rows = {
             r["Name"].lower(): r
@@ -759,9 +781,31 @@ def op_unpublish(proj: Project, names: list[str]) -> list[str]:
 
 def op_publish(proj: Project, names: list[str], publish_value: str) -> list[str]:
     table = proj.global_table()
+    wanted = {n.lower() for n in names}
+    if table.is_slwd:
+        g_rows = {
+            r["Name"].lower(): r
+            for r in parse_slwd_variables(table.text)
+            if r["Group"] == "VAR_GLOBAL"
+        }
+        missing = wanted - set(g_rows)
+        if missing:
+            raise Smc2Error("Not found in global variables: " + ", ".join(sorted(missing)))
+        updates = [
+            {
+                "Name": g_rows[k]["Name"],
+                "Data Type": g_rows[k]["Data Type"],
+                "Initial Value": g_rows[k].get("Initial Value", ""),
+                "Network Publish": publish_value,
+                "Comment": g_rows[k].get("Comment", ""),
+            }
+            for k in sorted(wanted)
+        ]
+        patched = patch_slwd_variables(table.text, "VAR_GLOBAL", updates, update=True)
+        proj._store(table, patched)
+        return [f"published {g_rows[k]['Name']}" for k in sorted(wanted)]
     text = table.text
     log: list[str] = []
-    wanted = {n.lower() for n in names}
     found: set[str] = set()
     for var in reversed(table.vars):  # edit back-to-front so spans stay valid
         if var.name.lower() in wanted:
@@ -2073,28 +2117,128 @@ def is_slwd_text(text: str) -> bool:
     return text.lstrip().startswith("[SLWD ")
 
 
-def parse_slwd_variables(text: str) -> list[dict[str, str]]:
-    """Parse ``[SLWD version=1.0]`` tab-separated variable tables (``+GN=...``)."""
-    current_group = ""
-    out: list[dict[str, str]] = []
+def _slwd_uses_kv_syntax(text: str) -> bool:
     for line in text.splitlines():
+        if line.startswith("++") and "\tN=" in line:
+            return True
+        if line.startswith("+GN=") and "GVT=" in line:
+            return True
+    return False
+
+
+def _parse_slwd_kv_line(line: str) -> dict[str, str]:
+    tokens = line[2:].split("\t") if line.startswith("++") else line.split("\t")
+    out: dict[str, str] = {}
+    for tok in tokens:
+        if "=" in tok:
+            k, v = tok.split("=", 1)
+            out[k.strip()] = v.strip()
+    return out
+
+
+def _parse_slwd_var_objects(text: str) -> tuple[str, list[Var]]:
+    """Parse an ``[SLWD version=1.0]`` table into ``(primary_group, list[Var])``."""
+    current_group = ""
+    groups_seen: list[str] = []
+    out: list[Var] = []
+    pos = 0
+    for raw_line in text.splitlines(keepends=True):
+        line = raw_line.rstrip("\r\n")
+        span = (pos, pos + len(line))
+        pos += len(raw_line)
         if line.startswith("+GN="):
             current_group = line[4:].split("\t", 1)[0].strip()
+            if current_group and current_group not in groups_seen:
+                groups_seen.append(current_group)
             continue
-        if not line or line.startswith(("[", "_", "+", ";")):
+        if not line or line.startswith(("[", "_", "+", ";")) and not line.startswith("++"):
+            continue
+        if line.startswith("++"):
+            kv = _parse_slwd_kv_line(line)
+            name = kv.get("N", "")
+            dtype = kv.get("D", "")
+            if not name or not dtype:
+                continue
+            grp = kv.get("G") or current_group
+            pub = kv.get("NP") or kv.get("NPub") or "NoPublication"
+            init = kv.get("IV", "")
+            comment = kv.get("Com", "")
+            is_ro = kv.get("RO", "") in ("1", "true", "TRUE")
+            is_const = kv.get("Const", "") in ("1", "true", "TRUE")
+            is_ret = kv.get("R", kv.get("Ret", "")) in ("1", "true", "TRUE")
+            attrs: dict[str, str] = {
+                "Name": name,
+                "DataTypeName": dtype,
+                "Address": kv.get("AT", ""),
+                "InitialValue": init,
+                "Comment": comment,
+                "NetworkPublication": pub,
+                "IsReadOnly": str(is_ro).lower(),
+                "IsConstant": str(is_const).lower(),
+                "Retained": str(is_ret).lower(),
+                "Id": kv.get("Id", ""),
+                "Group": grp,
+            }
+            out.append(
+                Var(
+                    name=name,
+                    data_type=dtype,
+                    publication=pub,
+                    group=grp,
+                    initial=init,
+                    comment=comment,
+                    is_system=name.startswith("_"),
+                    span=span,
+                    attrs=attrs,
+                )
+            )
             continue
         cols = line.split("\t")
         if len(cols) >= 2 and cols[0].strip():
+            name = cols[0].strip()
+            dtype = cols[1].strip()
+            init = cols[2].strip() if len(cols) > 2 else ""
+            pub = cols[6].strip() if len(cols) > 6 and cols[6].strip() else "NoPublication"
+            comment = cols[7].strip() if len(cols) > 7 else ""
+            attrs = {
+                "Name": name,
+                "DataTypeName": dtype,
+                "InitialValue": init,
+                "Comment": comment,
+                "NetworkPublication": pub,
+                "Group": current_group,
+            }
             out.append(
-                {
-                    "Name": cols[0].strip(),
-                    "Data Type": cols[1].strip(),
-                    "Initial Value": cols[2].strip() if len(cols) > 2 else "",
-                    "Network Publish": cols[6].strip() if len(cols) > 6 else "NoPublication",
-                    "Group": current_group,
-                }
+                Var(
+                    name=name,
+                    data_type=dtype,
+                    publication=pub,
+                    group=current_group,
+                    initial=init,
+                    comment=comment,
+                    is_system=name.startswith("_"),
+                    span=span,
+                    attrs=attrs,
+                )
             )
-    return out
+    primary_group = "VAR_GLOBAL" if "VAR_GLOBAL" in groups_seen else (groups_seen[0] if groups_seen else "VAR")
+    return primary_group, out
+
+
+def parse_slwd_variables(text: str) -> list[dict[str, str]]:
+    """Parse ``[SLWD version=1.0]`` variable tables (both ``++D=...`` KV and legacy TSV rows)."""
+    _primary, vars_list = _parse_slwd_var_objects(text)
+    return [
+        {
+            "Name": v.name,
+            "Data Type": v.data_type,
+            "Initial Value": v.initial,
+            "Network Publish": v.publication,
+            "Comment": v.comment,
+            "Group": v.group,
+        }
+        for v in vars_list
+    ]
 
 
 def patch_slwd_variables(
@@ -2108,6 +2252,7 @@ def patch_slwd_variables(
     existing = {v["Name"].lower() for v in parse_slwd_variables(text)}
     lines = text.splitlines()
     nl = "\r\n" if "\r\n" in text else "\n"
+    use_kv = _slwd_uses_kv_syntax(text)
 
     def _format_slwd_row(row: dict[str, str]) -> str:
         name = row["Name"]
@@ -2115,6 +2260,22 @@ def patch_slwd_variables(
         init = row.get("Initial Value", "")
         pub = row.get("Network Publish", "NoPublication")
         comment = row.get("Comment", "")
+        if use_kv:
+            parts = [f"++D={dtype}", f"N={name}"]
+            if row.get("Address"):
+                parts.append(f"AT={row['Address']}")
+            if init:
+                parts.append(f"IV={init}")
+            if row.get("ReadOnly"):
+                parts.append("RO=1")
+            if row.get("Constant"):
+                parts.append("Const=1")
+            if pub and pub != "NoPublication":
+                parts.append(f"NP={pub}")
+            if comment:
+                parts.append(f"Com={comment}")
+            parts.append(f"G={group_name}")
+            return "\t".join(parts)
         return f"{name}\t{dtype}\t{init}\t\tFALSE\tFALSE\t{pub}\t{comment}"
 
     rows_by_lower = {r["Name"].lower(): r for r in vars_to_add}
@@ -2124,9 +2285,22 @@ def patch_slwd_variables(
             if ln.startswith("+GN="):
                 current_group = ln[4:].split("\t", 1)[0].strip()
                 continue
-            if not ln or ln.startswith(("[", "_", "+", ";")):
+            if not ln or (ln.startswith(("[", "_", "+", ";")) and not ln.startswith("++")):
                 continue
             if current_group != group_name:
+                continue
+            if ln.startswith("++"):
+                kv = _parse_slwd_kv_line(ln)
+                key = kv.get("N", "").lower()
+                if key in rows_by_lower:
+                    row = rows_by_lower[key]
+                    merged = dict(row)
+                    merged.setdefault("Address", kv.get("AT", ""))
+                    if kv.get("RO") == "1":
+                        merged["ReadOnly"] = True
+                    if kv.get("Const") == "1":
+                        merged["Constant"] = True
+                    lines[idx] = _format_slwd_row(merged)
                 continue
             cols = ln.split("\t")
             key = cols[0].strip().lower()
@@ -2161,7 +2335,7 @@ def patch_slwd_variables(
             insert_idx = idx + 1
             continue
         if in_group:
-            if ln.startswith("+GN=") or ln.startswith("_EN="):
+            if (ln.startswith("+GN=") or ln.startswith("_EN=")) and not ln.startswith("++"):
                 insert_idx = idx
                 break
             insert_idx = idx + 1
@@ -2191,12 +2365,19 @@ def remove_slwd_variables(
             current_group = ln[4:].split("\t", 1)[0].strip()
             kept.append(ln)
             continue
-        if current_group == group_name and ln and not ln.startswith(("[", "_", "+", ";")):
-            cols = ln.split("\t")
-            var_name = cols[0].strip()
-            if var_name.lower() in wanted:
-                removed.append(var_name)
-                continue
+        if current_group == group_name and ln:
+            if ln.startswith("++"):
+                kv = _parse_slwd_kv_line(ln)
+                var_name = kv.get("N", "")
+                if var_name.lower() in wanted:
+                    removed.append(var_name)
+                    continue
+            elif not ln.startswith(("[", "_", "+", ";")):
+                cols = ln.split("\t")
+                var_name = cols[0].strip()
+                if var_name.lower() in wanted:
+                    removed.append(var_name)
+                    continue
         kept.append(ln)
     if not removed:
         return text, removed
@@ -3104,7 +3285,7 @@ def op_build_ladder(
                 }
             )
 
-    has_xml_tables = any(t.is_global for t in proj.tables())
+    has_xml_tables = any(t.is_global and not t.is_slwd for t in proj.tables())
     if has_xml_tables and template in ("servo", "3wire-servo"):
         global_vars = {v.name: v for t in proj.tables() if t.is_global for v in t.vars}
         if axis_name not in global_vars:
@@ -3623,7 +3804,8 @@ def _cmd_info(args: argparse.Namespace) -> int:
         user = [v for v in t.vars if not v.is_system]
         kind = "GLOBAL" if t.is_global else "POU-LOCAL"
         pub = sum(1 for v in t.vars if v.publication != "NoPublication")
-        print(f"  [{kind}] {t.entry.split('/')[-1]}: {len(t.vars)} vars ({len(user)} user), {pub} published")
+        fmt_tag = "[SLWD]" if t.is_slwd else "[XML]"
+        print(f"  [{kind}]{fmt_tag} {t.entry.split('/')[-1]}: {len(t.vars)} vars ({len(user)} user), {pub} published")
     return 0
 
 
@@ -3842,7 +4024,7 @@ def op_add_var(
     target_group = "VAR_GLOBAL" if scope == "global" else ("VAR_EXTERNAL" if scope == "external" else "VAR")
     eff_initial = "" if scope == "external" else initial
 
-    has_xml_tables = bool(proj.tables())
+    has_xml_tables = any(not t.is_slwd for t in proj.tables())
     if not has_xml_tables:
         slwd = _resolve_slwd_table(proj, scope, pou)
         existing_rows = parse_slwd_variables(slwd["text"])
@@ -4028,7 +4210,7 @@ def op_remove_var(
     target_group = "VAR_GLOBAL" if scope == "global" else ("VAR_EXTERNAL" if scope == "external" else "VAR")
     wanted_lower = {n.lower() for n in names}
 
-    has_xml_tables = bool(proj.tables())
+    has_xml_tables = any(not t.is_slwd for t in proj.tables())
     if not has_xml_tables:
         slwd = _resolve_slwd_table(proj, scope, pou)
         existing_in_group = {
@@ -4725,33 +4907,47 @@ def op_add_axis(
     vdata_entry = f"{oem_dir}/{axes_root_id}.xml" if oem_dir else f"{axes_root_id}.xml"
     vdata_raw = all_entries.get(vdata_entry)
     if vdata_raw is None:
-        raise Smc2Error(f"AxesRootEntity VariablesData entry '{vdata_entry}' not found in archive.")
-    vdata_bom = vdata_raw.startswith(b"\xef\xbb\xbf")
-    vdata_text = vdata_raw.decode("utf-8-sig")
-    vdata_nl = "\r\n" if "\r\n" in vdata_text else "\n"
-    vdata_close = vdata_text.rfind("</VariablesData>")
-    if vdata_close == -1:
-        raise Smc2Error(f"Malformed VariablesData XML (missing </VariablesData>) in {vdata_entry}.")
-    vdata_line = f'  <Entity EntityName="{_attr(axis_name)}" VariableId="{new_var_id}" />{vdata_nl}'
-    vdata_updated = vdata_text[:vdata_close] + vdata_line + vdata_text[vdata_close:]
-    vdata_bytes = (b"\xef\xbb\xbf" if vdata_bom else b"") + vdata_updated.encode("utf-8")
-    try:
-        _safe_xml_fromstring(vdata_bytes)
-    except ET.ParseError as exc:
-        raise Smc2Error(f"Generated malformed VariablesData XML ({vdata_entry}): {exc}") from exc
-    proj.edited[vdata_entry] = vdata_bytes
+        if not gtable.is_slwd:
+            raise Smc2Error(f"AxesRootEntity VariablesData entry '{vdata_entry}' not found in archive.")
+    else:
+        vdata_bom = vdata_raw.startswith(b"\xef\xbb\xbf")
+        vdata_text = vdata_raw.decode("utf-8-sig")
+        vdata_nl = "\r\n" if "\r\n" in vdata_text else "\n"
+        vdata_close = vdata_text.rfind("</VariablesData>")
+        if vdata_close == -1:
+            raise Smc2Error(f"Malformed VariablesData XML (missing </VariablesData>) in {vdata_entry}.")
+        vdata_line = f'  <Entity EntityName="{_attr(axis_name)}" VariableId="{new_var_id}" />{vdata_nl}'
+        vdata_updated = vdata_text[:vdata_close] + vdata_line + vdata_text[vdata_close:]
+        vdata_bytes = (b"\xef\xbb\xbf" if vdata_bom else b"") + vdata_updated.encode("utf-8")
+        try:
+            _safe_xml_fromstring(vdata_bytes)
+        except ET.ParseError as exc:
+            raise Smc2Error(f"Generated malformed VariablesData XML ({vdata_entry}): {exc}") from exc
+        proj.edited[vdata_entry] = vdata_bytes
 
-    # 4) Insert _sAXIS_REF global variable into VAR_GLOBAL XML
-    var_elem = (
-        f'<Variable DataTypeName="_sAXIS_REF" Name="{_attr(axis_name)}" '
-        f'Address="MC://_MC_AX[{chosen_num}]" Length="" Retained="false" InitialValue="" '
-        f'Comment="" NetworkPublication="NoPublication" IsReadOnlyNetwork="false" Edge="NoEdge" '
-        f'Id="{new_var_id}" Order="" IsControllerVariable="false" IsReadOnly="true" '
-        f'IsConstant="true" Group="VAR_GLOBAL" IsAddedInOnlineEdit="false" '
-        f'InitialValueArrayLength="" />'
-    )
-    gtext = _insert_xml_var_into_group(gtable.text, "VAR_GLOBAL", var_elem, gtable.vars, gtable.entry)
-    proj._store(gtable, gtext)
+    # 4) Insert _sAXIS_REF global variable into VAR_GLOBAL (XML or [SLWD])
+    if gtable.is_slwd:
+        axis_row = {
+            "Name": axis_name,
+            "Data Type": "_sAXIS_REF",
+            "Address": f"MC://_MC_AX[{chosen_num}]",
+            "ReadOnly": True,
+            "Constant": True,
+            "Network Publish": "NoPublication",
+        }
+        patched_g = patch_slwd_variables(gtable.text, "VAR_GLOBAL", [axis_row])
+        proj._store(gtable, patched_g)
+    else:
+        var_elem = (
+            f'<Variable DataTypeName="_sAXIS_REF" Name="{_attr(axis_name)}" '
+            f'Address="MC://_MC_AX[{chosen_num}]" Length="" Retained="false" InitialValue="" '
+            f'Comment="" NetworkPublication="NoPublication" IsReadOnlyNetwork="false" Edge="NoEdge" '
+            f'Id="{new_var_id}" Order="" IsControllerVariable="false" IsReadOnly="true" '
+            f'IsConstant="true" Group="VAR_GLOBAL" IsAddedInOnlineEdit="false" '
+            f'InitialValueArrayLength="" />'
+        )
+        gtext = _insert_xml_var_into_group(gtable.text, "VAR_GLOBAL", var_elem, gtable.vars, gtable.entry)
+        proj._store(gtable, gtext)
 
     log = [
         f"added axis {axis_name} (num={chosen_num}, type={at_key}, cloned={tpl_axis.name}, xml={new_axis_id}.xml)",
@@ -6019,7 +6215,7 @@ def op_add_ld_pou(
         f"added LD POU {pou_name} (section={section_name}, fmt={fmt}, {rung_count} rungs, vars={var_id}.xml, body={body_id}.xml)"
     ]
 
-    if preset_globals and any(t.is_global for t in proj.tables()):
+    if preset_globals and any(t.is_global and not t.is_slwd for t in proj.tables()):
         log.extend(_op_sync_global(proj, preset_globals, publish_value))
         if preset_locals:
             for lname, ltype in preset_locals:
