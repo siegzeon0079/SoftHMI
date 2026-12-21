@@ -3,7 +3,7 @@
 Implements CN7 USB packet framing/checksums and standalone drive info,
 ``Pn*`` parameter dump/backup into :class:`~drive_snapshots.DriveSnapshot`,
 alarm history readback, and Servo-OFF-interlocked writes (locked OFF by
-default until Phase 13.6 live hardware trace verification).
+default until Gate B live hardware trace verification).
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ from g5_decoders import (
 from smc2_reader import pn_to_coe
 from usb_transport import UsbDirectTransport, UsbOperationCancelledError, UsbTransportError
 
-# G5 / MINAS A5 CN7 USB command codes (verified against Phase 13.6 hardware trace)
+# G5 / MINAS A5 CN7 USB command codes (verified against Gate B hardware trace)
 G5_USB_CMD_DRIVE_INFO = 0x01
 G5_USB_CMD_READ_PARAM = 0x10
 G5_USB_CMD_WRITE_PARAM = 0x11
@@ -78,7 +78,7 @@ G5_NO_CN1_PRESET_PARAMS: tuple[tuple[str, int, str], ...] = (
 G5_BENCH_FOLLOWING_ERROR_WINDOW: tuple[str, int, str] = (
     "6065:00",
     2_097_152,
-    "Pn739 Following Error Window (8 rev on 20-bit encoder)",
+    "Pn739 Following Error Window (2 rev on 20-bit encoder)",
 )
 
 G5_FACTORY_CN1_DEFAULTS_PRESET: tuple[tuple[str, int, str], ...] = (
@@ -310,17 +310,16 @@ class G5UsbDirectClient:
         if len(rep) < 4:
             raise UsbTransportError(f"Truncated G5 parameter reply for {param_code}.")
         spec = lookup_coe_object(coe_idx, sub)
-        if spec is not None and spec.data_type.upper() in (
-            "U32",
-            "UINT32",
-            "UDINT",
-            "U16",
-            "UINT16",
-            "UINT",
-            "U8",
-            "UINT8",
-            "USINT",
-        ):
+        dtype = spec.data_type.upper() if spec is not None else ""
+        if dtype in ("U8", "UINT8", "USINT"):
+            return struct.unpack_from("<B", rep, 0)[0]
+        if dtype in ("I8", "INT8", "SINT"):
+            return struct.unpack_from("<b", rep, 0)[0]
+        if dtype in ("U16", "UINT16", "UINT"):
+            return struct.unpack_from("<H", rep, 0)[0]
+        if dtype in ("I16", "INT16", "INT"):
+            return struct.unpack_from("<h", rep, 0)[0]
+        if dtype in ("U32", "UINT32", "UDINT"):
             return struct.unpack_from("<I", rep, 0)[0]
         return struct.unpack_from("<i", rep, 0)[0]
 
@@ -409,7 +408,7 @@ class G5UsbDirectClient:
         """Write a G5 parameter over USB (blocked unless ``allow_hardware_writes=True`` and Servo OFF)."""
         if not self.allow_hardware_writes:
             raise UsbTransportError(
-                "G5 USB writes are disabled until Phase 13.6 hardware trace verification "
+                "G5 USB writes are disabled until Gate B hardware trace verification "
                 "(set allow_hardware_writes=True only after bench verification)."
             )
         coe_idx, sub = _resolve_param_index(param_code)
@@ -461,7 +460,7 @@ class G5UsbDirectClient:
 
         if not self.allow_hardware_writes:
             raise UsbTransportError(
-                "G5 USB writes are disabled until Phase 13.6 hardware trace verification "
+                "G5 USB writes are disabled until Gate B hardware trace verification "
                 "(set allow_hardware_writes=True only after bench verification)."
             )
         if require_servo_off and effective_servo_on:
@@ -585,7 +584,7 @@ class G5UsbDirectClient:
         """Restore G5 parameters from a :class:`DriveSnapshot` over USB (Servo OFF + writes unlocked)."""
         if not self.allow_hardware_writes:
             raise UsbTransportError(
-                "G5 USB writes are disabled until Phase 13.6 hardware trace verification "
+                "G5 USB writes are disabled until Gate B hardware trace verification "
                 "(set allow_hardware_writes=True only after bench verification)."
             )
         if cancel_check is not None and cancel_check():
@@ -629,7 +628,7 @@ class G5UsbDirectClient:
         """Persist current drive RAM parameters to EEPROM (``1010:01 = 0x65766173``)."""
         if not self.allow_hardware_writes:
             raise UsbTransportError(
-                "G5 USB writes are disabled until Phase 13.6 hardware trace verification "
+                "G5 USB writes are disabled until Gate B hardware trace verification "
                 "(set allow_hardware_writes=True only after bench verification)."
             )
         effective_servo_on = self._resolve_effective_servo_on(servo_on)
@@ -639,7 +638,7 @@ class G5UsbDirectClient:
         """Apply Attribute C parameter changes (``4100:00 = 0x666E6F63``)."""
         if not self.allow_hardware_writes:
             raise UsbTransportError(
-                "G5 USB writes are disabled until Phase 13.6 hardware trace verification "
+                "G5 USB writes are disabled until Gate B hardware trace verification "
                 "(set allow_hardware_writes=True only after bench verification)."
             )
         effective_servo_on = self._resolve_effective_servo_on(servo_on)
@@ -654,7 +653,7 @@ class G5UsbDirectClient:
         """Restore factory defaults (``1011:01 = 0x64616F6C``, Servo OFF required)."""
         if not self.allow_hardware_writes:
             raise UsbTransportError(
-                "G5 USB writes are disabled until Phase 13.6 hardware trace verification "
+                "G5 USB writes are disabled until Gate B hardware trace verification "
                 "(set allow_hardware_writes=True only after bench verification)."
             )
         effective_servo_on = self._resolve_effective_servo_on(servo_on)
@@ -676,7 +675,7 @@ class G5UsbDirectClient:
         """Write multiple ``Pn*`` / CoE parameters over USB with Servo-OFF & attribute checks."""
         if not self.allow_hardware_writes:
             raise UsbTransportError(
-                "G5 USB writes are disabled until Phase 13.6 hardware trace verification "
+                "G5 USB writes are disabled until Gate B hardware trace verification "
                 "(set allow_hardware_writes=True only after bench verification)."
             )
         if cancel_check is not None and cancel_check():
@@ -756,7 +755,7 @@ class G5UsbDirectClient:
 
         if not self.allow_hardware_writes:
             raise UsbTransportError(
-                "G5 USB writes are disabled until Phase 13.6 hardware trace verification "
+                "G5 USB writes are disabled until Gate B hardware trace verification "
                 "(set allow_hardware_writes=True only after bench verification)."
             )
         if effective_servo_on:
@@ -783,12 +782,12 @@ class G5UsbDirectClient:
     def _require_bench_jog_unlocked(self, hardware_trace_verified: bool) -> None:
         if not self.allow_hardware_writes:
             raise UsbTransportError(
-                "G5 USB writes are disabled until Phase 13.6 hardware trace verification "
+                "G5 USB writes are disabled until Gate B hardware trace verification "
                 "(set allow_hardware_writes=True only after bench verification)."
             )
         if not hardware_trace_verified:
             raise UsbTransportError(
-                "USB bench test jog is locked until Phase 13.6 live hardware trace verification "
+                "USB bench test jog is locked until Gate B live hardware trace verification "
                 "(set hardware_trace_verified=True only after trace sign-off)."
             )
 

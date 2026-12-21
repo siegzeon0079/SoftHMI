@@ -162,7 +162,7 @@ def test_g5_usb_direct_protocol_snapshot_and_safety_locks(tmp_path: Path) -> Non
     assert len(hist) == 2 and hist[0]["code"] == 0x2707
 
     # Hardware write lock active by default
-    with pytest.raises(UsbTransportError, match="Phase 13.6"):
+    with pytest.raises(UsbTransportError, match="Gate B"):
         client.write_parameter("Pn003", 15, servo_on=False)
 
     # Even when unlocked, Servo-ON attribute B/C/D interlock still blocks
@@ -356,7 +356,7 @@ def test_g5_usb_disable_cn1_preset_backup_guards_restore_and_cli(tmp_path: Path,
     assert len(dry_res["planned_writes"]) == 13
 
     # 3. Refused when allow_hardware_writes=False or Servo ON
-    with pytest.raises(UsbTransportError, match="Phase 13.6"):
+    with pytest.raises(UsbTransportError, match="Gate B"):
         locked_client.apply_no_cn1_preset(dry_run=False)
 
     unlocked_client = G5UsbDirectClient(tr, allow_hardware_writes=True)
@@ -633,7 +633,7 @@ def test_usb_direct_mock_bench_toggle_and_safety(
         assert dlg.tbl_devices.rowCount() == 0
         non_mock_tr = dlg._transport_factory("mock")
         non_mock_tr.open("real://g5")
-        with pytest.raises(UsbTransportError, match="Phase 13.6"):
+        with pytest.raises(UsbTransportError, match="Gate B"):
             G5UsbDirectClient(non_mock_tr, allow_hardware_writes=dlg._allow_hardware_writes).write_parameter(
                 "Pn003", 10, servo_on=False
             )
@@ -768,13 +768,13 @@ def test_g5_usb_pn_editor_eeprom_config_and_factory_restore(
     tr = bench.create_transport()
     tr.open("mock://usb/g5_kn02h")
     locked = G5UsbDirectClient(tr, allow_hardware_writes=False)
-    with pytest.raises(UsbTransportError, match="Phase 13.6"):
+    with pytest.raises(UsbTransportError, match="Gate B"):
         locked.write_parameters({"Pn003": 15})
-    with pytest.raises(UsbTransportError, match="Phase 13.6"):
+    with pytest.raises(UsbTransportError, match="Gate B"):
         locked.save_eeprom()
-    with pytest.raises(UsbTransportError, match="Phase 13.6"):
+    with pytest.raises(UsbTransportError, match="Gate B"):
         locked.apply_config()
-    with pytest.raises(UsbTransportError, match="Phase 13.6"):
+    with pytest.raises(UsbTransportError, match="Gate B"):
         locked.restore_factory_defaults()
 
     unlocked = G5UsbDirectClient(tr, allow_hardware_writes=True)
@@ -855,9 +855,9 @@ def test_g5_usb_torque_cap_and_factory_cn1_presets_and_cli(
     assert dry_t["dry_run"] is True and t_backup.is_file()
     assert bench.g5_params[(0x60E0, 0)] == 1000
 
-    with pytest.raises(UsbTransportError, match="Phase 13.6"):
+    with pytest.raises(UsbTransportError, match="Gate B"):
         locked.apply_torque_cap_preset(dry_run=False)
-    with pytest.raises(UsbTransportError, match="Phase 13.6"):
+    with pytest.raises(UsbTransportError, match="Gate B"):
         locked.apply_factory_cn1_preset(dry_run=False)
 
     unlocked = G5UsbDirectClient(tr, allow_hardware_writes=True)
@@ -1086,7 +1086,7 @@ def test_g5_usb_bench_test_jog_safety_gates_and_mock_hold_to_run(qapp: Any, wait
     tr.open("mock://usb/g5_kn02h")
 
     # 1. Double-lock: requires both allow_hardware_writes=True and hardware_trace_verified=True
-    with pytest.raises(UsbTransportError, match="Phase 13.6"):
+    with pytest.raises(UsbTransportError, match="Gate B"):
         G5UsbDirectClient(tr, allow_hardware_writes=False).bench_test_jog(1, hardware_trace_verified=True)
     with pytest.raises(UsbTransportError, match="trace verification"):
         G5UsbDirectClient(tr, allow_hardware_writes=True).bench_test_jog(1, hardware_trace_verified=False)

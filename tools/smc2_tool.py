@@ -2307,7 +2307,12 @@ def _add_three_servo_sequence_rungs(
             lb.add_series_rung(f"{suffix} {label} clears running state", cond, "HMI_Sts_Running", reset_coil=True)
             lb.add_series_rung(f"{suffix} {label} clears CW state", cond, "HMI_Sts_DirCW", reset_coil=True)
             lb.add_series_rung(f"{suffix} {label} clears CCW state", cond, "HMI_Sts_DirCCW", reset_coil=True)
-            lb.add_series_rung(f"{suffix} {label} latches controlled-stop request", cond, "StopReq", set_coil=True)
+            lb.add_series_rung(
+                f"{suffix} {label} latches controlled-stop request",
+                [("PowerReq", False), (fault_sig, False)],
+                "StopReq",
+                set_coil=True,
+            )
 
     all_stopped = [
         ("M1_StoppedOk", False),
