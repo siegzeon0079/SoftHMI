@@ -22,6 +22,26 @@ Reference Structured Text (`.st`), Ladder guides, and paste-ready Global Variabl
 
 > **Tip:** You can promote/publish variables offline in an `.smc2` archive using `python tools/smc2_tool.py sync ...` (see [`tools/README.md`](../tools/README.md)).
 
+## Motion reference ideas
+
+The `Simumatik_Introduction_to_Motion_Control.smc2`, Nanotec/NX1P2 application note, and the X-Y, X-Y-Z-Theta, and cylinder 3D-simulation samples provide conceptual motion patterns, but were created for different controllers or mechanisms. Keep these ideas only:
+
+- State-machine or sequence control for power, homing, jog, stop/reset, and timed retraction.
+- Separate persistent motion-FB instances for each axis.
+- Rising-edge one-shot moves and mutually exclusive manual directions.
+- Independent manual and automatic command sources with a clearly defined override owner.
+- Station-level watchdog, stop, fault, and safety interlocks.
+- Separate ready/enable, homing, jog, preset/move, stop, status, and sequence-start functions.
+- A CKD-style preset pattern that assigns a target and executes it separately (home/middle/end/stop), with busy/done/error/stop feedback.
+- Level-controlled actuator/gripper commands and opposed push/pull or open/close commands.
+- Mutual-exclusion and both-active rejection for opposed actuator commands.
+- Manual/demo sequence ownership separated from station stop/fault/watchdog/E-Stop dominance.
+- Axis-prefix/tag expansion for X/Y/Z/rotary mechanisms only after actual axis mapping, units, direction, and travel limits are known.
+
+Do not copy their axis names, target-controller settings, positions, velocities, task periods, solenoid variables, or 3D-model coordinates into the NJ301/G5 project. Apply new ideas through `FB_HMI_Axis.st`, `HMI_Interface.st`, `HMI_MultiAxis_3Axes_Example.st`, or a focused Ladder template after verifying machine-specific scaling and safety limits.
+
+The wider [`SMC2 samples/Omron samples/`](../SMC2%20samples/Omron%20samples/) folder contains further 3D-simulation projects and third-party actuator/gripper archives. No 3D data, CAD geometry, 3D models, shape scripts, or 3D-simulation project assets from these samples will be used in SoftHMI or copied into a control project. They are excluded 3D/reference material, never for physical device control. They do not include error processing; if a simulation reports an error, use Sysmac Studio `Tools` -> `Troubleshooting` -> `Reset All`. CAD data and mechanism content remain subject to MISUMI/third-party copyright and design disclaimers. MISUMI Corporation does not guarantee availability, accuracy, safety, reliability, or the machine suitability of the shown combinations.
+
 The three-servo layout selects the `three_servo_sequence` simulation model. It reproduces
 the generated 3000 RPM / 10-second-ramp behavior and allows continuous rotary travel without
 SoftHMI's generic 5,000,000-unit linear-axis limit. This exception is simulation-only: it

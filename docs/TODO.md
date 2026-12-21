@@ -124,7 +124,7 @@ Keep motion-control and simulation work on a non-release feature branch until th
 - [x] Add `smc2_tool.py catalog` to group versioned/edit-numbered sample filenames and identify the highest suffix as the latest candidate for manual Sysmac Studio testing.
 - [x] Add catalog `--audit`/JSON metadata and improve the standard Ladder generator with `HMI_Sts_EStop` and `HMI_Act_FollowErr`, matching the repository's safety/telemetry TSV definitions.
 - [ ] Review motor scaling/direction and perform controlled commissioning before any live run; retain the Sysmac Studio version, build output (0 errors and warning count), and a reduced-speed bench log with the shaft decoupled confirming M1 → M2 → M3 ramp order, early direction reversal blocked, reversal permitted only when all three axes report `InVelocity`, and `MC_Stop` halting all axes cleanly.
-- [ ] Open the 3D Simulation and Nanotec/NX1P2 application samples in Sysmac Studio for manual review/build; the offline archive verifier reports malformed XML in one nested entry in each sample, so neither warning can be resolved by filename/version alone.
+- [ ] Keep the 3D-simulation and Nanotec/NX1P2 application samples excluded from SoftHMI implementation: no 3D data, CAD geometry, 3D models, shape scripts, or 3D-simulation project assets will be used or copied. Do not build or download these as physical-device programs. Preserve MISUMI/third-party CAD copyright and design disclaimers. The offline archive verifier reports malformed XML in one nested entry in selected samples, so neither warning can be resolved by filename/version alone.
 
 See the [ladder generator specification](SMC2_LADDER_SPEC.md).
 
@@ -165,6 +165,10 @@ See the [ladder generator specification](SMC2_LADDER_SPEC.md).
 ## `.smc2` layout and simulation notes
 
 When preparing a SoftHMI layout for a Sysmac project, use SoftHMI's `.smc2` import/reader and multi-axis configuration; do not assume the project has only one axis. Cross-check discovered axes against the archive's `MC_Axis*` globals and configure additional axes as needed. The recommended tag profile may still be generic, so verify published tags and custom application controls separately. See the [ST agent guide](SMC2_ST_AGENT_GUIDE.md).
+
+- [ ] Plan 3D-free interfaces from the English Omron reference manuals: preserve axis-ready/home/jog/preset/sequence profiles, X/Y/Z/Theta/R axis expansion, CKD preset-target/execute behavior, level-controlled actuator commands, opposed-command mutual exclusion, and station stop/fault/watchdog/E-Stop dominance.
+- [ ] Where an English manual is available, do not use its Japanese duplicate for planning. Do not import 3D models, CAD geometry, shape scripts, or 3D-simulation project assets.
+- [ ] Treat manual/demo sequences as source ownership and state-planning references only; add application-specific feedback, timeout/recovery, and safety/error design rather than importing omitted 3D-sample error handling.
 
 - [ ] Document in `sysmac_plc/README.md` that `SoftHMI_ThreeServo_Sequence_Layout.json` uses simulation EtherCAT node placeholders (`1`, `2`, `3`); require matching the live Sysmac topology before connecting (sample projects map `MC_Axis000` to node 2).
 - [x] Add a three-servo sequence simulation model for the generated project; keep continuous rotation independent of the generic linear-axis travel limit.

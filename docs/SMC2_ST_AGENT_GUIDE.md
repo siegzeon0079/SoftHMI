@@ -38,6 +38,48 @@ For archive-level Ladder generation, see the [LD generation specification](SMC2_
 
 Use the files together: changing the ST interface often requires synchronized changes to the Global Variables, local/external tables, HMI tag mapping, and tests or examples.
 
+## Additional motion reference projects
+
+The following `.smc2` archives are useful only as motion-control design references. They demonstrate other Omron PLC, axis, drive, model, or mechanism configurations and must not be treated as source-compatible programs or as hardware-commissioning evidence:
+
+| Archive | Reusable idea | Do not reuse directly |
+|---|---|---|
+| [`Simumatik_Introduction_to_Motion_Control.smc2`](../SMC2%20samples/Simumatik_Introduction_to_Motion_Control.smc2) | State-machine sequencing for power, stop/reset, homing, jog, and zero-position moves. | Its axis declarations, machine values, controller model, and `MC_MoveZeroPosition` implementation. |
+| [`Application Note - Nanotec - OMRON NX1P2 - Example Project - MC Function Blocks_V1.1.0.smc2`](../SMC2%20samples/Application%20Note%20-%20Nanotec%20-%20OMRON%20NX1P2%20-%20Example%20Project%20-%20MC%20Function%20Blocks_V1.1.0.smc2) | Servo-enable interlock and sequenced relative moves. | Its NX1P2/Nanotec configuration, axis scaling, and `Distance1/2` and velocity parameters. |
+| [`3DSimulationSample_10_High-accuracy_X-Y_table_V1_00.smc2`](../SMC2%20samples/3DSimulationSample_10_High-accuracy_X-Y_table_V1_00.smc2) | Independent X/Y servo, homing, jog, and absolute-position command ownership. | Its `MC_AxisX/Y` names, sample coordinates, task, and 3D-model configuration. |
+| [`3DSimulationSample_17_X-Y-Z-Theta_inspection_mechanism_V1_00.smc2`](../SMC2%20samples/3DSimulationSample_17_X-Y-Z-Theta_inspection_mechanism_V1_00.smc2) | Persistent per-axis instances for X, Y, Z, and rotary commands; a logical basis for 4-axis HMI tag expansion. | Its `MC_AxisX/Y/Z/R` names, rotary settings, tool-center-point data, and 3D mechanism. |
+| [`3DSimulationSample_26_Cylinder_linear_motion_mechanism_V1_00.smc2`](../SMC2%20samples/3DSimulationSample_26_Cylinder_linear_motion_mechanism_V1_00.smc2) | Manual/automatic command ownership, latched demo state, timed retract delay, and manual override priority. | Its solenoid outputs, 1-second delay, simulation inputs, and sample PLC tags. |
+
+Extracted patterns that already exist in the repository should be implemented through [FB_HMI_Axis.st](../sysmac_plc/FB_HMI_Axis.st), [HMI_Interface.st](../sysmac_plc/HMI_Interface.st), or [HMI_MultiAxis_3Axes_Example.st](../sysmac_plc/HMI_MultiAxis_3Axes_Example.st), not copied from the reference archives. Preserve rising-edge one-shot commands, mutually exclusive jog directions, controlled stop behavior, watchdog/E-Stop interlocks, travel limits, and a single cyclic owner per axis. A 4-axis or sequenced application requires a checked HMI tag map and `MC_Axis000..003` mapping; do not infer the axis order or engineering units from 3D-simulation metadata.
+
+The complete [`SMC2 samples/Omron samples/`](../SMC2%20samples/Omron%20samples/) folder contains additional 3D-simulation mechanisms and third-party actuator/gripper samples. No 3D data, CAD geometry, 3D models, shape scripts, or 3D-simulation project assets from these samples will be used in SoftHMI or copied into a control project. Treat every 3D-simulation project in that folder as excluded reference material only: do not download/use its 3D assets, adapt, or energize it as a physical-device program. These projects generally omit error processing, so an error requires troubleshooting/reset behavior in Sysmac Studio (`Tools` -> `Troubleshooting` -> `Reset All`) rather than inference from the sample PLC logic. CAD-data copyright belongs to MISUMI Corporation or the respective manufacturers; MISUMI does not guarantee the quality, accuracy, functionality, safety, or reliability of the combinations shown, and MISUMI parts may require purchasing separately.
+
+### English-manual planning extracts
+
+The English manuals paired with these projects describe useful control interfaces independent of their 3D assets. Japanese duplicates should not be used when an English manual is available.
+
+| Planning profile | Mechanisms in the English manuals | Interface concepts to carry forward |
+|---|---|---|
+| Single/linear/rotary axis | 01, 03, 04, 07 | Servo ready/enable, rising-triggered home, mutual-direction jog, demo/sequence start, stop, and actual-axis status. |
+| X-Y | 09, 10, 11, 13 | One persistent command/status instance per axis; independent jog/position commands; coordinated sequence entry/exit. |
+| X-Y-Z | 14, 15 | X/Y/Z per-axis commands plus station sequence; verify whether Z is linear or a mechanism-specific axis before adding presets. |
+| X-Y-Z-R/Theta | 16, 17 | One persistent command/status instance for X/Y/Z/rotary axes; distinguish linear and rotary direction/unit semantics. |
+| X-Y-R/Theta | 19, 20, 21 | Separate linear and rotary jog/position commands, with explicit rotary mode/direction and target units. |
+| Cylinder/gripper: single level command | 22, 23, 26, 27, 28 | TRUE/forward/close and FALSE/backward/open semantics, manual override owner, and retract/home behavior. |
+| Cylinder/gripper: opposed commands | 24, 29, 30 | Separate push/open and pull/close commands with mutual-exclusion and both-active rejection. |
+| Electric-actuator presets | CKD ECV-22-40200-RP8XNNNN | Rising-triggered home/middle/end/stop controls; target assignment and a separate start/execute command. |
+
+Useful planning requirements derived from the manuals:
+
+- Keep ready/power, home, jog, stop, preset/move, and demonstration/sequence commands as separate functions and preserve a single cyclic owner for each axis or actuator.
+- Treat manual and automatic/demo commands as competing sources; define station/manual priority, sequence hold/release, and override behavior rather than ORing commands without ownership.
+- Jog signals are held commands and should require mutually exclusive directions. Home/preset/sequence starts should normally use rising-edge or explicit execute semantics.
+- CKD-style preset moves require target, execute/start, active/busy, done, and stop inputs/outputs to be modeled separately; a target value alone must not start motion.
+- Multi-axis work needs axis-prefix/tag expansion and explicit mapping to the configured `MC_Axis*` variables. Do not infer axis order, unit conversion, linear/rotary mode, physical direction, or mechanical coordinates from the 3D samples.
+- Cylinder/gripper controls need command interlocks, feedback mismatch/timeout handling, and stop-safe state. Opposed push/pull or open/close commands must not both be allowed.
+- Manual/demo sequences should have their own state and completion/error feedback. The samples do not provide adequate error processing or physical safety validation.
+- Use the English PDFs for function/interface planning only. If there is no matching English PDF, do not infer behavior from a Japanese duplicate or archive 3D assets.
+
 ## Requirements to establish before changing motion logic
 
 Do not infer these machine-specific values from an example project. Find them in the project configuration or ask the user:

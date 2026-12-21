@@ -61,6 +61,45 @@ Use a unique output path. `--force` overwrites that output; omit it unless repla
 
 The `3servo-sequence` template requires an XML `VAR_GLOBAL` table with `MC_Axis000`, `MC_Axis001`, and `MC_Axis002`, each typed `_sAXIS_REF`. It synchronizes its HMI globals and local/external variable declarations and replaces the Ladder section in the output archive. It is not a generic sequence editor; adapt or add logic only after checking generated rung order, axis scaling, direction, command behavior, and stop semantics.
 
+### Motion reference-project concepts
+
+The following mechanism samples are visual or cross-controller references, not Ladder baselines for the NJ301/G5 project:
+
+- `Simumatik_Introduction_to_Motion_Control.smc2`: power, reset/stop, homing, jog, and state-machine sequencing concepts.
+- `Application Note - Nanotec - OMRON NX1P2 - Example Project - MC Function Blocks_V1.1.0.smc2`: servo enable and sequenced relative-move concepts.
+- `3DSimulationSample_10_High-accuracy_X-Y_table_V1_00.smc2`: independent X/Y axis command ownership.
+- `3DSimulationSample_17_X-Y-Z-Theta_inspection_mechanism_V1_00.smc2`: separate X/Y/Z/Theta motion ownership and sequenced station behavior.
+- `3DSimulationSample_26_Cylinder_linear_motion_mechanism_V1_00.smc2`: manual/automatic priority, latched demo state, and timed retract concepts.
+
+Do not import their axis names, pulse values, task settings, solenoid tags, mechanism coordinates, or 3D model variables into a generated NJ301 Ladder project. Generate reusable behavior only after confirming the target `MC_Axis*` references, scaling, engineering units, travel limits, stop semantics, HMI tag publication, and Sysmac Studio version. The repository's FB/ST and verified Ladder patterns are the implementation references; these archives are conceptual sources only.
+
+The additional [`SMC2 samples/Omron samples/`](../SMC2%20samples/Omron%20samples/) collection is also 3D-simulation reference material. No 3D data, CAD geometry, 3D models, shape scripts, or 3D-simulation project assets from these samples will be used in SoftHMI or copied into a control project. The collection must not be used for physical devices. It does not include comprehensive error processing; reset demonstration state through Sysmac Studio `Tools` -> `Troubleshooting` -> `Reset All` when an error occurs. Do not copy the collection's third-party product models, CAD geometry, mechanism combinations, or hidden sample timing into machine control. Copyright for CAD data belongs to MISUMI Corporation or the respective manufacturers. MISUMI Corporation does not guarantee that shown combinations are purchasable as one unit or suitable for the quality, accuracy, functionality, safety, or reliability of a physical machine.
+
+#### English-manual Ladder planning profiles
+
+The included English manuals describe interfaces that can inform offline Ladder planning without importing 3D/CAD assets:
+
+| Profile | Example projects | Ladder/ST planning notes |
+|---|---|---|
+| Axis-ready/home/jog/demo | 01, 03, 04, 07, and multi-axis mechanisms | Separate ready/enable, rising-edge home, held mutually exclusive jog, demo/sequence, stop, and status. |
+| X-Y / X-Y-Z / X-Y-Z-R | 09, 10, 11, 13, 14, 15, 16, 17, 19, 20, 21 | One persistent motion FB/axis or clearly owned rung set per axis; separate linear/rotary semantics and axis-specific tags. |
+| Level-controlled actuator | 22, 23, 26, 27, 28 | One manual level command can represent close/forward or open/backward; define retract/default and output-owner behavior. |
+| Opposed actuator commands | 24, 29, 30 | Separate commands with mutual exclusion and both-active rejection rather than ORing outputs. |
+| Preset actuator | CKD ECV-22-40200-RP8XNNNN | Rising-triggered home/middle/end/stop; set target and execute separately, and publish busy/done/error/stop feedback. |
+
+Planning-only requirements for any generated Ladder:
+
+1. Use explicit command sources and one owner for each motion or actuator output.
+2. Keep motion enable/power, stop, reset/home, jog, preset/move, and sequence start as distinct behaviors.
+3. Apply stop/fault/watchdog/E-Stop dominance; do not use manual/demo commands to bypass it.
+4. For opposed actuators, reject or suppress both-active commands and add feedback mismatch/timeout handling for physical implementations.
+5. For preset moves, model target assignment and execute/start separately and expose active/busy/done/stopped/error states.
+6. Do not copy sample `MC_AxisX/Y/Z/R`, target positions, velocities, task timing, solenoid tags, or 3D variables.
+7. Confirm target `MC_Axis*`, scaling, engineering units, direction, travel limits, feedback devices, and task ownership before generating an archive.
+8. Treat manuals as interface references, not hardware safety or error-processing specifications. Japanese duplicates are not needed where English manuals are present.
+
+The 3D-simulation projects generally omit error processing. Any Reset All procedure described for the samples is not an application recovery design.
+
 ---
 
 ## 1. Executive Summary
