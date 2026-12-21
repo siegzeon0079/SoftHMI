@@ -9,6 +9,7 @@
     pwr1      : MC_Power;
     fbReset   : MC_Reset;
     fbStop    : MC_Stop;
+    fbImmStop : MC_ImmediateStop;
     HM        : MC_Home;
     fbJog     : MC_MoveJog;
     mvr       : MC_MoveRelative;
@@ -19,6 +20,8 @@
     wd_armed  : BOOL;     // latched at first heartbeat change
     wd_trip   : BOOL;
     cmdOk     : BOOL;     // motion permissive (no watchdog trip, no stop, no E-Stop)
+    paramsValid : BOOL;   // TRUE only when all HMI_Param_* are finite and within range
+    sdoWrArmed  : BOOL;   // latches new SDO write request when fbCoEWrite is not busy
     rtHome    : R_TRIG;   // rising-edge detector for HMI_Cmd_Home
     rtMoveRel : R_TRIG;   // rising-edge detector for HMI_Cmd_MoveRel
     rtMoveAbs : R_TRIG;   // rising-edge detector for HMI_Cmd_MoveAbs
@@ -40,9 +43,9 @@
     sdoObj     : _sSDO_ACCESS;
     sdoBuf     : DINT;
     sdoWrBuf   : DINT;
-  Local CONSTANTs (adjust to the axis software limits / gear ratio):
-    TRAVEL_LIMIT : LREAL := 131072000.0; // +/- pls (= +/-500 rev @ 262,144 pls/rev 20-bit encoder)
-    MAX_VEL      : LREAL := 13107200.0;  // pls/s (= 3,000 RPM @ 262,144 pls/rev 20-bit R88M-K20030H-BS2)
+  Local CONSTANTs (numeric values unchanged pending Gate A2/A4 live unit sign-off):
+    TRAVEL_LIMIT : LREAL := 131072000.0; // +/- pls (NOTE: 20-bit encoder is 1,048,576 counts/rev = 262,144 A/B cycles/rev x 4; pending Gate A2 live unit verification)
+    MAX_VEL      : LREAL := 13107200.0;  // pls/s   (NOTE: 20-bit encoder is 1,048,576 counts/rev = 262,144 A/B cycles/rev x 4; pending Gate A2/A4 live unit verification)
     WD_TIMEOUT   : TIME  := T#1s;
 
   Global Variables added for watchdog (Publish Only):
@@ -68,13 +71,15 @@ HMI_Sts_WdTrip := wd_trip;
 cmdOk := NOT wd_trip AND NOT HMI_Cmd_Stop AND NOT HMI_Sts_EStop;
 
 IF wd_trip OR HMI_Sts_EStop THEN
-    // Prevent a stale latched command or servo enable from restarting motion when HMI/E-Stop recovers
-    HMI_Cmd_ServoOn := FALSE;
-    HMI_Cmd_JogFwd  := FALSE;
-    HMI_Cmd_JogRev  := FALSE;
-    HMI_Cmd_MoveRel := FALSE;
-    HMI_Cmd_MoveAbs := FALSE;
-    HMI_Cmd_Home    := FALSE;
+    // Prevent a stale latched command, startpg, servo enable, or SDO write from persisting across trip/recovery
+    startpg          := FALSE;
+    HMI_Cmd_ServoOn  := FALSE;
+    HMI_Cmd_JogFwd   := FALSE;
+    HMI_Cmd_JogRev   := FALSE;
+    HMI_Cmd_MoveRel  := FALSE;
+    HMI_Cmd_MoveAbs  := FALSE;
+    HMI_Cmd_Home     := FALSE;
+    HMI_SDO_WriteReq := FALSE;
 END_IF;
 
 rtHome(CLK := HMI_Cmd_Home);
@@ -92,7 +97,7 @@ Lock1 := mc_en AND MC_Axis000.DrvStatus.Ready AND (startpg OR HMI_Cmd_ServoOn);
 // ---------------------------------------------------------------------------
 pwr1(
     Axis    := MC_Axis000,
-    Enable  := Lock1 AND NOT MC_Axis000.MFaultLvl.Active AND NOT MC_Axis000.DrvStatus.DrvAlarm AND NOT HMI_Sts_EStop,
+    Enable  := Lock1 AND NOT MC_Axis000.MFaultLvl.Active AND NOT MC_Axis000.DrvStatus.DrvAlarm AND NOT wd_trip AND NOT HMI_Sts_EStop,
     Status  => pwr_Status,
     Busy    => Pwr_Bsy,
     Error   => Pwr_Err,
@@ -101,37 +106,67 @@ pwr1(
 
 fbReset(
     Axis    := MC_Axis000,
-    Execute := HMI_Cmd_Reset
+    Execute := HMI_Cmd_Reset AND NOT wd_trip AND NOT HMI_Sts_EStop
 );
 
-// Clamp motion parameters to safe LREAL ranges before FB calls
-cmdVel := ABS(HMI_Param_TargetVel);
-IF cmdVel < LREAL#1.0 THEN cmdVel := LREAL#1.0; END_IF;
-IF cmdVel > MAX_VEL   THEN cmdVel := MAX_VEL;   END_IF;
+// Validate motion parameters with Omron CheckReal (W502) BEFORE any ABS() or range checks.
+// Refuse invalid motion commands (paramsValid := FALSE) instead of silently substituting fallbacks.
+paramsValid :=
+    CheckReal(HMI_Param_TargetVel)
+    AND CheckReal(HMI_Param_Accel)
+    AND CheckReal(HMI_Param_Decel)
+    AND CheckReal(HMI_Param_Jerk)
+    AND CheckReal(HMI_Param_TargetPos);
 
-cmdAccel := ABS(HMI_Param_Accel);
-IF cmdAccel < LREAL#1.0 THEN cmdAccel := LREAL#1.0; END_IF;
+IF paramsValid THEN
+    IF (HMI_Param_TargetVel <= LREAL#0.0) OR (HMI_Param_TargetVel > MAX_VEL) THEN
+        paramsValid := FALSE;
+    END_IF;
+    IF (HMI_Param_Accel <= LREAL#0.0) OR (HMI_Param_Decel <= LREAL#0.0) THEN
+        paramsValid := FALSE;
+    END_IF;
+    IF HMI_Param_Jerk < LREAL#0.0 THEN
+        paramsValid := FALSE;
+    END_IF;
+END_IF;
 
-cmdDecel := ABS(HMI_Param_Decel);
-IF cmdDecel < LREAL#1.0 THEN cmdDecel := LREAL#1.0; END_IF;
+IF paramsValid THEN
+    cmdVel   := HMI_Param_TargetVel;
+    cmdAccel := HMI_Param_Accel;
+    cmdDecel := HMI_Param_Decel;
+    cmdJerk  := HMI_Param_Jerk;
+ELSE
+    cmdVel   := LREAL#0.0;
+    cmdAccel := LREAL#0.0;
+    cmdDecel := LREAL#0.0;
+    cmdJerk  := LREAL#0.0;
+END_IF;
 
-stopDecel := cmdDecel * LREAL#2.0;
-IF stopDecel < LREAL#1000.0 THEN stopDecel := LREAL#1000.0; END_IF;
-
-cmdJerk := HMI_Param_Jerk;
-IF cmdJerk < LREAL#0.0 THEN cmdJerk := LREAL#0.0; END_IF;
+// Keep stopDecel safe even if HMI_Param_Decel is NaN/Inf or invalid so controlled stop still decelerates.
+stopDecel := LREAL#1000.0;
+IF CheckReal(HMI_Param_Decel) THEN
+    IF HMI_Param_Decel >= LREAL#1000.0 THEN
+        stopDecel := HMI_Param_Decel * LREAL#2.0;
+    END_IF;
+END_IF;
 
 // ---------------------------------------------------------------------------
-// 3. Controlled Stop (overrides active motion)
-//    W508 §3-141: MC_Stop does not execute while MC_Axis000.Status.ErrorStop
-//    is TRUE (use MC_ImmediateStop if overriding an error stop).
+// 3. Two-Path Controlled Stop (overrides active motion, W508 §3-139 to §3-152)
+//    - Normal path (NOT ErrorStop): MC_Stop decelerates smoothly.
+//    - ErrorStop path (ErrorStop TRUE): MC_ImmediateStop executes immediate stop
+//      because MC_Stop cannot execute while MC_Axis000.Status.ErrorStop is TRUE.
 // ---------------------------------------------------------------------------
 fbStop(
     Axis         := MC_Axis000,
-    Execute      := HMI_Cmd_Stop OR wd_trip OR HMI_Sts_EStop,
+    Execute      := (HMI_Cmd_Stop OR wd_trip OR HMI_Sts_EStop) AND NOT MC_Axis000.Status.ErrorStop,
     Deceleration := stopDecel,
     Jerk         := LREAL#0.0,
     BufferMode   := _eMC_BUFFER_MODE#_mcAborting
+);
+
+fbImmStop(
+    Axis    := MC_Axis000,
+    Execute := (HMI_Cmd_Stop OR wd_trip OR HMI_Sts_EStop) AND MC_Axis000.Status.ErrorStop
 );
 
 // ---------------------------------------------------------------------------
@@ -152,9 +187,9 @@ HM(
 // ---------------------------------------------------------------------------
 fbJog(
     Axis           := MC_Axis000,
-    PositiveEnable := HMI_Cmd_JogFwd AND NOT HMI_Cmd_JogRev AND pwr_Status AND cmdOk AND (MC_Axis000.Act.Pos < TRAVEL_LIMIT),
-    NegativeEnable := HMI_Cmd_JogRev AND NOT HMI_Cmd_JogFwd AND pwr_Status AND cmdOk AND (MC_Axis000.Act.Pos > -TRAVEL_LIMIT),
-    // Cap commanded velocity at MAX_VEL (13,107,200 pls/s = 3,000 RPM @ 262,144 pls/rev for R88M-K20030H-BS2)
+    PositiveEnable := HMI_Cmd_JogFwd AND NOT HMI_Cmd_JogRev AND pwr_Status AND cmdOk AND paramsValid AND (MC_Axis000.Act.Pos < TRAVEL_LIMIT),
+    NegativeEnable := HMI_Cmd_JogRev AND NOT HMI_Cmd_JogFwd AND pwr_Status AND cmdOk AND paramsValid AND (MC_Axis000.Act.Pos > -TRAVEL_LIMIT),
+    // Cap commanded velocity at MAX_VEL (numeric value unchanged pending Gate A2/A4 live unit verification)
     Velocity       := cmdVel,
     Acceleration   := cmdAccel,
     Deceleration   := cmdDecel
@@ -167,10 +202,10 @@ mvr(
     Axis           := MC_Axis000,
     // Only a rising edge on HMI_Cmd_MoveRel starts a move. Do NOT OR in Hm_D: it stays TRUE after homing
     // and would auto-start a relative move.
-    Execute        := rtMoveRel.Q AND pwr_Status AND cmdOk
+    Execute        := rtMoveRel.Q AND pwr_Status AND cmdOk AND paramsValid
                       AND (ABS(MC_Axis000.Act.Pos + HMI_Param_TargetPos) <= TRAVEL_LIMIT),
     Distance       := HMI_Param_TargetPos,
-    // Cap commanded velocity at MAX_VEL (13,107,200 pls/s = 3,000 RPM @ 262,144 pls/rev for R88M-K20030H-BS2)
+    // Cap commanded velocity at MAX_VEL (numeric value unchanged pending Gate A2/A4 live unit verification)
     Velocity       := cmdVel,
     Acceleration   := cmdAccel,
     Deceleration   := cmdDecel,
@@ -186,10 +221,10 @@ mvr(
 
 fbMoveAbs(
     Axis           := MC_Axis000,
-    Execute        := rtMoveAbs.Q AND pwr_Status AND cmdOk
+    Execute        := rtMoveAbs.Q AND pwr_Status AND cmdOk AND paramsValid
                       AND (ABS(HMI_Param_TargetPos) <= TRAVEL_LIMIT),
     Position       := HMI_Param_TargetPos,
-    // Cap commanded velocity at MAX_VEL (13,107,200 pls/s = 3,000 RPM @ 262,144 pls/rev for R88M-K20030H-BS2)
+    // Cap commanded velocity at MAX_VEL (numeric value unchanged pending Gate A2/A4 live unit verification)
     Velocity       := cmdVel,
     Acceleration   := cmdAccel,
     Deceleration   := cmdDecel,
@@ -272,11 +307,20 @@ END_IF;
 // ---------------------------------------------------------------------------
 // 9b. Optional Accurax G5 CoE SDO Parameter Writer (EC_CoESDOWrite)
 //     UNVERIFIED ON HARDWARE — requires SDO_Mailbox_GlobalVariables.tsv
-//     Shares sdoObj / HMI_SDO_NodeAdr / HMI_SDO_Index / HMI_SDO_SubIndex;
-//     interlocked with NOT HMI_SDO_ReadReq AND NOT fbCoERead.Busy.
+//     W502 note: EC_CoESDOWrite.Execute is rising-edge triggered and should
+//     remain TRUE while Busy is TRUE to complete Done/Error handshaking.
+//     Therefore NOT fbCoEWrite.Busy gates arming a NEW request (sdoWrArmed),
+//     while safety interlocks (NOT pwr_Status, NOT wd_trip, NOT HMI_Sts_EStop)
+//     and read exclusion always gate Execute immediately.
 // ---------------------------------------------------------------------------
+IF NOT HMI_SDO_WriteReq THEN
+    sdoWrArmed := FALSE;
+ELSIF NOT fbCoEWrite.Busy THEN
+    sdoWrArmed := NOT HMI_SDO_ReadReq AND NOT fbCoERead.Busy AND NOT pwr_Status AND NOT wd_trip AND NOT HMI_Sts_EStop;
+END_IF;
+
 fbCoEWrite(
-    Execute  := HMI_SDO_WriteReq AND NOT HMI_SDO_ReadReq AND NOT fbCoERead.Busy,
+    Execute  := sdoWrArmed AND NOT HMI_SDO_ReadReq AND NOT fbCoERead.Busy AND NOT pwr_Status AND NOT wd_trip AND NOT HMI_Sts_EStop,
     NodeAdr  := HMI_SDO_NodeAdr,
     SdoObj   := sdoObj,
     WriteDat := sdoWrBuf,

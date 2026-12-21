@@ -64,13 +64,13 @@ Keep motion-control and simulation work on a non-release feature branch until th
 
 ##### T2a — PLC ST, TSV, ladder guide, and checklist safety
 
-- [ ] Implement the two-path stop behavior in `sysmac_plc/HMI_Interface.st`:
-  - [ ] Clear motion state and `HMI_SDO_WriteReq` on `wd_trip OR HMI_Sts_EStop`.
-  - [ ] Execute `MC_Stop` during normal deceleration when `MC_Axis000.Status.ErrorStop` is false.
-  - [ ] Execute `MC_ImmediateStop` when `MC_Axis000.Status.ErrorStop` is true.
-- [ ] Interlock `fbCoEWrite.Execute` against servo power, watchdog trip, E-Stop, read/write conflicts, and write busy state.
-- [ ] Apply `CheckReal` or equivalent finite-value checks before arithmetic or `MIN/MAX` handling for velocity, acceleration, deceleration, jerk, and target position.
-- [ ] Refuse motion commands for `NaN`, `±Inf`, or out-of-approved-range parameters; do not silently substitute fallback values.
+- [x] Implement the two-path stop behavior in `sysmac_plc/HMI_Interface.st`:
+  - [x] Clear motion state (`startpg` included) and `HMI_SDO_WriteReq` on `wd_trip OR HMI_Sts_EStop`.
+  - [x] Execute `MC_Stop` during normal deceleration when `MC_Axis000.Status.ErrorStop` is false.
+  - [x] Execute `MC_ImmediateStop` when `MC_Axis000.Status.ErrorStop` is true.
+- [x] Interlock `fbCoEWrite.Execute` against servo power, watchdog trip, E-Stop, read/write conflicts, and write busy state (`sdoWrArmed` gates new request arming while preserving W502 `Execute` edge semantics).
+- [x] Apply `CheckReal` or equivalent finite-value checks before arithmetic or `MIN/MAX` handling for velocity, acceleration, deceleration, jerk, and target position.
+- [x] Refuse motion commands for `NaN`, `±Inf`, or out-of-approved-range parameters; do not silently substitute fallback values (only `stopDecel` keeps a safe non-zero floor for `fbStop`).
 - [ ] Fix TSV defaults: initialize `HMI_Sts_PLCRun` / `HMI_Sts_ECATOk` to `FALSE`, and fix the `500.0 pls/s²` (20-second coasting stop) default.
 - [ ] Fix `sysmac_plc/Section0_Ladder_Guide.md`: clear `startpg := FALSE` on trip, add `[/ wd_trip]` on Rung 2, remove `[/ pwr_homed]` on Rung 4, and replace `_EC_ErrFlag`.
 - [ ] Move Section 6a ahead of Section 6 in `sysmac_plc/Commissioning_Checklist.md`.

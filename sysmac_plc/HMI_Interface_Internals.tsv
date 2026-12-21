@@ -1,7 +1,8 @@
 Name	Data Type	Initial Value	Retain	Constant	Comment
 pwr1	MC_Power		FALSE	FALSE	Servo power FB
 fbReset	MC_Reset		FALSE	FALSE	Fault reset FB
-fbStop	MC_Stop		FALSE	FALSE	Controlled stop FB
+fbStop	MC_Stop		FALSE	FALSE	Controlled stop FB (normal path)
+fbImmStop	MC_ImmediateStop		FALSE	FALSE	Immediate stop FB (ErrorStop override path)
 HM	MC_Home		FALSE	FALSE	Homing FB
 fbJog	MC_MoveJog		FALSE	FALSE	Manual jog FB
 mvr	MC_MoveRelative		FALSE	FALSE	Relative move FB
@@ -12,6 +13,8 @@ wd_changed	BOOL	FALSE	FALSE	FALSE	TRUE when HMI_Heartbeat changed this scan
 wd_armed	BOOL	FALSE	FALSE	FALSE	Latched on first HMI_Heartbeat change
 wd_trip	BOOL	FALSE	FALSE	FALSE	TRUE when watchdog timed out
 cmdOk	BOOL	FALSE	FALSE	FALSE	Motion permissive (not wd_trip, stop, or E-Stop)
+paramsValid	BOOL	FALSE	FALSE	FALSE	TRUE when all HMI_Param_* pass CheckReal and range checks
+sdoWrArmed	BOOL	FALSE	FALSE	FALSE	Latched SDO write request armed when fbCoEWrite is not busy
 cmdVel	LREAL	0.0	FALSE	FALSE	Clamped target velocity (pls/s)
 cmdAccel	LREAL	0.0	FALSE	FALSE	Clamped acceleration (pls/s^2)
 cmdDecel	LREAL	0.0	FALSE	FALSE	Clamped deceleration (pls/s^2)
@@ -37,6 +40,6 @@ fbCoEWrite	EC_CoESDOWrite		FALSE	FALSE	EtherCAT CoE SDO writer FB
 sdoObj	_sSDO_ACCESS		FALSE	FALSE	CoE SDO target object descriptor
 sdoBuf	DINT	0	FALSE	FALSE	CoE SDO read buffer
 sdoWrBuf	DINT	0	FALSE	FALSE	CoE SDO write buffer
-TRAVEL_LIMIT	LREAL	131072000.0	FALSE	TRUE	Software travel limit (+/- pls = +/-500 rev @ 262,144 pls/rev)
-MAX_VEL	LREAL	13107200.0	FALSE	TRUE	Max velocity (pls/s = 3,000 RPM @ 262,144 pls/rev 20-bit encoder)
+TRAVEL_LIMIT	LREAL	131072000.0	FALSE	TRUE	Software travel limit (1,048,576 counts/rev = 262,144 A/B cycles/rev x 4; numeric value pending Gate A2)
+MAX_VEL	LREAL	13107200.0	FALSE	TRUE	Max velocity (1,048,576 counts/rev = 262,144 A/B cycles/rev x 4; numeric value pending Gate A2/A4)
 WD_TIMEOUT	TIME	T#1s	FALSE	TRUE	HMI heartbeat watchdog timeout
