@@ -140,6 +140,7 @@ class VarTable:
     text: str
     bom: bool
     vars: list[Var]
+    pou_name: str = ""  # resolved from .oem (<Entity type="Program" name="...">)
 
 
 def _parse_vars(text: str) -> list[Var]:
@@ -195,8 +196,35 @@ class Project:
             raise Smc2Error(f"{path} is not a valid .smc2 (zip) archive: {exc}") from exc
         self.edited: dict[str, bytes] = {}
 
-    # -- variable tables -------------------------------------------------
+    # -- .oem & variable tables ------------------------------------------
+    def _oem_var_table_to_pou(self) -> dict[str, str]:
+        """Map child ``<Entity type="Variables" id="...">`` UUIDs (lowercase) to Program names."""
+        mapping: dict[str, str] = {}
+        for info in self.infos:
+            if not info.filename.lower().endswith(".oem"):
+                continue
+            raw = self.edited.get(info.filename, self.data[info.filename])
+            try:
+                root = _safe_xml_fromstring(raw)
+            except ET.ParseError:
+                continue
+            for ent in root.iter("Entity"):
+                if ent.attrib.get("type") != "Program":
+                    continue
+                prog_name = ent.attrib.get("name", "").strip()
+                if not prog_name:
+                    continue
+                for child in ent.iter("Entity"):
+                    if child is ent:
+                        continue
+                    if child.attrib.get("type") == "Variables":
+                        vid = child.attrib.get("id", "").strip().lower()
+                        if vid:
+                            mapping[vid] = prog_name
+        return mapping
+
     def tables(self) -> list[VarTable]:
+        id_to_pou = self._oem_var_table_to_pou()
         tables: list[VarTable] = []
         for info in self.infos:
             name = info.filename
@@ -214,7 +242,10 @@ class Project:
             group = m.group(1)
             if group not in ("VAR_GLOBAL", "VAR"):
                 continue
-            tables.append(VarTable(name, group, group == "VAR_GLOBAL", text, bom, _parse_vars(text)))
+            is_global = group == "VAR_GLOBAL"
+            stem = Path(name).stem.lower()
+            pou_name = "" if is_global else id_to_pou.get(stem, "")
+            tables.append(VarTable(name, group, is_global, text, bom, _parse_vars(text), pou_name=pou_name))
         return tables
 
     def global_table(self) -> VarTable:
@@ -225,6 +256,24 @@ class Project:
 
     def local_tables(self) -> list[VarTable]:
         return [t for t in self.tables() if not t.is_global]
+
+    def pou_var_table(self, pou_name: str) -> VarTable:
+        """Resolve a POU local variable table by Program name from ``.oem`` (with stem fallback)."""
+        target = pou_name.strip().lower()
+        ltables = self.local_tables()
+        if not ltables:
+            raise Smc2Error("No POU local variable table found in archive.")
+        for tbl in ltables:
+            if tbl.pou_name and tbl.pou_name.lower() == target:
+                return tbl
+        # Graceful fallback when .oem is absent (or user supplies the entry filename stem).
+        for tbl in ltables:
+            if Path(tbl.entry).stem.lower() == target:
+                return tbl
+        available = [t.pou_name or Path(t.entry).stem for t in ltables]
+        raise Smc2Error(
+            f"POU variable table for '{pou_name}' not found. Available: {', '.join(available)}."
+        )
 
     def _store(self, table: VarTable, text: str) -> None:
         try:
@@ -1698,11 +1747,49 @@ def parse_slwd_variables(text: str) -> list[dict[str, str]]:
     return out
 
 
-def patch_slwd_variables(text: str, group_name: str, vars_to_add: list[dict[str, str]]) -> str:
-    """Append missing variables into ``+GN=<group_name>`` of an ``[SLWD version=1.0]`` file."""
+def patch_slwd_variables(
+    text: str,
+    group_name: str,
+    vars_to_add: list[dict[str, str]],
+    *,
+    update: bool = False,
+) -> str:
+    """Append (or update when ``update=True``) variables in ``+GN=<group_name>`` of an ``[SLWD version=1.0]`` file."""
     existing = {v["Name"].lower() for v in parse_slwd_variables(text)}
     lines = text.splitlines()
     nl = "\r\n" if "\r\n" in text else "\n"
+
+    def _format_slwd_row(row: dict[str, str]) -> str:
+        name = row["Name"]
+        dtype = row["Data Type"]
+        init = row.get("Initial Value", "")
+        pub = row.get("Network Publish", "NoPublication")
+        comment = row.get("Comment", "")
+        return f"{name}\t{dtype}\t{init}\t\tFALSE\tFALSE\t{pub}\t{comment}"
+
+    rows_by_lower = {r["Name"].lower(): r for r in vars_to_add}
+    if update:
+        current_group = ""
+        for idx, ln in enumerate(lines):
+            if ln.startswith("+GN="):
+                current_group = ln[4:].split("\t", 1)[0].strip()
+                continue
+            if not ln or ln.startswith(("[", "_", "+", ";")):
+                continue
+            if current_group != group_name:
+                continue
+            cols = ln.split("\t")
+            key = cols[0].strip().lower()
+            if key in rows_by_lower:
+                row = rows_by_lower[key]
+                while len(cols) < 8:
+                    cols.append("")
+                cols[0] = row["Name"]
+                cols[1] = row["Data Type"]
+                cols[2] = row.get("Initial Value", "")
+                cols[6] = row.get("Network Publish", "NoPublication")
+                cols[7] = row.get("Comment", "")
+                lines[idx] = "\t".join(cols)
 
     new_lines: list[str] = []
     for row in vars_to_add:
@@ -1710,14 +1797,10 @@ def patch_slwd_variables(text: str, group_name: str, vars_to_add: list[dict[str,
         if name.lower() in existing:
             continue
         existing.add(name.lower())
-        dtype = row["Data Type"]
-        init = row.get("Initial Value", "")
-        pub = row.get("Network Publish", "NoPublication")
-        comment = row.get("Comment", "")
-        new_lines.append(f"{name}\t{dtype}\t{init}\t\tFALSE\tFALSE\t{pub}\t{comment}")
+        new_lines.append(_format_slwd_row(row))
 
     if not new_lines:
-        return text
+        return nl.join(lines) + nl if update else text
 
     target_hdr = f"+GN={group_name}"
     insert_idx: int | None = None
@@ -1739,6 +1822,35 @@ def patch_slwd_variables(text: str, group_name: str, vars_to_add: list[dict[str,
     else:
         lines = lines[:insert_idx] + new_lines + lines[insert_idx:]
     return nl.join(lines) + nl
+
+
+def remove_slwd_variables(
+    text: str,
+    group_name: str,
+    names_to_remove: set[str],
+) -> tuple[str, list[str]]:
+    """Remove matching variables from ``+GN=<group_name>`` of an ``[SLWD version=1.0]`` file."""
+    wanted = {n.lower() for n in names_to_remove}
+    lines = text.splitlines()
+    nl = "\r\n" if "\r\n" in text else "\n"
+    current_group = ""
+    kept: list[str] = []
+    removed: list[str] = []
+    for ln in lines:
+        if ln.startswith("+GN="):
+            current_group = ln[4:].split("\t", 1)[0].strip()
+            kept.append(ln)
+            continue
+        if current_group == group_name and ln and not ln.startswith(("[", "_", "+", ";")):
+            cols = ln.split("\t")
+            var_name = cols[0].strip()
+            if var_name.lower() in wanted:
+                removed.append(var_name)
+                continue
+        kept.append(ln)
+    if not removed:
+        return text, removed
+    return nl.join(kept) + nl, removed
 
 
 def _update_section_mc_mcr(proj: Project, *, using_mc_mcr: bool = False) -> list[str]:
@@ -3070,6 +3182,458 @@ def _finish(proj: Project, args: argparse.Namespace, log: list[str]) -> int:
     return 0
 
 
+def _is_valid_ident(name: str) -> bool:
+    return bool(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name))
+
+
+def _is_local_supported_type(dtype: str) -> bool:
+    return _is_supported_type(dtype) or bool(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(?:\[\d+\])?", dtype))
+
+
+def _new_local_element(
+    name: str,
+    dtype: str,
+    initial: str = "",
+    comment: str = "",
+    *,
+    template: str | None = None,
+    var_id: str | None = None,
+) -> str:
+    new_id = var_id or str(uuid.uuid4())
+    if template:
+        return _set_attrs(
+            template,
+            DataTypeName=dtype,
+            Name=name,
+            Address="",
+            Length="",
+            Retained="false",
+            InitialValue=initial,
+            Comment=comment,
+            NetworkPublication="NoPublication",
+            IsReadOnlyNetwork="false",
+            Edge="NoEdge",
+            Id=new_id,
+            Order="",
+            IsControllerVariable="false",
+            IsReadOnly="false",
+            IsConstant="false",
+            Group="VAR",
+            IsAddedInOnlineEdit="false",
+            InitialValueArrayLength="",
+        )
+    return (
+        f'<Variable DataTypeName="{_attr(dtype)}" Name="{_attr(name)}" Address="" Length="" '
+        f'Retained="false" InitialValue="{_attr(initial)}" Comment="{_attr(comment)}" '
+        f'NetworkPublication="NoPublication" IsReadOnlyNetwork="false" Edge="NoEdge" '
+        f'Id="{new_id}" Order="" IsControllerVariable="false" IsReadOnly="false" '
+        f'IsConstant="false" Group="VAR" IsAddedInOnlineEdit="false" '
+        f'InitialValueArrayLength="" />'
+    )
+
+
+def _resolve_pou_table(proj: Project, pou: str | None) -> VarTable:
+    ltables = proj.local_tables()
+    if not ltables:
+        raise Smc2Error("No POU local variable table found in archive.")
+    if pou:
+        return proj.pou_var_table(pou)
+    if len(ltables) == 1:
+        return ltables[0]
+    available = [t.pou_name or Path(t.entry).stem for t in ltables]
+    raise Smc2Error(
+        f"--pou is required when more than one POU variable table exists. Available: {', '.join(available)}."
+    )
+
+
+def _slwd_var_tables(proj: Project) -> list[dict[str, Any]]:
+    id_to_pou = proj._oem_var_table_to_pou()
+    out: list[dict[str, Any]] = []
+    for info in proj.infos:
+        raw = proj.edited.get(info.filename, proj.data[info.filename])
+        bom = raw.startswith(b"\xef\xbb\xbf")
+        txt = raw.decode("utf-8-sig", errors="ignore")
+        if not is_slwd_text(txt) or "_EN=Variables" not in txt:
+            continue
+        is_global = "+GN=VAR_GLOBAL" in txt
+        stem = Path(info.filename).stem.lower()
+        pou_name = "" if is_global else id_to_pou.get(stem, "")
+        out.append({"entry": info.filename, "text": txt, "bom": bom, "is_global": is_global, "pou_name": pou_name})
+    return out
+
+
+def _resolve_slwd_table(proj: Project, scope: str, pou: str | None) -> dict[str, Any]:
+    tables = _slwd_var_tables(proj)
+    if scope == "global":
+        found = [t for t in tables if t["is_global"]]
+        if len(found) != 1:
+            raise Smc2Error(f"Expected exactly one global variable table, found {len(found)}.")
+        return found[0]
+    ltables = [t for t in tables if not t["is_global"]]
+    if not ltables:
+        raise Smc2Error("No POU local [SLWD] variable table found in archive.")
+    if pou:
+        target = pou.strip().lower()
+        for tbl in ltables:
+            if tbl["pou_name"] and tbl["pou_name"].lower() == target:
+                return tbl
+        for tbl in ltables:
+            if Path(tbl["entry"]).stem.lower() == target:
+                return tbl
+        available = [t["pou_name"] or Path(t["entry"]).stem for t in ltables]
+        raise Smc2Error(
+            f"POU variable table for '{pou}' not found. Available: {', '.join(available)}."
+        )
+    if len(ltables) == 1:
+        return ltables[0]
+    available = [t["pou_name"] or Path(t["entry"]).stem for t in ltables]
+    raise Smc2Error(
+        f"--pou is required when more than one POU variable table exists. Available: {', '.join(available)}."
+    )
+
+
+def _store_slwd(proj: Project, entry: str, text: str, bom: bool) -> None:
+    proj.edited[entry] = (b"\xef\xbb\xbf" if bom else b"") + text.encode("utf-8")
+
+
+def _insert_xml_var_into_group(text: str, group_name: str, elem: str, existing_in_group: list[Var], entry: str) -> str:
+    nl = "\r\r\n" if "\r\r\n" in text else ("\r\n" if "\r\n" in text else "\n")
+    group_re = re.compile(
+        rf'(<VariableGroup\b[^>]*\bName="{re.escape(group_name)}"[^>]*?)(/>|>.*?</VariableGroup>)',
+        re.DOTALL,
+    )
+    m = group_re.search(text)
+    if m:
+        if m.group(2) == "/>":
+            sep = f"{nl}    "
+            replacement = f"{m.group(1)}>{sep}{elem}{nl}  </VariableGroup>"
+            return text[: m.start()] + replacement + text[m.end():]
+        if existing_in_group:
+            last_v = existing_in_group[-1]
+            sep = _separator(text, last_v)
+            insert_at = last_v.span[1]
+            return text[:insert_at] + sep + elem + text[insert_at:]
+        close_idx = text.rfind("</VariableGroup>", m.start(), m.end())
+        sep = f"{nl}    "
+        return text[:close_idx] + sep + elem + nl + "  " + text[close_idx:]
+
+    if group_name == "VAR_EXTERNAL":
+        data_close = text.rfind("</data>")
+        if data_close == -1:
+            raise Smc2Error(f"Malformed local variable XML (missing </data>) in {entry}")
+        sep = f"{nl}    "
+        block = (
+            f'  <VariableGroup Name="VAR_EXTERNAL" Attribute="External" ViewType="ExternalGroup">{sep}'
+            f"{elem}{nl}  </VariableGroup>{nl}"
+        )
+        return text[:data_close] + block + text[data_close:]
+    raise Smc2Error(f'No <VariableGroup Name="{group_name}"> found in {entry}')
+
+
+def op_add_var(
+    proj: Project,
+    name: str,
+    dtype: str,
+    *,
+    scope: str = "global",
+    pou: str | None = None,
+    initial: str = "",
+    comment: str = "",
+    publish: bool = False,
+    publish_value: str = DEFAULT_PUBLISH_VALUE,
+    update: bool = False,
+) -> list[str]:
+    """Add (or update with ``update=True``) a single variable in XML or ``[SLWD]`` tables."""
+    if scope not in ("global", "external", "local"):
+        raise Smc2Error(f"Invalid scope '{scope}' (expected global, external, or local).")
+    if not _is_valid_ident(name):
+        raise Smc2Error(f"Invalid variable name '{name}'.")
+    if publish and scope != "global":
+        raise Smc2Error("--publish is only valid with --scope global.")
+    if scope in ("global", "external"):
+        if not _is_supported_type(dtype):
+            raise Smc2Error(f"{name}: only elementary or STRING[N] types are supported for {scope}, got {dtype}.")
+    else:
+        if not _is_local_supported_type(dtype):
+            raise Smc2Error(f"{name}: unsupported local data type '{dtype}'.")
+
+    pub = publish_value if (scope == "global" and publish) else "NoPublication"
+    target_group = "VAR_GLOBAL" if scope == "global" else ("VAR_EXTERNAL" if scope == "external" else "VAR")
+    eff_initial = "" if scope == "external" else initial
+
+    has_xml_tables = bool(proj.tables())
+    if not has_xml_tables:
+        slwd = _resolve_slwd_table(proj, scope, pou)
+        existing_rows = parse_slwd_variables(slwd["text"])
+        key = name.lower()
+        match_row = next((r for r in existing_rows if r["Name"].lower() == key), None)
+        if match_row is not None:
+            if match_row["Group"] != target_group:
+                raise Smc2Error(
+                    f"{name} already exists in group {match_row['Group']} of {Path(slwd['entry']).name}."
+                )
+            if not update:
+                raise Smc2Error(f"{name} already exists in {target_group} (pass --update to modify it).")
+            if name.startswith("_"):
+                raise Smc2Error(f"{name} is a system variable and cannot be modified.")
+        row = {
+            "Name": name,
+            "Data Type": dtype,
+            "Initial Value": eff_initial,
+            "Network Publish": pub,
+            "Comment": comment,
+        }
+        patched = patch_slwd_variables(slwd["text"], target_group, [row], update=update)
+        _store_slwd(proj, slwd["entry"], patched, slwd["bom"])
+        action = "updated" if match_row is not None else "added"
+        target_label = slwd["pou_name"] or Path(slwd["entry"]).name
+        return [f"{action} {scope} SLWD var {name} ({dtype}, {pub}) in {target_label}"]
+
+    used_ids = _collect_existing_ids(proj)
+    table = proj.global_table() if scope == "global" else _resolve_pou_table(proj, pou)
+    text = table.text
+    key = name.lower()
+    existing = next((v for v in table.vars if v.name.lower() == key), None)
+    label = table.pou_name or Path(table.entry).name
+
+    if existing is not None:
+        if scope != "global" and existing.group != target_group:
+            raise Smc2Error(f"{name} already exists in {existing.group} of {label}.")
+        if existing.is_system:
+            raise Smc2Error(f"{existing.name} is a system variable and cannot be modified.")
+        if not update:
+            raise Smc2Error(f"{name} already exists in {target_group} of {label} (pass --update to modify it).")
+        elem = text[existing.span[0]: existing.span[1]]
+        changes: dict[str, str] = {
+            "DataTypeName": dtype,
+            "InitialValue": eff_initial,
+            "Comment": comment,
+        }
+        if scope == "global":
+            changes["NetworkPublication"] = pub
+        new_elem = _set_attrs(elem, **changes)
+        text = text[: existing.span[0]] + new_elem + text[existing.span[1]:]
+        proj._store(table, text)
+        return [f"updated {scope} {existing.name} ({dtype}, {pub}) in {label}"]
+
+    in_group = [v for v in table.vars if v.group == target_group]
+    template = text[in_group[-1].span[0]: in_group[-1].span[1]] if in_group else (
+        text[table.vars[-1].span[0]: table.vars[-1].span[1]] if table.vars else None
+    )
+    new_id = _fresh_uuid(used_ids)
+    if scope == "global":
+        new_elem = _new_global_element(
+            name, dtype, eff_initial, comment, pub, template=template, var_id=new_id
+        )
+    elif scope == "external":
+        new_elem = _new_external_element(name, dtype, comment, template=template, var_id=new_id)
+    else:
+        new_elem = _new_local_element(name, dtype, eff_initial, comment, template=template, var_id=new_id)
+
+    text = _insert_xml_var_into_group(text, target_group, new_elem, in_group, table.entry)
+    proj._store(table, text)
+    return [f"added {scope} {name} ({dtype}, {pub}) in {label}"]
+
+
+def _find_var_references(proj: Project, names_lower: set[str]) -> dict[str, list[str]]:
+    """Scan LD ``<Variable>`` / FB instance names, NDJSON ladders, and ST ``<Text>`` tokens."""
+    refs: dict[str, list[str]] = {}
+
+    def _add(var_l: str, where: str) -> None:
+        if var_l in names_lower:
+            bucket = refs.setdefault(var_l, [])
+            if where not in bucket:
+                bucket.append(where)
+
+    def _collect_expr_tokens(expr: str, where: str) -> None:
+        for tok in re.findall(r"\b[A-Za-z_][A-Za-z0-9_]*\b", expr):
+            _add(tok.lower(), where)
+
+    for info in proj.infos:
+        low_name = info.filename.lower()
+        raw = proj.edited.get(info.filename, proj.data[info.filename])
+        short = Path(info.filename).name
+        if not low_name.endswith((".xml", ".txt", ".ld", ".st", ".json")):
+            continue
+        txt = raw.decode("utf-8-sig", errors="ignore")
+        stripped = txt.lstrip()
+
+        if "<LadderDiagram" in txt:
+            try:
+                root = _safe_xml_fromstring(raw)
+            except ET.ParseError:
+                continue
+            for el in root.findall(".//Variable"):
+                val = (el.text or "").strip()
+                if val:
+                    base = val.split(".", 1)[0].split("[", 1)[0].strip().lower()
+                    _add(base, f"LD:{short}")
+            for el in root.iter():
+                if el.tag == "DiagramElement" and el.attrib.get(
+                    "{http://www.w3.org/2001/XMLSchema-instance}type"
+                ) == "FunctionBlockElement":
+                    inst = (el.findtext("Name") or "").strip().lower()
+                    if inst:
+                        _add(inst, f"LD:{short}")
+            continue
+
+        if stripped.startswith('{"CMT"') or stripped.startswith('{"CLs"'):
+            try:
+                rungs = NdjsonLadderBuilder.parse_ndjson(txt)
+            except (Smc2Error, ValueError):
+                continue
+            for rung in rungs:
+                for cl in rung.get("CLs", []):
+                    for key in ("V", "I"):
+                        val = cl.get(key)
+                        if isinstance(val, str) and val.strip():
+                            base = val.split(".", 1)[0].split("[", 1)[0].strip().lower()
+                            _add(base, f"LD:{short}")
+                    for pin_key in ("IN", "OUT"):
+                        val = cl.get(pin_key)
+                        if isinstance(val, str) and val.strip():
+                            _collect_expr_tokens(val, f"LD:{short}")
+                        elif isinstance(val, list):
+                            for pin in val:
+                                if isinstance(pin, list) and len(pin) >= 3 and isinstance(pin[2], str):
+                                    _collect_expr_tokens(pin[2], f"LD:{short}")
+            continue
+
+        if "<StructuredText" in txt or "<Text>" in txt:
+            st_bodies: list[str] = []
+            try:
+                root = _safe_xml_fromstring(raw)
+                for el in root.iter():
+                    local_tag = el.tag.rsplit("}", 1)[-1]
+                    if local_tag == "Text" and el.text:
+                        st_bodies.append(el.text)
+            except ET.ParseError:
+                for m in re.finditer(r"<Text>(.*?)</Text>", txt, re.DOTALL):
+                    st_bodies.append(html.unescape(m.group(1)))
+            for body in st_bodies:
+                cleaned = re.sub(r"\(\*.*?\*\)", " ", body, flags=re.DOTALL)
+                cleaned = re.sub(r"//.*", " ", cleaned)
+                _collect_expr_tokens(cleaned, f"ST:{short}")
+
+    return refs
+
+
+def op_remove_var(
+    proj: Project,
+    names: list[str],
+    *,
+    scope: str = "global",
+    pou: str | None = None,
+    allow_referenced: bool = False,
+) -> list[str]:
+    """Remove one or more variables from XML or ``[SLWD]`` tables with safety checks."""
+    if scope not in ("global", "external", "local"):
+        raise Smc2Error(f"Invalid scope '{scope}' (expected global, external, or local).")
+    if not names:
+        raise Smc2Error("At least one variable name is required.")
+
+    for name in names:
+        if name.startswith("_"):
+            raise Smc2Error(f"Refusing to remove system variable '{name}'.")
+
+    target_group = "VAR_GLOBAL" if scope == "global" else ("VAR_EXTERNAL" if scope == "external" else "VAR")
+    wanted_lower = {n.lower() for n in names}
+
+    has_xml_tables = bool(proj.tables())
+    if not has_xml_tables:
+        slwd = _resolve_slwd_table(proj, scope, pou)
+        existing_in_group = {
+            r["Name"].lower(): r["Name"]
+            for r in parse_slwd_variables(slwd["text"])
+            if r["Group"] == target_group
+        }
+        missing = sorted(wanted_lower - set(existing_in_group))
+        if missing:
+            raise Smc2Error(
+                f"Not found in {target_group} of {Path(slwd['entry']).name}: " + ", ".join(missing)
+            )
+        if not allow_referenced:
+            refs = _find_var_references(proj, wanted_lower)
+            if refs:
+                details = "; ".join(f"{existing_in_group[k]} ({', '.join(v)})" for k, v in sorted(refs.items()))
+                raise Smc2Error(
+                    f"Refusing to remove referenced variable(s): {details} (pass --allow-referenced to override)."
+                )
+        new_text, removed = remove_slwd_variables(slwd["text"], target_group, wanted_lower)
+        _store_slwd(proj, slwd["entry"], new_text, slwd["bom"])
+        label = slwd["pou_name"] or Path(slwd["entry"]).name
+        return [f"removed {scope} SLWD var {n} from {label}" for n in removed]
+
+    table = proj.global_table() if scope == "global" else _resolve_pou_table(proj, pou)
+    label = table.pou_name or Path(table.entry).name
+    in_group = {v.name.lower(): v for v in table.vars if v.group == target_group}
+    missing = sorted(wanted_lower - set(in_group))
+    if missing:
+        raise Smc2Error(f"Not found in {target_group} of {label}: " + ", ".join(missing))
+
+    for key in sorted(wanted_lower):
+        var = in_group[key]
+        if var.is_system:
+            raise Smc2Error(f"Refusing to remove system variable '{var.name}'.")
+
+    if not allow_referenced:
+        refs = _find_var_references(proj, wanted_lower)
+        if refs:
+            details = "; ".join(f"{in_group[k].name} ({', '.join(v)})" for k, v in sorted(refs.items()))
+            raise Smc2Error(
+                f"Refusing to remove referenced variable(s): {details} (pass --allow-referenced to override)."
+            )
+
+    text = table.text
+    log: list[str] = []
+    targets = sorted((in_group[k] for k in wanted_lower), key=lambda v: -v.span[0])
+    for var in targets:
+        start, end = var.span
+        # Remove leading whitespace (line indentation/CRLF) belonging to this element when possible.
+        ws_start = start
+        while ws_start > 0 and text[ws_start - 1] in (" ", "\t", "\r", "\n"):
+            ws_start -= 1
+        text = text[:ws_start] + text[end:]
+        log.append(f"removed {scope} {var.name} from {label}")
+    proj._store(table, text)
+    return log
+
+
+def _cmd_add_var(args: argparse.Namespace) -> int:
+    proj = Project(Path(args.project))
+    return _finish(
+        proj,
+        args,
+        op_add_var(
+            proj,
+            args.name,
+            args.dtype,
+            scope=args.scope,
+            pou=args.pou,
+            initial=args.initial,
+            comment=args.comment,
+            publish=args.publish,
+            publish_value=args.publish_value,
+            update=args.update,
+        ),
+    )
+
+
+def _cmd_remove_var(args: argparse.Namespace) -> int:
+    proj = Project(Path(args.project))
+    return _finish(
+        proj,
+        args,
+        op_remove_var(
+            proj,
+            args.names,
+            scope=args.scope,
+            pou=args.pou,
+            allow_referenced=args.allow_referenced,
+        ),
+    )
+
+
 def _cmd_publish(args: argparse.Namespace) -> int:
     proj = Project(Path(args.project))
     return _finish(proj, args, op_publish(proj, args.names, args.publish_value))
@@ -3376,6 +3940,28 @@ def build_parser() -> argparse.ArgumentParser:
     add_edit_args(p)
     p.set_defaults(fn=_cmd_publish)
 
+    p = sub.add_parser("add-var")
+    p.add_argument("project")
+    p.add_argument("name")
+    p.add_argument("dtype")
+    p.add_argument("--scope", choices=["global", "external", "local"], default="global")
+    p.add_argument("--pou", default=None, help="target Program name (resolved from .oem)")
+    p.add_argument("--initial", default="", help="initial value")
+    p.add_argument("--comment", default="", help="variable comment")
+    p.add_argument("--publish", action="store_true", help="publish global variable (global scope only)")
+    p.add_argument("--update", action="store_true", help="update existing variable if present")
+    add_edit_args(p)
+    p.set_defaults(fn=_cmd_add_var)
+
+    p = sub.add_parser("remove-var")
+    p.add_argument("project")
+    p.add_argument("names", nargs="+")
+    p.add_argument("--scope", choices=["global", "external", "local"], default="global")
+    p.add_argument("--pou", default=None, help="target Program name (resolved from .oem)")
+    p.add_argument("--allow-referenced", action="store_true", help="allow removing variables referenced in LD/ST")
+    add_edit_args(p)
+    p.set_defaults(fn=_cmd_remove_var)
+
     p = sub.add_parser("sync")
     p.add_argument("project")
     p.add_argument("--tsv", required=True)
@@ -3470,7 +4056,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    if getattr(args, "output", None) is None and args.cmd in ("publish", "sync", "fix-section0", "build-ladder") and not args.dry_run:
+    if (
+        getattr(args, "output", None) is None
+        and args.cmd in ("publish", "sync", "fix-section0", "build-ladder", "add-var", "remove-var")
+        and not args.dry_run
+    ):
         print("error: -o/--output is required (the source file is never modified)", file=sys.stderr)
         return 2
     try:
