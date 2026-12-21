@@ -430,6 +430,59 @@ def _publication_xml(tsv_value: str, publish_value: str) -> str:
 # ---------------------------------------------------------------------------
 # operations
 # ---------------------------------------------------------------------------
+def op_unpublish(proj: Project, names: list[str]) -> list[str]:
+    """Set ``NetworkPublication="NoPublication"`` on named global variables (XML or ``[SLWD]``)."""
+    if not names:
+        raise Smc2Error("At least one variable name is required.")
+    for n in names:
+        if n.startswith("_"):
+            raise Smc2Error(f"Refusing to unpublish system variable '{n}'.")
+
+    wanted = {n.lower() for n in names}
+    if not proj.tables():
+        slwd = _resolve_slwd_table(proj, "global", None)
+        g_rows = {
+            r["Name"].lower(): r
+            for r in parse_slwd_variables(slwd["text"])
+            if r["Group"] == "VAR_GLOBAL"
+        }
+        missing = wanted - set(g_rows)
+        if missing:
+            raise Smc2Error("Not found in global variables: " + ", ".join(sorted(missing)))
+        updates = [
+            {
+                "Name": g_rows[k]["Name"],
+                "Data Type": g_rows[k]["Data Type"],
+                "Initial Value": g_rows[k].get("Initial Value", ""),
+                "Network Publish": "NoPublication",
+                "Comment": g_rows[k].get("Comment", ""),
+            }
+            for k in sorted(wanted)
+        ]
+        patched = patch_slwd_variables(slwd["text"], "VAR_GLOBAL", updates, update=True)
+        _store_slwd(proj, slwd["entry"], patched, slwd["bom"])
+        return [f"unpublished {g_rows[k]['Name']}" for k in sorted(wanted)]
+
+    table = proj.global_table()
+    text = table.text
+    log: list[str] = []
+    found: set[str] = set()
+    for var in reversed(table.vars):
+        if var.name.lower() in wanted:
+            if var.is_system:
+                raise Smc2Error(f"Refusing to unpublish system variable '{var.name}'.")
+            found.add(var.name.lower())
+            elem = text[var.span[0]: var.span[1]]
+            new = _set_attrs(elem, NetworkPublication="NoPublication")
+            text = text[: var.span[0]] + new + text[var.span[1]:]
+            log.append(f"unpublished {var.name}")
+    missing = wanted - found
+    if missing:
+        raise Smc2Error("Not found in global variables: " + ", ".join(sorted(missing)))
+    proj._store(table, text)
+    return log
+
+
 def op_publish(proj: Project, names: list[str], publish_value: str) -> list[str]:
     table = proj.global_table()
     text = table.text
@@ -635,6 +688,7 @@ def op_sync(
     publish_value: str,
     *,
     scope: str = "global",
+    pou: str | None = None,
 ) -> list[str]:
     if scope not in ("global", "external", "all"):
         raise Smc2Error(f"Invalid sync scope '{scope}' (expected global, external, or all).")
@@ -643,8 +697,9 @@ def op_sync(
     if scope in ("global", "all"):
         log.extend(_op_sync_global(proj, rows, publish_value))
     if scope in ("external", "all"):
+        local_entry = proj.pou_var_table(pou).entry if pou else None
         row_names = {r["Name"] for r in rows if r.get("Name")}
-        log.extend(_sync_var_external(proj, row_names))
+        log.extend(_sync_var_external(proj, row_names, local_entry=local_entry))
     return log
 
 
@@ -1806,7 +1861,7 @@ def patch_slwd_variables(
     insert_idx: int | None = None
     in_group = False
     for idx, ln in enumerate(lines):
-        if ln.startswith(target_hdr):
+        if ln.startswith("+GN=") and ln[4:].split("\t", 1)[0].strip() == group_name:
             in_group = True
             insert_idx = idx + 1
             continue
@@ -3154,7 +3209,13 @@ def _cmd_info(args: argparse.Namespace) -> int:
 
 def _cmd_list(args: argparse.Namespace) -> int:
     proj = Project(Path(args.project))
-    for t in proj.tables():
+    if getattr(args, "pou", None):
+        if args.scope == "global":
+            raise Smc2Error("--pou cannot be combined with --scope global.")
+        tables = [proj.pou_var_table(args.pou)]
+    else:
+        tables = proj.tables()
+    for t in tables:
         if args.scope and (args.scope == "global") != t.is_global:
             continue
         for v in t.vars:
@@ -3639,10 +3700,15 @@ def _cmd_publish(args: argparse.Namespace) -> int:
     return _finish(proj, args, op_publish(proj, args.names, args.publish_value))
 
 
+def _cmd_unpublish(args: argparse.Namespace) -> int:
+    proj = Project(Path(args.project))
+    return _finish(proj, args, op_unpublish(proj, args.names))
+
+
 def _cmd_sync(args: argparse.Namespace) -> int:
     proj = Project(Path(args.project))
     rows = read_tsv(Path(args.tsv))
-    return _finish(proj, args, op_sync(proj, rows, args.publish_value, scope=args.scope))
+    return _finish(proj, args, op_sync(proj, rows, args.publish_value, scope=args.scope, pou=args.pou))
 
 
 def _cmd_fix_section0(args: argparse.Namespace) -> int:
@@ -3930,6 +3996,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("list")
     p.add_argument("project")
     p.add_argument("--scope", choices=["global", "local"])
+    p.add_argument("--pou", default=None, help="filter local variables to a specific Program (from .oem)")
     p.add_argument("--published", action="store_true")
     p.add_argument("--all", action="store_true", help="include system variables")
     p.set_defaults(fn=_cmd_list)
@@ -3939,6 +4006,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("names", nargs="+")
     add_edit_args(p)
     p.set_defaults(fn=_cmd_publish)
+
+    p = sub.add_parser("unpublish")
+    p.add_argument("project")
+    p.add_argument("names", nargs="+")
+    add_edit_args(p)
+    p.set_defaults(fn=_cmd_unpublish)
 
     p = sub.add_parser("add-var")
     p.add_argument("project")
@@ -3969,8 +4042,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--scope",
         choices=["global", "external", "all"],
         default="global",
-        help="sync target: global (default), external (Program0 VAR_EXTERNAL), or all",
+        help="sync target: global (default), external (POU VAR_EXTERNAL), or all",
     )
+    p.add_argument("--pou", default=None, help="target Program name for external/all sync (from .oem)")
     add_edit_args(p)
     p.set_defaults(fn=_cmd_sync)
 
@@ -4058,7 +4132,15 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if (
         getattr(args, "output", None) is None
-        and args.cmd in ("publish", "sync", "fix-section0", "build-ladder", "add-var", "remove-var")
+        and args.cmd in (
+            "publish",
+            "unpublish",
+            "sync",
+            "fix-section0",
+            "build-ladder",
+            "add-var",
+            "remove-var",
+        )
         and not args.dry_run
     ):
         print("error: -o/--output is required (the source file is never modified)", file=sys.stderr)

@@ -57,16 +57,16 @@ Run any tool from the repository root with `.venv\Scripts\python.exe` (or `pytho
 | **Create `.smc2` from scratch** | **No** | Requires an existing Sysmac Studio baseline `.smc2`. |
 | **Global variables** | **Yes (add/update)** | `sync --scope global\|all` adds/updates globals from TSV; `build-ladder` ensures template globals exist. Supports both Sysmac v1.30 XML and v1.40+ `[SLWD]` variable tables (`patch_slwd_variables`). |
 | **`VAR_EXTERNAL` declarations** | **Yes (add/sync)** | `sync --scope external\|all` and `build-ladder` add matching `VAR_EXTERNAL` entries in `Program0`. |
-| **Local program variables** | **Yes (`build-ladder` only)** | `_ensure_local_vars()` adds template-required FB instances and internal locals (`VAR`) in `Program0`. No standalone CLI subcommand exists for arbitrary local variable edits. |
-| **Remove / delete variables** | **No** | No subcommand removes existing Global, External, or Local variables. |
-| **Network publishing** | **Yes** | `publish` and `sync` set `NetworkPublication` (default `PublicationOnly`, overridable via `--publish-value`). |
+| **Local program variables** | **Yes** | `add-var --scope local` adds/updates local variables (including FB types) in a POU resolved from `.oem` (`--pou`); `build-ladder` also adds template-required FB instances and internal locals (`VAR`). |
+| **Add / remove variables** | **Yes** | `add-var` adds or updates (`--update`) variables across `global`, `external`, and `local` scopes (XML + `[SLWD]`); `remove-var` removes variables while refusing system variables and LD/ST-referenced variables unless `--allow-referenced`. |
+| **Network publishing** | **Yes** | `publish` and `sync` set `NetworkPublication` (default `PublicationOnly`, overridable via `--publish-value`); `unpublish` resets named globals to `NoPublication`. |
 | **Ladder (`LD`) generation & repair** | **Yes** | `build-ladder` replaces a Ladder section using `xml` (v1.30) or `ndjson` (v1.40+) with templates `3wire`, `servo`, `3wire-servo`, and `3servo-sequence`; `fix-section0` surgically repairs Rung 4 `HM.Done` coil (`HMI_Cmd_MoveRel` → `Hm_D`) and Rung 5 `MC_MoveRelative` swapped `Busy`/`Active` pins (`mv_Actv` ↔ `mv_Bsy`). |
 | **Structured Text (`ST`) generation / editing** | **No** | Does not create, parse, or edit ST POU bodies (see [`docs/SMC2_ST_AGENT_GUIDE.md`](../docs/SMC2_ST_AGENT_GUIDE.md) for ST adaptation). |
 | **Catalog, audit & verification** | **Yes** | `info`, `list`, `catalog`, `verify` (1-arg structural check vs. 2-arg archive diff), `audit`, and `gen-multiaxis` (TSV generation). |
 
 ## `smc2_tool.py` CLI Reference
 
-### Shared Edit Flags (`publish`, `sync`, `fix-section0`, `build-ladder`)
+### Shared Edit Flags (`publish`, `unpublish`, `add-var`, `remove-var`, `sync`, `fix-section0`, `build-ladder`)
 - `-o`, `--output`: New `.smc2` output path (required unless `--dry-run`; source archive is never modified in place).
 - `--force`: Overwrite the output file if it already exists.
 - `--dry-run`: Preview changes without writing an output archive.
@@ -74,15 +74,21 @@ Run any tool from the repository root with `.venv\Scripts\python.exe` (or `pytho
 
 ### Subcommands
 - `info <project>` — Summarize ZIP entry count and `[GLOBAL]` / `[POU-LOCAL]` variable tables.
-- `list <project>` — List variables (`--scope {global,local}`, `--published`, `--all` to include `_`-prefixed system variables).
+- `list <project>` — List variables (`--scope {global,local}`, `--pou <name>` to filter local variables to a Program from `.oem`, `--published`, `--all` to include `_`-prefixed system variables).
 - `publish <project> <names...>` — Promote named global variables to `PublicationOnly` (+ shared edit flags).
-- `sync <project>` — Sync globals/externals from TSV (`--tsv <path>` required, `--scope {global,external,all}` default `global`, + shared edit flags).
+- `unpublish <project> <names...>` — Reset named global variables to `NoPublication` (XML + `[SLWD]`, refusing system variables, + shared edit flags).
+- `add-var <project> <name> <dtype>` — Add or update (`--update`) a variable (`--scope {global,external,local}` default `global`, `--pou <name>`, `--initial`, `--comment`, `--publish` for global only, + shared edit flags).
+- `remove-var <project> <names...>` — Remove variables (`--scope {global,external,local}` default `global`, `--pou <name>`, `--allow-referenced`, + shared edit flags; refuses system variables and LD/ST-referenced variables by default).
+- `sync <project>` — Sync globals/externals from TSV (`--tsv <path>` required, `--scope {global,external,all}` default `global`, `--pou <name>` for external/all, + shared edit flags).
 - `verify <project> [other]` — Verify ZIP/XML/NDJSON integrity and check for duplicate/shadowed globals; with `[other]`, also print line-by-line archive diff (`+`/`-`/`~`).
 - `catalog [directory]` — Group versioned `.smc2` samples (default: `SMC2 samples`, `--latest-only`, `--verify`, `--audit`, `--json`).
 - `audit <project>` — Run offline pre-transfer safety & readiness checks (`--motor` default `R88M-K20030H-BS2`, `--profile {auto, Standard (HMI_*), Test Ladder (Section0), 3-Servo Sequence}` default `auto`).
 - `fix-section0 <project>` — Surgically patch `Section0` `<LadderDiagram>` XML (`Rung 4` `HM.Done` coil `HMI_Cmd_MoveRel` → `Hm_D`, `Rung 5` `MC_MoveRelative` swapped `Busy`/`Active` pins `mv_Actv` ↔ `mv_Bsy`, + shared edit flags).
 - `build-ladder <project>` — Generate pure-Ladder section and sync tables (`--template {3wire,servo,3wire-servo,3servo-sequence}` default `3wire-servo`, `--axis` default `MC_Axis000`, `--max-rpm` default `3000.0`, `--pulses-per-rev` default `1048576.0`, `--ramp-seconds` default `10.0`, `--backend {auto,xml,ndjson}` default `auto`, `--parallel-latch` for OR seal-in branch instead of Set/Reset coils, + shared edit flags).
 - `gen-multiaxis` — Generate multi-axis Sysmac Global Variables TSV (`--axes` default `3`, `--profile {Standard (HMI_*), Test Ladder (Section0)}` default `Standard (HMI_*)`, `--no-sdo`, `-o` / `--output` default stdout, `--force`).
+
+### `F7`-Verified Baselines
+- `SMC2 samples/SoftHMI_3Servo_Seq_F7_Test.smc2`, `SMC2 samples/SoftHMI_3Wire_Servo_F7_Test.smc2`, and `SMC2 samples/SoftHMI_NJ301_G5_ST_SDO_F7_Test_v2.smc2` (`0 Errors` in Sysmac Studio `F7`); use `catalog "SMC2 samples" --latest-only` to inspect older sample families.
 
 ### Exit Codes
 - `0` — Success (`verify` found 0 problems; `audit` had 0 `FAIL` checks, though `WARN` checks may be present).

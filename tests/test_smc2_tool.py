@@ -807,3 +807,247 @@ def test_t2b_audit_project_multi_drive_pairing(tmp_path: Path, monkeypatch: pyte
     assert "R88D-KN99H-UNKNOWN" in rows["Motor-Drive Pairing"]["detail"]
 
 
+def test_s1_oem_pou_resolution_and_scoping(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    sample = Path(__file__).resolve().parent.parent / "SMC2 samples" / "SoftHMI_NJ301_G5_ST_SDO_F7_Test_v2.smc2"
+    if not sample.is_file():
+        pytest.skip("SoftHMI_NJ301_G5_ST_SDO_F7_Test_v2.smc2 not present")
+
+    proj = st.Project(sample)
+    ltables = proj.local_tables()
+    pou_names = {t.pou_name for t in ltables}
+    assert {"Program0", "Program1"} <= pou_names
+
+    t_p0 = proj.pou_var_table("Program0")
+    t_p1 = proj.pou_var_table("program1")
+    assert t_p0.pou_name == "Program0"
+    assert t_p1.pou_name == "Program1"
+    assert t_p0.entry != t_p1.entry
+
+    # Missing --pou raises when >1 POU table exists
+    with pytest.raises(st.Smc2Error, match="--pou is required"):
+        st.op_add_var(proj, "S1_TestVar", "BOOL", scope="local")
+
+    # list --scope local --pou filters to the requested Program only
+    rc = st.main(["list", str(sample), "--scope", "local", "--pou", "Program1"])
+    assert rc == 0
+    out_p1 = capsys.readouterr().out
+    assert "fbImmStop" in out_p1
+    assert "sdoWrArmed" in out_p1
+
+    rc0 = st.main(["list", str(sample), "--scope", "local", "--pou", "Program0"])
+    assert rc0 == 0
+    out_p0 = capsys.readouterr().out
+    assert "fbImmStop" not in out_p0
+    assert "sdoWrArmed" not in out_p0
+
+    # sync --scope external --pou Program1 targets Program1
+    tsv = tmp_path / "sync_ext.tsv"
+    tsv.write_text(
+        "Name\tData Type\tInitial Value\tNetwork Publish\tComment\n"
+        "S1_SyncGlobal\tBOOL\tFALSE\tPublish Only\tsync test\n",
+        encoding="utf-8",
+    )
+    out_add = tmp_path / "with_global.smc2"
+    assert st.main(["add-var", str(sample), "S1_SyncGlobal", "BOOL", "--publish", "-o", str(out_add)]) == 0
+    out_sync = tmp_path / "synced_p1.smc2"
+    assert (
+        st.main(["sync", str(out_add), "--tsv", str(tsv), "--scope", "external", "--pou", "Program1", "-o", str(out_sync)])
+        == 0
+    )
+    p_synced = st.Project(out_sync)
+    p1_ext = {v.name for v in p_synced.pou_var_table("Program1").vars if v.group == "VAR_EXTERNAL"}
+    assert "S1_SyncGlobal" in p1_ext
+
+
+def test_s1_add_remove_unpublish_xml_round_trip(tmp_path: Path) -> None:
+    sample = Path(__file__).resolve().parent.parent / "SMC2 samples" / "SoftHMI_NJ301_G5_ST_SDO_F7_Test_v2.smc2"
+    if not sample.is_file():
+        pytest.skip("SoftHMI_NJ301_G5_ST_SDO_F7_Test_v2.smc2 not present")
+
+    # 1. add-var global (+ --publish), local (FB type), external
+    out1 = tmp_path / "step1.smc2"
+    assert (
+        st.main(
+            [
+                "add-var",
+                str(sample),
+                "S1_NewGlob",
+                "DINT",
+                "--initial",
+                "42",
+                "--comment",
+                "added global",
+                "--publish",
+                "-o",
+                str(out1),
+            ]
+        )
+        == 0
+    )
+    # Duplicate without --update fails
+    with pytest.raises(st.Smc2Error, match="already exists"):
+        st.op_add_var(st.Project(out1), "S1_NewGlob", "DINT", scope="global")
+
+    # --update modifies existing global
+    out2 = tmp_path / "step2.smc2"
+    assert (
+        st.main(
+            [
+                "add-var",
+                str(out1),
+                "S1_NewGlob",
+                "DINT",
+                "--initial",
+                "99",
+                "--comment",
+                "updated global",
+                "--publish",
+                "--update",
+                "-o",
+                str(out2),
+            ]
+        )
+        == 0
+    )
+    gvar = next(v for v in st.Project(out2).global_table().vars if v.name == "S1_NewGlob")
+    assert gvar.initial == "99"
+    assert gvar.comment == "updated global"
+    assert gvar.publication == st.DEFAULT_PUBLISH_VALUE
+
+    # unpublish sets NoPublication and refuses system vars
+    out3 = tmp_path / "step3.smc2"
+    assert st.main(["unpublish", str(out2), "S1_NewGlob", "-o", str(out3)]) == 0
+    gvar3 = next(v for v in st.Project(out3).global_table().vars if v.name == "S1_NewGlob")
+    assert gvar3.publication == "NoPublication"
+    with pytest.raises(st.Smc2Error, match="system variable"):
+        st.op_unpublish(st.Project(out3), ["_EC_ErrSta"])
+
+    # add-var local (FB type) & external in Program1
+    out4 = tmp_path / "step4.smc2"
+    assert (
+        st.main(
+            [
+                "add-var",
+                str(out3),
+                "S1_LocalTon",
+                "TON",
+                "--scope",
+                "local",
+                "--pou",
+                "Program1",
+                "-o",
+                str(out4),
+            ]
+        )
+        == 0
+    )
+    out5 = tmp_path / "step5.smc2"
+    assert (
+        st.main(
+            [
+                "add-var",
+                str(out4),
+                "S1_NewGlob",
+                "DINT",
+                "--scope",
+                "external",
+                "--pou",
+                "Program1",
+                "-o",
+                str(out5),
+            ]
+        )
+        == 0
+    )
+    p5 = st.Project(out5)
+    p1_vars = {(v.name, v.group, v.data_type) for v in p5.pou_var_table("Program1").vars}
+    assert ("S1_LocalTon", "VAR", "TON") in p1_vars
+    assert ("S1_NewGlob", "VAR_EXTERNAL", "DINT") in p1_vars
+
+    # remove-var refuses system vars and referenced LD/ST vars unless --allow-referenced
+    with pytest.raises(st.Smc2Error, match="system variable"):
+        st.op_remove_var(p5, ["_EC_ErrSta"], scope="global")
+    with pytest.raises(st.Smc2Error, match="referenced"):
+        st.op_remove_var(p5, ["HMI_Cmd_ServoOn"], scope="global")
+    with pytest.raises(st.Smc2Error, match="referenced"):
+        st.op_remove_var(p5, ["HMI_Act_Pos"], scope="global")
+
+    out_forced = tmp_path / "forced_remove.smc2"
+    assert (
+        st.main(
+            ["remove-var", str(out5), "HMI_Cmd_ServoOn", "--allow-referenced", "-o", str(out_forced)]
+        )
+        == 0
+    )
+    assert all(v.name != "HMI_Cmd_ServoOn" for v in st.Project(out_forced).global_table().vars)
+
+    # remove-var across external, local, global on unreferenced variables
+    out6 = tmp_path / "step6.smc2"
+    assert (
+        st.main(["remove-var", str(out5), "S1_NewGlob", "--scope", "external", "--pou", "Program1", "-o", str(out6)])
+        == 0
+    )
+    out7 = tmp_path / "step7.smc2"
+    assert (
+        st.main(["remove-var", str(out6), "S1_LocalTon", "--scope", "local", "--pou", "Program1", "-o", str(out7)])
+        == 0
+    )
+    out8 = tmp_path / "step8.smc2"
+    assert st.main(["remove-var", str(out7), "S1_NewGlob", "-o", str(out8)]) == 0
+    assert st.verify_archive(out8) == []
+
+
+def test_s1_slwd_add_remove_and_unpublish_round_trip(tmp_path: Path) -> None:
+    arc = tmp_path / "slwd_s1.smc2"
+    g_slwd = (
+        "[SLWD version=1.0]\n"
+        "_EN=Variables\n"
+        "+GN=VAR_GLOBAL\n"
+        "G_Exist\tBOOL\tFALSE\t\tFALSE\tFALSE\tPublicationOnly\texisting\n"
+    )
+    p_slwd = (
+        "[SLWD version=1.0]\n"
+        "_EN=Variables\n"
+        "+GN=VAR\n"
+        "L_Exist\tBOOL\tFALSE\t\tFALSE\tFALSE\tNoPublication\tloc\n"
+        "+GN=VAR_EXTERNAL\n"
+    )
+    with zipfile.ZipFile(arc, "w") as zf:
+        zf.writestr("sol/globals.slwd", g_slwd.encode("utf-8"))
+        zf.writestr("sol/prog.slwd", p_slwd.encode("utf-8"))
+
+    out1 = tmp_path / "slwd_out1.smc2"
+    assert (
+        st.main(
+            [
+                "add-var",
+                str(arc),
+                "G_Added",
+                "DINT",
+                "--initial",
+                "7",
+                "--publish",
+                "-o",
+                str(out1),
+            ]
+        )
+        == 0
+    )
+    out2 = tmp_path / "slwd_out2.smc2"
+    assert st.main(["add-var", str(out1), "L_Ton", "TON", "--scope", "local", "-o", str(out2)]) == 0
+    out3 = tmp_path / "slwd_out3.smc2"
+    assert st.main(["unpublish", str(out2), "G_Added", "-o", str(out3)]) == 0
+    g_rows = st.parse_slwd_variables(st.Project(out3).data["sol/globals.slwd"].decode("utf-8"))
+    added_row = next(r for r in g_rows if r["Name"] == "G_Added")
+    assert added_row["Network Publish"] == "NoPublication"
+
+    out4 = tmp_path / "slwd_out4.smc2"
+    assert st.main(["remove-var", str(out3), "G_Added", "-o", str(out4)]) == 0
+    out5 = tmp_path / "slwd_out5.smc2"
+    assert st.main(["remove-var", str(out4), "L_Ton", "--scope", "local", "-o", str(out5)]) == 0
+    g_names = {r["Name"] for r in st.parse_slwd_variables(st.Project(out5).data["sol/globals.slwd"].decode("utf-8"))}
+    l_names = {r["Name"] for r in st.parse_slwd_variables(st.Project(out5).data["sol/prog.slwd"].decode("utf-8"))}
+    assert "G_Added" not in g_names and "G_Exist" in g_names
+    assert "L_Ton" not in l_names and "L_Exist" in l_names
+
+
