@@ -46,10 +46,10 @@ def _signed_int32_delta(start: int, end: int) -> int:
 
 
 def _consistency_pct(forward: float, reverse: float) -> float:
-    mean = (forward + reverse) / 2.0
-    if mean <= 0.0:
+    denom = max(forward, reverse)
+    if denom <= 0.0:
         raise ValueError("Measured position change must be non-zero in both directions.")
-    return abs(forward - reverse) / mean * 100.0
+    return abs(forward - reverse) / denom * 100.0
 
 
 def calculate_position_calibration(

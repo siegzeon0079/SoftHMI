@@ -46,19 +46,19 @@ Keep motion-control and simulation work on a non-release feature branch until th
 
 ##### T1 — Calibration dialog safety and atomic retry
 
-- [ ] Synchronize the target axis label and window title in `set_target()`; reset prior samples and retargeting state.
-- [ ] Add the unit-aware drift threshold `max(0.5, 0.001 * pulses_per_rev)` in native axis units.
-- [ ] Align `_consistency_pct()` in `src/position_calibration.py` with Gate A3 (`max(fwd, rev)` denominator).
-- [ ] Guard servo-on and disconnect (`set_connection()`) transitions:
-  - [ ] Keep idle captures unchanged and avoid repeated `_reset()` calls.
-  - [ ] Abort an in-flight baseline or later-stage capture.
-  - [ ] Preserve a completed read-only calibration review (`self._result is not None`).
-- [ ] Stop `self._sample_timeout` on dialog `closeEvent` / `reject`.
-- [ ] Make the final sample atomic:
-  - [ ] Validate the calculated result before appending the third reading.
-  - [ ] Advance `_stage_index` only after successful calculation.
-  - [ ] Preserve the first two readings for retry after rejection.
-- [ ] Add focused tests for retargeting, idle/baseline/mid-run/completed servo-on & disconnect states, unit-aware drift, SDO timeout, final-sample retry, negative-first rotation, and boolean drive-position inputs.
+- [x] Synchronize the target axis label and window title in `set_target()`; reset prior samples and retargeting state.
+- [x] Add the unit-aware drift threshold `max(0.5, 0.001 * pulses_per_rev)` in native axis units.
+- [x] Align `_consistency_pct()` in `src/position_calibration.py` with Gate A3 (`max(fwd, rev)` denominator).
+- [x] Guard servo-on and disconnect (`set_connection()`) transitions:
+  - [x] Keep idle captures unchanged and avoid repeated `_reset()` calls.
+  - [x] Abort an in-flight baseline or later-stage capture.
+  - [x] Preserve a completed read-only calibration review (`self._result is not None`).
+- [x] Stop `self._sample_timeout` on dialog `closeEvent` / `reject`.
+- [x] Make the final sample atomic:
+  - [x] Validate the calculated result before appending the third reading.
+  - [x] Advance `_stage_index` only after successful calculation.
+  - [x] Preserve the first two readings for retry after rejection.
+- [x] Add focused tests for retargeting, idle/baseline/mid-run/completed servo-on & disconnect states, unit-aware drift, SDO timeout, final-sample retry, negative-first rotation, and boolean drive-position inputs.
 
 **T1 acceptance:** targeted calibration and commissioning tests pass under `QT_QPA_PLATFORM=offscreen`; no hardware writes or simulation bypasses are added.
 
@@ -268,7 +268,7 @@ When preparing a SoftHMI layout for a Sysmac project, use SoftHMI's `.smc2` impo
 
 - **Remediation completion gates:**
   - [x] T0 complete: per-axis worker safety, SDO mailbox mutex, `TagNotFoundError`-only blacklist, fail-safe `False` snapshot defaults, and sequence runner guards are implemented and tested (T0 + T0b; ruff clean, full offscreen suite 275 passed / 6 skipped).
-  - [ ] T1 complete: calibration retargeting, servo-on/disconnect state handling, unit-aware drift, gate-aligned formula, `_sample_timeout` cleanup, and atomic final-sample retry are implemented and tested.
+  - [x] T1 complete: calibration retargeting, servo-on/disconnect state handling, unit-aware drift, gate-aligned formula, `_sample_timeout` cleanup, and atomic final-sample retry are implemented and tested.
   - [ ] T2a/T2b complete for offline work: stop and SDO interlocks, finite-value/range checks, TSV/guide/checklist fixes, and `smc2_tool.py` ladder fixes are reviewed and pass the Sysmac Studio build / offline audit.
   - [ ] T3 complete: CIP reply validation, separate poll timeout, and `plc_tag_checker.py` exit codes are implemented and tested.
   - [ ] T4a complete: build environment restoration, USB/CI packaging checks, `wdi-simple.exe` SHA-256/license handling, `g5_usb_direct.py` `INT16` fix, simulator/reader alignment, and Markdown link validation pass.
