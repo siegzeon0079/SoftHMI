@@ -123,9 +123,9 @@ Keep motion-control and simulation work on a non-release feature branch until th
 
 **Wave 1 final verification**
 
-- [ ] Run `ruff check .`.
-- [ ] Run `QT_QPA_PLATFORM=offscreen pytest -q` with a 180-second timeout.
-- [ ] Review the final diff for safety-critical changes and confirm no live-hardware writes or numeric scaling updates were introduced.
+- [x] Run `ruff check .`.
+- [x] Run `QT_QPA_PLATFORM=offscreen pytest -q` with a 180-second timeout *(local: `302 passed, 6 skipped`; CI `#111` green on `e04206f` in `2m 54s`)*.
+- [x] Review the final diff for safety-critical changes and confirm no live-hardware writes or numeric scaling updates were introduced (`TRAVEL_LIMIT`, `MAX_VEL`, `WD_TIMEOUT` unchanged; `allow_hardware_writes=False` intact).
 
 #### Wave 2 — Optional quality and maintainability follow-ups
 
