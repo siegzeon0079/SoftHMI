@@ -38,6 +38,35 @@ For archive-level Ladder generation, see the [LD generation specification](SMC2_
 
 Use the files together: changing the ST interface often requires synchronized changes to the Global Variables, local/external tables, HMI tag mapping, and tests or examples.
 
+## Omron programming and motion manuals
+
+| Manual | Project use |
+|---|---|
+| [W501 CPU Unit Software User's Manual E1-49](https://files.omron.eu/downloads/latest/manual/en/w501_nj_nx-series_cpu_unit_software_users_manual_en.pdf) | Primary NJ/NX programming reference. Chapter 6 covers POU/programming organization, ST syntax and statements, variables, expressions, operators, functions, and function blocks. |
+| [W502 NJ/NX Instructions Reference Manual E1-45](https://files.omron.eu/downloads/latest/manual/en/w502_nj_nx-series_instructions_reference_manual_en.pdf) | General instruction reference for supported instructions and their ST invocation, parameters, restrictions, and execution behavior. |
+| [W507 CPU Unit Motion Control User's Manual E1-29](https://files.omron.eu/downloads/latest/manual/en/w507_nj_nx-series_cpu_unit_motion_control_users_manual_en.pdf) | Motion-control setup, concepts, axis configuration, operation, and motion-state context. |
+| [W508 Motion Control Instructions Reference Manual E1-28](https://files.omron.eu/downloads/latest/manual/en/w508_nj_nx-series_motion_control_instructions_reference_manual_en.pdf) | Detailed motion instruction/function-block reference, including parameters, timing, restrictions, errors, and state behavior. |
+| [W508 Motion Control Instructions Reference Manual E1-20](https://files.omron.eu/downloads/latest/manual/en/w508_nj_nx-series_motion_control_instructions_reference_manual_en.pdf) | Retained older revision for historical comparison; use E1-28 unless deliberately targeting older released behavior. |
+| [W503 Troubleshooting Manual E1-43](https://files.omron.eu/downloads/latest/manual/en/w503_nj_nx-series_troubleshooting_manual_users_manual_en.pdf) | Potential source for controller/axis/network error lookup, error-management concepts, and troubleshooting procedure context. |
+| [W504 Sysmac Studio Version 1 Operation Manual E1-53](https://files.omron.eu/downloads/latest/manual/en/w504_sysmac_studio_operation_manual_en.pdf) | Potential source for project operations, builds, online monitoring, transfers, and troubleshooting the tool/workflow used by this repository. |
+| [W506 Built-in EtherNet/IP Port User's Manual E1-37](https://files.omron.eu/downloads/latest/manual/en/w506_nj_nx-series_cpu_unit_built-in_ethernet_ip_port_users_manual_en.pdf) | Potential source for built-in EtherNet/IP/CIP configuration and network-side PLC-HMI integration topics. |
+
+Potentially useful guidance for this repository:
+
+- Use W501 for ST structure and syntax, but verify every construct against the project's actual Sysmac Studio version and target CPU; vendor-manual syntax is not a substitute for a controller build.
+- W501 describes ST/inline-ST structure and statements. ST POUs and inline ST should not be added without synchronized declarations, variable scope/type checks, task assignment, and a Sysmac `F7` build.
+- W501 and W502 may both cover instruction invocation; use W502 for general instruction pin restrictions and ST call details. Omron instruction behavior can differ from IEC examples or another vendor, particularly for omitted inputs and execution conditions.
+- Motion values in W507/W508 use the axis's configured engineering units or native units. Project scaling, axis units, positive direction, and mechanical ratio must come from the target project or verified commissioning data, not example projects.
+- W507 provides broader motion concepts and setup context; W508 is the detailed `MC_*` FB reference. Use both rather than assuming W507 and W508 are revisions of the same document.
+- A manual description, `.smc2` snapshot, or offline text extraction does not prove that the repository's ST or motion logic compiles or works on NJ301-1100 hardware.
+
+Potentially useful—but not yet project-verified—manual guidance:
+
+- W503 may help classify CPU, task, motion/axis, EtherCAT, or communications faults and identify the appropriate controller tools/data. Error codes and recovery sequences must be matched to the target unit/firmware and live evidence.
+- W504 may help confirm the intended Sysmac Studio project/build/online-monitoring workflow and version-specific behavior. Manual screenshots and menu names are not proof of compatibility with this repository's Sysmac Studio v1.30 target.
+- W506 may clarify built-in EtherNet/IP setup, tag-data-link-oriented or CIP concepts, connection/session behavior, and relevant timeout/status topics. SoftHMI's native CIP and optional transport implementation must be verified against the configured CPU and live network, not inferred as supported by a manual section alone.
+- W503/W504/W506 descriptions above are planning hypotheses until their relevant sections are reviewed against the repository and target project.
+
 ## Additional motion reference projects
 
 The following `.smc2` archives are useful only as motion-control design references. They demonstrate other Omron PLC, axis, drive, model, or mechanism configurations and must not be treated as source-compatible programs or as hardware-commissioning evidence:

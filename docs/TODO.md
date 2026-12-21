@@ -189,6 +189,34 @@ When preparing a SoftHMI layout for a Sysmac project, use SoftHMI's `.smc2` impo
 
 ## Verification order and unresolved acceptance limits
 
+### Omron manual-derived ST and motion validation
+
+- [ ] Confirm [W501 E1-49](https://files.omron.eu/downloads/latest/manual/en/w501_nj_nx-series_cpu_unit_software_users_manual_en.pdf), [W502 E1-45](https://files.omron.eu/downloads/latest/manual/en/w502_nj_nx-series_instructions_reference_manual_en.pdf), [W507 E1-29](https://files.omron.eu/downloads/latest/manual/en/w507_nj_nx-series_cpu_unit_motion_control_users_manual_en.pdf), and [W508 E1-28](https://files.omron.eu/downloads/latest/manual/en/w508_nj_nx-series_motion_control_instructions_reference_manual_en.pdf) revision applicability to the repository's Sysmac Studio v1.30 / NJ301-1100 target; record firmware/controller/software versions and whether catalog revisions match the installed release.
+- [ ] Reconcile `HMI_Interface.st`, `FB_HMI_Axis.st`, and `HMI_MultiAxis_3Axes_Example.st` with W501/W502:
+  - [ ] Verify supported ST constructs, POU/task usage, persistent FB instance behavior, variable scopes/types, expression and assignment rules, and general instruction invocation syntax against Sysmac Studio.
+  - [ ] Verify the repository's instruction calls and omitted/required input pins against W502 and a successful target-project build.
+  - [ ] Record Sysmac `F7` build 0-error/0-warning or exact warning/error results; do not mark manual guidance verified by PDF text alone.
+- [ ] Reconcile motion logic and commissioning assumptions with W507/W508:
+  - [ ] Verify axis variable names/members, command FB pin names/types, execution behavior, stop and immediate-stop choices, and axis-state transitions used by the PLC examples.
+  - [ ] Verify live axis unit conversion, pulses/revolution, positive direction, electronic gear/ratio, velocity/acceleration units, and travel limits in Sysmac Studio and EtherCAT drive parameters.
+  - [ ] Test normal stop and error-stop behavior only under the approved bench sequence and safety owner; confirm PLC logic, axis status, and hardware outcome rather than assuming manual text maps directly to this project.
+- [ ] Keep W508 E1-20 only as a historical comparison revision unless project/firmware compatibility requires it; do not treat revision differences or catalog numbers as proof of equivalent behavior.
+
+### Additional Omron manual-derived items to test
+
+- [ ] Confirm whether [W503 E1-43](https://files.omron.eu/downloads/latest/manual/en/w503_nj_nx-series_troubleshooting_manual_users_manual_en.pdf) revision applicability matches the NJ301-1100 firmware/controller in use; do not assume the latest manual covers this project version.
+  - [ ] Identify potentially relevant CPU/task, watchdog, EtherCAT/axis, and communications error sections and compare names/codes with repository logs and live controller data.
+  - [ ] Verify any candidate recovery/reset sequence in simulation or under the approved commissioning procedure; do not add it to safety logic or hardware procedures solely from manual text.
+  - [ ] Record the exact controller, firmware, manual revision, observed code/status, evidence source, and approved recovery for any mapped fault.
+- [ ] Confirm whether [W504 E1-53](https://files.omron.eu/downloads/latest/manual/en/w504_sysmac_studio_operation_manual_en.pdf) revision/features correspond to the repository's Sysmac Studio v1.30 workflow; menu names and procedures may differ by installed version.
+  - [ ] Verify project build, transfer, online monitoring, simulation/verification, and troubleshooting steps used for this project in the installed Sysmac Studio.
+  - [ ] Retain build output and exact Sysmac Studio/controller/firmware versions rather than treating a PDF description or an offline project audit as a build.
+- [ ] Confirm whether [W506 E1-37](https://files.omron.eu/downloads/latest/manual/en/w506_nj_nx-series_cpu_unit_built-in_ethernet_ip_port_users_manual_en.pdf) revision/configuration topics apply to the NJ301-1100 and the project's actual built-in port settings.
+  - [ ] Compare documented built-in EtherNet/IP/CIP setup and status/timeout concepts with the configured CPU project and live network settings.
+  - [ ] Verify whether relevant Native CIP behavior, `Published`/symbolic tag access, connection/session handling, timeout/reconnect, and FINS/UDP options are supported and configured as intended.
+  - [ ] Add live evidence and focused tests before changing transport defaults or documenting a network configuration as project-verified.
+- [ ] Treat W503/W504/W506 additions as candidates for review/testing only; no listed item is project truth until matched to a target project, installed tool version, live controller/network evidence, or approved bench result.
+
 - **A — Before routine energized motion:** Complete the calibration-dialog fixes/tests (A1), document simulation node placeholders, then verify the live EtherCAT topology, axis mapping, and scaling with servo torque disabled (A2). Complete read-only position calibration with the brake disengaged and load secured (A3) before relying on SoftHMI RPM/position scaling; A4 safety checks depend on A2 and on A3 when that scaling is used. Verify E-Stop/STO, watchdog, and travel/velocity limits before routine motion. The first energized single-axis jog is limited to `<= 60 RPM` by the [commissioning checklist](../sysmac_plc/Commissioning_Checklist.md). Three-servo commissioning starts at `60 RPM` with a `0.5 s` linear ramp (`120 RPM/s`), after unloaded single-axis commissioning.
 - **B — Before hardware writes:** Permit a live EtherCAT SDO write only after A2 and A4, with an authorized engineer and a technician-approved benign parameter. WinUSB read-only comparison needs verified node mapping and torque disabled; it may proceed independently of A4/B1. Keep USB writes disabled until read-only verification and trace checks pass and a separate signed approval is recorded; USB write enablement is not a prerequisite for Ethernet/CIP HMI release.
 - **C — Before production release:** Resolve the `main`/release-branch policy, verify build-script environment restoration, and pass clean default onefile builds and headless smoke tests. Complete the Native CIP soak after A4 and SDO mailbox verification (B1). Live deployment of the three-servo template additionally requires commissioning after A2, A4, and the soak; this does not automatically gate a general Ethernet/CIP HMI release. The servo digital twin is post-release, non-blocking R&D and must not be used for safety functions or live hardware writes.
