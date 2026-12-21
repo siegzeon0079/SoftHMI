@@ -28,7 +28,7 @@ Use this checklist whenever an AI tool generates or patches a pure-Ladder `.smc2
    - **In Progress (Needs More Parallel Testing):** Multi-branch parallel OR junctions (`<DiagramElement i:type="Connection">` in v1.30 XML, or `CLs` + `VLs` in v1.40+ NDJSON) show promising early findings, but additional Sysmac Studio cross-version testing is still pending before treating parallel branch synthesis as settled.
 5. **Validate before returning:** Run `tools/smc2_tool.py info <out.smc2>` and `tools/smc2_tool.py audit <out.smc2>` (and `read_smc2()` in `src/smc2_reader.py`) to confirm valid ZIP/XML, zero duplicate/shadowed globals, and expected published tag counts.
 6. **Keep the input immutable:** All archive-writing commands require `-o <new-file>`; never overwrite the only baseline. Review the generated archive against the baseline and state clearly whether Sysmac Studio `F7` was run.
-7. **Separate source ST from archived Ladder:** `.st` files in `sysmac_plc` are reference source; `smc2_tool.py` does not generate or patch ST POU bodies. Follow the [ST agent guide](SMC2_ST_AGENT_GUIDE.md) for ST work and project integration boundaries.
+7. **Separate source ST from archived Ladder:** `.st` files in `sysmac_plc` are reference source; `build-ladder` only replaces Ladder sections (use `export-st` / `sync-st` for existing ST POU bodies — see [`SMC2_TOOL.md`](SMC2_TOOL.md) and the [ST agent guide](SMC2_ST_AGENT_GUIDE.md)).
 
 ### Agent-friendly generation and verification
 

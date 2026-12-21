@@ -116,7 +116,7 @@ See [tools/README.md](tools/README.md) for the full command reference. `.smc2` p
 .venv\Scripts\python.exe tools\usb_direct_tool.py driver-check
 ```
 
-`sync` publishes TSV variables as globals (`Publish Only`); it edits variable tables only and does not change Ladder or ST bodies. `build-ladder` replaces the Ladder section and updates declarations required by its template; it does not edit ST POU bodies. Add `--dry-run` to supported preview operations. Always retain the original and open generated archives in Sysmac Studio for inspection and `F7`; offline archive checks are not a controller build. For agent workflows, see [the ST guide](docs/SMC2_ST_AGENT_GUIDE.md) and [the LD generation specification](docs/SMC2_LADDER_SPEC.md).
+`sync` publishes TSV variables as globals (`Publish Only`); `add-var`, `remove-var`, `publish`, and `unpublish` manage individual variables; `list-pous`, `export-st`, and `sync-st` inspect and update existing ST POU bodies; and `build-ladder` replaces a Ladder section (it does not create brand-new ST POUs or task assignments). Add `--dry-run` to supported preview operations. Always retain the original and open generated archives in Sysmac Studio for inspection and `F7`; offline archive checks are not a controller build. For details, see [`docs/SMC2_TOOL.md`](docs/SMC2_TOOL.md), [the ST guide](docs/SMC2_ST_AGENT_GUIDE.md), and [the LD generation specification](docs/SMC2_LADDER_SPEC.md).
 
 ## 4. Testing & Rebuilding `SoftHMI.exe`
 ```powershell
