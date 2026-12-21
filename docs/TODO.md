@@ -219,11 +219,11 @@ See the [ladder generator specification](SMC2_LADDER_SPEC.md).
 
 When preparing a SoftHMI layout for a Sysmac project, use SoftHMI's `.smc2` import/reader and multi-axis configuration; do not assume the project has only one axis. Cross-check discovered axes against the archive's `MC_Axis*` globals and configure additional axes as needed. The recommended tag profile may still be generic, so verify published tags and custom application controls separately. See the [ST agent guide](SMC2_ST_AGENT_GUIDE.md).
 
-- [ ] Plan 3D-free interfaces from the English Omron reference manuals: preserve axis-ready/home/jog/preset/sequence profiles, X/Y/Z/Theta/R axis expansion, CKD preset-target/execute behavior, level-controlled actuator commands, opposed-command mutual exclusion, and station stop/fault/watchdog/E-Stop dominance.
-- [ ] Where an English manual is available, do not use its Japanese duplicate for planning. Do not import 3D models, CAD geometry, shape scripts, or 3D-simulation project assets.
-- [ ] Treat manual/demo sequences as source ownership and state-planning references only; add application-specific feedback, timeout/recovery, and safety/error design rather than importing omitted 3D-sample error handling.
+- [x] Plan 3D-free interfaces from the English Omron reference manuals: preserve axis-ready/home/jog/preset/sequence profiles, X/Y/Z/Theta/R axis expansion, CKD preset-target/execute behavior, level-controlled actuator commands, opposed-command mutual exclusion, and station stop/fault/watchdog/E-Stop dominance. See [3D-free interface contracts (planned)](SMC2_ST_AGENT_GUIDE.md#3d-free-interface-contracts-planned) *(code/template implementation remains parked post-gates)*.
+- **Standing boundary:** Where an English manual is available, do not use its Japanese duplicate for planning. Do not import 3D models, CAD geometry, shape scripts, or 3D-simulation project assets. See [Omron 3D-simulation reference boundary](SMC2_ST_AGENT_GUIDE.md#omron-3d-simulation-reference-boundary).
+- **Standing boundary:** Treat manual/demo sequences as source ownership and state-planning references only; add application-specific feedback, timeout/recovery, and safety/error design rather than importing omitted 3D-sample error handling.
 
-- [ ] Document in `sysmac_plc/README.md` that `SoftHMI_ThreeServo_Sequence_Layout.json` uses simulation EtherCAT node placeholders (`1`, `2`, `3`); require matching the live Sysmac topology before connecting (sample projects map `MC_Axis000` to node 2).
+- [x] Document in `sysmac_plc/README.md` that `SoftHMI_ThreeServo_Sequence_Layout.json` uses simulation EtherCAT node placeholders (`1`, `2`, `3`); require matching the live Sysmac topology before connecting (sample projects map `MC_Axis000` to node 2). *(Completed under T4a.)*
 - [x] Add a three-servo sequence simulation model for the generated project; keep continuous rotation independent of the generic linear-axis travel limit.
 - [x] Confirm the reported `0x5430` screenshot was from simulation and prevent the sequence model from triggering that generic linear-axis limit; ordinary linear simulation retains its limit.
 
