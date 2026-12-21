@@ -1051,3 +1051,134 @@ def test_s1_slwd_add_remove_and_unpublish_round_trip(tmp_path: Path) -> None:
     assert "L_Ton" not in l_names and "L_Exist" in l_names
 
 
+def test_s2_list_pous_and_export_sync_st_round_trip(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sample = Path(__file__).resolve().parent.parent / "SMC2 samples" / "SoftHMI_NJ301_G5_ST_SDO_F7_Test_v2.smc2"
+    if not sample.is_file():
+        pytest.skip("SoftHMI_NJ301_G5_ST_SDO_F7_Test_v2.smc2 not present")
+
+    # list-pous text
+    assert st.main(["list-pous", str(sample)]) == 0
+    txt_out = capsys.readouterr().out
+    assert "Program0" in txt_out and "PrimaryTask" in txt_out
+    assert "Program1" in txt_out and "unassigned" in txt_out
+
+    # list-pous --json
+    assert st.main(["list-pous", str(sample), "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    by_name = {item["name"]: item for item in payload}
+    assert by_name["Program0"]["type"] == "LD"
+    assert by_name["Program0"]["tasks"] == ["PrimaryTask"]
+    assert by_name["Program1"]["type"] == "ST"
+    assert by_name["Program1"]["tasks"] == []
+
+    # export-st on LD-only POU fails cleanly
+    with pytest.raises(st.Smc2Error, match="no StructuredText body"):
+        st.op_export_st(st.Project(sample), "Program0")
+
+    # export-st -> modify slightly -> sync-st -> export-st round-trip
+    st_file = tmp_path / "Program1.st"
+    assert st.main(["export-st", str(sample), "--pou", "Program1", "-o", str(st_file)]) == 0
+    orig_st = st_file.read_text(encoding="utf-8")
+    assert "\r" not in orig_st
+    assert "CheckReal(" in orig_st
+
+    updated_st = orig_st.rstrip("\n") + "\n(* S2 round-trip marker <ok> & verified *)\n"
+    st_file.write_text(updated_st, encoding="utf-8", newline="\n")
+
+    out_smc2 = tmp_path / "s2_roundtrip.smc2"
+    assert (
+        st.main(["sync-st", str(sample), "--pou", "Program1", "--st", str(st_file), "-o", str(out_smc2)])
+        == 0
+    )
+    assert st.verify_archive(out_smc2) == []
+
+    p_out = st.Project(out_smc2)
+    _pou, round_st = st.op_export_st(p_out, "Program1")
+    assert round_st == updated_st
+    # Program0 LD body preserved byte-for-byte
+    p_orig = st.Project(sample)
+    p0_body = next(p for p in p_orig.pous() if p.name == "Program0").body_entries[0][0]
+    assert p_out.data[p0_body] == p_orig.data[p0_body]
+
+
+def test_s2_audit_pou_task_and_checkreal_checks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sample = Path(__file__).resolve().parent.parent / "SMC2 samples" / "SoftHMI_NJ301_G5_ST_SDO_F7_Test_v2.smc2"
+    if sample.is_file():
+        rows = {r["check"]: r for r in st.audit_project(sample)}
+        assert rows["POU Task Assignment"]["status"] == "WARN"
+        assert "Program1" in rows["POU Task Assignment"]["detail"]
+        assert rows["ST W502 CheckReal Syntax"]["status"] == "PASS"
+
+    # Synthetic dual-POU same-task MC_Axis000 overlap + legacy 1-arg CheckReal vs 4-arg CheckReal
+    from types import SimpleNamespace
+    import smc2_reader
+
+    monkeypatch.setattr(smc2_reader, "read_smc2", lambda _p: SimpleNamespace(drives=[]))
+
+    def _make_archive(arc_path: Path, st_body: str, *, same_task_overlap: bool) -> None:
+        oem = (
+            '<Oem>'
+            '<Entity type="Program" subtype="MultipartLadder" id="p0" name="ProgA">'
+            '<Entity type="Variables" subtype="Ladder" id="v0" name="Variables" />'
+            '<Entity type="PouBody" subtype="Ladder" id="b0" name="Section0" />'
+            '</Entity>'
+            '<Entity type="Program" subtype="StructuredText" id="p1" name="ProgB">'
+            '<Entity type="Variables" subtype="StructuredText" id="v1" name="Variables" />'
+            '<Entity type="PouBody" subtype="StructuredText" id="b1" name="Body" />'
+            '</Entity>'
+            '<Entity type="NexTask" subtype="Base" id="t0" name="PrimaryTask">'
+            '<Entity type="NexAssociatedProgram" id="a0" name="ProgA" />'
+            '<Entity type="NexAssociatedProgram" id="a1" name="ProgB" />'
+            '</Entity>'
+            '</Oem>'
+        )
+        g_xml = (
+            '<Root><VariableGroup Name="VAR_GLOBAL">'
+            '<Variable DataTypeName="BOOL" Name="mc_en" NetworkPublication="PublicationOnly" Group="VAR_GLOBAL" />'
+            '</VariableGroup></Root>'
+        )
+        v0_xml = '<Root><VariableGroup Name="VAR" /></Root>'
+        v1_xml = '<Root><VariableGroup Name="VAR" /></Root>'
+        ld_axis = "MC_Axis000.Act.Pos" if same_task_overlap else "MC_Axis001.Act.Pos"
+        b0_xml = f'<LadderDiagram><Variable>{ld_axis}</Variable></LadderDiagram>'
+        b1_xml = (
+            '<StructuredTextModel xmlns="http://schemas.datacontract.org/2004/07/Omron.Cxap.Modules.StructuredText.Core">'
+            f'<Text>{st._xml_text(st_body)}</Text></StructuredTextModel>'
+        )
+        with zipfile.ZipFile(arc_path, "w") as zf:
+            zf.writestr("proj/proj.oem", oem)
+            zf.writestr("proj/globals.xml", g_xml)
+            zf.writestr("proj/v0.xml", v0_xml)
+            zf.writestr("proj/v1.xml", v1_xml)
+            zf.writestr("proj/b0.xml", b0_xml)
+            zf.writestr("proj/b1.xml", b1_xml)
+
+    bad_arc = tmp_path / "bad_s2_audit.smc2"
+    _make_archive(
+        bad_arc,
+        "MC_Axis000.Status.Ready;\nIF CheckReal(HMI_Param_TargetVel) THEN\n  x := 1;\nEND_IF;\n",
+        same_task_overlap=True,
+    )
+    bad_rows = {r["check"]: r for r in st.audit_project(bad_arc)}
+    assert bad_rows["POU Task Assignment"]["status"] == "WARN"
+    assert "MC_Axis000" in bad_rows["POU Task Assignment"]["detail"]
+    assert "ProgA" in bad_rows["POU Task Assignment"]["detail"]
+    assert "ProgB" in bad_rows["POU Task Assignment"]["detail"]
+    assert bad_rows["ST W502 CheckReal Syntax"]["status"] == "WARN"
+    assert "Nan" in bad_rows["ST W502 CheckReal Syntax"]["detail"]
+
+    good_arc = tmp_path / "good_s2_audit.smc2"
+    _make_archive(
+        good_arc,
+        "MC_Axis000.Status.Ready;\nCheckReal(In := x, Nan => a, PosInfinite => b, NegInfinite => c);\n",
+        same_task_overlap=False,
+    )
+    good_rows = {r["check"]: r for r in st.audit_project(good_arc)}
+    assert good_rows["POU Task Assignment"]["status"] == "PASS"
+    assert good_rows["ST W502 CheckReal Syntax"]["status"] == "PASS"
+
+

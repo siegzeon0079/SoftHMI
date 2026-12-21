@@ -61,12 +61,13 @@ Run any tool from the repository root with `.venv\Scripts\python.exe` (or `pytho
 | **Add / remove variables** | **Yes** | `add-var` adds or updates (`--update`) variables across `global`, `external`, and `local` scopes (XML + `[SLWD]`); `remove-var` removes variables while refusing system variables and LD/ST-referenced variables unless `--allow-referenced`. |
 | **Network publishing** | **Yes** | `publish` and `sync` set `NetworkPublication` (default `PublicationOnly`, overridable via `--publish-value`); `unpublish` resets named globals to `NoPublication`. |
 | **Ladder (`LD`) generation & repair** | **Yes** | `build-ladder` replaces a Ladder section using `xml` (v1.30) or `ndjson` (v1.40+) with templates `3wire`, `servo`, `3wire-servo`, and `3servo-sequence`; `fix-section0` surgically repairs Rung 4 `HM.Done` coil (`HMI_Cmd_MoveRel` → `Hm_D`) and Rung 5 `MC_MoveRelative` swapped `Busy`/`Active` pins (`mv_Actv` ↔ `mv_Bsy`). |
-| **Structured Text (`ST`) generation / editing** | **No** | Does not create, parse, or edit ST POU bodies (see [`docs/SMC2_ST_AGENT_GUIDE.md`](../docs/SMC2_ST_AGENT_GUIDE.md) for ST adaptation). |
+| **Structured Text (`ST`) inspect / export / sync** | **Yes** | `list-pous` lists POUs/tasks from `.oem`; `export-st` extracts ST source; `sync-st` updates `<StructuredTextModel><Text>` and optionally syncs global/external/local TSVs. |
+| **Create brand-new ST POU / task XML** | **No** | Creating brand-new POUs or editing `.oem` task assignments is not yet implemented (S3); mixed ST + LD archives are preserved and audited (see [`docs/SMC2_ST_AGENT_GUIDE.md`](../docs/SMC2_ST_AGENT_GUIDE.md)). |
 | **Catalog, audit & verification** | **Yes** | `info`, `list`, `catalog`, `verify` (1-arg structural check vs. 2-arg archive diff), `audit`, and `gen-multiaxis` (TSV generation). |
 
 ## `smc2_tool.py` CLI Reference
 
-### Shared Edit Flags (`publish`, `unpublish`, `add-var`, `remove-var`, `sync`, `fix-section0`, `build-ladder`)
+### Shared Edit Flags (`publish`, `unpublish`, `add-var`, `remove-var`, `sync`, `sync-st`, `fix-section0`, `build-ladder`)
 - `-o`, `--output`: New `.smc2` output path (required unless `--dry-run`; source archive is never modified in place).
 - `--force`: Overwrite the output file if it already exists.
 - `--dry-run`: Preview changes without writing an output archive.
@@ -82,13 +83,16 @@ Run any tool from the repository root with `.venv\Scripts\python.exe` (or `pytho
 - `sync <project>` — Sync globals/externals from TSV (`--tsv <path>` required, `--scope {global,external,all}` default `global`, `--pou <name>` for external/all, + shared edit flags).
 - `verify <project> [other]` — Verify ZIP/XML/NDJSON integrity and check for duplicate/shadowed globals; with `[other]`, also print line-by-line archive diff (`+`/`-`/`~`).
 - `catalog [directory]` — Group versioned `.smc2` samples (default: `SMC2 samples`, `--latest-only`, `--verify`, `--audit`, `--json`).
-- `audit <project>` — Run offline pre-transfer safety & readiness checks (`--motor` default `R88M-K20030H-BS2`, `--profile {auto, Standard (HMI_*), Test Ladder (Section0), 3-Servo Sequence}` default `auto`).
+- `list-pous <project>` — List all `Program` POUs from `.oem` (type `LD`/`ST`, var table GUID, bodies, assigned task(s) or `unassigned`, `--json`).
+- `export-st <project>` — Extract unescaped UTF-8 ST source from `<StructuredTextModel><Text>` (`--pou <name>` required, `-o`/`--output` default stdout, `--force`).
+- `sync-st <project>` — Replace ST `<Text>` (`&#xD;\n`) and optionally sync TSVs (`--pou <name>` required, `--st <file.st>` required, `--globals-tsv`, `--externals-tsv`, `--internals-tsv`, + shared edit flags).
+- `audit <project>` — Run offline pre-transfer safety & readiness checks (`--motor` default `R88M-K20030H-BS2`, `--profile {auto, Standard (HMI_*), Test Ladder (Section0), 3-Servo Sequence}` default `auto`), including `POU Task Assignment` and `ST W502 CheckReal Syntax`.
 - `fix-section0 <project>` — Surgically patch `Section0` `<LadderDiagram>` XML (`Rung 4` `HM.Done` coil `HMI_Cmd_MoveRel` → `Hm_D`, `Rung 5` `MC_MoveRelative` swapped `Busy`/`Active` pins `mv_Actv` ↔ `mv_Bsy`, + shared edit flags).
 - `build-ladder <project>` — Generate pure-Ladder section and sync tables (`--template {3wire,servo,3wire-servo,3servo-sequence}` default `3wire-servo`, `--axis` default `MC_Axis000`, `--max-rpm` default `3000.0`, `--pulses-per-rev` default `1048576.0`, `--ramp-seconds` default `10.0`, `--backend {auto,xml,ndjson}` default `auto`, `--parallel-latch` for OR seal-in branch instead of Set/Reset coils, + shared edit flags).
 - `gen-multiaxis` — Generate multi-axis Sysmac Global Variables TSV (`--axes` default `3`, `--profile {Standard (HMI_*), Test Ladder (Section0)}` default `Standard (HMI_*)`, `--no-sdo`, `-o` / `--output` default stdout, `--force`).
 
 ### `F7`-Verified Baselines
-- `SMC2 samples/SoftHMI_3Servo_Seq_F7_Test.smc2`, `SMC2 samples/SoftHMI_3Wire_Servo_F7_Test.smc2`, and `SMC2 samples/SoftHMI_NJ301_G5_ST_SDO_F7_Test_v2.smc2` (`0 Errors` in Sysmac Studio `F7`); use `catalog "SMC2 samples" --latest-only` to inspect older sample families.
+- `SMC2 samples/SoftHMI_3Servo_Seq_F7_Test.smc2`, `SMC2 samples/SoftHMI_3Wire_Servo_F7_Test.smc2`, and `SMC2 samples/SoftHMI_NJ301_G5_ST_SDO_F7_Test_v2.smc2` (`0 Errors` in Sysmac Studio `F7`); use `catalog "SMC2 samples" --latest-only` to inspect older sample families. Expected `F7` warnings include `PublicationOnly` concurrency advisories and unused FB output pin advisories.
 
 ### Exit Codes
 - `0` — Success (`verify` found 0 problems; `audit` had 0 `FAIL` checks, though `WARN` checks may be present).

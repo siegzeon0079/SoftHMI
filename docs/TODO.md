@@ -154,6 +154,8 @@ Keep motion-control and simulation work on a non-release feature branch until th
 
 - [x] **S1a (`bb3c353`):** `.oem` POU resolver (`Project._oem_var_table_to_pou()`, `VarTable.pou_name`, `Project.pou_var_table()`), `add-var` (`global`/`external`/`local`, `--pou`, `--initial`, `--comment`, `--publish`, `--update`, XML + `[SLWD]`, FB types in `local`), and `remove-var` (XML + `[SLWD]`, system-var refusal, LD/ST reference guard with `--allow-referenced`).
 - [x] **S1b (`4b0def3`):** `unpublish` (`NoPublication` for XML + `[SLWD]`, refusing system variables), optional `--pou` scoping on `list --scope local` and `sync --scope external|all`, `patch_slwd_variables()` exact `+GN=` header matching, `tests/test_smc2_tool.py` S1 test suite (`36 passed, 1 skipped`), and `docs/SMC2_TOOL.md` / `tools/README.md` sync.
+- [x] **S2a (`30d5682`):** `PouInfo` / `Project.pous()` (resolving `Program` + `PouBody` + `NexTask` from `.oem`), `list-pous` (table + `--json`), `export-st`, and `sync-st` (`&#xD;\n` XML-escaped `<Text>` + optional `--globals-tsv` / `--externals-tsv` / `--internals-tsv`).
+- [x] **S2b:** `audit_project()` `POU Task Assignment` (unassigned POUs + same-task `MC_Axis*` overlap) and `ST W502 CheckReal Syntax` checks, S2 tests in `tests/test_smc2_tool.py`, and `docs/SMC2_TOOL.md` / `tools/README.md` sync.
 
 ### Phase 20 — Pure-ladder `.smc2` generator
 

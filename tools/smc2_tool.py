@@ -3269,6 +3269,131 @@ def audit_project(
                 "detail": "No EtherCAT servo drive detected in .smc2.",
             }
         )
+
+    # 6. POU Task Assignment & same-task MC_Axis* overlap (F7 Warning 64 / dual-owner check)
+    pous = proj.pous()
+    if pous:
+        unassigned_pous = [p.name for p in pous if not p.tasks]
+        task_axis_owners: dict[str, dict[str, list[str]]] = {}
+        for p in pous:
+            if not p.tasks:
+                continue
+            axes_used: set[str] = set()
+            for entry_path, _bsub, _bname in p.body_entries:
+                if not entry_path or entry_path not in proj.data:
+                    continue
+                raw_b = proj.data[entry_path]
+                txt_b = raw_b.decode("utf-8-sig", errors="ignore")
+                if "<LadderDiagram" in txt_b:
+                    try:
+                        b_root = _safe_xml_fromstring(raw_b)
+                    except ET.ParseError:
+                        continue
+                    for el in b_root.findall(".//Variable"):
+                        val = (el.text or "").strip()
+                        if val:
+                            base = val.split(".", 1)[0].split("[", 1)[0].strip()
+                            if re.fullmatch(r"MC_Axis\w*", base):
+                                axes_used.add(base)
+                elif "<StructuredText" in txt_b or "<Text>" in txt_b:
+                    st_txt = ""
+                    try:
+                        b_root = _safe_xml_fromstring(raw_b)
+                        st_txt = "\n".join(
+                            el.text for el in b_root.iter() if el.tag.rsplit("}", 1)[-1] == "Text" and el.text
+                        )
+                    except ET.ParseError:
+                        st_txt = txt_b
+                    cleaned_st = re.sub(r"\(\*.*?\*\)", " ", st_txt, flags=re.DOTALL)
+                    cleaned_st = re.sub(r"//.*", " ", cleaned_st)
+                    axes_used.update(re.findall(r"\bMC_Axis\w*\b", cleaned_st))
+                elif txt_b.lstrip().startswith(('{"CMT"', '{"CLs"')):
+                    axes_used.update(re.findall(r"\bMC_Axis\w*\b", txt_b))
+            for tname in p.tasks:
+                by_axis = task_axis_owners.setdefault(tname, {})
+                for ax in axes_used:
+                    owners = by_axis.setdefault(ax, [])
+                    if p.name not in owners:
+                        owners.append(p.name)
+
+        axis_conflicts = [
+            f"task '{tname}': {ax} referenced by {', '.join(owners)}"
+            for tname, by_axis in sorted(task_axis_owners.items())
+            for ax, owners in sorted(by_axis.items())
+            if len(owners) > 1
+        ]
+        task_issues: list[str] = []
+        if unassigned_pous:
+            task_issues.append(f"unassigned POU(s): {', '.join(unassigned_pous)} (Sysmac F7 Warning 64)")
+        task_issues.extend(axis_conflicts)
+        results.append(
+            {
+                "check": "POU Task Assignment",
+                "status": "PASS" if not task_issues else "WARN",
+                "detail": "All Program POUs assigned to tasks without same-task MC_Axis* overlap."
+                if not task_issues
+                else "; ".join(task_issues),
+            }
+        )
+
+    # 7. ST W502 4-parameter CheckReal syntax check
+    st_scanned = 0
+    bad_checkreal: list[str] = []
+    for info in proj.infos:
+        if not info.filename.lower().endswith(".xml"):
+            continue
+        raw_b = proj.data[info.filename]
+        txt_b = raw_b.decode("utf-8-sig", errors="ignore")
+        if "<StructuredText" not in txt_b and "<Text>" not in txt_b:
+            continue
+        st_bodies: list[str] = []
+        try:
+            st_root = _safe_xml_fromstring(raw_b)
+            for el in st_root.iter():
+                if el.tag.rsplit("}", 1)[-1] == "Text" and el.text:
+                    st_bodies.append(el.text)
+        except ET.ParseError:
+            continue
+        if not st_bodies:
+            continue
+        st_scanned += 1
+        short_name = Path(info.filename).name
+        for body in st_bodies:
+            cleaned = re.sub(r"\(\*.*?\*\)", " ", body, flags=re.DOTALL)
+            cleaned = re.sub(r"//.*", " ", cleaned)
+            for m in re.finditer(r"\bCheckReal\s*\(", cleaned, re.IGNORECASE):
+                depth = 1
+                pos = m.end()
+                while pos < len(cleaned) and depth > 0:
+                    ch = cleaned[pos]
+                    if ch == "(":
+                        depth += 1
+                    elif ch == ")":
+                        depth -= 1
+                    pos += 1
+                args_text = cleaned[m.end(): pos - 1]
+                missing_pins = [
+                    pin
+                    for pin in ("Nan", "PosInfinite", "NegInfinite")
+                    if not re.search(rf"\b{pin}\s*=>", args_text, re.IGNORECASE)
+                ]
+                if missing_pins:
+                    bad_checkreal.append(
+                        f"{short_name}: CheckReal(...) missing {', '.join(missing_pins)}"
+                    )
+                    break
+
+    if st_scanned > 0:
+        results.append(
+            {
+                "check": "ST W502 CheckReal Syntax",
+                "status": "PASS" if not bad_checkreal else "WARN",
+                "detail": "All CheckReal(...) calls use Omron W502 4-parameter syntax."
+                if not bad_checkreal
+                else "; ".join(bad_checkreal)
+                + " (use Omron W502 4-parameter syntax: CheckReal(In := ..., Nan => ..., PosInfinite => ..., NegInfinite => ...))",
+            }
+        )
     return results
 
 
