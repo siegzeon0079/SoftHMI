@@ -430,7 +430,7 @@ def test_ladder_builder_invariants() -> None:
     [
         ("3wire", 4, 5),
         ("servo", 23, 50),
-        ("3wire-servo", 27, 55),
+        ("3wire-servo", 28, 55),
     ],
 )
 def test_build_ladder_templates_and_section_mc_mcr(
@@ -505,7 +505,7 @@ def test_build_three_servo_sequence_template(
     root = ET.fromstring(proj.data["sol/section.xml"].decode("utf-8-sig"))
     xsi = "{http://www.w3.org/2001/XMLSchema-instance}type"
     rungs = [e for e in root.find("Elements") if e.attrib.get(xsi) == "Rung"]
-    assert len(rungs) == 53
+    assert len(rungs) == 90
     definitions = [
         e.findtext("Definition")
         for rung in rungs
@@ -662,7 +662,7 @@ def test_slwd_patching_and_ndjson_build_ladder(tmp_path: Path) -> None:
 
     after = st.Project(out)
     rungs = st.NdjsonLadderBuilder.parse_ndjson(after.data["sol/section.xml"].decode("utf-8"))
-    assert len(rungs) == 25  # 2 parallel-latch 3-wire rungs + 23 servo rungs
+    assert len(rungs) == 26  # 2 parallel-latch 3-wire rungs + 24 servo rungs (incl. E-Stop unlatch)
     assert rungs[0]["VLs"] == [{"X": 0, "Y1": 0, "Y2": 1}, {"X": 1, "Y1": 0, "Y2": 1}]
 
     gvars = st.parse_slwd_variables(after.data["sol/globals.slwd"].decode("utf-8"))
@@ -672,5 +672,138 @@ def test_slwd_patching_and_ndjson_build_ladder(tmp_path: Path) -> None:
     lvars = st.parse_slwd_variables(after.data["sol/prog.slwd"].decode("utf-8"))
     ext_names = {v["Name"] for v in lvars if v["Group"] == "VAR_EXTERNAL"}
     assert {"HMI_Btn_Start", "HMI_Cmd_ServoOn", "MC_Axis000"} <= ext_names
+
+
+def test_t2b_3servo_sequence_start_pulse_and_fault_stop_completion() -> None:
+    lb = st.LadderBuilder()
+    st._add_three_servo_sequence_rungs(lb, max_rpm=60.0, pulses_per_rev=10_000.0, ramp_seconds=0.5)
+    local_names = {n for n, _ in st._three_servo_sequence_local_vars()}
+    assert {"StartPulse", "M1_StoppedOk", "M2_StoppedOk", "M3_StoppedOk"} <= local_names
+
+    xml_str = lb.to_xml()
+    root = st._safe_xml_fromstring(xml_str.encode("utf-8"))
+    xsi_type = "{http://www.w3.org/2001/XMLSchema-instance}type"
+    rungs = [el for el in root.find("Elements") if el.attrib.get(xsi_type) == "Rung"]
+
+    # Rung 0 drives StartPulse coil; Rungs 1-4 are driven by StartPulse (no self-blocking)
+    r0_coils = [
+        (el.findtext("Variable") or "").strip()
+        for el in rungs[0].find("Elements")
+        if el.attrib.get(xsi_type) == "Coil"
+    ]
+    assert r0_coils == ["StartPulse"]
+    for idx in (1, 2, 3, 4):
+        contacts = [
+            (el.findtext("Variable") or "").strip()
+            for el in rungs[idx].find("Elements")
+            if el.attrib.get(xsi_type) == "Contact"
+        ]
+        assert contacts == ["StartPulse"]
+
+    # MC_Stop rungs gate out ErrorStop and Disabled; M1..3_StoppedOk complete stop without deadlock
+    assert "MC_Axis000.Status.ErrorStop" in xml_str
+    assert "MC_Axis000.Status.Disabled" in xml_str
+    assert "M1_StoppedOk" in xml_str and "M2_StoppedOk" in xml_str and "M3_StoppedOk" in xml_str
+
+
+def test_t2b_servo_rungs_single_busy_coil_jog_mutex_and_estop() -> None:
+    assert ("jog_Busy", "BOOL") in st.SERVO_LOCAL_VARS
+    lb = st.LadderBuilder()
+    st._add_servo_rungs(lb, "MC_Axis000", include_3wire=True)
+    xml_str = lb.to_xml()
+    root = st._safe_xml_fromstring(xml_str.encode("utf-8"))
+    xsi_type = "{http://www.w3.org/2001/XMLSchema-instance}type"
+    rungs = [el for el in root.find("Elements") if el.attrib.get(xsi_type) == "Rung"]
+
+    # HMI_Sts_Busy must have exactly one Coil owner
+    busy_coils = 0
+    lock1_contacts: list[tuple[str, bool]] = []
+    jog_fwd_contacts: list[tuple[str, bool]] = []
+    jog_rev_contacts: list[tuple[str, bool]] = []
+    estop_unlatch_seen = False
+    for r in rungs:
+        els = list(r.find("Elements"))
+        coils = [e for e in els if e.attrib.get(xsi_type) == "Coil"]
+        contacts = [
+            ((e.findtext("Variable") or "").strip(), (e.findtext("NormallyClosed") or "").lower() == "true")
+            for e in els
+            if e.attrib.get(xsi_type) == "Contact"
+        ]
+        for c in coils:
+            v = (c.findtext("Variable") or "").strip()
+            if v == "HMI_Sts_Busy":
+                busy_coils += 1
+            elif v == "HMI_Sts_Lock1":
+                lock1_contacts = contacts
+            elif v == "jog_Busy":
+                jog_fwd_contacts = contacts
+            elif v == "jog_RevPerm":
+                jog_rev_contacts = contacts
+            elif v == "HMI_Sts_Run" and (c.findtext("Reset") or "").lower() == "true":
+                if ("HMI_Sts_EStop", False) in contacts:
+                    estop_unlatch_seen = True
+
+    assert busy_coils == 1
+    assert ("HMI_Sts_EStop", True) in lock1_contacts
+    assert estop_unlatch_seen is True
+    assert ("HMI_Cmd_JogRev", True) in jog_fwd_contacts
+    assert ("HMI_Cmd_Stop", True) in jog_fwd_contacts
+    assert ("HMI_Sts_EStop", True) in jog_fwd_contacts
+    assert ("HMI_Cmd_JogFwd", True) in jog_rev_contacts
+    assert ("HMI_Cmd_Stop", True) in jog_rev_contacts
+    assert ("HMI_Sts_EStop", True) in jog_rev_contacts
+
+
+def test_t2b_verify_archive_bom_ndjson_and_backend_discovery(tmp_path: Path) -> None:
+    ndjson = st.NdjsonLadderBuilder()
+    ndjson.add_series_rung("Test", [("P_On", False)], "OutBit")
+    ndjson_bom = ("\ufeff" + ndjson.to_ndjson()).encode("utf-8")
+
+    # Archive containing BOM-prefixed NDJSON ladder
+    arc = tmp_path / "bom_ndjson.smc2"
+    with zipfile.ZipFile(arc, "w") as zf:
+        zf.writestr("sol/ladder.xml", ndjson_bom)
+    assert st.verify_archive(arc) == []
+
+    # Archive with XML ladder FIRST and NDJSON ladder SECOND: --backend ndjson must still find NDJSON
+    xml_lb = st.LadderBuilder()
+    xml_lb.add_series_rung("Test", [("P_On", False)], "OutBit")
+    dual_arc = tmp_path / "dual_backend.smc2"
+    with zipfile.ZipFile(dual_arc, "w") as zf:
+        zf.writestr("sol/a_xml.xml", xml_lb.to_xml().encode("utf-8-sig"))
+        zf.writestr("sol/b_ndjson.xml", ndjson_bom)
+
+    out_ndjson = tmp_path / "out_ndjson.smc2"
+    proj = st.Project(dual_arc)
+    log = st.op_build_ladder(proj, template="3wire", backend="ndjson")
+    proj.save(out_ndjson)
+    assert any("NDJSON rungs" in line for line in log)
+    assert st.verify_archive(out_ndjson) == []
+
+
+def test_t2b_audit_project_multi_drive_pairing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    arc = tmp_path / "multi_drv.smc2"
+    g_xml = (
+        '<Root><VariableGroup Name="VAR_GLOBAL">'
+        '<Variable DataTypeName="BOOL" Name="mc_en" NetworkPublication="PublicationOnly" Group="VAR_GLOBAL" />'
+        "</VariableGroup></Root>"
+    )
+    with zipfile.ZipFile(arc, "w") as zf:
+        zf.writestr("globals.xml", g_xml)
+
+    from types import SimpleNamespace
+    import smc2_reader
+
+    fake_summary = SimpleNamespace(
+        drives=[
+            SimpleNamespace(model="R88D-KN02H-ECT"),
+            SimpleNamespace(model="R88D-KN99H-UNKNOWN"),
+        ]
+    )
+    monkeypatch.setattr(smc2_reader, "read_smc2", lambda p: fake_summary)
+    rows = {r["check"]: r for r in st.audit_project(arc, motor_model="R88M-K20030H-BS2")}
+    assert rows["Motor-Drive Pairing"]["status"] == "WARN"
+    assert "R88D-KN02H-ECT" in rows["Motor-Drive Pairing"]["detail"]
+    assert "R88D-KN99H-UNKNOWN" in rows["Motor-Drive Pairing"]["detail"]
 
 

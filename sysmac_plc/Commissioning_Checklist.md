@@ -45,9 +45,18 @@ Run the tag auditor before opening SoftHMI:
 - [ ] Confirm **Motor `pls/rev`** (`spin_pulses_per_rev`, default `10000`) matches `MC_Axis000` Unit Conversion Settings so RPM readouts are accurate.
 - [ ] Optional manual position-scaling check: with servo torque disabled, brake disengaged, load secured, and the shaft safe to turn, use **Commissioning Wizard → Calibrate Position Scaling**. Capture the marked-shaft baseline, turn by the selected half/full revolution in one direction, then return by the same amount and capture again. The wizard reads CoE `6064` in drive command units and `MC_Axis.Act.Pos` in the current Sysmac axis units; it does not command motion or write settings. Confirm the units expected by the specific Sysmac conversion field and SoftHMI native axis values before using either candidate. Simulation is not valid for this hardware check.
 
-## 6. Low-Speed Motion Verification Sequence
+## 6. Safety Logic Verification (Run BEFORE Any Energized Motion)
+Do these with the servo **disabled / motor uncoupled** (and **Commissioning Engineer** sign-off for E-Stop/STO polarity and watchdog behavior) before any real motion:
+- [ ] Confirm `mvr.Execute` is driven by `HMI_Cmd_MoveRel` only: finish homing and verify **no relative move starts by itself** (`Hm_D` must not trigger `mvr`).
+- [ ] Confirm `Distance`, `Velocity`, `Acceleration`, `Deceleration` come from `HMI_Param_*` (no hard-coded `100000000.0` / `10000000.0` literals).
+- [ ] Watchdog: connect SoftHMI, confirm `HMI_Heartbeat` increments in Sysmac Studio watch. Hold jog, then unplug the Ethernet cable: the axis must stop within ~1 s and `HMI_Sts_WdTrip` must go TRUE; `HMI_Cmd_JogFwd` and `startpg` must read FALSE after the PLC trips.
+- [ ] Reconnect: after the cable is back, confirm the axis does **not** resume jogging and SoftHMI logs `PLC watchdog recovered`.
+- [ ] Travel clamp: command a relative move that would exceed the `TRAVEL_LIMIT` constant; confirm it is refused and `HMI_Sts_TravelBlocked` is TRUE.
+- [ ] Confirm `MAX_VEL` / `TRAVEL_LIMIT` constants match `MC_Axis000` unit conversion and software limits (signed off by **Commissioning Engineer**).
+
+## 7. Low-Speed Motion Verification Sequence
 1. **Servo Enable:** Enable **`MC ENABLE (mc_en)`** → click **`SERVO ON (MC_Power)`** (or **`START PG`**). Confirm G5 7-segment changes `bb` → `run`, `SVON` lamp lights, and `pwr_Status` turns green.
-2. **Low-Speed Jog (`<= 60 RPM`):** Set Target Velocity to **`10000 pls/s`** (`60 RPM` @ `10,000 pls/rev`), Accel/Decel = `500 pls/s²`.
+2. **Low-Speed Jog (`<= 60 RPM`):** Set Target Velocity to **`10000 pls/s`** (`60 RPM` @ `10,000 pls/rev`), Accel/Decel = `20000 pls/s²`.
    - Hold **`JOG +`** briefly → confirm positive `Act.Pos` / `Act.Vel` and motor rotation; release → confirm immediate stop.
    - Hold **`JOG -`** briefly → confirm negative motion; release → confirm immediate stop.
 3. **Fail-Safe Tests:**
@@ -58,16 +67,7 @@ Run the tag auditor before opening SoftHMI:
 
 ---
 
-## 6a. Safety Logic Verification (offline-drafted, NOT yet verified on hardware)
-Do these with the servo **disabled / motor uncoupled** before any real motion:
-- [ ] Confirm `mvr.Execute` is driven by `HMI_Cmd_MoveRel` only: finish homing and verify **no relative move starts by itself** (`Hm_D` must not trigger `mvr`).
-- [ ] Confirm `Distance`, `Velocity`, `Acceleration`, `Deceleration` come from `HMI_Param_*` (no hard-coded `100000000.0` / `10000000.0` literals).
-- [ ] Watchdog: connect SoftHMI, confirm `HMI_Heartbeat` increments in Sysmac Studio watch. Hold jog, then unplug the Ethernet cable: the axis must stop within ~1 s and `HMI_Sts_WdTrip` must go TRUE; `HMI_Cmd_JogFwd` must read FALSE after the PLC trips.
-- [ ] Reconnect: after the cable is back, confirm the axis does **not** resume jogging and SoftHMI logs `PLC watchdog recovered`.
-- [ ] Travel clamp: command a relative move that would exceed the `TRAVEL_LIMIT` constant; confirm it is refused and `HMI_Sts_TravelBlocked` is TRUE.
-- [ ] Confirm `MAX_VEL` / `TRAVEL_LIMIT` constants match `MC_Axis000` unit conversion and software limits.
-
-## 7. Quick Troubleshooting
+## 8. Quick Troubleshooting
 
 | Symptom | Likely Cause | Fix |
 |---|---|---|

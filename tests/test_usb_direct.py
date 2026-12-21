@@ -162,7 +162,7 @@ def test_g5_usb_direct_protocol_snapshot_and_safety_locks(tmp_path: Path) -> Non
     assert len(hist) == 2 and hist[0]["code"] == 0x2707
 
     # Hardware write lock active by default
-    with pytest.raises(UsbTransportError, match="Phase 13.6"):
+    with pytest.raises(UsbTransportError, match="Gate B"):
         client.write_parameter("Pn003", 15, servo_on=False)
 
     # Even when unlocked, Servo-ON attribute B/C/D interlock still blocks
@@ -356,7 +356,7 @@ def test_g5_usb_disable_cn1_preset_backup_guards_restore_and_cli(tmp_path: Path,
     assert len(dry_res["planned_writes"]) == 13
 
     # 3. Refused when allow_hardware_writes=False or Servo ON
-    with pytest.raises(UsbTransportError, match="Phase 13.6"):
+    with pytest.raises(UsbTransportError, match="Gate B"):
         locked_client.apply_no_cn1_preset(dry_run=False)
 
     unlocked_client = G5UsbDirectClient(tr, allow_hardware_writes=True)
@@ -633,7 +633,7 @@ def test_usb_direct_mock_bench_toggle_and_safety(
         assert dlg.tbl_devices.rowCount() == 0
         non_mock_tr = dlg._transport_factory("mock")
         non_mock_tr.open("real://g5")
-        with pytest.raises(UsbTransportError, match="Phase 13.6"):
+        with pytest.raises(UsbTransportError, match="Gate B"):
             G5UsbDirectClient(non_mock_tr, allow_hardware_writes=dlg._allow_hardware_writes).write_parameter(
                 "Pn003", 10, servo_on=False
             )
@@ -768,13 +768,13 @@ def test_g5_usb_pn_editor_eeprom_config_and_factory_restore(
     tr = bench.create_transport()
     tr.open("mock://usb/g5_kn02h")
     locked = G5UsbDirectClient(tr, allow_hardware_writes=False)
-    with pytest.raises(UsbTransportError, match="Phase 13.6"):
+    with pytest.raises(UsbTransportError, match="Gate B"):
         locked.write_parameters({"Pn003": 15})
-    with pytest.raises(UsbTransportError, match="Phase 13.6"):
+    with pytest.raises(UsbTransportError, match="Gate B"):
         locked.save_eeprom()
-    with pytest.raises(UsbTransportError, match="Phase 13.6"):
+    with pytest.raises(UsbTransportError, match="Gate B"):
         locked.apply_config()
-    with pytest.raises(UsbTransportError, match="Phase 13.6"):
+    with pytest.raises(UsbTransportError, match="Gate B"):
         locked.restore_factory_defaults()
 
     unlocked = G5UsbDirectClient(tr, allow_hardware_writes=True)
@@ -855,9 +855,9 @@ def test_g5_usb_torque_cap_and_factory_cn1_presets_and_cli(
     assert dry_t["dry_run"] is True and t_backup.is_file()
     assert bench.g5_params[(0x60E0, 0)] == 1000
 
-    with pytest.raises(UsbTransportError, match="Phase 13.6"):
+    with pytest.raises(UsbTransportError, match="Gate B"):
         locked.apply_torque_cap_preset(dry_run=False)
-    with pytest.raises(UsbTransportError, match="Phase 13.6"):
+    with pytest.raises(UsbTransportError, match="Gate B"):
         locked.apply_factory_cn1_preset(dry_run=False)
 
     unlocked = G5UsbDirectClient(tr, allow_hardware_writes=True)
@@ -1086,7 +1086,7 @@ def test_g5_usb_bench_test_jog_safety_gates_and_mock_hold_to_run(qapp: Any, wait
     tr.open("mock://usb/g5_kn02h")
 
     # 1. Double-lock: requires both allow_hardware_writes=True and hardware_trace_verified=True
-    with pytest.raises(UsbTransportError, match="Phase 13.6"):
+    with pytest.raises(UsbTransportError, match="Gate B"):
         G5UsbDirectClient(tr, allow_hardware_writes=False).bench_test_jog(1, hardware_trace_verified=True)
     with pytest.raises(UsbTransportError, match="trace verification"):
         G5UsbDirectClient(tr, allow_hardware_writes=True).bench_test_jog(1, hardware_trace_verified=False)
@@ -1483,7 +1483,7 @@ def test_wave_f1_core_isolation_driver_health_and_guide() -> None:
 
 def test_wave_f2_winusb_auto_routes_to_pyusb_and_not_win32() -> None:
     from usb_discovery import build_omron_device_from_record
-    from usb_transport import MockUsbTransport, resolve_usb_backend_and_target
+    from usb_transport import MockUsbTransport, UsbDriverNotReadyError, resolve_usb_backend_and_target
     from tools import usb_direct_tool
 
     for svc in ("WinUSB", "WINUSB", "libusbK", "libusb0"):
@@ -1507,6 +1507,16 @@ def test_wave_f2_winusb_auto_routes_to_pyusb_and_not_win32() -> None:
     )
     assert legacy is not None
     assert resolve_usb_backend_and_target(legacy) == ("win32", r"\\?\usb#vid_0590&pid_0085#001")
+
+    # Empty Win32 interface_path (e.g., PID_005B NSX_CUSB) must fail clearly instead of passing 0590:005b
+    no_if_dev = build_omron_device_from_record(
+        r"USB\VID_0590&PID_005B\001",
+        driver_service="NSX_CUSB",
+        interface_path="",
+    )
+    assert no_if_dev is not None
+    with pytest.raises(UsbDriverNotReadyError, match="pyusb"):
+        resolve_usb_backend_and_target(no_if_dev, "win32")
 
     seen_calls: list[tuple[str, str]] = []
 
@@ -1652,3 +1662,42 @@ def test_wave_f4_usb_packaging_and_notices() -> None:
     notices = (ROOT_DIR / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
     assert "pyusb" in notices and "BSD-3-Clause" in notices
     assert "libusb-package" in notices and "LGPLv2.1" in notices
+
+
+def test_t4a_g5_read_parameter_int16_int8_sign_extension(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+    from g5_usb_direct import G5UsbDirectClient
+    from usb_transport import MockUsbTransport
+
+    client = G5UsbDirectClient(MockUsbTransport())
+    # Simulate zero-extended 16-bit -1 (0x0000FFFF) and 8-bit -2 (0x000000FE)
+    monkeypatch.setattr(
+        "g5_usb_direct.lookup_coe_object",
+        lambda idx, sub: SimpleNamespace(data_type="INT16" if idx == 0x3000 else "INT8"),
+    )
+    monkeypatch.setattr(client, "_transact_cmd", lambda cmd, data: (0xFFFF).to_bytes(4, "little"))
+    assert client.read_parameter("3000") == -1
+    monkeypatch.setattr(client, "_transact_cmd", lambda cmd, data: (0xFE).to_bytes(4, "little"))
+    assert client.read_parameter("3001") == -2
+
+
+def test_t4a_fetch_libwdi_fails_closed_when_sha_empty(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from scripts import fetch_libwdi
+    import winusb_installer
+
+    src_bin = tmp_path / "src_wdi.exe"
+    src_bin.write_bytes(b"fake-wdi-binary")
+    out_bin = tmp_path / "out_wdi.exe"
+
+    monkeypatch.setattr(winusb_installer, "WDI_SIMPLE_SHA256", "")
+    rc = fetch_libwdi.main(["--local-file", str(src_bin), "--output", str(out_bin)])
+    assert rc == 1
+    assert not out_bin.exists()
+
+    rc_print = fetch_libwdi.main(
+        ["--local-file", str(src_bin), "--output", str(out_bin), "--print-sha256"]
+    )
+    assert rc_print == 0
+    assert out_bin.is_file()

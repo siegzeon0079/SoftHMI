@@ -20,7 +20,7 @@ Target PLC: **Omron NJ301-1100** (Sysmac Studio v1.30)
 ### Servomotor: `R88M-K20030H-BS2`
 - **Pairing:** Exact 200 W / 200 VAC match for `R88D-KN02H-ECT` (Section 2-3-3, p. 2-15)
 - **Ratings (Section 3-3-2, p. 3-38):** 200 W, 200 VAC, **3,000 r/min rated** (6,000 r/min max), `0.64 N·m` rated / `1.91 N·m` peak torque, `1.5 A` rms rated current
-- **Encoder (`H`):** **20-bit Incremental Optical Encoder** (262,144 pls/rev A/B, 1 Z-pulse/rev)
+- **Encoder (`H`):** **20-bit Incremental Optical Encoder** (`1,048,576` counts/rev = `262,144` A/B quadrature cycles/rev × 4, 1 Z-pulse/rev)
   - **No backup battery required** (no `R88A-BAT01G` on CN1 pins 14–15, and no `4102 hex` absolute-encoder setup needed).
   - Position is cleared on power cycle — **`MC_Home` is required** after powering up.
   - Supports the drive's **Encoder Overheating Warning** (enabled only on 20-bit incremental encoders, Section 12-2-2, p. 12-6).
@@ -36,7 +36,7 @@ Per **Section 3-1-6 (p. 3-18)**, unused CN1 input pins do not need to be wired. 
 1. **`3504.00` (`Pn504` — Drive Prohibition Input Selection, INT16, Attr `C`) = `1`:** Disables `POT` (`IN2`) and `NOT` (`IN3`) so leaving them open does not trip **Error `38.0`** (*Drive Prohibition Input Error*).
 2. **`3400.00`–`3407.00` (`Pn400.0`–`Pn407.2` — Input Signal Selection 1–8, U32, Attr `C`) = `0x00000000`:** Sets all 8 CN1 inputs (`SI1`–`SI8`, Position/Speed/Torque modes) to `0: Disabled - Contact NO` (defaults: `3400=94h` `STOP`, `3401=81h`, `3402=82h`, `3403=22h`, `3404=28h`, `3405=21h`, `3406=20h`, `3407=2Eh`).
 3. **`3410.00` (`Pn410.0`–`Pn410.2` — Output Signal Selection 1, U32, Attr `C`, default `03h` = `BKIR`) = `0x00000000`:** Sets CN1 Output 1 to `0: Disabled - Contact NO` when no CN1 brake relay is wired (leave `3411.00` / `Pn411` `READY` intact).
-4. **Optional Bench Setting — `6065.00` (`Pn739` — Following Error Window, U32, Attr `A`, default `100000`) = `2097152`:** Widens following error threshold to `8 × 262,144 pls` (8 motor revolutions on the 20-bit incremental encoder) to avoid nuisance Error `24.0` trips during bench testing.
+4. **Optional Bench Setting — `6065.00` (`Pn739` — Following Error Window, U32, Attr `A`, default `100000`) = `2097152`:** Widens following error threshold to `2 × 1,048,576 counts/rev` (**2 motor revolutions** on the 20-bit incremental encoder; `8 × 262,144` A/B cycles) to avoid nuisance Error `24.0` trips during bench testing.
 5. **Apply Attribute C changes:** `3400`–`3410` and `3504` have **Attribute C** — save to EEPROM (`1010:01` = `0x65766173`) and cycle control power (or execute `4100 hex` Config = `0x666E6F63` then power-cycle) for changes to take effect.
 6. **`CN8` (STO Safety) is separate from CN1:** Keep the factory **CN8 jumper plug** installed (or wire a 24 VDC safety relay to `SF1`/`SF2`), otherwise Safe Torque Off remains active.
 

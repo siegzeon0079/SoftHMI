@@ -22,6 +22,7 @@ from PySide6.QtCore import QThread, Signal
 
 from axis_manager import default_axis_config, resolve_axis_optional_tag, resolve_axis_tags
 from error_codes import format_fault_banner
+from g5_decoders import decode_g5_digital_inputs
 from i18n import t
 from motion_simulator import (
     STANDARD_SIMULATION_MODEL,
@@ -30,7 +31,7 @@ from motion_simulator import (
     MultiAxisSimulator,
     ThreeServoSequenceSimulator,
 )  # noqa: F401
-from plc_transport import AphytCipTransport, DEFAULT_BACKEND, PlcTransport, create_transport
+from plc_transport import AphytCipTransport, DEFAULT_BACKEND, PlcTransport, TagNotFoundError, create_transport
 from sdo_mailbox import SdoMailboxMixin
 from tag_profiles import (  # noqa: F401
     CIA402_MODE_TAG,
@@ -158,12 +159,9 @@ class PlcWorker(SdoMailboxMixin, QThread):
         self._drive_scan: dict[str, Any] | None = None
         self._diag_req_queue: list[tuple[str, int]] = []
         self._diag_req_active: dict[str, Any] | None = None
-        self._verified_param_tags: set[str] = {
-            self.tags[k] for k in VERIFIED_PARAM_KEYS if k in self.tags
-        }
-        self._toggle_verify_tags: set[str] = {
-            self.tags[k].lower() for k in TOGGLE_VERIFY_KEYS if k in self.tags
-        }
+        self._verified_param_tags: set[str] = set()
+        self._toggle_verify_tags: set[str] = set()
+        self._max_vel_by_tag: dict[str, float] = {}
         self._live_poll_count: int = 0
         self._stagger_cursor: int = 0
         self._cached_slow_tags: dict[str, Any] = {}
@@ -172,6 +170,7 @@ class PlcWorker(SdoMailboxMixin, QThread):
         self._poll_samples: int = 0
         self._last_slow_poll_warn: float = 0.0
         self._max_vel_pls_s: float = self._compute_active_max_vel()
+        self._rebuild_axis_safety_maps()
         self._heartbeat_fail_count: int = 0
         self._force_reconnect: bool = False
         self._inactive_axes_live_raw: dict[str, dict[str, Any]] = {}
@@ -198,6 +197,45 @@ class PlcWorker(SdoMailboxMixin, QThread):
         meta = self._axis_meta.get(self._active_axis_id, {})
         ppr = max(1.0, float(meta.get("pulses_per_rev", DEFAULT_PULSES_PER_REV) or DEFAULT_PULSES_PER_REV))
         return (MAX_MOTOR_RPM / 60.0) * ppr
+
+    @staticmethod
+    def _sto_from_digital_inputs(din: Any) -> bool:
+        """Return True when decoded ``60FDh`` shows CN8 SF1/SF2 open; unknown input is not a trip."""
+        if din is None or isinstance(din, str):
+            return False
+        try:
+            return decode_g5_digital_inputs(_cip_to_int(din)).sto_active
+        except (TypeError, ValueError):
+            return False
+
+    def _extra_tag_published(self, tag: str) -> bool:
+        """Check an extra read tag's base symbol against discovered PLC variables (when known)."""
+        if not self._canonical_tags:
+            return True
+        base = tag.split(".", 1)[0].split("[", 1)[0].lower()
+        return base in self._canonical_tags
+
+    def _rebuild_axis_safety_maps(self) -> None:
+        """Rebuild per-axis velocity limits and verified/toggle tag sets across all axes."""
+        self._max_vel_pls_s = self._compute_active_max_vel()
+        max_vel_by_tag: dict[str, float] = {}
+        verified_params: set[str] = set()
+        toggle_verify: set[str] = set()
+        for aid, tmap in self._axis_tags.items():
+            meta = self._axis_meta.get(aid, {})
+            ppr = max(1.0, float(meta.get("pulses_per_rev", DEFAULT_PULSES_PER_REV) or DEFAULT_PULSES_PER_REV))
+            vel_tag = tmap.get("param_target_vel")
+            if vel_tag:
+                max_vel_by_tag[vel_tag] = (MAX_MOTOR_RPM / 60.0) * ppr
+            for k in VERIFIED_PARAM_KEYS:
+                if k in tmap:
+                    verified_params.add(tmap[k])
+            for k in TOGGLE_VERIFY_KEYS:
+                if k in tmap:
+                    toggle_verify.add(tmap[k].lower())
+        self._max_vel_by_tag = max_vel_by_tag
+        self._verified_param_tags = verified_params
+        self._toggle_verify_tags = toggle_verify
 
     def _build_axis_meta(self, axes: list[dict[str, Any]] | None) -> dict[str, dict[str, Any]]:
         if not axes:
@@ -877,13 +915,7 @@ class PlcWorker(SdoMailboxMixin, QThread):
                         self._write_single(self.tags[j_key], False)
                     self._active_axis_id = target_axis
                     self.tags = self._axis_tags[target_axis]
-                    self._max_vel_pls_s = self._compute_active_max_vel()
-                    self._verified_param_tags = {
-                        self.tags[k] for k in VERIFIED_PARAM_KEYS if k in self.tags
-                    }
-                    self._toggle_verify_tags = {
-                        self.tags[k].lower() for k in TOGGLE_VERIFY_KEYS if k in self.tags
-                    }
+                    self._rebuild_axis_safety_maps()
                     self._missing_optional_tags.clear()
                     if self._simulator is not None:
                         with self._sim_lock:
@@ -900,13 +932,7 @@ class PlcWorker(SdoMailboxMixin, QThread):
                             self._write_single(self.tags[j_key], False)
                 self._active_axis_id = next_axis
                 self.tags = self._axis_tags[next_axis]
-                self._max_vel_pls_s = self._compute_active_max_vel()
-                self._verified_param_tags = {
-                    self.tags[k] for k in VERIFIED_PARAM_KEYS if k in self.tags
-                }
-                self._toggle_verify_tags = {
-                    self.tags[k].lower() for k in TOGGLE_VERIFY_KEYS if k in self.tags
-                }
+                self._rebuild_axis_safety_maps()
                 self._missing_optional_tags.clear()
                 if self._simulator is not None:
                     with self._sim_lock:
@@ -1058,7 +1084,10 @@ class PlcWorker(SdoMailboxMixin, QThread):
                         with self._sim_lock:
                             sim.write(resolved_tag, val)
                 else:
-                    self._write_single(resolved_tag, val)
+                    ok = self._write_single(resolved_tag, val)
+                    jog_clear_tags = {tmap[k] for k in ("cmd_jog_fwd", "cmd_jog_rev") if k in tmap}
+                    if not ok and resolved_tag in jog_clear_tags and val is False:
+                        self._schedule_dedup_reset(time.monotonic() + 0.05, resolved_tag, False, retries=1)
             elif tag_name == "__PULSE_AXIS_KEY__":
                 axis_id, key_or_raw, duration_s = payload
                 tmap = self._resolve_axis_tmap(axis_id, "__PULSE_AXIS_KEY__")
@@ -1249,8 +1278,11 @@ class PlcWorker(SdoMailboxMixin, QThread):
                 log.warning("Rejected non-finite write (%s=%r)", tag_name, value)
                 self.log_message.emit(f"Rejected non-finite value for {tag_name}.")
                 return False
-            if tag_name == self.tags.get("param_target_vel"):
-                clamped = max(0.0, min(fval, self._max_vel_pls_s))
+            max_vel = self._max_vel_by_tag.get(tag_name)
+            if max_vel is None and tag_name == self.tags.get("param_target_vel"):
+                max_vel = self._max_vel_pls_s
+            if max_vel is not None:
+                clamped = max(0.0, min(fval, max_vel))
                 if clamped != fval:
                     log.warning("Clamped target velocity %s from %.1f to %.1f pls/s", tag_name, fval, clamped)
                     value = clamped
@@ -1412,9 +1444,12 @@ class PlcWorker(SdoMailboxMixin, QThread):
             ):
                 self.log_message.emit(f"Safety tag read error ({tag}): {exc}")
                 return False, None
-            self._missing_optional_tags.add(tag)
-            if key is not None:
-                self.log_message.emit(f"Optional PLC tag not published: {tag}")
+            if isinstance(exc, TagNotFoundError):
+                self._missing_optional_tags.add(tag)
+                if key is not None:
+                    self.log_message.emit(f"Optional PLC tag not published: {tag}")
+            else:
+                log.debug("Transient read error for optional tag %s: %s", tag, exc)
             return True, None
 
     def _active_axis_optional_tag(self, base_tag: str) -> str:
@@ -1496,6 +1531,10 @@ class PlcWorker(SdoMailboxMixin, QThread):
             if tag in data or tag in self._missing_optional_tags or tag in seen_logical:
                 continue
             seen_logical.add(tag)
+            if not self._extra_tag_published(tag):
+                self._missing_optional_tags.add(tag)
+                self.log_message.emit(f"Custom PLC tag not published: {tag}")
+                continue
             opt_pairs.append((None, tag, self._resolve_live_tag(tag), False))
 
         if ESTOP_STATUS_TAG not in data and ESTOP_STATUS_TAG not in self._missing_optional_tags:
@@ -1532,9 +1571,12 @@ class PlcWorker(SdoMailboxMixin, QThread):
                             prefix = "E-Stop" if key == "__estop__" else "Safety"
                             self.log_message.emit(f"{prefix} tag read error ({logical_tag}): {exc}")
                             return None
-                        self._missing_optional_tags.add(logical_tag)
-                        if key is not None:
-                            self.log_message.emit(f"Optional PLC tag not published: {logical_tag}")
+                        if isinstance(exc, TagNotFoundError):
+                            self._missing_optional_tags.add(logical_tag)
+                            if key is not None:
+                                self.log_message.emit(f"Optional PLC tag not published: {logical_tag}")
+                        else:
+                            log.debug("Transient batched fallback read error for %s: %s", logical_tag, exc)
 
         self._read_inactive_axes_live()
         self._live_poll_count += 1
@@ -1566,8 +1608,11 @@ class PlcWorker(SdoMailboxMixin, QThread):
                 if self._canonical_tags and tag.lower() in self._canonical_tags and key in SAFETY_CRITICAL_READ_KEYS:
                     self.log_message.emit(f"Safety tag read error ({tag}): {exc}")
                     return None
-                self._missing_optional_tags.add(tag)
-                self.log_message.emit(f"Optional PLC tag not published: {tag}")
+                if isinstance(exc, TagNotFoundError):
+                    self._missing_optional_tags.add(tag)
+                    self.log_message.emit(f"Optional PLC tag not published: {tag}")
+                else:
+                    log.debug("Transient read error for optional tag %s: %s", tag, exc)
 
         stagger_items: list[tuple[str | None, str]] = [
             (key, self.tags[key])
@@ -1608,11 +1653,18 @@ class PlcWorker(SdoMailboxMixin, QThread):
         for tag in self._extra_read_tags:
             if tag in data or tag in self._missing_optional_tags:
                 continue
-            try:
-                data[tag] = self._transport.read_tag(self._resolve_live_tag(tag))
-            except Exception:
+            if not self._extra_tag_published(tag):
                 self._missing_optional_tags.add(tag)
                 self.log_message.emit(f"Custom PLC tag not published: {tag}")
+                continue
+            try:
+                data[tag] = self._transport.read_tag(self._resolve_live_tag(tag))
+            except Exception as exc:
+                if isinstance(exc, TagNotFoundError):
+                    self._missing_optional_tags.add(tag)
+                    self.log_message.emit(f"Custom PLC tag not published: {tag}")
+                else:
+                    log.debug("Transient read error for custom tag %s: %s", tag, exc)
 
         if ESTOP_STATUS_TAG not in data and ESTOP_STATUS_TAG not in self._missing_optional_tags:
             try:
@@ -1621,8 +1673,11 @@ class PlcWorker(SdoMailboxMixin, QThread):
                 if self._canonical_tags and ESTOP_STATUS_TAG.lower() in self._canonical_tags:
                     self.log_message.emit(f"E-Stop tag read error ({ESTOP_STATUS_TAG}): {exc}")
                     return None
-                self._missing_optional_tags.add(ESTOP_STATUS_TAG)
-                self.log_message.emit(f"Optional PLC tag not published: {ESTOP_STATUS_TAG}")
+                if isinstance(exc, TagNotFoundError):
+                    self._missing_optional_tags.add(ESTOP_STATUS_TAG)
+                    self.log_message.emit(f"Optional PLC tag not published: {ESTOP_STATUS_TAG}")
+                else:
+                    log.debug("Transient read error for optional tag %s: %s", ESTOP_STATUS_TAG, exc)
 
         self._read_inactive_axes_live()
         self._live_poll_count += 1
@@ -1633,6 +1688,7 @@ class PlcWorker(SdoMailboxMixin, QThread):
         self._clear_all_axes_momentary_commands()
 
     def _disconnect_live(self) -> None:
+        self._live_sdo_status_by_node.clear()
         if self._transport is None:
             return
         try:
@@ -1725,6 +1781,11 @@ class PlcWorker(SdoMailboxMixin, QThread):
                 cia402_mode = int(self._simulator.active_sim._sdo_store.get((0x6061, 0), 8))
                 torque_limit_active = self._simulator.active_sim._torque_limited
                 follow_err = self._simulator.active_sim._follow_err
+                din_60fd = None
+                ok_din, val_din, _ = self._simulator.read_sdo(0x60FD, 0)
+                if ok_din:
+                    din_60fd = val_din
+                sto_from_60fd = self._sto_from_digital_inputs(din_60fd)
         else:
             all_axes_status = {
                 self._active_axis_id: {
@@ -1767,6 +1828,7 @@ class PlcWorker(SdoMailboxMixin, QThread):
             cia402_mode = _cip_to_int(raw.get(mode_tag, sdo_cached.get("cia402_mode", 8))) or 8
             torque_limit_active = bool(raw.get(tlim_tag, sdo_cached.get("torque_limit_active", False)))
             follow_err = float(raw.get(follow_tag, raw.get(FOLLOW_ERR_TAG, 0.0)) or 0.0)
+            sto_from_60fd = self._sto_from_digital_inputs(sdo_cached.get("digital_inputs"))
 
         servo_on = bool(raw.get(t_map["sts_servo_on"], False))
         self._last_servo_on = servo_on
@@ -1783,12 +1845,12 @@ class PlcWorker(SdoMailboxMixin, QThread):
             error_id=error_id,
             fault_message=fault_msg,
             poll_ms=poll_ms,
-            mc_en=bool(raw.get(t_map["cmd_mc_en"], True)),
+            mc_en=bool(raw.get(t_map["cmd_mc_en"], False)),
             startpg=bool(raw.get(t_map["cmd_start_pg"], False)),
-            drv_ready=bool(raw.get(t_map["sts_drv_ready"], True)),
-            plc_run=bool(raw.get(t_map["sts_plc_run"], True)),
-            ecat_ok=bool(raw.get(t_map["sts_ecat_ok"], True)),
-            drv_main_pwr=bool(raw.get(t_map["sts_drv_main_pwr"], True)),
+            drv_ready=bool(raw.get(t_map["sts_drv_ready"], False)),
+            plc_run=bool(raw.get(t_map["sts_plc_run"], False)),
+            ecat_ok=bool(raw.get(t_map["sts_ecat_ok"], False)),
+            drv_main_pwr=bool(raw.get(t_map["sts_drv_main_pwr"], False)),
             drv_pot=bool(raw.get(t_map["sts_drv_pot"], False)),
             drv_not=bool(raw.get(t_map["sts_drv_not"], False)),
             lock1=bool(raw.get(t_map["sts_lock1"], False)),
@@ -1809,7 +1871,7 @@ class PlcWorker(SdoMailboxMixin, QThread):
             wd_trip=bool(raw.get(t_map["sts_wd_trip"], False)),
             travel_blocked=bool(raw.get(t_map["sts_travel_blocked"], False)),
             estop_active=estop_active,
-            sto_active=estop_active,
+            sto_active=estop_active or sto_from_60fd,
             active_warning=active_warning,
             cia402_mode=cia402_mode,
             torque_limit_active=torque_limit_active,

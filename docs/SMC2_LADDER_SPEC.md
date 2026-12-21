@@ -3,7 +3,7 @@
 **Status:** Reference projects/schema behavior have been verified on Sysmac Studio v1.30–v1.60. The user confirmed `ThreeServo_Sequential_CW_CCW_Demo_v2.smc2` compiles; its Sysmac version and warning count were not reported. Other generated outputs still require their own `F7` build.
 **Target Hardware:** Omron NJ301-1100 (`v1.09` / `1.9.0`, `192.168.250.1`) + Accurax G5 EtherCAT (`R88D-KN02H-ECT` / `R88M-K20030H-BS2`)  
 **SoftHMI Compatibility:** 48 / 48 `Standard (HMI_*)` tag profile match + 5 3-wire tags (`53` `Publish Only` globals, zero ST POUs)  
-**Intended Target:** `tools/smc2_tool.py` (`build-ladder` subcommand, Phase 20 / offline `.smc2` tooling)
+**Intended Target:** `tools/smc2_tool.py` (`build-ladder` subcommand, Phase 20 / offline `.smc2` tooling — full CLI & capability reference in [`SMC2_TOOL.md`](SMC2_TOOL.md))
 
 ---
 
@@ -162,7 +162,11 @@ where `N_elements` is the count of `<DiagramElement>` children inside the rung (
   6. `RightPowerRail` → stub to `FunctionElement`
 
 ### 2.4 Companion Section Metadata
-When removing `MC` / `MCR` master control instructions from `Section0`, update `SectionUsingMCOrMcr` in the companion section metadata file (`233c06d3-54d6-48ac-9f8c-292306bb9bf5.xml`) from `true` to `false`.
+When removing `MC` / `MCR` master control instructions from `Section0`, update `SectionUsingMCOrMcr` in the companion section metadata file (`<section-meta-guid>.xml`) from `true` to `false`.
+
+### 2.5 Typed Literal & Qualified Enum Rules
+- Always use typed numeric literals on motion FB pins (e.g., `LREAL#0.0`, `LREAL#10000.0`) rather than untyped bare floats.
+- Always qualify enum literals on `_eMC_DIRECTION` / `_eMC_BUFFER_MODE` pins (e.g., `_eMC_DIRECTION#_mcPositiveDirection`, `_eMC_BUFFER_MODE#_mcAborting`).
 
 ---
 
@@ -199,20 +203,23 @@ All 8 Motion Control FBs and `MOVE` below compiled and linked with 0 Errors on N
 
 ## 5. Reference Architecture (`SoftHMI_3Wire_Servo_Ladder_v4.smc2`)
 
-- **27 Pure-Series Rungs in `Program0` → `Section0`:**
+- **28 Pure-Series Rungs in `Program0` → `Section0` (v5 / T2b generated template):**
   - **Rungs 0–3:** Stop-dominant & fault-dominant 3-wire latch (`HMI_Btn_Start`, `HMI_Btn_Stop`, `HMI_Sts_Fault` → `(S)`/`(R)` `HMI_Sts_Run`, `( )` `HMI_Sts_Ready`).
-  - **Rungs 4–13:** Drive/axis status mapping (`P_On` → `HMI_Sts_PLCRun`, `MC_Axis000.DrvStatus.Ready` → `HMI_Sts_ECATOk` & `HMI_Sts_DrvReady`, `MainPower`, `P_OT`, `N_OT`, `Details.Homed`, `MFaultLvl.Active`, `DrvAlarm`, `Status.Discrete`).
-  - **Rung 14:** Master permissive `HMI_Sts_Lock1 = HMI_Sts_Run AND HMI_Cmd_ServoOn AND DrvStatus.Ready AND NOT MFaultLvl.Active AND NOT DrvAlarm` (3-wire Stop/Fault drops Servo Power immediately).
-  - **Rungs 15–22:** `MC_Power`, `MC_Reset`, `MC_Stop`, `MC_Home`, interlocked `MC_MoveJog`, `MC_MoveRelative`, `MC_MoveAbsolute`.
-  - **Rungs 23–26:** `MOVE` telemetry for `Act.Pos`, `Act.Vel`, `Act.Trq`, and `MFaultLvl.Code`.
-- **53 `Publish Only` Global Variables:** All 48 `Standard (HMI_*)` tags (`48/48` matched in `src/smc2_reader.py`) + 5 3-wire tags, with safe non-zero motion defaults (`10000.0` for `TargetPos`, `TargetVel`, `Accel`, `Decel`; `0.0` for `Jerk`).
-- **`Program0` Local Variables:** All 53 globals mirrored in `VAR_EXTERNAL`, plus FB instances (`pwr1`, `HM`, `mvr`, `fbReset`, `fbStop`, `fbJog`, `fbMoveAbs`) and helper `BOOL`/`WORD` tags in `VAR`.
+  - **Rungs 4–13:** Drive/axis status mapping (`P_On` → `HMI_Sts_PLCRun`, `MC_Axis000.DrvStatus.Ready` → `HMI_Sts_ECATOk` & `HMI_Sts_DrvReady`, `MainPower`, `P_OT`, `N_OT`, `Details.Homed`, `MFaultLvl.Active`, `DrvAlarm`, `Status.Discrete` → sole coil owner of `HMI_Sts_Busy`).
+  - **Rung 14:** `HMI_Sts_EStop` unlatch of `HMI_Sts_Run` (when `include_3wire=True`).
+  - **Rung 15:** Master permissive `HMI_Sts_Lock1 = HMI_Sts_Run AND HMI_Cmd_ServoOn AND NOT HMI_Sts_EStop AND DrvStatus.Ready AND NOT MFaultLvl.Active AND NOT DrvAlarm` (3-wire Stop/Fault/E-Stop drops Servo Power immediately).
+  - **Rungs 16–23:** `MC_Power`, `MC_Reset`, `MC_Stop`, `MC_Home`, mutually-exclusive & Stop/E-Stop-interlocked `MC_MoveJog` (`fbJog.Busy` wired to local `jog_Busy` to avoid double-coiling `HMI_Sts_Busy`), `MC_MoveRelative`, `MC_MoveAbsolute`.
+  - **Rungs 24–27:** `MOVE` telemetry for `Act.Pos`, `Act.Vel`, `Act.Trq`, and `MFaultLvl.Code`.
+- **Pure-LD vs ST Safety Boundaries:** `HMI_Act_FollowErr` is declared/published in globals and populated in ST (`sysmac_plc/HMI_Interface.st`); pure-LD templates leave it published-only until a `SUB` XML `FunctionElement` is `F7`-verified.
+- **53+ `Publish Only` Global Variables:** All 48 `Standard (HMI_*)` tags (`48/48` matched in `src/smc2_reader.py`) + 5 3-wire tags + safety/telemetry extras (`HMI_Sts_EStop`, `HMI_Act_FollowErr`), with safe non-zero motion defaults (`10000.0` for `TargetPos`, `TargetVel`, `Accel`, `Decel`; `0.0` for `Jerk`).
+- **`Program0` Local Variables:** All globals mirrored in `VAR_EXTERNAL`, plus FB instances (`pwr1`, `HM`, `mvr`, `fbReset`, `fbStop`, `fbJog`, `fbMoveAbs`) and helper `BOOL`/`WORD` tags (including `jog_Busy`) in `VAR`.
 
 ## 6. Three-Servo Sequential CW/CCW Template
 
 `build-ladder --template 3servo-sequence` generates a three-axis continuous-velocity application for a baseline project that already defines `MC_Axis000`, `MC_Axis001`, and `MC_Axis002` as `_sAXIS_REF`. It publishes the template's `HMI_Btn_*`, `HMI_Cmd_*`, and `HMI_Sts_*` controls/statuses and replaces the ladder section in the output copy only.
 
 ```powershell
+# Simulation/reference scaling example only (3000 RPM). Initial live commissioning is capped at 60 RPM (Gate A4).
 python tools\smc2_tool.py build-ladder "SMC2 samples\Omron_3Servo_SeqStart_CW_CCW_LD_v5.smc2" `
   -o "SMC2 samples\Omron_3Servo_SeqStart_CW_CCW_LD_v5_generated.smc2" `
   --template 3servo-sequence --max-rpm 3000 --pulses-per-rev 1048576 --ramp-seconds 10
@@ -220,9 +227,9 @@ python tools\smc2_tool.py build-ladder "SMC2 samples\Omron_3Servo_SeqStart_CW_CC
 
 The generated rungs:
 
-- Start clockwise by auto-enabling the three axes, then command M1, M2, and M3 in order; each next axis waits for the previous `MC_MoveVelocity.InVelocity`.
+- Start clockwise using a single-scan `StartPulse` coil (preventing same-scan self-blocking) to auto-enable the three axes, then command M1, M2, and M3 in order; each next axis waits for the previous `MC_MoveVelocity.InVelocity`.
 - Permit a CW/CCW request only while all three axes are at maximum speed. A valid direction change commands all three axes simultaneously in the opposite direction.
-- Use the configured ramp for acceleration, reversal deceleration/acceleration, and normal controlled stop. Servo power is disabled only after all three `MC_Stop` blocks report `Done`; a later Start requests power again.
+- On Stop or any axis fault/drive alarm, clear `HMI_Sts_Running`/`DirCW`/`DirCCW` and latch `StopReq`. Gate `MC_Stop` with `StopReq AND NOT ErrorStop AND NOT Disabled`, and track per-axis `M1..3_StoppedOk` (set on `StopDone`, `ErrorStop`, or `Disabled`) so `PowerReq` and `StopReq` always release without deadlocking on faulted/disabled axes.
 - Use axis positive as clockwise and negative as counterclockwise, matching the reference project. Verify this orientation on the configured machine.
 
 The defaults reproduce the reference scaling: `3000 RPM × 1,048,576 pulses/rev ÷ 60 = 52,428,800 pulses/s`; a 10-second ramp uses `5,242,880 pulses/s²`. Confirm the configured pulses/revolution, motor/drive ratings, and mechanical speed limits before use.

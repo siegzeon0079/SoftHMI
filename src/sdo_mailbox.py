@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from typing import Any
 
 from drive_scanner import DriveScanResult, build_scan_result
@@ -29,6 +30,18 @@ class SdoMailboxMixin:
         except Exception as exc:
             log.warning("Failed to reset SDO mailbox tag %s: %s", tag_name, exc)
 
+    def _sdo_mailbox_busy(self, exclude: str = "") -> bool:
+        """Return True if another SDO state machine currently owns the PLC mailbox."""
+        if exclude != "read" and self._sdo_active is not None:
+            return True
+        if exclude != "write" and self._sdo_write_active is not None:
+            return True
+        if exclude != "scan" and self._drive_scan is not None:
+            return True
+        if exclude != "diag" and self._diag_req_active is not None:
+            return True
+        return False
+
     def _step_sdo_queue(self, now: float) -> None:
         """Process on-demand CoE SDO parameter reads (1-2/tick in sim, handshake in live)."""
         if self.sim_mode:
@@ -52,7 +65,7 @@ class SdoMailboxMixin:
                 )
             return
 
-        if self._transport is None:
+        if self._transport is None or self._sdo_mailbox_busy(exclude="read"):
             return
 
         if self._sdo_active is None:
@@ -192,7 +205,7 @@ class SdoMailboxMixin:
                 self.drive_scan_finished.emit(results)
             return
 
-        if self._transport is None or self._sdo_active is not None:
+        if self._transport is None or self._sdo_mailbox_busy(exclude="scan"):
             return
 
         if scan["idx"] >= total:
@@ -382,7 +395,7 @@ class SdoMailboxMixin:
                 )
             return
 
-        if self._transport is None or self._sdo_active is not None or self._drive_scan is not None:
+        if self._transport is None or self._sdo_mailbox_busy(exclude="write"):
             return
 
         if self._sdo_write_active is None:
@@ -690,12 +703,7 @@ class SdoMailboxMixin:
                 )
             return
 
-        if (
-            self._transport is None
-            or self._sdo_active is not None
-            or self._sdo_write_active is not None
-            or self._drive_scan is not None
-        ):
+        if self._transport is None or self._sdo_mailbox_busy(exclude="diag"):
             return
 
         if self._diag_req_active is None:
@@ -743,16 +751,18 @@ class SdoMailboxMixin:
                 d = act["data"]
                 if act["kind"] == "io":
                     sw1_int = self._parse_int_sdo(d.get("statusword1", 0))
+                    din_int = self._parse_int_sdo(d.get("digital_inputs", 0))
                     if hasattr(self, "_live_sdo_status_by_node"):
-                        self._live_sdo_status_by_node.setdefault(int(act["node_adr"]), {})[
-                            "torque_limit_active"
-                        ] = bool(sw1_int & (1 << 11))
+                        node_cache = self._live_sdo_status_by_node.setdefault(int(act["node_adr"]), {})
+                        node_cache["torque_limit_active"] = bool(sw1_int & (1 << 11))
+                        node_cache["digital_inputs"] = din_int
+                        node_cache["digital_inputs_ts"] = time.monotonic()
                     self.drive_io_updated.emit(
                         {
                             "node_adr": act["node_adr"],
                             "statusword": self._parse_int_sdo(d.get("statusword", 0)),
                             "statusword1": sw1_int,
-                            "digital_inputs": self._parse_int_sdo(d.get("digital_inputs", 0)),
+                            "digital_inputs": din_int,
                             "sysmac_error": self._parse_int_sdo(d.get("sysmac_error", 0)),
                         }
                     )

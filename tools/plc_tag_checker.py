@@ -62,28 +62,38 @@ def run_live_check(ip: str, profile: str, backend: str = DEFAULT_BACKEND) -> int
         print(f"\nPublished user variables found on PLC: {len(published)}")
         print(f"Matched SoftHMI tags: {len(present)}/{len(expected)}\n")
 
+        read_errors: list[tuple[str, str, str]] = []
         if present:
             print("--- PRESENT TAGS (live read) ---")
             batch_vals: dict[str, Any] = {}
             if getattr(transport, "supports_batch_read", False):
                 try:
                     batch_vals = transport.read_tags([tag for _, tag in present])
-                except Exception:
+                except Exception as exc:
+                    print(f"  [WARN] Batch tag read failed ({exc}); falling back to single-tag reads.")
                     batch_vals = {}
             for key, tag in present:
                 if tag in batch_vals:
-                    val = batch_vals[tag]
+                    print(f"  [OK] {key:<18} -> {tag:<24} = {batch_vals[tag]}")
                 else:
                     try:
                         val = transport.read_tag(tag)
+                        print(f"  [OK] {key:<18} -> {tag:<24} = {val}")
                     except Exception as exc:
-                        val = f"<read error: {exc}>"
-                print(f"  [OK] {key:<18} -> {tag:<24} = {val}")
+                        read_errors.append((key, tag, str(exc)))
+                        print(f"  [ERR] {key:<18} -> {tag:<24} = <read error: {exc}>")
 
         if missing:
             print("\n--- MISSING TAGS (check Global Variables -> Publish Only) ---")
             for key, tag in missing:
                 print(f"  [MISSING] {key:<18} -> {tag}")
+
+        if read_errors:
+            print("\n--- TAG READ ERRORS ---")
+            for key, tag, err in read_errors:
+                print(f"  [ERROR] {key:<18} -> {tag}: {err}")
+
+        if missing or read_errors:
             return 1
 
         print("\nAll SoftHMI tags verified on PLC!")
@@ -95,7 +105,7 @@ def run_live_check(ip: str, profile: str, backend: str = DEFAULT_BACKEND) -> int
         transport.close()
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Audit Omron NJ301 CIP tags for SoftHMI.")
     parser.add_argument("--ip", default="192.168.250.1", help="NJ301 EtherNet/IP address")
     parser.add_argument("--profile", default=DEFAULT_TAG_PROFILE, help="SoftHMI tag profile name")
@@ -105,7 +115,7 @@ def main() -> int:
         choices=list(VALID_BACKENDS),
         help="PLC transport backend",
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     return run_live_check(args.ip, args.profile, backend=args.backend)
 
 

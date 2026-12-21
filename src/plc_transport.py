@@ -173,7 +173,21 @@ class AphytCipTransport:
     def read_tag(self, name: str) -> Any:
         if not self.is_connected():
             raise TransportError("AphytCipTransport is not connected.")
-        return self._eip.read_variable(name)
+        try:
+            return self._eip.read_variable(name)
+        except Exception as exc:
+            # aphyt raises CIPException(status: bytes, extended_status: bytes); 0x04/0x05 mean
+            # path segment error / destination unknown, i.e. the symbol is not published.
+            status = getattr(exc, "status", None)
+            if isinstance(status, (bytes, bytearray)) and len(status) == 1:
+                status_code: int | None = status[0]
+            elif isinstance(status, int) and not isinstance(status, bool):
+                status_code = status
+            else:
+                status_code = None
+            if type(exc).__name__ == "CIPException" and status_code in (0x04, 0x05):
+                raise TagNotFoundError(f"Tag '{name}' is not published on the PLC.") from exc
+            raise
 
     def read_tags(self, names: list[str]) -> dict[str, Any]:
         return {name: self.read_tag(name) for name in names}

@@ -278,18 +278,22 @@ def test_sequence_stop_sends_mc_stop_and_long_dwell_waittag_safe(tmp_path: Path)
 
 
 def test_hmi_interface_st_safety_hardening() -> None:
-    """Verify HMI_Interface.st E-Stop recovery, R_TRIG edge gating, sdoBuf zeroing, and cmdVel clamping."""
-    st = (ROOT_DIR / "sysmac_plc" / "HMI_Interface.st").read_text(encoding="utf-8")
+    """Verify HMI_Interface.st E-Stop recovery, R_TRIG edge gating, sdoBuf zeroing, and CheckReal safety."""
+    st = " ".join((ROOT_DIR / "sysmac_plc" / "HMI_Interface.st").read_text(encoding="utf-8").split())
     assert "IF wd_trip OR HMI_Sts_EStop THEN" in st
     assert "HMI_Cmd_ServoOn := FALSE;" in st
     assert "OR wd_trip OR HMI_Sts_EStop" in st
     assert "rtHome(CLK := HMI_Cmd_Home);" in st
     assert "rtMoveRel(CLK := HMI_Cmd_MoveRel);" in st
     assert "rtMoveAbs(CLK := HMI_Cmd_MoveAbs);" in st
-    assert "Execute        := rtMoveRel.Q" in st
-    assert "cmdVel := ABS(HMI_Param_TargetVel);" in st
-    assert "IF cmdVel < LREAL#1.0 THEN cmdVel := LREAL#1.0; END_IF;" in st
-    assert "IF cmdVel > MAX_VEL   THEN cmdVel := MAX_VEL;   END_IF;" in st
+    assert "Execute := rtMoveRel.Q" in st
+    assert "CheckReal(In := HMI_Param_TargetVel, Nan => chkNan, PosInfinite => chkPosInf, NegInfinite => chkNegInf);" in st
+    assert "decelFinite" in st
+    assert "paramsValid" in st
+    assert "MC_ImmediateStop" in st
+    assert "startpg := FALSE;" in st
+    assert "HMI_SDO_WriteReq := FALSE;" in st
+    assert "sdoWrArmed" in st
     assert "sdoBuf := 0;" in st
     assert "NOT fbCoEWrite.Busy" in st and "NOT fbCoERead.Busy" in st
 

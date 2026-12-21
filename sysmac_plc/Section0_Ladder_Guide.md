@@ -45,17 +45,17 @@ In your current `Section0` POU, `mc_en`, `startpg`, `Lock1`, `pwr_Status`, `Hm_D
   ```
 
 ### Rung 2 (`pwr1` — `MC_Power`)
-- Add Normally Closed (NC) fault/E-Stop interlocks in series with `Lock1` feeding `pwr1.Enable`:
+- Add Normally Closed (NC) fault, watchdog, and E-Stop interlocks in series with `Lock1` feeding `pwr1.Enable`:
   ```text
-  |---[ Lock1 ]---[/ MC_Axis000.MFaultLvl.Active ]---[/ MC_Axis000.DrvStatus.DrvAlarm ]---[/ HMI_Sts_EStop ]---[ pwr1 (MC_Power) ]---|
+  |---[ Lock1 ]---[/ MC_Axis000.MFaultLvl.Active ]---[/ MC_Axis000.DrvStatus.DrvAlarm ]---[/ wd_trip ]---[/ HMI_Sts_EStop ]---[ pwr1 (MC_Power) ]---|
   ```
 - Keep outputs `Status => pwr_Status`, `Busy => Pwr_Bsy`, `Error => Pwr_Err`, `ErrorID => Pwr_ErrID`.
 
 ### Rung 4 (`HM` — `MC_Home`)
-- Currently `pwr_Status AND NOT pwr_homed` triggers `MC_Home` immediately on servo power-on.
-- Add `HMI_Cmd_Home` (NO) and `HMI_Cmd_Stop` (NC) in series so homing only runs when commanded from SoftHMI:
+- Currently `pwr_Status AND NOT pwr_homed` triggers `MC_Home` immediately on servo power-on (and prevents re-homing once `pwr_homed` is TRUE).
+- Remove `[/ pwr_homed]` and add `HMI_Cmd_Home` (NO), `HMI_Cmd_Stop` (NC), `/wd_trip` (NC), and `/HMI_Sts_EStop` (NC) in series so homing only runs when commanded from SoftHMI and re-homing is allowed:
   ```text
-  |---[ pwr_Status ]---[/ pwr_homed ]---[ HMI_Cmd_Home ]---[/ HMI_Cmd_Stop ]---[ HM (MC_Home) ]---|
+  |---[ pwr_Status ]---[ HMI_Cmd_Home ]---[/ HMI_Cmd_Stop ]---[/ wd_trip ]---[/ HMI_Sts_EStop ]---[ HM (MC_Home) ]---|
   ```
 - Keep outputs `Done => Hm_D`, `Busy => Hm_bsy`, `CommandAborted => Hm_Ca`, `Error => Hm_Err`, `ErrorID => Hm_ErrID`.
   > **Important:** Keep the `Done` output coil as **`Hm_D`**. Never wire `HM.Done` to `HMI_Cmd_MoveRel` — doing so overwrites SoftHMI's move button every scan and auto-triggers Rung 5 as soon as homing finishes.
@@ -131,7 +131,7 @@ HMI_Sts_ErrorID    := MC_Axis000.MFaultLvl.Code;
 HMI_Sts_TravelBlocked := (HMI_Cmd_MoveRel AND (ABS(MC_Axis000.Act.Pos + HMI_Param_TargetPos) > 5000000.0))
                           OR (HMI_Cmd_MoveAbs AND (ABS(HMI_Param_TargetPos) > 5000000.0));
 HMI_Sts_PLCRun     := TRUE;
-HMI_Sts_ECATOk     := NOT _EC_ErrFlag;
+HMI_Sts_ECATOk     := _EC_PDActive AND (_EC_ErrSta = 16#0000);
 HMI_Sts_DrvMainPwr := MC_Axis000.DrvStatus.MainPower;
 HMI_Sts_DrvPOT     := MC_Axis000.DrvStatus.P_OT;
 HMI_Sts_DrvNOT     := MC_Axis000.DrvStatus.N_OT;
@@ -152,6 +152,7 @@ wdTon(IN := wd_armed AND NOT wd_changed, PT := T#1s);
 wd_trip := wd_armed AND wdTon.Q;
 HMI_Sts_WdTrip := wd_trip;
 IF wd_trip OR HMI_Sts_EStop THEN
+    startpg := FALSE;
     HMI_Cmd_ServoOn := FALSE;
     HMI_Cmd_JogFwd := FALSE; HMI_Cmd_JogRev := FALSE;
     HMI_Cmd_MoveRel := FALSE; HMI_Cmd_MoveAbs := FALSE; HMI_Cmd_Home := FALSE;

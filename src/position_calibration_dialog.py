@@ -65,7 +65,8 @@ class PositionCalibrationDialog(QDialog):
         self._sample_timeout.timeout.connect(self._on_sample_timeout)
 
         root = QVBoxLayout(self)
-        root.addWidget(QLabel(f"Axis: {self._axis_id}    EtherCAT node: {self._node_adr}"))
+        self.lbl_target = QLabel(f"Axis: {self._axis_id}    EtherCAT node: {self._node_adr}")
+        root.addWidget(self.lbl_target)
         root.addWidget(
             QLabel(
                 "This tool only reads position. It never commands motion or writes PLC/drive settings. "
@@ -139,7 +140,7 @@ class PositionCalibrationDialog(QDialog):
     def set_connection(self, online: bool, simulation: bool) -> None:
         self._online = bool(online)
         self._simulation = bool(simulation)
-        if (not self._online or self._simulation) and (self._readings or self._pending_stage):
+        if (not self._online or self._simulation) and (self._readings or self._pending_stage) and self._result is None:
             self._reset("Connection lost or simulation selected; calibration samples were discarded.")
         self._refresh_enabled()
 
@@ -147,12 +148,13 @@ class PositionCalibrationDialog(QDialog):
         self._axis_id = str(axis_id)
         self._node_adr = max(1, int(node_adr))
         self._current_pulses_per_rev = float(current_pulses_per_rev)
+        self.lbl_target.setText(f"Axis: {self._axis_id}    EtherCAT node: {self._node_adr}")
         self._reset("Target axis changed. Align the shaft and capture a new baseline.")
         self.setWindowTitle(f"Motor Position Scaling Calibration - {self._axis_id}")
 
     def update_telemetry(self, snapshot: Any) -> None:
         self._latest_snapshot = snapshot
-        if self._readings and bool(getattr(snapshot, "servo_on", False)):
+        if (self._readings or self._pending_stage) and self._result is None and bool(getattr(snapshot, "servo_on", False)):
             self._reset("Calibration stopped because servo torque became enabled.")
             return
         self._refresh_enabled()
@@ -182,9 +184,10 @@ class PositionCalibrationDialog(QDialog):
                 raise ValueError("Drive feedback returned a non-integer value.")
             drive_position = int(position_float)
             axis_position = self._latest_axis_position()
+            drift_limit = max(0.5, 0.001 * self._current_pulses_per_rev)
             if (
                 pending_axis_position is not None
-                and abs(axis_position - pending_axis_position) > 0.5
+                and abs(axis_position - pending_axis_position) > drift_limit
             ):
                 raise ValueError("Axis position changed during the read; keep the shaft still and retry.")
             reading = PositionCalibrationReading(drive_position, axis_position)
@@ -201,14 +204,15 @@ class PositionCalibrationDialog(QDialog):
                     "Direction A captured. Return the shaft by the same amount in the opposite direction."
                 )
             else:
-                self._readings.append(reading)
-                self._stage_index = 3
-                self._result = calculate_position_calibration(
+                result_obj = calculate_position_calibration(
                     self._readings[0],
                     self._readings[1],
-                    self._readings[2],
+                    reading,
                     self._turns_per_leg or 0.0,
                 )
+                self._readings.append(reading)
+                self._stage_index = 3
+                self._result = result_obj
                 self._show_result(self._result)
                 self.lbl_feedback.setText(
                     "Candidate values calculated. Review forward/reverse consistency before using them."
@@ -333,6 +337,18 @@ class PositionCalibrationDialog(QDialog):
     def _copy_results(self) -> None:
         if self._result is not None:
             QApplication.clipboard().setText(self.txt_result.toPlainText())
+
+    def closeEvent(self, event: Any) -> None:  # noqa: N802 - Qt override
+        self._sample_timeout.stop()
+        self._pending_stage = None
+        self._pending_axis_position = None
+        super().closeEvent(event)
+
+    def reject(self) -> None:
+        self._sample_timeout.stop()
+        self._pending_stage = None
+        self._pending_axis_position = None
+        super().reject()
 
     def _reset(self, message: str = "Measurement reset. Align the shaft and capture a new baseline.") -> None:
         self._stage_index = 0

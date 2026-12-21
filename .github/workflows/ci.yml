@@ -25,6 +25,10 @@ jobs:
         run: ruff check .
       - name: Tests
         run: python -m pytest -q
+      - name: USB transport checks (isolated from core build)
+        run: |
+          python -m pip install -r requirements-usb.txt
+          python -m pytest -q tests/test_usb_direct.py tests/test_winusb_installer.py tests/test_usb_bench_app.py
 
   test-linux:
     runs-on: ubuntu-latest

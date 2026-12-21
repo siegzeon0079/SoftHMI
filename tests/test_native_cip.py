@@ -46,6 +46,7 @@ from native_cip import (
     EIP_REGISTER_SESSION,
     EIP_SEND_RR_DATA,
     EIP_UNREGISTER_SESSION,
+    MAX_SYMBOL_LIST_PAGES,
     MAX_UCMM_CIP_BYTES,
     SVC_GET_ATTRIBUTE_ALL,
     SVC_GET_INSTANCE_LIST_EX2,
@@ -425,3 +426,171 @@ def test_native_cip_stalled_socket_timeout_and_cleanup() -> None:
         tr.connect(f"127.0.0.1:{srv.port}", connect_timeout=1.0, reply_timeout=1.0)
         assert tr.read_tag("HMI_Heartbeat") == 99
         tr.close()
+
+
+def _make_eip_reply(
+    command: int,
+    payload: bytes,
+    *,
+    session_handle: int,
+    sender_context: int,
+) -> bytes:
+    return pack_eip_header(
+        command,
+        len(payload),
+        session_handle=session_handle,
+        status=0,
+        sender_context=sender_context,
+    ) + payload
+
+
+class _ScriptedSocket:
+    """Minimal in-memory socket returning one prebuilt EIP reply frame."""
+
+    def __init__(self, reply_bytes: bytes) -> None:
+        self._buf = bytearray(reply_bytes)
+        self.closed = False
+        self.timeout: float | None = None
+
+    def sendall(self, data: bytes) -> None:
+        return None
+
+    def recv(self, n: int) -> bytes:
+        chunk = bytes(self._buf[:n])
+        del self._buf[:n]
+        return chunk
+
+    def settimeout(self, t: float | None) -> None:
+        self.timeout = t
+
+    def close(self) -> None:
+        self.closed = True
+
+
+@pytest.mark.parametrize(
+    ("bad_cmd", "bad_ctx", "bad_session", "bad_service", "match"),
+    [
+        (EIP_REGISTER_SESSION, False, False, False, "command mismatch"),
+        (EIP_SEND_RR_DATA, True, False, False, "sender context mismatch"),
+        (EIP_SEND_RR_DATA, False, True, False, "session mismatch"),
+        (EIP_SEND_RR_DATA, False, False, True, "reply service mismatch"),
+    ],
+)
+def test_native_cip_frame_and_service_mismatches_invalidate_session(
+    bad_cmd: int,
+    bad_ctx: bool,
+    bad_session: bool,
+    bad_service: bool,
+    match: str,
+) -> None:
+    tr = NativeCipTransport()
+    tr._session_handle = 0x12345678
+    tr._sender_context = 42
+
+    cip_svc = 0x00 if bad_service else (SVC_READ_TAG | 0x80)
+    cip_rep = bytes((cip_svc, 0x00, CIP_STATUS_OK, 0x00, CIP_UDINT, 0x00)) + struct.pack("<I", 7)
+    rr_rep = pack_send_rr_data(cip_rep)
+    raw = _make_eip_reply(
+        bad_cmd,
+        rr_rep,
+        session_handle=0x99999999 if bad_session else 0x12345678,
+        sender_context=999 if bad_ctx else 42,
+    )
+    fake_sock = _ScriptedSocket(raw)
+    tr._sock = fake_sock  # type: ignore[assignment]
+
+    with pytest.raises(TransportError, match=match):
+        tr.read_tag("HMI_Heartbeat")
+
+    assert fake_sock.closed is True
+    assert tr._sock is None
+    assert tr._session_handle == 0
+    assert not tr.is_connected()
+
+
+def test_native_cip_poll_timeout_applied_post_connect() -> None:
+    tags = {"HMI_Heartbeat": (CIP_UDINT, 55)}
+    with MockNJ301CipServer(tags) as srv:
+        tr = NativeCipTransport(poll_timeout=1.5)
+        tr.connect(f"127.0.0.1:{srv.port}", connect_timeout=1.0, reply_timeout=5.0)
+        assert tr._sock is not None
+        assert tr._sock.gettimeout() == pytest.approx(1.5)
+
+        tr.refresh_variables()
+        assert tr._sock.gettimeout() == pytest.approx(1.5)
+        tr.close()
+
+
+def test_native_cip_refresh_variables_pagination_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    tr = NativeCipTransport()
+    tr._sock = _ScriptedSocket(b"")  # type: ignore[assignment]
+    tr._session_handle = 1
+
+    # Always return 1 entry with more_flag=1 so pagination would loop forever without bound
+    entry_name = b"TagA"
+    entry = struct.pack("<HHBBBB", 8 + len(entry_name), 0, 0, 0, len(entry_name), 0)[:6]
+    # Build valid TNS entry: 4-byte header + uint16 data_len + 2 pad + uint8 name_len + name
+    # Wait: refresh_variables reads data_length at pos+4, entry = raw_entries[pos+4 : pos+4+data_length+2],
+    # and name_len at entry[8], name at entry[9 : 9+name_len]
+    body = b"\x00\x00" + b"\x00\x00" + bytes([len(entry_name)]) + entry_name
+    raw_entry = b"\x00\x00\x00\x00" + struct.pack("<H", len(body)) + body
+    _ = entry
+    tns_payload = struct.pack("<HBB", 1, 1, 0) + raw_entry
+
+    from native_cip import CipReply
+
+    monkeypatch.setattr(
+        tr,
+        "_execute_cip",
+        lambda req, allow_embedded_error=False: CipReply(
+            reply_service=(SVC_GET_INSTANCE_LIST_EX2 | 0x80),
+            general_status=CIP_STATUS_OK,
+            ext_status=b"",
+            data=tns_payload,
+        ),
+    )
+
+    with pytest.raises(TransportError, match=f"exceeded {MAX_SYMBOL_LIST_PAGES} pages"):
+        tr.refresh_variables()
+
+
+def test_encode_cip_value_overflow_raises_transport_error() -> None:
+    with pytest.raises(TransportError, match="Failed to encode CIP type"):
+        encode_cip_value(CIP_UINT, -1)
+    with pytest.raises(TransportError, match="Failed to encode CIP type"):
+        encode_cip_value(CIP_UDINT, 1 << 40)
+
+
+def test_plc_tag_checker_read_error_returns_one_and_batch_fallback_warns(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from tools import plc_tag_checker
+
+    class _FakeTransport:
+        backend_name = "native_cip"
+        supports_batch_read = True
+
+        def connect(self, ip: str, connect_timeout: float = 3.0, reply_timeout: float = 5.0) -> None:
+            return None
+
+        def list_user_variables(self) -> list[str]:
+            return list(plc_tag_checker.TAG_PROFILES[plc_tag_checker.DEFAULT_TAG_PROFILE].values())
+
+        def read_tags(self, names: list[str]) -> dict[str, Any]:
+            raise TransportError("batch failed")
+
+        def read_tag(self, name: str) -> Any:
+            if name == "mc_en":
+                raise TransportError("read timeout")
+            return 0
+
+        def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(plc_tag_checker, "create_transport", lambda backend: _FakeTransport())
+    rc = plc_tag_checker.main(["--ip", "127.0.0.1", "--profile", plc_tag_checker.DEFAULT_TAG_PROFILE])
+    out = capsys.readouterr().out
+    assert rc == 1
+    assert "[WARN]" in out
+    assert "<read error:" in out
+    assert "All SoftHMI tags verified on PLC!" not in out

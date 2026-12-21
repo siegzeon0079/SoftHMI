@@ -135,9 +135,9 @@ class MotionSimulator:
             (0x3609, 0): 0,       # Rev friction offset
             (0x3623, 0): 0,       # Disturbance gain
             (0x3624, 0): 53,      # Disturbance filter
-            (0x371E, 0): 300,     # Pn730: Pos torque limit
-            (0x371F, 0): 300,     # Pn731: Neg torque limit
-            (0x3727, 0): 2097152, # Pn739: Encoder res
+            (0x3730, 0): 300,     # Pn730: Pos torque limit
+            (0x3731, 0): 300,     # Pn731: Neg torque limit
+            (0x3739, 0): 2097152, # Pn739: Following error window (2 rev @ 1,048,576 counts/rev)
             (0x6072, 0): 3000,    # CiA-402 Max Torque (0.1%)
             (0x1018, 1): G5_VENDOR_ID,
             (0x1018, 2): 0x00000006,
@@ -437,7 +437,15 @@ class MotionSimulator:
         self.tags[self.t["sts_wd_trip"]] = wd_trip
         estop = bool(self.tags.get(ESTOP_STATUS_TAG, False))
         if wd_trip or estop:
-            for key in ("cmd_jog_fwd", "cmd_jog_rev", "cmd_move_rel", "cmd_move_abs", "cmd_home"):
+            for key in (
+                "cmd_jog_fwd",
+                "cmd_jog_rev",
+                "cmd_move_rel",
+                "cmd_move_abs",
+                "cmd_home",
+                "cmd_start_pg",
+                "cmd_servo_on",
+            ):
                 self.tags[self.t[key]] = False
 
         mc_en = bool(self.tags[self.t["cmd_mc_en"]])

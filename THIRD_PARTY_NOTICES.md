@@ -18,7 +18,7 @@ This document summarizes the licenses of third-party dependencies and excluded v
 |---|---|---|
 | `pyusb` (`1.3.1`) | **BSD-3-Clause** | Optional userspace USB bulk transport (`PyUsbBulkTransport`) for `WinUSB` / `libusb` devices under Windows Core Isolation (HVCI). Excluded from `SoftHMI.exe`. |
 | `libusb-package` (`1.0.30.1`) / `libusb-1.0.dll` | **MIT** (`libusb-package` wrapper) / **GNU LGPLv2.1** (`libusb-1.0.dll`) | Dynamically loaded `libusb-1.0.dll` shared library bundled only in `SoftHMI-USB.exe` (`scripts/SoftHMI-USB.spec`). Excluded from `SoftHMI.exe`. |
-| `libwdi` / `wdi-simple.exe` (`pbatard/libwdi`) | **GNU LGPLv3** | Standalone external helper (`third_party/libwdi/wdi-simple.exe`, fetched via `scripts/fetch_libwdi.py`) optionally bundled only in `SoftHMI-USB.exe` (`scripts/SoftHMI-USB.spec`) and launched out-of-process via elevated `ShellExecuteExW("runas")` to bind Microsoft's inbox `WinUSB.sys` driver (`src_usb/winusb_installer.py`). Excluded from `SoftHMI.exe`. |
+| `libwdi` / `wdi-simple.exe` (`pbatard/libwdi` `v1.5.1`) | **GNU LGPL-3.0-or-later** (with GPLv3 terms as referenced) | Standalone external helper (`third_party/libwdi/wdi-simple.exe`, fetched via `scripts/fetch_libwdi.py`) optionally bundled only in `SoftHMI-USB.exe` (`scripts/SoftHMI-USB.spec`) and launched out-of-process via elevated `ShellExecuteExW("runas")` to bind Microsoft's inbox `WinUSB.sys` driver (`src_usb/winusb_installer.py`). Upstream source & release: <https://github.com/pbatard/libwdi/releases/tag/v1.5.1>. Excluded from `SoftHMI.exe`. Release bundling requires pinning `WDI_SIMPLE_SHA256`. |
 
 ## Optional Legacy Backend (`requirements-aphyt.txt`)
 
@@ -30,7 +30,7 @@ This document summarizes the licenses of third-party dependencies and excluded v
 
 - **Omron USB Drivers (`Drivers/`, `*.sys`, `*.cat`, `*.inf`):** Proprietary Omron / Panasonic USB driver packages are excluded via `.gitignore` and never redistributed in this repository or in `SoftHMI.exe` / `SoftHMI-USB.exe` releases. Install official drivers directly from Omron (CX-Drive / Sysmac Studio) when using live hardware over USB.
 - **Omron User Manuals (`*.pdf`):** Proprietary Omron documentation (e.g., *i576*, *w508*) is excluded via `.gitignore` and not redistributed.
-- **Sysmac Studio Project Archives (`*.smc2`):** Site-specific `.smc2` project archives are excluded via `.gitignore`.
+- **Sysmac Studio Project Archives (`*.smc2`):** SoftHMI's own sanitized bench/demo `.smc2` archives in `SMC2 samples/` are tracked; site-specific root `*.smc2` archives and vendor sample archives in `SMC2 samples/Omron Samples/` are excluded via `.gitignore`.
 
 ## Development & Packaging Tools (`requirements-dev.txt`)
 

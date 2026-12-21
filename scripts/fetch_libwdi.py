@@ -76,7 +76,23 @@ def main(argv: list[str] | None = None) -> int:
         except Exception:
             expected = ""
 
-    if expected and actual != expected:
+    if not expected:
+        if args.print_sha256:
+            print(f"SHA-256: {actual}")
+            print(
+                "Note: Pin this digest in src_usb/winusb_installer.py (WDI_SIMPLE_SHA256) "
+                "after verifying the binary origin."
+            )
+            return 0
+        out_path.unlink(missing_ok=True)
+        print(
+            "[ERROR] WDI_SIMPLE_SHA256 is empty and --expected-sha256 was not provided. "
+            "Refusing to keep an unverified binary (pass --print-sha256 to compute a pin). File removed.",
+            file=sys.stderr,
+        )
+        return 1
+
+    if actual != expected:
         out_path.unlink(missing_ok=True)
         print(
             f"[ERROR] SHA-256 mismatch: expected {expected}, got {actual}. File removed.",
@@ -84,13 +100,8 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
 
-    if args.print_sha256 or not expected:
+    if args.print_sha256:
         print(f"SHA-256: {actual}")
-        if not expected:
-            print(
-                "Note: Pin this digest in src_usb/winusb_installer.py (WDI_SIMPLE_SHA256) "
-                "after verifying the binary origin."
-            )
     else:
         print(f"[OK] Verified {out_path} (SHA-256: {actual})")
     return 0

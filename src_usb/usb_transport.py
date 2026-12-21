@@ -871,7 +871,13 @@ def resolve_usb_backend_and_target(
         target = f"{int(device.vid):04X}:{int(device.pid):04X}"
     else:
         if_path = str(getattr(device, "interface_path", "") or "").strip()
-        target = if_path or f"{int(device.vid):04x}:{int(device.pid):04x}"
+        if not if_path:
+            raise UsbDriverNotReadyError(
+                f"No Win32 device interface path resolved for VID_0x{int(device.vid):04X} "
+                f"PID_0x{int(device.pid):04X} (driver '{svc or 'unknown'}'). "
+                "Bind WinUSB and use the pyusb backend instead (see docs/WINUSB_SETUP.md)."
+            )
+        target = if_path
     return backend, target
 
 

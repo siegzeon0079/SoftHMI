@@ -20,7 +20,7 @@ Therefore:
 3. If the requested deliverable is an integrated project, use Sysmac Studio to create/update the POU, add variables, assign it to the correct task, and build it. Preserve an untouched copy of the input project.
 4. Do not have ST and LD both command the same motion FB instance or write the same output tag. Choose one execution owner for each behavior.
 
-For archive-level Ladder generation, see the [LD generation specification](SMC2_LADDER_SPEC.md).
+For archive-level Ladder generation, see the [LD generation specification](SMC2_LADDER_SPEC.md). For full `tools/smc2_tool.py` CLI usage, capabilities, and limits, see [`SMC2_TOOL.md`](SMC2_TOOL.md).
 
 ## Repository reference map
 

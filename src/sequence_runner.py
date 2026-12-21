@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -117,6 +118,10 @@ class SequenceStep:
     def __post_init__(self) -> None:
         if self.step_type not in STEP_TYPES:
             raise ValueError(f"Unsupported step_type '{self.step_type}'. Expected one of {STEP_TYPES}.")
+        for field_name in ("distance_pls", "velocity_pls", "accel_pls", "decel_pls", "dwell_s", "timeout_s"):
+            val = float(getattr(self, field_name))
+            if not math.isfinite(val):
+                raise ValueError(f"SequenceStep.{field_name} must be finite, got {val!r}.")
         self.distance_pls = float(self.distance_pls)
         self.velocity_pls = max(1.0, abs(float(self.velocity_pls)))
         self.accel_pls = max(1.0, abs(float(self.accel_pls)))
@@ -313,6 +318,14 @@ class SequenceRunner:
         if getattr(snap, "estop_active", False):
             self.state = "FAULTED"
             self.status_message = "Sequence: FAULTED — Hardwired E-Stop active"
+            return None
+        if getattr(snap, "wd_trip", False):
+            self.state = "FAULTED"
+            self.status_message = "Sequence: FAULTED — PLC watchdog tripped"
+            return None
+        if getattr(snap, "travel_blocked", False):
+            self.state = "FAULTED"
+            self.status_message = "Sequence: FAULTED — Software travel limit blocked"
             return None
         if self.max_sequence_duration_s > 0.0 and (t_now - self._sequence_started_at) > self.max_sequence_duration_s:
             self.state = "FAULTED"
