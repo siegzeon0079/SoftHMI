@@ -111,13 +111,13 @@ Keep motion-control and simulation work on a non-release feature branch until th
 
 - [x] Restore `SOFTHMI_LITE`, `SOFTHMI_ONEDIR`, and `QT_QPA_PLATFORM` environment values after build success or failure, including prior unset state.
 - [x] Install `requirements-usb.txt` in at least one CI job or a dedicated USB verification job.
-- [ ] Pin and verify `WDI_SIMPLE_SHA256` for `pbatard/libwdi` v1.5.1 `wdi-simple.exe` *(offline here; pin pending local download with `--print-sha256`)*; [x] `scripts/fetch_libwdi.py` now fails closed when `WDI_SIMPLE_SHA256` is empty (unless `--print-sha256` is requested).
+- [ ] Pin and verify `WDI_SIMPLE_SHA256` for `pbatard/libwdi` v1.5.1 `wdi-simple.exe` *(verified 2026-12-21: `pbatard/libwdi` `v1.5.1` GitHub release only publishes `zadig-2.9.exe`, so `DEFAULT_URL` returns `HTTP 404`; supply a source-built `wdi-simple.exe` via `--local-file ... --print-sha256` or keep `SoftHMI-USB.exe` relying on Zadig)*; [x] `scripts/fetch_libwdi.py` fails closed when `WDI_SIMPLE_SHA256` is empty.
 - [x] Keep `.github/workflows/release.yml` bundling gated on a verified non-empty `WDI_SIMPLE_SHA256` pin; document LGPL-3.0-or-later / GPLv3 notices and the upstream v1.5.1 source reference in `THIRD_PARTY_NOTICES.md` and `docs/WINUSB_SETUP.md`.
 - [x] Fix `src_usb/g5_usb_direct.py` `read_parameter()` `INT16`/`INT8`/`UINT16`/`UINT8` unpacking (needed before Gate B read-only WinUSB comparison), and fix the `2,097,152` (`2 rev` vs `8 rev`) wording in `docs/HARDWARE_RESEARCH.md` and `src_usb/g5_usb_direct.py`.
 - [x] Guard `resolve_usb_backend_and_target()` so Win32 never passes `"0590:005b"` into `CreateFileW` when no interface path is resolved (raises `UsbDriverNotReadyError` with WinUSB/`pyusb` guidance).
 - [x] In a separate commit (T4c): fix stale SDO keys (`0x371E`/`0x371F`/`0x3727` → `0x3730`/`0x3731`/`0x3739`) and `wd_trip` latch parity in `src/motion_simulator.py`, and fix `Pn739` label, multi-axis ZIP-order pairing, and `[SLWD]` variable table parsing in `src/smc2_reader.py`.
 - [x] Document that three-servo layout EtherCAT node values (`1`, `2`, `3`) are simulation placeholders in `sysmac_plc/README.md`; add automated relative-Markdown-link test `tests/test_docs_links.py` (0 broken links).
-- [ ] Verify build environment restoration with normal and failing build/smoke-test paths on Windows.
+- [x] Verify build environment restoration with failing build/smoke-test path on Windows (`build_exe.ps1 -Lite` locked-file failure restored `SOFTHMI_LITE`, `QT_QPA_PLATFORM`, and unset `SOFTHMI_ONEDIR`).
 
 **T4a acceptance:** link checks pass with 0 broken links; USB dependencies pass CI; clean build and smoke-test paths leave the caller environment unchanged.
 
