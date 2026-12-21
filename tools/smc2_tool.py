@@ -43,6 +43,7 @@ import sys
 import uuid
 import zipfile
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -205,6 +206,27 @@ class Project:
         except zipfile.BadZipFile as exc:
             raise Smc2Error(f"{path} is not a valid .smc2 (zip) archive: {exc}") from exc
         self.edited: dict[str, bytes] = {}
+        self.added: dict[str, bytes] = {}
+        self.removed: set[str] = set()
+
+    def _iter_entries(self) -> list[tuple[str, bytes]]:
+        entries: list[tuple[str, bytes]] = []
+        for info in self.infos:
+            name = info.filename
+            if name in self.removed:
+                continue
+            entries.append((name, self.edited.get(name, self.data[name])))
+        for name, raw in self.added.items():
+            if name in self.removed:
+                continue
+            entries.append((name, self.edited.get(name, raw)))
+        return entries
+
+    def _oem_entry(self) -> tuple[str, bytes]:
+        for name, raw in self._iter_entries():
+            if name.lower().endswith(".oem"):
+                return name, raw
+        raise Smc2Error("No .oem project metadata entry found in archive.")
 
     # -- .oem & variable tables ------------------------------------------
     def _oem_var_table_to_pou(self) -> dict[str, str]:
@@ -236,11 +258,9 @@ class Project:
     def tables(self) -> list[VarTable]:
         id_to_pou = self._oem_var_table_to_pou()
         tables: list[VarTable] = []
-        for info in self.infos:
-            name = info.filename
+        for name, raw in self._iter_entries():
             if not name.lower().endswith(".xml"):
                 continue
-            raw = self.edited.get(name, self.data[name])
             bom = raw.startswith(b"\xef\xbb\xbf")
             try:
                 text = raw.decode("utf-8-sig")
@@ -287,18 +307,18 @@ class Project:
 
     def pous(self) -> list[PouInfo]:
         """Return structured Program POU metadata resolved from ``.oem``."""
+        all_entries = self._iter_entries()
         xml_by_stem = {
-            info.filename.rsplit("/", 1)[-1].rsplit(".", 1)[0].lower(): info.filename
-            for info in self.infos
-            if info.filename.lower().endswith(".xml")
+            name.rsplit("/", 1)[-1].rsplit(".", 1)[0].lower(): name
+            for name, _raw in all_entries
+            if name.lower().endswith(".xml")
         }
         tasks_by_pou: dict[str, list[str]] = {}
         pous: list[PouInfo] = []
 
-        for info in self.infos:
-            if not info.filename.lower().endswith(".oem"):
+        for name, raw in all_entries:
+            if not name.lower().endswith(".oem"):
                 continue
-            raw = self.edited.get(info.filename, self.data[info.filename])
             try:
                 root = _safe_xml_fromstring(raw)
             except ET.ParseError:
@@ -359,7 +379,11 @@ class Project:
             _safe_xml_fromstring(text.encode("utf-8"))
         except ET.ParseError as exc:
             raise Smc2Error(f"Refusing to write malformed XML for {table.entry}: {exc}") from exc
-        self.edited[table.entry] = (b"\xef\xbb\xbf" if table.bom else b"") + text.encode("utf-8")
+        payload = (b"\xef\xbb\xbf" if table.bom else b"") + text.encode("utf-8")
+        if table.entry in self.added:
+            self.added[table.entry] = payload
+        else:
+            self.edited[table.entry] = payload
 
     def save(self, out: Path, force: bool = False) -> None:
         if out.resolve() == self.path.resolve():
@@ -370,12 +394,22 @@ class Project:
             raise Smc2Error("Output file must end with .smc2")
         tmp = out.with_suffix(".smc2.tmp")
         with zipfile.ZipFile(tmp, "w") as zf:
+            existing_names: set[str] = set()
             for info in self.infos:
+                if info.filename in self.removed:
+                    continue
+                existing_names.add(info.filename)
                 zi = zipfile.ZipInfo(info.filename, info.date_time)
                 zi.compress_type = info.compress_type
                 zi.external_attr = info.external_attr
                 zi.create_system = info.create_system
                 zf.writestr(zi, self.edited.get(info.filename, self.data[info.filename]))
+            for name, raw in self.added.items():
+                if name in self.removed or name in existing_names:
+                    continue
+                zi = zipfile.ZipInfo(name)
+                zi.compress_type = zipfile.ZIP_DEFLATED
+                zf.writestr(zi, self.edited.get(name, raw))
         problems = verify_archive(tmp)
         if problems:
             tmp.unlink(missing_ok=True)
@@ -4081,6 +4115,457 @@ def _cmd_export_st(args: argparse.Namespace) -> int:
     return 0
 
 
+def _collect_all_guids(proj: Project) -> set[str]:
+    """Collect GUIDs from all variable tables and ``.oem`` entities to guarantee uniqueness."""
+    used = _collect_existing_ids(proj)
+    for name, raw in proj._iter_entries():
+        if not name.lower().endswith(".oem"):
+            continue
+        txt = raw.decode("utf-8-sig", errors="ignore")
+        for m in re.finditer(r'\b(?:id|trackingId)="([0-9a-fA-F-]{36})"', txt):
+            used.add(m.group(1).lower())
+    return used
+
+
+_ENTITY_TAG_RE = re.compile(r"<(/?)Entity\b([^>]*?)(/?)>")
+
+
+def _find_entity_span(
+    oem_text: str,
+    entity_type: str,
+    *,
+    subtype: str | None = None,
+    name: str | None = None,
+    start_pos: int = 0,
+    end_pos: int | None = None,
+) -> tuple[int, int] | None:
+    """Locate the ``(start, end)`` span of a balanced ``<Entity ...>...</Entity>`` block."""
+    search_end = len(oem_text) if end_pos is None else end_pos
+    target_name = name.lower() if name is not None else None
+    pos = start_pos
+    while True:
+        m = _ENTITY_TAG_RE.search(oem_text, pos, search_end)
+        if not m:
+            return None
+        is_close, attr_str, is_self = m.group(1) == "/", m.group(2), m.group(3) == "/"
+        if is_close:
+            pos = m.end()
+            continue
+        attrs = dict(ATTR_RE.findall(attr_str))
+        if (
+            attrs.get("type") == entity_type
+            and (subtype is None or attrs.get("subtype") == subtype)
+            and (target_name is None or attrs.get("name", "").lower() == target_name)
+        ):
+            if is_self:
+                return m.start(), m.end()
+            depth = 1
+            scan = m.end()
+            while depth > 0:
+                nm = _ENTITY_TAG_RE.search(oem_text, scan, search_end)
+                if not nm:
+                    return None
+                if nm.group(1) == "/":
+                    depth -= 1
+                elif nm.group(3) != "/":
+                    depth += 1
+                scan = nm.end()
+            return m.start(), scan
+        pos = m.end()
+
+
+def _insert_into_child_entities(oem_text: str, parent_span: tuple[int, int], child_xml: str) -> str:
+    """Insert ``child_xml`` inside ``parent_span``'s ``<ChildEntities>`` element."""
+    p_start, p_end = parent_span
+    block = oem_text[p_start:p_end]
+    nl = "\r\n" if "\r\n" in oem_text else "\n"
+    # Match the parent's own ChildEntities tag (last one at parent's closing edge)
+    ce_close = block.rfind("</ChildEntities>")
+    if ce_close != -1:
+        line_start = block.rfind("\n", 0, ce_close)
+        indent = block[line_start + 1: ce_close] if line_start != -1 else ""
+        if indent.strip():
+            indent = ""
+        indented_child = nl.join((indent + "  " + ln) if ln else ln for ln in child_xml.splitlines())
+        insert_at = p_start + ce_close
+        return oem_text[:insert_at] + indented_child + nl + indent + oem_text[insert_at:]
+
+    ce_self_re = re.compile(r"<ChildEntities\s*/>")
+    matches = list(ce_self_re.finditer(block))
+    if not matches:
+        raise Smc2Error("Parent <Entity> has no <ChildEntities> element in .oem.")
+    m = matches[-1]
+    line_start = block.rfind("\n", 0, m.start())
+    indent = block[line_start + 1: m.start()] if line_start != -1 else ""
+    if indent.strip():
+        indent = ""
+    indented_child = nl.join((indent + "  " + ln) if ln else ln for ln in child_xml.splitlines())
+    replacement = f"<ChildEntities>{nl}{indented_child}{nl}{indent}</ChildEntities>"
+    return oem_text[: p_start + m.start()] + replacement + oem_text[p_start + m.end():]
+
+
+def _store_oem(proj: Project, oem_path: str, oem_text: str, bom: bool) -> None:
+    out_bytes = (b"\xef\xbb\xbf" if bom else b"") + oem_text.encode("utf-8")
+    try:
+        _safe_xml_fromstring(out_bytes)
+    except ET.ParseError as exc:
+        raise Smc2Error(f"Refusing to write malformed .oem XML ({oem_path}): {exc}") from exc
+    proj.edited[oem_path] = out_bytes
+
+
+_ASSOC_PROG_XML = (
+    '<AssociatedProgramModel '
+    'xmlns="http://schemas.datacontract.org/2004/07/Omron.Cxap.Modules.TaskConfiguration.Models" '
+    'xmlns:i="http://www.w3.org/2001/XMLSchema-instance">'
+    "<PouInstanceName/></AssociatedProgramModel>"
+)
+
+_BOOKMARK_GROUP_XML = (
+    '<BookmarkGroup '
+    'xmlns="http://schemas.datacontract.org/2004/07/Omron.Cxap.Modules.Programming.Core" '
+    'xmlns:i="http://www.w3.org/2001/XMLSchema-instance">'
+    "<Bookmarks/></BookmarkGroup>"
+)
+
+
+def op_set_task(
+    proj: Project,
+    task_name: str,
+    *,
+    assign: list[str] | None = None,
+    unassign: list[str] | None = None,
+) -> list[str]:
+    """Assign and/or unassign Program POUs on a ``NexTask`` in ``.oem``."""
+    assign_list = list(assign or [])
+    unassign_list = list(unassign or [])
+    if not assign_list and not unassign_list:
+        raise Smc2Error("Specify at least one --assign or --unassign POU.")
+
+    oem_path, oem_raw = proj._oem_entry()
+    bom = oem_raw.startswith(b"\xef\xbb\xbf")
+    oem_text = oem_raw.decode("utf-8-sig")
+    oem_dir = oem_path.rsplit("/", 1)[0] if "/" in oem_path else ""
+
+    task_span = _find_entity_span(oem_text, "NexTask", name=task_name)
+    if task_span is None:
+        try:
+            root = _safe_xml_fromstring(oem_raw)
+            avail = [
+                e.attrib.get("name", "")
+                for e in root.iter("Entity")
+                if e.attrib.get("type") == "NexTask" and e.attrib.get("name")
+            ]
+        except ET.ParseError:
+            avail = []
+        raise Smc2Error(
+            f"Task '{task_name}' not found in .oem."
+            + (f" Available: {', '.join(avail)}." if avail else "")
+        )
+
+    pous_by_name = {p.name.lower(): p for p in proj.pous()}
+    used_ids = _collect_all_guids(proj)
+    now_str = datetime.now().strftime("%m/%d/%Y %H:%M:%S")
+    log: list[str] = []
+
+    for pou_name in unassign_list:
+        if pou_name.lower() not in pous_by_name:
+            raise Smc2Error(
+                f"POU '{pou_name}' not found. Available: {', '.join(p.name for p in pous_by_name.values())}."
+            )
+        task_span = _find_entity_span(oem_text, "NexTask", name=task_name)
+        assert task_span is not None
+        assoc_span = _find_entity_span(
+            oem_text,
+            "NexAssociatedProgram",
+            name=pou_name,
+            start_pos=task_span[0],
+            end_pos=task_span[1],
+        )
+        if assoc_span is None:
+            log.append(f"POU '{pou_name}' is not assigned to task '{task_name}' (skipped)")
+            continue
+        assoc_block = oem_text[assoc_span[0]: assoc_span[1]]
+        id_match = re.search(r'\bid="([^"]+)"', assoc_block)
+        ws_start = assoc_span[0]
+        while ws_start > 0 and oem_text[ws_start - 1] in (" ", "\t", "\r", "\n"):
+            ws_start -= 1
+        oem_text = oem_text[:ws_start] + oem_text[assoc_span[1]:]
+        if id_match:
+            assoc_id = id_match.group(1)
+            assoc_entry = f"{oem_dir}/{assoc_id}.xml" if oem_dir else f"{assoc_id}.xml"
+            if assoc_entry in proj.data or assoc_entry in proj.added:
+                proj.removed.add(assoc_entry)
+                proj.added.pop(assoc_entry, None)
+                proj.edited.pop(assoc_entry, None)
+        log.append(f"unassigned {pous_by_name[pou_name.lower()].name} from task {task_name}")
+
+    for pou_name in assign_list:
+        pou = pous_by_name.get(pou_name.lower())
+        if pou is None:
+            raise Smc2Error(
+                f"POU '{pou_name}' not found. Available: {', '.join(p.name for p in pous_by_name.values())}."
+            )
+        task_span = _find_entity_span(oem_text, "NexTask", name=task_name)
+        assert task_span is not None
+        existing_assoc = _find_entity_span(
+            oem_text,
+            "NexAssociatedProgram",
+            name=pou.name,
+            start_pos=task_span[0],
+            end_pos=task_span[1],
+        )
+        if existing_assoc is not None:
+            log.append(f"POU '{pou.name}' already assigned to task '{task_name}' (skipped)")
+            continue
+        assoc_id = _fresh_uuid(used_ids)
+        track_id = _fresh_uuid(used_ids)
+        assoc_xml = (
+            f'<Entity type="NexAssociatedProgram" subtype="{_attr(pou.subtype)}" id="{assoc_id}" '
+            f'name="{_attr(pou.name)}" version="0" dateCreated="{now_str}" '
+            f'dateLastModified="{now_str}" trackingId="{track_id}" DN="{_attr(pou.name)}">\n'
+            f"  <AccessInfos />\n"
+            f"  <ChildEntities />\n"
+            f"</Entity>"
+        )
+        oem_text = _insert_into_child_entities(oem_text, task_span, assoc_xml)
+        assoc_entry = f"{oem_dir}/{assoc_id}.xml" if oem_dir else f"{assoc_id}.xml"
+        proj.added[assoc_entry] = _ASSOC_PROG_XML.encode("utf-8")
+        proj.removed.discard(assoc_entry)
+        log.append(f"assigned {pou.name} -> task {task_name} ({assoc_id})")
+
+    _store_oem(proj, oem_path, oem_text, bom)
+    return log
+
+
+def op_add_st_pou(
+    proj: Project,
+    pou_name: str,
+    st_source: str,
+    *,
+    globals_tsv: Path | None = None,
+    externals_tsv: Path | None = None,
+    internals_tsv: Path | None = None,
+    task: str | None = None,
+    unassign_pou: str | None = None,
+    publish_value: str = DEFAULT_PUBLISH_VALUE,
+) -> list[str]:
+    """Create a new Structured Text ``Program`` POU in ``.oem`` and sync optional TSVs/task."""
+    if not _is_valid_ident(pou_name):
+        raise Smc2Error(f"Invalid POU name '{pou_name}'.")
+    if unassign_pou and not task:
+        raise Smc2Error("--unassign-pou requires --task.")
+
+    existing_pous = proj.pous()
+    if any(p.name.lower() == pou_name.lower() for p in existing_pous):
+        raise Smc2Error(f"POU '{pou_name}' already exists in archive (use sync-st to update it).")
+
+    oem_path, oem_raw = proj._oem_entry()
+    bom = oem_raw.startswith(b"\xef\xbb\xbf")
+    oem_text = oem_raw.decode("utf-8-sig")
+    oem_dir = oem_path.rsplit("/", 1)[0] if "/" in oem_path else ""
+
+    iec_span = _find_entity_span(oem_text, "Group", subtype="IecPous")
+    if iec_span is None:
+        raise Smc2Error('No <Entity type="Group" subtype="IecPous"> found in .oem.')
+
+    used_ids = _collect_all_guids(proj)
+    now_str = datetime.now().strftime("%m/%d/%Y %H:%M:%S")
+    prog_id = _fresh_uuid(used_ids)
+    prog_track = _fresh_uuid(used_ids)
+    dbg_id = _fresh_uuid(used_ids)
+    dbg_track = _fresh_uuid(used_ids)
+    var_id = _fresh_uuid(used_ids)
+    var_track = _fresh_uuid(used_ids)
+    var_src_id = _fresh_uuid(used_ids)
+    var_src_track = _fresh_uuid(used_ids)
+    body_id = _fresh_uuid(used_ids)
+    body_track = _fresh_uuid(used_ids)
+    body_src_id = _fresh_uuid(used_ids)
+    body_src_track = _fresh_uuid(used_ids)
+    body_psrc_id = _fresh_uuid(used_ids)
+    body_psrc_track = _fresh_uuid(used_ids)
+
+    prog_xml = (
+        f'<Entity type="Program" subtype="StructuredText" id="{prog_id}" name="{_attr(pou_name)}" '
+        f'version="0" dateCreated="{now_str}" dateLastModified="{now_str}" author="Admin" '
+        f'trackingId="{prog_track}" DN="{_attr(pou_name)}">\n'
+        f"  <AccessInfos />\n"
+        f"  <ChildEntities>\n"
+        f'    <Entity type="DebugProgramSetting" subtype="" id="{dbg_id}" '
+        f'name="DebugProgramSetting0.00" version="0" dateCreated="{now_str}" '
+        f'dateLastModified="{now_str}" trackingId="{dbg_track}">\n'
+        f"      <AccessInfos />\n"
+        f"      <ChildEntities />\n"
+        f"    </Entity>\n"
+        f'    <Entity type="Variables" subtype="StructuredText" id="{var_id}" name="Variables" '
+        f'version="0" dateCreated="{now_str}" dateLastModified="{now_str}" trackingId="{var_track}">\n'
+        f"      <AccessInfos />\n"
+        f"      <ChildEntities>\n"
+        f'        <Entity type="SourceHolder" subtype="" id="{var_src_id}" name="Source" '
+        f'version="0" dateCreated="{now_str}" dateLastModified="{now_str}" trackingId="{var_src_track}">\n'
+        f"          <AccessInfos />\n"
+        f"          <ChildEntities />\n"
+        f"        </Entity>\n"
+        f"      </ChildEntities>\n"
+        f"    </Entity>\n"
+        f'    <Entity type="PouBody" subtype="StructuredText" id="{body_id}" name="Program Body" '
+        f'version="0.2" dateCreated="{now_str}" dateLastModified="{now_str}" trackingId="{body_track}">\n'
+        f"      <AccessInfos />\n"
+        f"      <ChildEntities>\n"
+        f'        <Entity type="SourceHolder" subtype="" id="{body_src_id}" name="Source" '
+        f'version="0" dateCreated="{now_str}" dateLastModified="{now_str}" trackingId="{body_src_track}">\n'
+        f"          <AccessInfos />\n"
+        f"          <ChildEntities />\n"
+        f"        </Entity>\n"
+        f'        <Entity type="PouBodySourceHolder" subtype="" id="{body_psrc_id}" '
+        f'name="PouBodySourceHolder" version="0" dateCreated="{now_str}" '
+        f'dateLastModified="{now_str}" trackingId="{body_psrc_track}">\n'
+        f"          <AccessInfos />\n"
+        f"          <ChildEntities />\n"
+        f"        </Entity>\n"
+        f"      </ChildEntities>\n"
+        f"    </Entity>\n"
+        f"  </ChildEntities>\n"
+        f"</Entity>"
+    )
+    oem_text = _insert_into_child_entities(oem_text, iec_span, prog_xml)
+    _store_oem(proj, oem_path, oem_text, bom)
+
+    # Create variable table XML (clone system vars from an existing local VarTable when available)
+    ltables = proj.local_tables()
+    sys_elems: list[str] = []
+    if ltables:
+        src_lt = ltables[0]
+        for v in src_lt.vars:
+            if v.group == "VAR" and v.is_system:
+                elem = src_lt.text[v.span[0]: v.span[1]]
+                sys_elems.append(_set_attrs(elem, Id=_fresh_uuid(used_ids)))
+
+    var_body = "\r\n".join(f"    {e}" for e in sys_elems)
+    if var_body:
+        var_xml = (
+            '<?xml version="1.0" encoding="utf-8"?>\r\n'
+            "<data>\r\n"
+            '  <VariableGroup Name="VAR" Attribute="" ViewType="DefaultGroup">\r\n'
+            f"{var_body}\r\n"
+            "  </VariableGroup>\r\n"
+            '  <VariableGroup Name="VAR_EXTERNAL" Attribute="External" ViewType="ExternalGroup">\r\n'
+            "  </VariableGroup>\r\n"
+            "</data>\r\n"
+        )
+    else:
+        var_xml = (
+            '<?xml version="1.0" encoding="utf-8"?>\r\n'
+            "<data>\r\n"
+            '  <VariableGroup Name="VAR" Attribute="" ViewType="DefaultGroup">\r\n'
+            "  </VariableGroup>\r\n"
+            '  <VariableGroup Name="VAR_EXTERNAL" Attribute="External" ViewType="ExternalGroup">\r\n'
+            "  </VariableGroup>\r\n"
+            "</data>\r\n"
+        )
+    var_entry = f"{oem_dir}/{var_id}.xml" if oem_dir else f"{var_id}.xml"
+    var_bytes = var_xml.encode("utf-8")
+    _safe_xml_fromstring(var_bytes)
+    proj.added[var_entry] = var_bytes
+
+    # Create StructuredTextModel XML + companion BookmarkGroup
+    normalized = st_source.replace("\r\n", "\n").replace("\r", "\n")
+    escaped = _xml_text(normalized).replace("\n", "&#xD;\n")
+    body_xml = (
+        '<StructuredTextModel '
+        'xmlns="http://schemas.datacontract.org/2004/07/Omron.Cxap.Modules.StructuredText.Core" '
+        'xmlns:i="http://www.w3.org/2001/XMLSchema-instance">'
+        f"<Text>{escaped}</Text></StructuredTextModel>"
+    )
+    body_entry = f"{oem_dir}/{body_id}.xml" if oem_dir else f"{body_id}.xml"
+    body_bytes = body_xml.encode("utf-8")
+    _safe_xml_fromstring(body_bytes)
+    proj.added[body_entry] = body_bytes
+
+    bm_entry = f"{oem_dir}/{body_id}.BookmarkGroup" if oem_dir else f"{body_id}.BookmarkGroup"
+    proj.added[bm_entry] = _BOOKMARK_GROUP_XML.encode("utf-8")
+
+    log = [
+        f"added ST POU {pou_name} (vars={var_id}.xml, body={body_id}.xml, {len(normalized.splitlines())} lines)"
+    ]
+
+    if globals_tsv is not None:
+        g_rows = read_tsv(globals_tsv)
+        log.extend(_op_sync_global(proj, g_rows, publish_value))
+    if externals_tsv is not None:
+        ext_rows = _read_local_tsv(externals_tsv)
+        for row in ext_rows:
+            name = row["Name"]
+            if not name or name.startswith("_"):
+                continue
+            log.extend(
+                op_add_var(
+                    proj,
+                    name,
+                    row["Data Type"],
+                    scope="external",
+                    pou=pou_name,
+                    comment=row.get("Comment", ""),
+                    update=True,
+                )
+            )
+    if internals_tsv is not None:
+        int_rows = _read_local_tsv(internals_tsv)
+        for row in int_rows:
+            name = row["Name"]
+            if not name or name.startswith("_"):
+                continue
+            log.extend(
+                op_add_var(
+                    proj,
+                    name,
+                    row["Data Type"],
+                    scope="local",
+                    pou=pou_name,
+                    initial=row.get("Initial Value", ""),
+                    comment=row.get("Comment", ""),
+                    update=True,
+                )
+            )
+
+    if task:
+        log.extend(
+            op_set_task(
+                proj,
+                task,
+                assign=[pou_name],
+                unassign=[unassign_pou] if unassign_pou else None,
+            )
+        )
+    return log
+
+
+def _cmd_add_st_pou(args: argparse.Namespace) -> int:
+    st_path = Path(args.st)
+    if not st_path.is_file():
+        raise Smc2Error(f"ST file not found: {st_path}")
+    st_source = st_path.read_text(encoding="utf-8-sig")
+    proj = Project(Path(args.project))
+    log = op_add_st_pou(
+        proj,
+        args.pou,
+        st_source,
+        globals_tsv=Path(args.globals_tsv) if args.globals_tsv else None,
+        externals_tsv=Path(args.externals_tsv) if args.externals_tsv else None,
+        internals_tsv=Path(args.internals_tsv) if args.internals_tsv else None,
+        task=args.task,
+        unassign_pou=args.unassign_pou,
+        publish_value=args.publish_value,
+    )
+    return _finish(proj, args, log)
+
+
+def _cmd_set_task(args: argparse.Namespace) -> int:
+    proj = Project(Path(args.project))
+    log = op_set_task(proj, args.task, assign=args.assign, unassign=args.unassign)
+    return _finish(proj, args, log)
+
+
 def _cmd_sync_st(args: argparse.Namespace) -> int:
     st_path = Path(args.st)
     if not st_path.is_file():
@@ -4530,6 +5015,26 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--force", action="store_true", help="overwrite output file if it exists")
     p.set_defaults(fn=_cmd_export_st)
 
+    p = sub.add_parser("add-st-pou")
+    p.add_argument("project")
+    p.add_argument("--pou", required=True, help="new ST Program POU name")
+    p.add_argument("--st", required=True, help="path to UTF-8 .st source file")
+    p.add_argument("--globals-tsv", default=None, help="optional TSV to sync into VAR_GLOBAL")
+    p.add_argument("--externals-tsv", default=None, help="optional TSV to sync into POU VAR_EXTERNAL")
+    p.add_argument("--internals-tsv", default=None, help="optional TSV to sync into POU local VAR")
+    p.add_argument("--task", default=None, help="optional NexTask name to assign the new POU to")
+    p.add_argument("--unassign-pou", default=None, help="optional existing POU to unassign from --task")
+    add_edit_args(p)
+    p.set_defaults(fn=_cmd_add_st_pou)
+
+    p = sub.add_parser("set-task")
+    p.add_argument("project")
+    p.add_argument("--task", required=True, help="target NexTask name in .oem")
+    p.add_argument("--assign", nargs="+", default=None, help="POU name(s) to assign to the task")
+    p.add_argument("--unassign", nargs="+", default=None, help="POU name(s) to unassign from the task")
+    add_edit_args(p)
+    p.set_defaults(fn=_cmd_set_task)
+
     p = sub.add_parser("sync-st")
     p.add_argument("project")
     p.add_argument("--pou", required=True, help="target ST Program name (resolved from .oem)")
@@ -4567,6 +5072,8 @@ def main(argv: list[str] | None = None) -> int:
             "add-var",
             "remove-var",
             "sync-st",
+            "add-st-pou",
+            "set-task",
         )
         and not args.dry_run
     ):
