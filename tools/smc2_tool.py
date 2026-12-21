@@ -1792,6 +1792,7 @@ SERVO_LOCAL_VARS: list[tuple[str, str]] = [
     ("stp_Err", "BOOL"),
     ("stp_ErrID", "WORD"),
     ("jog_Ca", "BOOL"),
+    ("jog_Busy", "BOOL"),
     ("jog_Err", "BOOL"),
     ("jog_ErrID", "WORD"),
     ("jog_RevPerm", "BOOL"),
@@ -1836,6 +1837,7 @@ def _three_servo_sequence_global_rows() -> list[dict[str, str]]:
 
 def _three_servo_sequence_local_vars() -> list[tuple[str, str]]:
     specs = [
+        ("StartPulse", "BOOL"),
         ("PowerReq", "BOOL"),
         ("StopReq", "BOOL"),
         ("AllAtMax_CW", "BOOL"),
@@ -1866,6 +1868,7 @@ def _three_servo_sequence_local_vars() -> list[tuple[str, str]]:
                 (f"velErrID_{axis_suffix}_CCW", "WORD"),
                 (f"fbStop_{axis_suffix}", "MC_Stop"),
                 (f"StopDone_{axis_suffix}", "BOOL"),
+                (f"{axis_suffix}_StoppedOk", "BOOL"),
                 (f"stopBusy_{axis_suffix}", "BOOL"),
                 (f"stopAborted_{axis_suffix}", "BOOL"),
                 (f"stopErr_{axis_suffix}", "BOOL"),
@@ -2054,11 +2057,18 @@ def _add_servo_rungs(lb: LadderBuilder, axis_name: str, *, include_3wire: bool) 
     # Master permissive Lock1
     lock_contacts: list[tuple[str, bool]] = []
     if include_3wire:
+        lb.add_series_rung(
+            "E-Stop Unlatch (3-Wire Run)",
+            [("HMI_Sts_EStop", False)],
+            "HMI_Sts_Run",
+            reset_coil=True,
+        )
         lock_contacts.append(("HMI_Sts_Run", False))
     else:
         lock_contacts.extend([("HMI_Cmd_MCEnable", False), ("HMI_Cmd_StartPg", False)])
     lock_contacts.extend([
         ("HMI_Cmd_ServoOn", False),
+        ("HMI_Sts_EStop", True),
         (f"{axis_name}.DrvStatus.Ready", False),
         (f"{axis_name}.MFaultLvl.Active", True),
         (f"{axis_name}.DrvStatus.DrvAlarm", True),
@@ -2144,12 +2154,24 @@ def _add_servo_rungs(lb: LadderBuilder, axis_name: str, *, include_3wire: bool) 
     )
     lb.add_series_rung(
         "Manual Jog Reverse Interlock",
-        [("HMI_Sts_ServoOn", False), ("HMI_Cmd_JogRev", False)],
+        [
+            ("HMI_Sts_ServoOn", False),
+            ("HMI_Cmd_JogRev", False),
+            ("HMI_Cmd_JogFwd", True),
+            ("HMI_Cmd_Stop", True),
+            ("HMI_Sts_EStop", True),
+        ],
         "jog_RevPerm",
     )
     lb.add_fb_rung(
         "Manual Jog (MC_MoveJog)",
-        [("HMI_Sts_ServoOn", False), ("HMI_Cmd_JogFwd", False)],
+        [
+            ("HMI_Sts_ServoOn", False),
+            ("HMI_Cmd_JogFwd", False),
+            ("HMI_Cmd_JogRev", True),
+            ("HMI_Cmd_Stop", True),
+            ("HMI_Sts_EStop", True),
+        ],
         "MC_MoveJog",
         "fbJog",
         in_pins=[
@@ -2165,7 +2187,7 @@ def _add_servo_rungs(lb: LadderBuilder, axis_name: str, *, include_3wire: bool) 
             ("Error", "BOOL", "jog_Err"),
             ("ErrorID", "WORD", "jog_ErrID"),
         ],
-        out_coil_var="HMI_Sts_Busy",
+        out_coil_var="jog_Busy",
         in_power_pin="PositiveEnable",
         out_power_pin="Busy",
     )
@@ -2224,6 +2246,8 @@ def _add_servo_rungs(lb: LadderBuilder, axis_name: str, *, include_3wire: bool) 
     )
 
     # MOVE telemetry rungs
+    # Pure-LD note: HMI_Act_FollowErr is declared/published in globals and populated in ST
+    # (sysmac_plc/HMI_Interface.st); pure-LD templates keep it published-only until SUB XML is F7-verified.
     lb.add_move_rung("Actual Position Telemetry", f"{axis_name}.Act.Pos", "HMI_Act_Pos", "LREAL")
     lb.add_move_rung("Actual Velocity Telemetry", f"{axis_name}.Act.Vel", "HMI_Act_Vel", "LREAL")
     lb.add_move_rung("Actual Torque Telemetry", f"{axis_name}.Act.Trq", "HMI_Act_Torque", "LREAL")
@@ -2243,11 +2267,23 @@ def _add_three_servo_sequence_rungs(
     ramp_lit = f"LREAL#{ramp:.1f}"
     axes = [(1, "MC_Axis000"), (2, "MC_Axis001"), (3, "MC_Axis002")]
 
-    start = [("HMI_Btn_Start", False, True), ("StopReq", True), ("HMI_Sts_Running", True)]
-    lb.add_series_rung("Start sequence and auto-enable servos", start, "HMI_Sts_Running", set_coil=True)
+    start_cond = [
+        ("HMI_Btn_Start", False, True),
+        ("StopReq", True),
+        ("HMI_Sts_Running", True),
+        ("MC_Axis000.MFaultLvl.Active", True),
+        ("MC_Axis001.MFaultLvl.Active", True),
+        ("MC_Axis002.MFaultLvl.Active", True),
+        ("MC_Axis000.DrvStatus.DrvAlarm", True),
+        ("MC_Axis001.DrvStatus.DrvAlarm", True),
+        ("MC_Axis002.DrvStatus.DrvAlarm", True),
+    ]
+    lb.add_series_rung("Start edge pulse (prevents same-scan self-blocking)", start_cond, "StartPulse")
+    start = [("StartPulse", False)]
     lb.add_series_rung("Start requests servo power", start, "PowerReq", set_coil=True)
     lb.add_series_rung("Start defaults to clockwise", start, "HMI_Sts_DirCW", set_coil=True)
     lb.add_series_rung("Start clears counterclockwise state", start, "HMI_Sts_DirCCW", reset_coil=True)
+    lb.add_series_rung("Start sequence and auto-enable servos", start, "HMI_Sts_Running", set_coil=True)
 
     lb.add_series_rung(
         "Servo On requests power",
@@ -2255,16 +2291,28 @@ def _add_three_servo_sequence_rungs(
         "PowerReq",
         set_coil=True,
     )
-    stop = [("HMI_Btn_Stop", False, True), ("PowerReq", False)]
+    stop = [("HMI_Btn_Stop", False, True)]
     lb.add_series_rung("Stop latches controlled-stop request", stop, "StopReq", set_coil=True)
     lb.add_series_rung("Stop clears running state", stop, "HMI_Sts_Running", reset_coil=True)
     lb.add_series_rung("Stop clears clockwise state", stop, "HMI_Sts_DirCW", reset_coil=True)
     lb.add_series_rung("Stop clears counterclockwise state", stop, "HMI_Sts_DirCCW", reset_coil=True)
 
+    for motor, axis in axes:
+        suffix = f"M{motor}"
+        for fault_sig, label in (
+            (f"{axis}.MFaultLvl.Active", "axis fault"),
+            (f"{axis}.DrvStatus.DrvAlarm", "drive alarm"),
+        ):
+            cond = [(fault_sig, False)]
+            lb.add_series_rung(f"{suffix} {label} clears running state", cond, "HMI_Sts_Running", reset_coil=True)
+            lb.add_series_rung(f"{suffix} {label} clears CW state", cond, "HMI_Sts_DirCW", reset_coil=True)
+            lb.add_series_rung(f"{suffix} {label} clears CCW state", cond, "HMI_Sts_DirCCW", reset_coil=True)
+            lb.add_series_rung(f"{suffix} {label} latches controlled-stop request", cond, "StopReq", set_coil=True)
+
     all_stopped = [
-        ("StopDone_M1", False),
-        ("StopDone_M2", False),
-        ("StopDone_M3", False),
+        ("M1_StoppedOk", False),
+        ("M2_StoppedOk", False),
+        ("M3_StoppedOk", False),
     ]
     lb.add_series_rung(
         "Disable servo power after all axes stop",
@@ -2455,7 +2503,7 @@ def _add_three_servo_sequence_rungs(
         suffix = f"M{motor}"
         lb.add_fb_rung(
             f"Controlled stop {suffix} ({axis})",
-            [("StopReq", False)],
+            [("StopReq", False), (f"{axis}.Status.ErrorStop", True), (f"{axis}.Status.Disabled", True)],
             "MC_Stop",
             f"fbStop_{suffix}",
             in_pins=[
@@ -2474,6 +2522,30 @@ def _add_three_servo_sequence_rungs(
             out_coil_var=f"StopDone_{suffix}",
             in_power_pin="Execute",
             out_power_pin="Done",
+        )
+        lb.add_series_rung(
+            f"Reset {suffix} stopped flag when StopReq inactive",
+            [("StopReq", True)],
+            f"{suffix}_StoppedOk",
+            reset_coil=True,
+        )
+        lb.add_series_rung(
+            f"Mark {suffix} stopped when MC_Stop Done",
+            [(f"StopDone_{suffix}", False)],
+            f"{suffix}_StoppedOk",
+            set_coil=True,
+        )
+        lb.add_series_rung(
+            f"Mark {suffix} stopped on ErrorStop (avoid MC_Stop deadlock)",
+            [("StopReq", False), (f"{axis}.Status.ErrorStop", False)],
+            f"{suffix}_StoppedOk",
+            set_coil=True,
+        )
+        lb.add_series_rung(
+            f"Mark {suffix} stopped when Disabled (avoid MC_Stop deadlock)",
+            [("StopReq", False), (f"{axis}.Status.Disabled", False)],
+            f"{suffix}_StoppedOk",
+            set_coil=True,
         )
     for motor, axis in axes:
         suffix = f"M{motor}"
@@ -2521,14 +2593,22 @@ def op_build_ladder(
 
     xml_ladder_entry: str | None = None
     ndjson_ladder_entry: str | None = None
+    text_exts = (".xml", ".txt", ".ld", ".st", ".json")
     for info in proj.infos:
+        low_name = info.filename.lower()
+        if not low_name.endswith(text_exts):
+            continue
         txt = proj.data[info.filename].decode("utf-8-sig", errors="ignore")
-        if info.filename.lower().endswith(".xml") and "<LadderDiagram" in txt:
+        if xml_ladder_entry is None and low_name.endswith(".xml") and "<LadderDiagram" in txt:
             xml_ladder_entry = info.filename
-            break
         first_line = txt.lstrip().splitlines()[0] if txt.strip() else ""
-        if first_line.startswith("{") and '"CLs"' in first_line:
+        if ndjson_ladder_entry is None and first_line.startswith("{") and '"CLs"' in first_line:
             ndjson_ladder_entry = info.filename
+        if backend == "xml" and xml_ladder_entry is not None:
+            break
+        if backend == "ndjson" and ndjson_ladder_entry is not None:
+            break
+        if backend == "auto" and xml_ladder_entry is not None and ndjson_ladder_entry is not None:
             break
 
     resolved_backend = backend
@@ -2558,6 +2638,17 @@ def op_build_ladder(
             )
 
     has_xml_tables = any(t.is_global for t in proj.tables())
+    if has_xml_tables and template in ("servo", "3wire-servo"):
+        global_vars = {v.name: v for t in proj.tables() if t.is_global for v in t.vars}
+        if axis_name not in global_vars:
+            raise Smc2Error(
+                f"{template} baseline is missing configured axis global '{axis_name}' in VAR_GLOBAL."
+            )
+        if global_vars[axis_name].data_type != "_sAXIS_REF":
+            raise Smc2Error(
+                f"{template} axis global '{axis_name}' must use _sAXIS_REF "
+                f"(found '{global_vars[axis_name].data_type}')."
+            )
     if template == "3servo-sequence":
         if not has_xml_tables:
             raise Smc2Error("3servo-sequence requires an XML VAR_GLOBAL table and three configured servo axes.")
@@ -2674,11 +2765,13 @@ def verify_archive(path: Path) -> list[str]:
                         return [str(exc)]
                     total_xml_bytes += len(raw)
                     # Sysmac Studio v1.60 stores ProjectShortcut entities as plain-text [SLWD ...]
-                    if not raw.strip() or raw.lstrip().startswith(b"[SLWD "):
+                    raw_text = raw.decode("utf-8-sig", errors="ignore")
+                    raw_stripped = raw_text.lstrip()
+                    if not raw_stripped or raw_stripped.startswith("[SLWD "):
                         continue
-                    if raw.lstrip().startswith(b'{"CMT"') or raw.lstrip().startswith(b'{"CLs"'):
+                    if raw_stripped.startswith('{"CMT"') or raw_stripped.startswith('{"CLs"'):
                         try:
-                            NdjsonLadderBuilder.parse_ndjson(raw.decode("utf-8-sig"))
+                            NdjsonLadderBuilder.parse_ndjson(raw_text)
                         except (Smc2Error, ValueError, UnicodeDecodeError) as exc:
                             problems.append(f"malformed NDJSON ladder in {info.filename}: {exc}")
                         continue
@@ -2810,7 +2903,13 @@ def audit_project(
             continue
         raw_bytes = proj.data[info.filename]
         raw_txt = raw_bytes.decode("utf-8-sig", errors="ignore")
-        if "100000000.0" in raw_txt or "10000000.0" in raw_txt:
+        is_program_entry = (
+            "<LadderDiagram" in raw_txt
+            or "<StructuredText" in raw_txt
+            or "<Text>" in raw_txt
+            or (raw_txt.lstrip().startswith("{") and '"CLs"' in raw_txt.lstrip()[:120])
+        )
+        if is_program_entry and re.search(r"(?<![0-9.])(?:100000000\.0|10000000\.0)(?![0-9])", raw_txt):
             unsafe_hits.append("hard-coded 10M/100M motion literal found")
         if "<LadderDiagram" in raw_txt:
             try:
@@ -2894,16 +2993,21 @@ def audit_project(
             }
         )
 
-    # 5. Motor-Drive pairing check
+    # 5. Motor-Drive pairing check (all detected drives)
     summary = read_smc2(src)
     if summary.drives:
-        drv = summary.drives[0]
-        ok_p, msg_p = validate_motor_drive_pairing(drv.model, motor_model)
+        pairing_msgs: list[str] = []
+        all_ok = True
+        for drv in summary.drives:
+            ok_p, msg_p = validate_motor_drive_pairing(drv.model, motor_model)
+            if not ok_p:
+                all_ok = False
+            pairing_msgs.append(f"{drv.model}: {msg_p}")
         results.append(
             {
                 "check": "Motor-Drive Pairing",
-                "status": "PASS" if ok_p else "WARN",
-                "detail": msg_p,
+                "status": "PASS" if all_ok else "WARN",
+                "detail": "; ".join(pairing_msgs),
             }
         )
     else:

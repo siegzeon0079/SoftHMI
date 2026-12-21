@@ -84,11 +84,14 @@ Keep motion-control and simulation work on a non-release feature branch until th
 
 ##### T2b — Pure-ladder generator (`tools/smc2_tool.py`) safety fixes
 
-- [ ] Fix `3servo-sequence` Rung 0 self-blocking `StartPulse` logic.
-- [ ] Fix `StopReq` / `PowerReq` `ErrorStop` fault deadlock.
-- [ ] Fix `HMI_Sts_Busy` double-coil output.
-- [ ] Add jog mutual exclusion.
-- [ ] Wire `HMI_Sts_EStop` and `HMI_Act_FollowErr` in `_add_servo_rungs()`.
+- [x] Fix `3servo-sequence` Rung 0 self-blocking `StartPulse` logic.
+- [x] Fix `StopReq` / `PowerReq` `ErrorStop` fault deadlock.
+- [x] Fix `HMI_Sts_Busy` double-coil output.
+- [x] Add jog mutual exclusion.
+- [x] Wire `HMI_Sts_EStop` in `_add_servo_rungs()` (keep `HMI_Act_FollowErr` published-only in pure-LD until `SUB` XML is `F7`-verified; populated in ST `HMI_Interface.st`).
+- [x] Fix `op_build_ladder()` backend discovery / `--axis` validation, `verify_archive()` BOM-prefixed NDJSON, and `audit_project()` scoped literal regex & multi-drive pairing.
+- [x] Sync `docs/SMC2_LADDER_SPEC.md` and `tools/README.md`.
+- [ ] Run Sysmac Studio `F7` build verification on the regenerated pure-ladder `.smc2` archives.
 
 **T2b acceptance:** `tests/test_smc2_tool.py` and `tests/test_lab_exercises_and_audit.py` pass; generated `.smc2` archives pass `smc2_tool.py verify` and `audit`.
 
