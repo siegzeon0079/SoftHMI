@@ -30,6 +30,9 @@ Run any tool from the repository root with `.venv\Scripts\python.exe` (or `pytho
 .venv\Scripts\python.exe tools\smc2_tool.py list-pous project.smc2
 .venv\Scripts\python.exe tools\smc2_tool.py add-st-pou baseline.smc2 --pou HMI_Interface --st sysmac_plc\HMI_Interface.st --internals-tsv sysmac_plc\HMI_Interface_Internals.tsv --task PrimaryTask --unassign-pou Program0 -o mixed_st_ld.smc2
 .venv\Scripts\python.exe tools\smc2_tool.py set-task mixed_st_ld.smc2 --task PrimaryTask --assign HMI_Interface -o mixed_task.smc2
+.venv\Scripts\python.exe tools\smc2_tool.py list-axes project.smc2
+.venv\Scripts\python.exe tools\smc2_tool.py set-axis project.smc2 MC_Axis000 --unit mm --pulses-per-rev 1048576 --travel-per-rev 5 -o axis_scaled.smc2
+.venv\Scripts\python.exe tools\smc2_tool.py add-axis axis_scaled.smc2 MC_Axis001 -o two_axes.smc2
 .venv\Scripts\python.exe tools\smc2_tool.py audit  project_synced.smc2
 .venv\Scripts\python.exe tools\smc2_tool.py gen-multiaxis --axes 3 -o MultiAxis_3Axes_GlobalVariables.tsv
 
@@ -66,11 +69,12 @@ Run any tool from the repository root with `.venv\Scripts\python.exe` (or `pytho
 | **Ladder (`LD`) generation & repair** | **Yes** | `build-ladder` replaces a Ladder section using `xml` (v1.30) or `ndjson` (v1.40+) with templates `3wire`, `servo`, `3wire-servo`, and `3servo-sequence`; `fix-section0` surgically repairs Rung 4 `HM.Done` coil (`HMI_Cmd_MoveRel` → `Hm_D`) and Rung 5 `MC_MoveRelative` swapped `Busy`/`Active` pins (`mv_Actv` ↔ `mv_Bsy`). |
 | **Structured Text (`ST`) inspect / export / sync** | **Yes** | `list-pous` lists POUs/tasks from `.oem`; `export-st` extracts ST source; `sync-st` updates `<StructuredTextModel><Text>` and optionally syncs global/external/local TSVs. |
 | **Create new ST POU & assign tasks** | **Yes (offline)** | `add-st-pou` inserts a new ST `Program` POU into `.oem` (with variables, `<StructuredTextModel>`, `.BookmarkGroup`, optional TSVs, and `--task`); `set-task` assigns/unassigns POUs on a `NexTask`. Sysmac `F7` build is still required. |
+| **Axis inspection, settings & virtual axes** | **Yes (offline)** | `list-axes` inspects `AxisSettingEntity` XML; `set-axis` edits unit/scaling/limits/homing/type; `add-axis` clones an axis (`virtual-servo` default) across `.oem`, `VariablesData`, and `VAR_GLOBAL`. Physical EtherCAT slave/PDO binding stays in Sysmac Studio. |
 | **Catalog, audit & verification** | **Yes** | `info`, `list`, `catalog`, `verify` (1-arg structural check vs. 2-arg archive diff), `audit`, and `gen-multiaxis` (TSV generation). |
 
 ## `smc2_tool.py` CLI Reference
 
-### Shared Edit Flags (`publish`, `unpublish`, `add-var`, `remove-var`, `sync`, `sync-st`, `add-st-pou`, `set-task`, `fix-section0`, `build-ladder`)
+### Shared Edit Flags (`publish`, `unpublish`, `add-var`, `remove-var`, `sync`, `sync-st`, `add-st-pou`, `set-task`, `set-axis`, `add-axis`, `fix-section0`, `build-ladder`)
 - `-o`, `--output`: New `.smc2` output path (required unless `--dry-run`; source archive is never modified in place).
 - `--force`: Overwrite the output file if it already exists.
 - `--dry-run`: Preview changes without writing an output archive.
@@ -91,6 +95,9 @@ Run any tool from the repository root with `.venv\Scripts\python.exe` (or `pytho
 - `sync-st <project>` — Replace ST `<Text>` (`&#xD;\n`) and optionally sync TSVs (`--pou <name>` required, `--st <file.st>` required, `--globals-tsv`, `--externals-tsv`, `--internals-tsv`, + shared edit flags).
 - `add-st-pou <project>` — Create a new ST `Program` POU in `.oem` (`--pou <name>` required, `--st <file.st>` required, `--globals-tsv`, `--externals-tsv`, `--internals-tsv`, `--task <name>`, `--unassign-pou <name>`, + shared edit flags).
 - `set-task <project>` — Assign/unassign POUs on a `NexTask` in `.oem` (`--task <name>` required, `--assign <pou...>`, `--unassign <pou...>`, + shared edit flags).
+- `list-axes <project>` — Inspect `AxisSettingEntity` XML settings (`--json`).
+- `set-axis <project> <axis_name>` — Edit axis unit, scaling, velocity/accel/torque limits, soft limits, homing, count mode, and type/use (+ shared edit flags).
+- `add-axis <project> <axis_name>` — Clone an axis XML (`--axis-type` default `virtual-servo`, `--axis-number`, `--from-axis`, `--output-device`, + override and shared edit flags; physical EtherCAT slave binding stays in Sysmac Studio).
 - `audit <project>` — Run offline pre-transfer safety & readiness checks (`--motor` default `R88M-K20030H-BS2`, `--profile {auto, Standard (HMI_*), Test Ladder (Section0), 3-Servo Sequence}` default `auto`), including `POU Task Assignment` and `ST W502 CheckReal Syntax`.
 - `fix-section0 <project>` — Surgically patch `Section0` `<LadderDiagram>` XML (`Rung 4` `HM.Done` coil `HMI_Cmd_MoveRel` → `Hm_D`, `Rung 5` `MC_MoveRelative` swapped `Busy`/`Active` pins `mv_Actv` ↔ `mv_Bsy`, + shared edit flags).
 - `build-ladder <project>` — Generate pure-Ladder section and sync tables (`--template {3wire,servo,3wire-servo,3servo-sequence}` default `3wire-servo`, `--axis` default `MC_Axis000`, `--max-rpm` default `3000.0`, `--pulses-per-rev` default `1048576.0`, `--ramp-seconds` default `10.0`, `--backend {auto,xml,ndjson}` default `auto`, `--parallel-latch` for OR seal-in branch instead of Set/Reset coils, + shared edit flags).

@@ -1290,3 +1290,153 @@ def test_s3_set_task_swap_and_error_guards(
         st.op_set_task(p_out, "PrimaryTask", assign=["NoSuchPou"])
 
 
+def test_s4_list_and_set_axis(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    sample = Path(__file__).resolve().parent.parent / "SMC2 samples" / "SoftHMI_3Wire_Servo_F7_Test.smc2"
+    if not sample.is_file():
+        pytest.skip("SoftHMI_3Wire_Servo_F7_Test.smc2 not present")
+
+    # list-axes text + --json
+    assert st.main(["list-axes", str(sample)]) == 0
+    txt_out = capsys.readouterr().out
+    assert "MC_Axis000" in txt_out
+
+    assert st.main(["list-axes", str(sample), "--json"]) == 0
+    axes_json = json.loads(capsys.readouterr().out)
+    assert len(axes_json) == 1
+    ax0 = axes_json[0]
+    assert ax0["name"] == "MC_Axis000"
+    assert ax0["axis_number"] == 2
+    assert ax0["unit"] == "mm"
+    assert ax0["axis_type"] == "servo"
+
+    # set-axis with unit=deg, scaling, soft limits, homing, and rotary count mode
+    out = tmp_path / "axis_deg.smc2"
+    rc = st.main(
+        [
+            "set-axis",
+            str(sample),
+            "MC_Axis000",
+            "--unit",
+            "deg",
+            "--pulses-per-rev",
+            "1048576",
+            "--travel-per-rev",
+            "360",
+            "--max-vel",
+            "720",
+            "--max-jog-vel",
+            "90",
+            "--soft-limit-mode",
+            "cmd-decel",
+            "--soft-limit-pos",
+            "180",
+            "--soft-limit-neg",
+            "-180",
+            "--homing-mode",
+            "OriginPreset",
+            "--count-mode",
+            "rotary",
+            "-o",
+            str(out),
+        ]
+    )
+    assert rc == 0
+    assert st.verify_archive(out) == []
+
+    capsys.readouterr()
+    assert st.main(["list-axes", str(out), "--json"]) == 0
+    updated = json.loads(capsys.readouterr().out)[0]
+    assert updated["unit"] == "deg"
+    assert updated["pulses_per_rev"] == "1048576"
+    assert updated["travel_per_rev"] == "360"
+    assert updated["max_velocity"] == "720"
+    assert updated["max_jog_velocity"] == "90"
+    assert updated["soft_limit_mode"] == "cmd-decel"
+    assert updated["soft_limit_pos"] == "180"
+    assert updated["soft_limit_neg"] == "-180"
+    assert updated["homing_mode"] == "OriginPreset"
+    assert updated["count_mode"] == "rotary"
+
+    # Verify *Value2 unit labels and NexAxisPositiveSoftwareLimit/IsEnabled == "true"
+    p_out = st.Project(out)
+    ax_xml = p_out.data[updated["xml_entry"]].decode("utf-8-sig")
+    ax_root = st._safe_xml_fromstring(ax_xml.encode("utf-8"))
+    by_tag = {el.tag.rsplit("}", 1)[-1]: el for el in ax_root.iter()}
+    assert by_tag["NexAxisUnitsDenominatorValue2"].findtext("CurrentValue") == "deg/rev"
+    assert by_tag["NexAxisMaxVelocityValue2"].findtext("CurrentValue") == "deg/s"
+    assert by_tag["NexAxisMaxAccelerationValue2"].findtext("CurrentValue") == "deg/s^2"
+    assert by_tag["NexAxisPositiveSoftwareLimitValue2"].findtext("CurrentValue") == "deg"
+    assert by_tag["NexAxisPositiveSoftwareLimit"].findtext("IsEnabled") == "true"
+    assert by_tag["NexAxisNegativeSoftwareLimit"].findtext("IsEnabled") == "true"
+
+    # Invalid inputs raise Smc2Error / non-zero CLI exit
+    with pytest.raises(st.Smc2Error, match="not found"):
+        st.op_set_axis(p_out, "MC_Axis999", max_vel=100)
+    with pytest.raises(st.Smc2Error, match="> 0"):
+        st.op_set_axis(p_out, "MC_Axis000", max_vel=0)
+    with pytest.raises(st.Smc2Error, match="at least one"):
+        st.op_set_axis(p_out, "MC_Axis000")
+    assert st.main(["set-axis", str(sample), "MC_Axis000", "--max-vel", "0", "-o", str(tmp_path / "bad.smc2")]) == 1
+
+
+def test_s4_add_axis_virtual_and_guards(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    sample = Path(__file__).resolve().parent.parent / "SMC2 samples" / "SoftHMI_3Wire_Servo_F7_Test.smc2"
+    if not sample.is_file():
+        pytest.skip("SoftHMI_3Wire_Servo_F7_Test.smc2 not present")
+
+    out = tmp_path / "with_axis1.smc2"
+    rc = st.main(
+        [
+            "add-axis",
+            str(sample),
+            "MC_Axis001",
+            "--unit",
+            "mm",
+            "--pulses-per-rev",
+            "1048576",
+            "--travel-per-rev",
+            "5",
+            "-o",
+            str(out),
+        ]
+    )
+    assert rc == 0
+    assert st.verify_archive(out) == []
+
+    capsys.readouterr()
+    assert st.main(["list-axes", str(out), "--json"]) == 0
+    axes = {a["name"]: a for a in json.loads(capsys.readouterr().out)}
+    assert {"MC_Axis000", "MC_Axis001"} <= set(axes)
+    ax1 = axes["MC_Axis001"]
+    assert ax1["axis_type"] == "virtual-servo"
+    assert ax1["output_device"] == ""
+    assert ax1["axis_number"] == 0
+    assert ax1["unit"] == "mm"
+    assert ax1["pulses_per_rev"] == "1048576"
+    assert ax1["travel_per_rev"] == "5"
+
+    p_out = st.Project(out)
+    # Appears in AxesRootEntity VariablesData XML
+    oem_name = next(n for n in p_out.data if n.lower().endswith(".oem"))
+    oem_dir = oem_name.rsplit("/", 1)[0]
+    oem_root = st._safe_xml_fromstring(p_out.data[oem_name])
+    axes_root_id = next(
+        e.attrib["id"] for e in oem_root.iter("Entity") if e.attrib.get("type") == "AxesRootEntity"
+    )
+    vdata_txt = p_out.data[f"{oem_dir}/{axes_root_id}.xml"].decode("utf-8-sig")
+    assert 'EntityName="MC_Axis001"' in vdata_txt
+
+    # Appears in VAR_GLOBAL with _sAXIS_REF and Address="MC://_MC_AX[0]"
+    g_ax1 = next(v for v in p_out.global_table().vars if v.name == "MC_Axis001")
+    assert g_ax1.data_type == "_sAXIS_REF"
+    assert g_ax1.attrs.get("Address") == "MC://_MC_AX[0]"
+
+    # Guards: duplicate name, duplicate axis number, physical servo without --output-device
+    with pytest.raises(st.Smc2Error, match="already exists"):
+        st.op_add_axis(p_out, "MC_Axis001")
+    with pytest.raises(st.Smc2Error, match="already in use"):
+        st.op_add_axis(p_out, "MC_Axis002", axis_number=2)
+    with pytest.raises(st.Smc2Error, match="EtherCAT slave binding"):
+        st.op_add_axis(p_out, "MC_Axis002", axis_type="servo")
+
+

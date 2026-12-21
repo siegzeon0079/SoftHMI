@@ -8,7 +8,7 @@ For pure-Ladder XML/NDJSON schemas and rung specifications, see [`SMC2_LADDER_SP
 
 ## 1. Overview & Non-Destructive Safety Model
 
-- **Immutable inputs:** Every archive-modifying subcommand (`publish`, `unpublish`, `add-var`, `remove-var`, `sync`, `sync-st`, `add-st-pou`, `set-task`, `fix-section0`, `build-ladder`) requires `-o` / `--output <new.smc2>` unless `--dry-run` is passed. The source `.smc2` is never modified in place.
+- **Immutable inputs:** Every archive-modifying subcommand (`publish`, `unpublish`, `add-var`, `remove-var`, `sync`, `sync-st`, `add-st-pou`, `set-task`, `set-axis`, `add-axis`, `fix-section0`, `build-ladder`) requires `-o` / `--output <new.smc2>` unless `--dry-run` is passed. The source `.smc2` is never modified in place.
 - **Overwrite protection:** Existing output files are refused unless `--force` is explicitly passed.
 - **Offline checks vs. Sysmac Studio `F7`:** `verify`, `audit`, and `catalog` perform offline ZIP/XML/NDJSON integrity, global/local shadowing, safety-pattern, and motor-drive pairing checks only. They do **not** compile controller code or replace Sysmac Studio **`Build Controller (F7)`**.
 
@@ -28,6 +28,8 @@ For pure-Ladder XML/NDJSON schemas and rung specifications, see [`SMC2_LADDER_SP
 | **Pure-Ladder (`LD`) generation & repair** | **Yes** | `build-ladder` replaces a Ladder section using `xml` (v1.30) or `ndjson` (v1.40+) with templates `3wire`, `servo`, `3wire-servo`, and `3servo-sequence`; `fix-section0` surgically patches `Section0` XML rungs. |
 | **Structured Text (`ST`) inspect / export / sync** | **Yes** | `list-pous` resolves LD/ST POUs and task assignments from `.oem`; `export-st` extracts `<StructuredTextModel><Text>`; `sync-st` replaces ST body XML (`&#xD;\n`) and optionally syncs globals/externals/locals TSVs. |
 | **Create new ST POU & assign tasks** | **Yes (offline)** | `add-st-pou` inserts a new `<Entity type="Program" subtype="StructuredText">` into `.oem` (with variables, `<StructuredTextModel>`, and `.BookmarkGroup`) and optionally syncs TSVs/task; `set-task` assigns/unassigns POUs on a `NexTask`. Sysmac Studio `Build Controller (F7)` is still required. |
+| **Axis inspection & settings editing** | **Yes (offline)** | `list-axes` reads `AxesRootEntity` / `AxisSettingEntity` XML settings; `set-axis` updates unit, scaling, velocity/accel/torque caps, soft limits, homing, count mode, and axis type/use. Sysmac Studio `F7` is still required. |
+| **Virtual / cloned axis creation** | **Yes (offline)** | `add-axis` clones an existing axis XML (`virtual-servo` by default) and updates `.oem`, `VariablesData`, and `VAR_GLOBAL` (`_sAXIS_REF`). Physical EtherCAT slave/PDO mapping must still be bound in Sysmac Studio. |
 | **Multi-axis TSV generation** | **Yes** | `gen-multiaxis` generates paste-ready multi-axis Sysmac Global Variables TSV tables (`Standard (HMI_*)` or `Test Ladder (Section0)`). |
 | **Cataloging, auditing & verification** | **Yes** | `info`, `list`, `catalog`, `verify` (1-arg structural check vs. 2-arg archive diff), and `audit` (pre-transfer safety/readiness report). |
 
@@ -53,7 +55,7 @@ For pure-Ladder XML/NDJSON schemas and rung specifications, see [`SMC2_LADDER_SP
 
 Run from the repository root with `.venv\Scripts\python.exe tools\smc2_tool.py <subcommand> ...`:
 
-### Shared Edit Flags (`publish`, `unpublish`, `add-var`, `remove-var`, `sync`, `sync-st`, `add-st-pou`, `set-task`, `fix-section0`, `build-ladder`)
+### Shared Edit Flags (`publish`, `unpublish`, `add-var`, `remove-var`, `sync`, `sync-st`, `add-st-pou`, `set-task`, `set-axis`, `add-axis`, `fix-section0`, `build-ladder`)
 - `-o`, `--output <path>` — New `.smc2` archive to write (required unless `--dry-run`; input archive is never modified).
 - `--force` — Overwrite the output file if it already exists.
 - `--dry-run` — Preview changes without writing an output archive.
@@ -77,6 +79,9 @@ Run from the repository root with `.venv\Scripts\python.exe tools\smc2_tool.py <
 | **`sync-st`** | `<project>` `--pou <name>` `--st <file.st>` `[--globals-tsv <path>]` `[--externals-tsv <path>]` `[--internals-tsv <path>]` + shared edit flags | Replace `<Text>` in the target POU's `<StructuredTextModel>` (`&#xD;\n`, validated XML) and optionally sync global/external/local TSVs. |
 | **`add-st-pou`** | `<project>` `--pou <name>` `--st <file.st>` `[--globals-tsv <path>]` `[--externals-tsv <path>]` `[--internals-tsv <path>]` `[--task <task_name>]` `[--unassign-pou <other_pou>]` + shared edit flags | Create a new Structured Text `Program` POU in `.oem` (`IecPous`), add its variable table / `<StructuredTextModel>` / `.BookmarkGroup`, sync optional TSVs, and optionally assign to `--task` (optionally unassigning `--unassign-pou`). |
 | **`set-task`** | `<project>` `--task <task_name>` `[--assign <pou...>]` `[--unassign <pou...>]` + shared edit flags | Assign and/or unassign existing `Program` POUs on a `NexTask` in `.oem` (`NexAssociatedProgram` + `<AssociatedProgramModel>`). |
+| **`list-axes`** | `<project>` `[--json]` | Inspect all `AxisSettingEntity` axes (axis number, type, use, unit, pulses/travel per rev, velocity/torque caps, soft limits, homing, count mode, output device). |
+| **`set-axis`** | `<project>` `<axis_name>` `[--unit {pulse,mm,um,nm,deg,inch}]` `[--pulses-per-rev <n>]` `[--travel-per-rev <n>]` `[--max-vel <n>]` `[--max-jog-vel <n>]` `[--max-accel <n>]` `[--max-decel <n>]` `[--max-torque-pos <n>]` `[--max-torque-neg <n>]` `[--soft-limit-mode <mode>]` `[--soft-limit-pos <n>]` `[--soft-limit-neg <n>]` `[--homing-mode <str>]` `[--homing-vel <n>]` `[--count-mode {linear,rotary}]` `[--axis-type {servo,virtual-servo,encoder,virtual-encoder}]` `[--use-axis {using,unused}]` + shared edit flags | Update axis XML settings, sync `*Value2` unit labels, recompute `NexAxisPulseDenominator`, and toggle soft-limit `<IsEnabled>` flags (`--soft-limit-mode`: `invalid`, `cmd-decel`, `cmd-imm`, `fb-decel`, `fb-imm`, or raw Sysmac enum). |
+| **`add-axis`** | `<project>` `<axis_name>` `[--axis-number <0..63>]` `[--from-axis <name>]` `[--axis-type {virtual-servo,virtual-encoder,servo,encoder}]` (default `virtual-servo`) `[--output-device <uuid>]` `[--unit ...]` `[--pulses-per-rev ...]` `[--travel-per-rev ...]` `[--max-vel ...]` `[--max-jog-vel ...]` `[--soft-limit-mode ...]` `[--soft-limit-pos ...]` `[--soft-limit-neg ...]` `[--homing-mode ...]` `[--count-mode ...]` + shared edit flags | Clone an axis XML into `.oem` (`AxesRootEntity`), `VariablesData`, and `VAR_GLOBAL` (`_sAXIS_REF`, `MC://_MC_AX[n]`). Physical `servo`/`encoder` axes require `--output-device` (EtherCAT slave binding stays in Sysmac Studio). |
 | **`audit`** | `<project>` `[--motor <model>]` (default `R88M-K20030H-BS2`) `[--profile {auto, Standard (HMI_*), Test Ladder (Section0), 3-Servo Sequence}]` (default `auto`) | Run offline pre-transfer checks: Archive/XML Integrity, Published Globals, CoE SDO Mailbox Globals, Section0 Ladder Safety Scan, Program Tag Wiring Coverage, Motor-Drive Pairing, POU Task Assignment (unassigned POUs / same-task `MC_Axis*` overlap), and ST W502 `CheckReal` Syntax. |
 | **`fix-section0`** | `<project>` + shared edit flags | Surgically patch `Section0` `<LadderDiagram>` XML (`op_fix_section0()`): (1) Rung 4 `HM.Done` coil `HMI_Cmd_MoveRel` → `Hm_D`, (2) Rung 5 `MC_MoveRelative` swapped `Busy`/`Active` pins `mv_Actv` ↔ `mv_Bsy`. |
 | **`build-ladder`** | `<project>` `[--template {3wire,servo,3wire-servo,3servo-sequence}]` (default `3wire-servo`) `[--axis <name>]` (default `MC_Axis000`) `[--max-rpm <float>]` (default `3000.0`) `[--pulses-per-rev <float>]` (default `1048576.0`) `[--ramp-seconds <float>]` (default `10.0`) `[--backend {auto,xml,ndjson}]` (default `auto`) `[--parallel-latch]` + shared edit flags | Replace Ladder section and synchronize global/external/local declarations (`--parallel-latch` uses parallel OR seal-in branch instead of Set/Reset coils, recommended with `--backend ndjson`). |
@@ -137,4 +142,12 @@ See [`SMC2_LADDER_SPEC.md`](SMC2_LADDER_SPEC.md) for complete rung-by-rung, XML,
 .venv\Scripts\python.exe tools\smc2_tool.py verify baseline.smc2 mixed_st_ld.smc2
 .venv\Scripts\python.exe tools\smc2_tool.py audit mixed_st_ld.smc2
 # Open mixed_st_ld.smc2 in Sysmac Studio and run Build Controller (F7)
+```
+
+**4. Axis Scaling & Virtual Axis Creation**
+```powershell
+.venv\Scripts\python.exe tools\smc2_tool.py list-axes project.smc2
+.venv\Scripts\python.exe tools\smc2_tool.py set-axis project.smc2 MC_Axis000 --unit deg --pulses-per-rev 1048576 --travel-per-rev 360 --max-vel 720 --soft-limit-mode cmd-decel --soft-limit-pos 180 --soft-limit-neg -180 --count-mode rotary -o axis_scaled.smc2
+.venv\Scripts\python.exe tools\smc2_tool.py add-axis axis_scaled.smc2 MC_Axis001 --unit mm --pulses-per-rev 1048576 --travel-per-rev 5 -o two_axes.smc2
+.venv\Scripts\python.exe tools\smc2_tool.py verify axis_scaled.smc2 two_axes.smc2
 ```

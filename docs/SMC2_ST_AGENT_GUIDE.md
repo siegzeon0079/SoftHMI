@@ -11,6 +11,7 @@ An `.smc2` file is a Sysmac Studio project archive, not a standalone ST source f
 - Catalogs version/edit-numbered `.smc2` sample families and identifies the highest suffix as a latest-candidate preference.
 - Resolves `.oem` Program POUs and task assignments (`list-pous`, `--pou` scoping), and inspects, audits (`POU Task Assignment`, `ST W502 CheckReal Syntax`), verifies, publishes/unpublishes, adds/removes (`add-var`, `remove-var`), and synchronizes `.smc2` variable tables.
 - Exports, updates, and creates Structured Text POUs and task assignments offline (`export-st`, `sync-st`, `add-st-pou`, `set-task` with optional `--globals-tsv`, `--externals-tsv`, `--internals-tsv`).
+- Inspects and edits axis settings (`list-axes`, `set-axis`) and creates virtual or cloned axes (`add-axis`; physical EtherCAT slave/PDO binding stays in Sysmac Studio).
 - Generates and replaces a pure-Ladder section using `build-ladder`.
 - Does **not** compile an ST/LD project or prove that an archive builds in Sysmac Studio (`Build Controller (F7)` is always required).
 
