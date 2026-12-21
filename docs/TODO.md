@@ -115,7 +115,7 @@ Keep motion-control and simulation work on a non-release feature branch until th
 - [x] Keep `.github/workflows/release.yml` bundling gated on a verified non-empty `WDI_SIMPLE_SHA256` pin; document LGPL-3.0-or-later / GPLv3 notices and the upstream v1.5.1 source reference in `THIRD_PARTY_NOTICES.md` and `docs/WINUSB_SETUP.md`.
 - [x] Fix `src_usb/g5_usb_direct.py` `read_parameter()` `INT16`/`INT8`/`UINT16`/`UINT8` unpacking (needed before Gate B read-only WinUSB comparison), and fix the `2,097,152` (`2 rev` vs `8 rev`) wording in `docs/HARDWARE_RESEARCH.md` and `src_usb/g5_usb_direct.py`.
 - [x] Guard `resolve_usb_backend_and_target()` so Win32 never passes `"0590:005b"` into `CreateFileW` when no interface path is resolved (raises `UsbDriverNotReadyError` with WinUSB/`pyusb` guidance).
-- [x] In a separate commit (T4c): fix stale SDO keys (`0x371E`/`0x371F`/`0x3727` → `0x3730`/`0x3731`/`0x3739`) and `wd_trip` latch parity in `src/motion_simulator.py`, and fix `Pn739` label and multi-axis ZIP-order pairing in `src/smc2_reader.py`.
+- [x] In a separate commit (T4c): fix stale SDO keys (`0x371E`/`0x371F`/`0x3727` → `0x3730`/`0x3731`/`0x3739`) and `wd_trip` latch parity in `src/motion_simulator.py`, and fix `Pn739` label, multi-axis ZIP-order pairing, and `[SLWD]` variable table parsing in `src/smc2_reader.py`.
 - [x] Document that three-servo layout EtherCAT node values (`1`, `2`, `3`) are simulation placeholders in `sysmac_plc/README.md`; add automated relative-Markdown-link test `tests/test_docs_links.py` (0 broken links).
 - [ ] Verify build environment restoration with normal and failing build/smoke-test paths on Windows.
 

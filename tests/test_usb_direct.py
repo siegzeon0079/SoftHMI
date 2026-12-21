@@ -1483,7 +1483,7 @@ def test_wave_f1_core_isolation_driver_health_and_guide() -> None:
 
 def test_wave_f2_winusb_auto_routes_to_pyusb_and_not_win32() -> None:
     from usb_discovery import build_omron_device_from_record
-    from usb_transport import MockUsbTransport, resolve_usb_backend_and_target
+    from usb_transport import MockUsbTransport, UsbDriverNotReadyError, resolve_usb_backend_and_target
     from tools import usb_direct_tool
 
     for svc in ("WinUSB", "WINUSB", "libusbK", "libusb0"):
@@ -1507,6 +1507,16 @@ def test_wave_f2_winusb_auto_routes_to_pyusb_and_not_win32() -> None:
     )
     assert legacy is not None
     assert resolve_usb_backend_and_target(legacy) == ("win32", r"\\?\usb#vid_0590&pid_0085#001")
+
+    # Empty Win32 interface_path (e.g., PID_005B NSX_CUSB) must fail clearly instead of passing 0590:005b
+    no_if_dev = build_omron_device_from_record(
+        r"USB\VID_0590&PID_005B\001",
+        driver_service="NSX_CUSB",
+        interface_path="",
+    )
+    assert no_if_dev is not None
+    with pytest.raises(UsbDriverNotReadyError, match="pyusb"):
+        resolve_usb_backend_and_target(no_if_dev, "win32")
 
     seen_calls: list[tuple[str, str]] = []
 
@@ -1652,3 +1662,42 @@ def test_wave_f4_usb_packaging_and_notices() -> None:
     notices = (ROOT_DIR / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
     assert "pyusb" in notices and "BSD-3-Clause" in notices
     assert "libusb-package" in notices and "LGPLv2.1" in notices
+
+
+def test_t4a_g5_read_parameter_int16_int8_sign_extension(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+    from g5_usb_direct import G5UsbDirectClient
+    from usb_transport import MockUsbTransport
+
+    client = G5UsbDirectClient(MockUsbTransport())
+    # Simulate zero-extended 16-bit -1 (0x0000FFFF) and 8-bit -2 (0x000000FE)
+    monkeypatch.setattr(
+        "g5_usb_direct.lookup_coe_object",
+        lambda idx, sub: SimpleNamespace(data_type="INT16" if idx == 0x3000 else "INT8"),
+    )
+    monkeypatch.setattr(client, "_transact_cmd", lambda cmd, data: (0xFFFF).to_bytes(4, "little"))
+    assert client.read_parameter("3000") == -1
+    monkeypatch.setattr(client, "_transact_cmd", lambda cmd, data: (0xFE).to_bytes(4, "little"))
+    assert client.read_parameter("3001") == -2
+
+
+def test_t4a_fetch_libwdi_fails_closed_when_sha_empty(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from scripts import fetch_libwdi
+    import winusb_installer
+
+    src_bin = tmp_path / "src_wdi.exe"
+    src_bin.write_bytes(b"fake-wdi-binary")
+    out_bin = tmp_path / "out_wdi.exe"
+
+    monkeypatch.setattr(winusb_installer, "WDI_SIMPLE_SHA256", "")
+    rc = fetch_libwdi.main(["--local-file", str(src_bin), "--output", str(out_bin)])
+    assert rc == 1
+    assert not out_bin.exists()
+
+    rc_print = fetch_libwdi.main(
+        ["--local-file", str(src_bin), "--output", str(out_bin), "--print-sha256"]
+    )
+    assert rc_print == 0
+    assert out_bin.is_file()

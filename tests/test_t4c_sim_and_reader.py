@@ -56,3 +56,32 @@ def test_smc2_reader_pn739_label_and_zip_order_axis_pairing(tmp_path: Path) -> N
         (0, "MC_Axis000"),
         (2, "MC_Axis002"),
     ]
+
+
+def test_smc2_reader_parses_slwd_variable_tables(tmp_path: Path) -> None:
+    slwd_globals = (
+        "[SLWD version=1.0]\n"
+        "_EN=Variables\n"
+        "+GN=VAR_GLOBAL\tG=VAR_GLOBAL\n"
+        "HMI_Cmd_ServoOn\tBOOL\tFALSE\t\tFALSE\tFALSE\tPublicationOnly\t\n"
+        "InternalFlag\tBOOL\tFALSE\t\tFALSE\tFALSE\tNoPublication\t\n"
+        "_EC_PDActive\tBOOL\tFALSE\t\tFALSE\tFALSE\tNoPublication\t\n"
+    )
+    slwd_local = (
+        "[SLWD version=1.0]\n"
+        "_EN=Variables\n"
+        "+GN=VAR\tG=VAR\n"
+        "LocalFb\tMC_Power\t\t\tFALSE\tFALSE\tNoPublication\t\n"
+        "+GN=VAR_EXTERNAL\tG=VAR_EXTERNAL\n"
+        "HMI_Cmd_ServoOn\tBOOL\t\t\tFALSE\tFALSE\tNoPublication\t\n"
+    )
+    arc = tmp_path / "slwd_vars.smc2"
+    with zipfile.ZipFile(arc, "w") as zf:
+        zf.writestr("sol/globals.slwd", slwd_globals)
+        zf.writestr("sol/prog.slwd", slwd_local)
+
+    summary = read_smc2(arc)
+    assert "HMI_Cmd_ServoOn" in summary.published_global_names
+    assert "InternalFlag" not in summary.published_global_names
+    assert "LocalFb" in summary.local_var_names
+    assert "HMI_Cmd_ServoOn" not in summary.local_var_names

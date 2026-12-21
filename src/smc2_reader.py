@@ -305,7 +305,7 @@ def read_smc2(path: Path) -> Smc2Summary:
     total_xml_bytes = 0
     with zf:
         for info in zf.infolist():
-            if not info.filename.lower().endswith(".xml"):
+            if not info.filename.lower().endswith((".xml", ".slwd")):
                 continue
             raw_bytes = _read_zip_member_bounded(
                 zf,
@@ -317,6 +317,30 @@ def read_smc2(path: Path) -> Smc2Summary:
             try:
                 text = raw_bytes.decode("utf-8-sig")
             except UnicodeDecodeError:
+                continue
+
+            # Sysmac v1.40+ [SLWD version=1.0] tab-separated variable tables
+            if text.lstrip().startswith("[SLWD ") and "_EN=Variables" in text:
+                cur_group = ""
+                for line in text.splitlines():
+                    if line.startswith("+GN="):
+                        cur_group = line[4:].split("\t", 1)[0].strip()
+                        continue
+                    if not line or line.startswith(("[", "_", "+", ";")):
+                        continue
+                    cols = line.split("\t")
+                    vname = cols[0].strip() if cols else ""
+                    if not vname or vname.startswith("_"):
+                        continue
+                    pub = cols[6].strip() if len(cols) > 6 and cols[6].strip() else "NoPublication"
+                    if cur_group == "VAR_GLOBAL":
+                        global_names.add(vname)
+                        if pub != "NoPublication":
+                            published_globals.append(vname)
+                            published_lower.add(vname.lower())
+                    elif cur_group == "VAR":
+                        local_names.append(vname)
+                        local_lower.add(vname.lower())
                 continue
 
             # Quick variable table scan (preserves exact Sysmac VariableGroup semantics)
