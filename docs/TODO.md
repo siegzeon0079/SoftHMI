@@ -30,23 +30,35 @@ Keep motion-control and simulation work on a non-release feature branch until th
 
 #### Wave 1 — Pre-hardware remediation
 
+##### T0 — Worker safety, SDO mutex, and snapshot fail-safe (`src/plc_worker.py`, `src/sdo_mailbox.py`, `src/sequence_runner.py`)
+
+- [ ] Enforce per-axis 3,000 RPM velocity clamp, parameter write readback verification, and toggle verification across all axes in `PlcWorker._write_single()` (not only `self.tags`); add jog-clear retry to `__WRITE_AXIS_KEY__`.
+- [ ] Add a shared mailbox-owner exclusion check in `src/sdo_mailbox.py` across `_step_sdo_queue()`, `_step_drive_scan()`, `_step_sdo_write_queue()`, and `_step_diag_requests()`.
+- [ ] Restrict `_missing_optional_tags` blacklisting to `TagNotFoundError` in **both** batched and non-batched read paths in `src/plc_worker.py`.
+- [ ] Default missing snapshot status flags (`mc_en`, `drv_ready`, `plc_run`, `ecat_ok`, `drv_main_pwr`) to fail-safe `False`, wire `sto_active` with cached `60FDh` (`SF1`/`SF2`) alongside `estop_active`, and update any tests affected by fail-safe `False` defaults.
+- [ ] Add `math.isfinite()` guards to `SequenceStep.__post_init__` and abort `SequenceRunner.tick()` on `wd_trip` or `travel_blocked`.
+
+**T0 acceptance:** targeted worker, SDO mailbox, sequence runner, and snapshot tests pass under `QT_QPA_PLATFORM=offscreen`.
+
 ##### T1 — Calibration dialog safety and atomic retry
 
 - [ ] Synchronize the target axis label and window title in `set_target()`; reset prior samples and retargeting state.
 - [ ] Add the unit-aware drift threshold `max(0.5, 0.001 * pulses_per_rev)` in native axis units.
-- [ ] Guard servo-on transitions:
+- [ ] Align `_consistency_pct()` in `src/position_calibration.py` with Gate A3 (`max(fwd, rev)` denominator).
+- [ ] Guard servo-on and disconnect (`set_connection()`) transitions:
   - [ ] Keep idle captures unchanged and avoid repeated `_reset()` calls.
   - [ ] Abort an in-flight baseline or later-stage capture.
-  - [ ] Preserve a completed read-only calibration review.
+  - [ ] Preserve a completed read-only calibration review (`self._result is not None`).
+- [ ] Stop `self._sample_timeout` on dialog `closeEvent` / `reject`.
 - [ ] Make the final sample atomic:
   - [ ] Validate the calculated result before appending the third reading.
   - [ ] Advance `_stage_index` only after successful calculation.
   - [ ] Preserve the first two readings for retry after rejection.
-- [ ] Add focused tests for retargeting, idle/baseline/mid-run/completed servo-on states, unit-aware drift, SDO timeout, final-sample retry, negative-first rotation, and boolean drive-position inputs.
+- [ ] Add focused tests for retargeting, idle/baseline/mid-run/completed servo-on & disconnect states, unit-aware drift, SDO timeout, final-sample retry, negative-first rotation, and boolean drive-position inputs.
 
 **T1 acceptance:** targeted calibration and commissioning tests pass under `QT_QPA_PLATFORM=offscreen`; no hardware writes or simulation bypasses are added.
 
-##### T2 — PLC stop safety, parameter validation, and SDO interlocks
+##### T2a — PLC ST, TSV, ladder guide, and checklist safety
 
 - [ ] Implement the two-path stop behavior in `sysmac_plc/HMI_Interface.st`:
   - [ ] Clear motion state and `HMI_SDO_WriteReq` on `wd_trip OR HMI_Sts_EStop`.
@@ -55,35 +67,49 @@ Keep motion-control and simulation work on a non-release feature branch until th
 - [ ] Interlock `fbCoEWrite.Execute` against servo power, watchdog trip, E-Stop, read/write conflicts, and write busy state.
 - [ ] Apply `CheckReal` or equivalent finite-value checks before arithmetic or `MIN/MAX` handling for velocity, acceleration, deceleration, jerk, and target position.
 - [ ] Refuse motion commands for `NaN`, `±Inf`, or out-of-approved-range parameters; do not silently substitute fallback values.
+- [ ] Fix TSV defaults: initialize `HMI_Sts_PLCRun` / `HMI_Sts_ECATOk` to `FALSE`, and fix the `500.0 pls/s²` (20-second coasting stop) default.
+- [ ] Fix `sysmac_plc/Section0_Ladder_Guide.md`: clear `startpg := FALSE` on trip, add `[/ wd_trip]` on Rung 2, remove `[/ pwr_homed]` on Rung 4, and replace `_EC_ErrFlag`.
+- [ ] Move Section 6a ahead of Section 6 in `sysmac_plc/Commissioning_Checklist.md`.
 - [ ] Record live encoder/axis conversion and clarify `262,144` cycles/rev versus `1,048,576` counts/rev without changing numeric limits before Gate A2/A3.
 - [ ] Keep numeric motion limits unchanged until live scaling is verified and approved.
-- [ ] Use `Neon` as the named safety owner for E-Stop/STO polarity, watchdog behavior, SDO/EEPROM writes, and USB hardware writes.
+- [ ] Assign `Commissioning Engineer` (human role) as the physical safety owner for E-Stop/STO polarity, watchdog behavior, SDO/EEPROM writes, and USB hardware writes.
 - [ ] Record approved `MAX_ACCEL`, `MAX_DECEL`, jog distance, position bounds, and velocity bounds after Gate A2.
 - [ ] Apply the initial software planning limits: `0.25 rev` maximum jog distance and `60 RPM` maximum velocity until Gate A4.
 
-**T2 acceptance:** offline Sysmac Studio `Build Controller (F7)` reports 0 errors; live scaling and numeric limits remain gated until owner verification and A2/A3 sign-off.
+**T2a acceptance:** offline Sysmac Studio `Build Controller (F7)` reports 0 errors; live scaling and numeric limits remain gated until owner verification and A2/A3 sign-off.
 
-##### T3 — Native CIP frame validation and polling timeout
+##### T2b — Pure-ladder generator (`tools/smc2_tool.py`) safety fixes
 
-- [ ] Preserve the outgoing EtherNet/IP sender context and verify both reply command and sender context.
-- [ ] Close and invalidate the socket/session when reply command or sender context mismatches.
+- [ ] Fix `3servo-sequence` Rung 0 self-blocking `StartPulse` logic.
+- [ ] Fix `StopReq` / `PowerReq` `ErrorStop` fault deadlock.
+- [ ] Fix `HMI_Sts_Busy` double-coil output.
+- [ ] Add jog mutual exclusion.
+- [ ] Wire `HMI_Sts_EStop` and `HMI_Act_FollowErr` in `_add_servo_rungs()`.
+
+**T2b acceptance:** `tests/test_smc2_tool.py` and `tests/test_lab_exercises_and_audit.py` pass; generated `.smc2` archives pass `smc2_tool.py verify` and `audit`.
+
+##### T3 — Native CIP frame validation, polling timeout, and tag checker
+
+- [ ] Preserve the outgoing EtherNet/IP sender context and verify `reply_cmd`, `sender_context`, `reply_session`, and `reply_service` (`cip_request[0] | 0x80`).
+- [ ] Close and invalidate the socket/session when reply command, sender context, or session mismatches; cap `refresh_variables()` pagination; raise `TransportError`/`ValueError` instead of raw `struct.error` in `encode_cip_value()`.
 - [ ] Keep `reply_timeout=5.0 s` for connect/discovery.
 - [ ] Apply the separate steady-state `poll_timeout=1.5 s` after `refresh_variables()` completes.
-- [ ] Add tests for mismatched reply command, mismatched sender context, socket/session invalidation, and post-connect poll timeout.
+- [ ] Fix `tools/plc_tag_checker.py` to exit non-zero on read errors and log `[WARN]` on batch fallback.
+- [ ] Add tests for mismatched reply command, mismatched sender context, socket/session invalidation, post-connect poll timeout, and tag checker exit codes.
 - [ ] Record the CIP soak criteria in this file: warning p95 `150 ms` / max `300 ms`; failure max `500 ms`.
 
 **T3 acceptance:** `tests/test_native_cip.py` and `tests/test_plc_transport.py` pass; public transport signatures remain backwards-compatible.
 
-##### T4a — Build, USB packaging, CI, and documentation remediation
+##### T4a — Build, USB packaging, CI, simulator/reader alignment, and documentation remediation
 
 - [ ] Restore `SOFTHMI_LITE`, `SOFTHMI_ONEDIR`, and `QT_QPA_PLATFORM` environment values after build success or failure, including prior unset state.
 - [ ] Install `requirements-usb.txt` in at least one CI job or a dedicated USB verification job.
-- [ ] Pin and verify `WDI_SIMPLE_SHA256` for `pbatard/libwdi` v1.5.1 `wdi-simple.exe`.
-- [ ] Run `scripts/fetch_libwdi.py` and bundle or document `wdi-simple.exe` according to the approved LGPL redistribution policy.
-- [ ] Include LGPL/GPL license texts and the upstream v1.5.1 source reference in USB release documentation/archive notices.
-- [ ] Fix the broken baseline and SDO `.smc2` relative links.
-- [ ] Document that three-servo layout EtherCAT node values (`1`, `2`, `3`) are simulation placeholders.
-- [ ] Add an automated relative-Markdown-link test covering angle-bracket targets and `%20`-encoded spaces.
+- [ ] Pin and verify `WDI_SIMPLE_SHA256` for `pbatard/libwdi` v1.5.1 `wdi-simple.exe`, and make `scripts/fetch_libwdi.py` fail closed when `WDI_SIMPLE_SHA256` is empty (unless `--print-sha256` is requested).
+- [ ] Run `scripts/fetch_libwdi.py` and bundle or document `wdi-simple.exe` according to the approved LGPL redistribution policy; include LGPL/GPL license texts and the upstream v1.5.1 source reference in `THIRD_PARTY_NOTICES.md` and `docs/WINUSB_SETUP.md`.
+- [ ] Fix `src_usb/g5_usb_direct.py` `read_parameter()` `INT16` sign-extension (needed before Gate B read-only WinUSB comparison), and fix the `2,097,152` (`2 rev` vs `8 rev`) wording in `docs/HARDWARE_RESEARCH.md` and `src_usb/g5_usb_direct.py`.
+- [ ] Resolve `NSX_CUSB` (`PID_005B`) interface paths in `src_usb/usb_discovery.py` or document that `PID_005B` requires WinUSB (`pyusb`).
+- [ ] In a separate commit: fix stale SDO keys (`0x371E`/`0x371F`/`0x3727` → `0x3730`/`0x3731`/`0x3739`) and `wd_trip` latch parity in `src/motion_simulator.py`, and fix `Pn739` label, ZIP-order axis pairing, and `[SLWD]` variable parsing in `src/smc2_reader.py`.
+- [ ] Fix the broken baseline and SDO `.smc2` relative links; document that three-servo layout EtherCAT node values (`1`, `2`, `3`) are simulation placeholders; add an automated relative-Markdown-link test covering angle-bracket targets and `%20`-encoded spaces.
 - [ ] Verify build environment restoration with normal and failing build/smoke-test paths.
 
 **T4a acceptance:** link checks pass with 0 broken links; USB dependencies pass CI; clean build and smoke-test paths leave the caller environment unchanged.
@@ -225,25 +251,28 @@ When preparing a SoftHMI layout for a Sysmac project, use SoftHMI's `.smc2` impo
 
 | Gate | Status / required evidence |
 | :--- | :--- |
+| T0 | Worker multi-axis safety, SDO mutex, fail-safe snapshot defaults, and sequence guards must pass. |
 | T1 | Implemented calibration fixes and focused tests must pass. |
-| T2 | Structural PLC stop/SDO/interlock changes must pass offline Sysmac build; numeric constants remain gated. |
-| T3 | CIP frame/context validation and `1.5 s` poll timeout must pass focused tests. |
-| T4a | Build, USB, CI, license/SHA, and Markdown-link remediation must pass. |
+| T2a | Structural PLC stop/SDO/interlock/TSV/guide changes must pass offline Sysmac build; numeric constants remain gated. |
+| T2b | Pure-ladder generator (`tools/smc2_tool.py`) fixes must pass unit/audit tests. |
+| T3 | CIP frame/context validation, `1.5 s` poll timeout, and tag checker fixes must pass focused tests. |
+| T4a | Build, USB, CI, license/SHA, `INT16` sign-extension, simulator/reader alignment, and Markdown-link remediation must pass. |
 | A2/A3 | Record live `0x6064`, `0x6091:01/:02`, Sysmac unit conversion, axis scaling, and `<= 1.0%` calibration directional consistency. |
-| A4 | Neon signs off E-Stop/STO polarity and watchdog behavior; approve travel/velocity limits and maximum jog distance. |
-| B1 | Neon approves one benign SDO write and `1010:01` EEPROM save, with before/after/power-cycle evidence. |
+| A4 | Commissioning Engineer signs off E-Stop/STO polarity and watchdog behavior; approve travel/velocity limits and maximum jog distance. |
+| B1 | Commissioning Engineer approves one benign SDO write and `1010:01` EEPROM save, with before/after/power-cycle evidence. |
 | C | Pass the 5-minute CIP soak and cable-pull reconnect test. |
 
 - **Remediation completion gates:**
-  - [ ] T1 complete: calibration retargeting, servo-on state handling, unit-aware drift, and atomic final-sample retry are implemented and tested.
-  - [ ] T2 complete for offline work: stop and SDO interlocks, finite-value/range checks, and terminology cleanup are reviewed and pass the Sysmac Studio build.
-  - [ ] T3 complete: CIP reply command/context validation and separate poll timeout are implemented and tested.
-  - [ ] T4a complete: build environment restoration, USB/CI packaging checks, `wdi-simple.exe` SHA-256/license handling, and Markdown link validation pass.
+  - [ ] T0 complete: per-axis worker safety, SDO mailbox mutex, `TagNotFoundError`-only blacklist, fail-safe `False` snapshot defaults, and sequence runner guards are implemented and tested.
+  - [ ] T1 complete: calibration retargeting, servo-on/disconnect state handling, unit-aware drift, gate-aligned formula, `_sample_timeout` cleanup, and atomic final-sample retry are implemented and tested.
+  - [ ] T2a/T2b complete for offline work: stop and SDO interlocks, finite-value/range checks, TSV/guide/checklist fixes, and `smc2_tool.py` ladder fixes are reviewed and pass the Sysmac Studio build / offline audit.
+  - [ ] T3 complete: CIP reply validation, separate poll timeout, and `plc_tag_checker.py` exit codes are implemented and tested.
+  - [ ] T4a complete: build environment restoration, USB/CI packaging checks, `wdi-simple.exe` SHA-256/license handling, `g5_usb_direct.py` `INT16` fix, simulator/reader alignment, and Markdown link validation pass.
   - [ ] Wave 2 complete only if the optional T4b/T5/T6 follow-ups are selected and independently verified.
 
 - **Approved starting limits:** calibration drift uses `max(0.5, 0.001 * pulses_per_rev)` native axis units; invalid HMI parameters refuse motion; completed calibration review is preserved; steady-state CIP timeout is `1.5 s`; A3 permits at most `1.0%` directional difference; initial three-servo commissioning is `60 RPM` with a `0.5 s` ramp.
 - **Live-hardware values pending:** `0x6064`, `0x6091:01/:02`, Sysmac pulses/revolution, Sysmac axis units/revolution, `MAX_ACCEL`, `MAX_DECEL`, final jog distance, position/velocity bounds, and travel-limit margin.
-- **Safety owner:** Neon for E-Stop/STO polarity, watchdog behavior, SDO/EEPROM writes, and USB hardware writes.
+- **Safety owner:** Commissioning Engineer (human role) for E-Stop/STO polarity, watchdog behavior, SDO/EEPROM writes, and USB hardware writes.
 - **Digital-twin targets:** apply only after a calibrated single-axis model: `<= 0.5%` position error or `<= 0.01 rev`, `<= 2.0%` velocity error, `<= 10.0%` torque error, `<= 10 ms` timestep, and `±10%`/`±50 ms` settling criterion.
 
 Commissioning procedures are in the [hardware checklist](../sysmac_plc/Commissioning_Checklist.md) and [WinUSB setup guide](WINUSB_SETUP.md).

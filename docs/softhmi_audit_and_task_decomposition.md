@@ -4,7 +4,7 @@
 **Audited Commit:** `2587f0e` (`Add single-axis calibration PLC layout`)  
 **Planning Commit:** `03b599b` (`docs: add remediation waves and subtasks`)
 **Audit Date:** 2026-12-20  
-**Scope:** SoftHMI desktop HMI, PLC Structured Text/layouts, Native CIP transport, USB bench packaging, CI/CD, and documentation. *(SoftHMI Playground is currently on hold and excluded from this plan. Planning-only: no implementation or live-hardware changes have been made.)*
+**Scope:** SoftHMI desktop HMI, PLC Structured Text/layouts, Native CIP transport, USB bench packaging, CI/CD, and documentation. *(Frozen audit baseline — live remediation tracking is maintained in [`docs/TODO.md`](TODO.md). SoftHMI Playground is currently on hold and excluded from this plan. Planning-only: no implementation or live-hardware changes have been made.)*
 
 ## Baseline & Verified Strengths
 
@@ -48,10 +48,10 @@ Do **not** infer hardware limits from simulation behavior. No further implementa
 - **End-stop margin:** `N/A (unloaded bench motor)` or at least `10% of stroke` / `10 mm` if coupled to a mechanical stage.
 
 #### 4. Physical Safety Owner (Gate A4 & Gate B1)
-- **E-Stop/STO polarity:** `Neon` — verify `HMI_Sts_EStop = TRUE` when E-Stop is pressed, i.e. `NOT Safety_EStop_OK`.
-- **Watchdog behavior:** `Neon`
-- **SDO write / EEPROM save:** `Neon`
-- **USB hardware writes:** `Neon`
+- **E-Stop/STO polarity:** `Commissioning Engineer (human role)` — verify `HMI_Sts_EStop = TRUE` when E-Stop is pressed, i.e. `NOT Safety_EStop_OK`.
+- **Watchdog behavior:** `Commissioning Engineer (human role)`
+- **SDO write / EEPROM save:** `Commissioning Engineer (human role)`
+- **USB hardware writes:** `Commissioning Engineer (human role)`
 
 #### 5. A3 Directional Calibration (Gate A3)
 - **Metric:** Relative difference between positive- and negative-rotation pulses/rev:
