@@ -828,6 +828,31 @@ class PlcWorker(SdoMailboxMixin, QThread):
             return None
         return tmap
 
+    _SIM_COMMANDS: frozenset[str] = frozenset(
+        {
+            "__SIM_INJECT_FAULT__",
+            "__SIM_INJECT_WARNING__",
+            "__SIM_TRIGGER_PROBE__",
+            "__SIM_TOGGLE_DRV_READY__",
+            "__SIM_TOGGLE_ECAT__",
+            "__SIM_TOGGLE_ESTOP__",
+            "__SIM_SEED_SDO__",
+        }
+    )
+    _SDO_COMMANDS: frozenset[str] = frozenset(
+        {
+            "__ENQUEUE_SDO__",
+            "__ENQUEUE_SDO_WRITE__",
+            "__SCAN_DRIVES__",
+            "__CANCEL_SCAN_DRIVES__",
+        }
+    )
+    _DIAG_QUEUE_KINDS: dict[str, str] = {
+        "__REFRESH_DRIVE_IO__": "io",
+        "__READ_DIAG_HISTORY__": "history",
+        "__READ_PROBE__": "probe",
+    }
+
     def _drain_write_queue(self) -> None:
         while True:
             try:
@@ -837,334 +862,367 @@ class PlcWorker(SdoMailboxMixin, QThread):
                 break
 
             if tag_name == "__WRITE_KEY__":
-                key_or_raw, val = payload
-                resolved_tag = self.tags.get(key_or_raw, key_or_raw)
-                if self._is_stop_tag(key_or_raw) and bool(val):
-                    with self._write_queue_lock:
-                        self._flush_queued_motion_locked()
-                ok = self._write_single(resolved_tag, val)
-                jog_clear_tags = {self.tags[k] for k in ("cmd_jog_fwd", "cmd_jog_rev") if k in self.tags}
-                if not ok and resolved_tag in jog_clear_tags and val is False:
-                    self._schedule_dedup_reset(time.monotonic() + 0.05, resolved_tag, False, retries=1)
+                self._handle_write_key(payload)
             elif tag_name == "__PULSE_KEY__":
-                key_or_raw, duration_s = payload
-                resolved_tag = self.tags.get(key_or_raw, key_or_raw)
-                is_stop = self._is_stop_tag(key_or_raw)
-                if is_stop:
-                    with self._write_queue_lock:
-                        self._flush_queued_motion_locked()
-                if not is_stop and any(
-                    r[1] == resolved_tag for r in self._scheduled_resets
-                ):
-                    cmd_log.debug("Ignored duplicate in-flight pulse for %s", resolved_tag)
-                    continue
-                if self._write_single(resolved_tag, True):
-                    self._schedule_dedup_reset(time.monotonic() + float(duration_s), resolved_tag, False, retries=0)
+                self._handle_pulse_key(payload)
             elif tag_name == "__EXEC_MOVE__":
-                spec = payload
-                cmd_tag = self.tags[spec["cmd_key"]]
-                if any(r[1] == cmd_tag for r in self._scheduled_resets):
-                    cmd_log.debug("Ignored duplicate in-flight move pulse for %s", cmd_tag)
-                    continue
-                params_ok = all(
-                    self._write_single(self.tags[k], spec[sk])
-                    for k, sk in (
-                        ("param_target_pos", "target"),
-                        ("param_target_vel", "vel"),
-                        ("param_accel", "accel"),
-                        ("param_decel", "decel"),
-                        ("param_jerk", "jerk"),
-                    )
-                )
-                if not params_ok:
-                    msg = "Move aborted: parameter write or readback verification failed."
-                    log.error(msg)
-                    self.log_message.emit(msg)
-                    continue
-                if self._write_single(cmd_tag, True):
-                    self._schedule_dedup_reset(
-                        time.monotonic() + float(spec.get("duration_s", 0.30)),
-                        cmd_tag,
-                        False,
-                        retries=0,
-                    )
+                self._handle_exec_move(payload)
             elif tag_name == "__START_JOG__":
-                spec = payload
-                opp_key = "cmd_jog_rev" if spec["direction"] == "fwd" else "cmd_jog_fwd"
-                act_key = "cmd_jog_fwd" if spec["direction"] == "fwd" else "cmd_jog_rev"
-                self._write_single(self.tags[opp_key], False)
-                params_ok = all(
-                    self._write_single(self.tags[k], spec[sk])
-                    for k, sk in (
-                        ("param_target_vel", "vel"),
-                        ("param_accel", "accel"),
-                        ("param_decel", "decel"),
-                        ("param_jerk", "jerk"),
-                    )
-                )
-                if not params_ok:
-                    msg = "Jog aborted: parameter write or readback verification failed."
-                    log.error(msg)
-                    self.log_message.emit(msg)
-                    continue
-                self._write_single(self.tags[act_key], True)
+                self._handle_start_jog(payload)
             elif tag_name == "__SELECT_AXIS__":
-                target_axis = str(payload)
-                if target_axis in self._axis_tags and target_axis != self._active_axis_id:
-                    for j_key in ("cmd_jog_fwd", "cmd_jog_rev"):
-                        self._write_single(self.tags[j_key], False)
-                    self._active_axis_id = target_axis
-                    self.tags = self._axis_tags[target_axis]
-                    self._rebuild_axis_safety_maps()
-                    self._missing_optional_tags.clear()
-                    if self._simulator is not None:
-                        with self._sim_lock:
-                            self._simulator.select_axis(target_axis)
-                    self.log_message.emit(f"Switched active axis to {target_axis}.")
+                self._handle_select_axis(payload)
             elif tag_name == "__UPDATE_AXES__":
-                axes_list, target_axis = payload
-                self._axis_tags = self._build_axis_tag_maps(axes_list)
-                self._axis_meta = self._build_axis_meta(axes_list)
-                next_axis = target_axis if target_axis in self._axis_tags else next(iter(self._axis_tags))
-                if next_axis != self._active_axis_id:
-                    for j_key in ("cmd_jog_fwd", "cmd_jog_rev"):
-                        if j_key in self.tags:
-                            self._write_single(self.tags[j_key], False)
-                self._active_axis_id = next_axis
-                self.tags = self._axis_tags[next_axis]
-                self._rebuild_axis_safety_maps()
-                self._missing_optional_tags.clear()
-                if self._simulator is not None:
-                    with self._sim_lock:
-                        self._simulator.sync_axes(
-                            self._axis_tags,
-                            next_axis,
-                            axis_meta=self._axis_meta,
-                        )
-                        config_error = getattr(self._simulator, "configuration_error", "")
-                        if config_error:
-                            self.log_message.emit(config_error)
+                self._handle_update_axes(payload)
             elif tag_name == "__SCHEDULE_RESET__":
-                if len(payload) == 3:
-                    self._schedule_dedup_reset(float(payload[0]), str(payload[1]), payload[2], retries=0)
-                else:
-                    self._schedule_dedup_reset(
-                        float(payload[0]),
-                        str(payload[1]),
-                        payload[2],
-                        retries=int(payload[3]),
-                    )
-            elif tag_name == "__SIM_INJECT_FAULT__":
-                if self._simulator is not None:
-                    with self._sim_lock:
-                        self._simulator.inject_fault(*payload)
-            elif tag_name == "__SIM_INJECT_WARNING__":
-                if self._simulator is not None:
-                    with self._sim_lock:
-                        self._simulator.inject_warning(int(payload))
-            elif tag_name == "__REFRESH_DRIVE_IO__":
-                self._diag_req_queue.append(("io", int(payload)))
-            elif tag_name == "__READ_DIAG_HISTORY__":
-                self._diag_req_queue.append(("history", int(payload)))
-            elif tag_name == "__SIM_TRIGGER_PROBE__":
-                if self._simulator is not None:
-                    probe, edge = payload
-                    with self._sim_lock:
-                        self._simulator.trigger_touch_probe(probe=probe, edge=edge)
-                    self._diag_req_queue.append(("probe", 1))
-            elif tag_name == "__READ_PROBE__":
-                self._diag_req_queue.append(("probe", int(payload)))
-            elif tag_name == "__SIM_TOGGLE_DRV_READY__":
-                if self._simulator is not None:
-                    with self._sim_lock:
-                        cur = bool(self._simulator.tags[self._simulator.t["sts_drv_ready"]])
-                        self._simulator.set_drv_ready(not cur)
-            elif tag_name == "__SIM_TOGGLE_ECAT__":
-                if self._simulator is not None:
-                    with self._sim_lock:
-                        cur = bool(self._simulator.tags[self._simulator.t["sts_ecat_ok"]])
-                        self._simulator.set_ecat_ok(not cur)
-            elif tag_name == "__SIM_TOGGLE_ESTOP__":
-                if self._simulator is not None:
-                    with self._sim_lock:
-                        cur = bool(self._simulator.tags.get(ESTOP_STATUS_TAG, False))
-                        self._simulator.set_estop(not cur)
+                self._handle_schedule_reset(payload)
+            elif tag_name in self._SIM_COMMANDS:
+                self._handle_sim_command(tag_name, payload)
+            elif tag_name in self._DIAG_QUEUE_KINDS:
+                self._diag_req_queue.append((self._DIAG_QUEUE_KINDS[tag_name], int(payload)))
             elif tag_name == "__SET_EXTRA_TAGS__":
                 self._extra_read_tags = list(payload)
             elif tag_name == "__LIST_SYMBOLS__":
                 self._emit_discovered_symbols()
-            elif tag_name == "__SIM_SEED_SDO__":
-                if self._simulator is not None:
-                    with self._sim_lock:
-                        if isinstance(payload, tuple) and len(payload) == 2:
-                            sdo_vals, target_aid = payload
-                            self._simulator.seed_sdo_values(sdo_vals, axis_id=target_aid)
-                        else:
-                            self._simulator.seed_sdo_values(payload)
-            elif tag_name == "__ENQUEUE_SDO__":
-                node_adr, items = payload
-                for item in items:
-                    self._sdo_queue.append((node_adr, item))
-            elif tag_name == "__ENQUEUE_SDO_WRITE__":
-                node_adr, items = payload
-                for item in items:
-                    self._sdo_write_queue.append((node_adr, item))
-            elif tag_name == "__SCAN_DRIVES__":
-                nodes, exp_serials = payload
-                if not nodes:
-                    self.drive_scan_finished.emit([])
-                else:
-                    self._drive_scan = {
-                        "nodes": list(nodes),
-                        "total": len(nodes),
-                        "idx": 0,
-                        "results": [],
-                        "expected_serials": dict(exp_serials),
-                        "step_idx": 0,
-                        "node_data": {},
-                        "active": None,
-                    }
-            elif tag_name == "__CANCEL_SCAN_DRIVES__":
-                if self._drive_scan is not None:
-                    results = list(self._drive_scan.get("results", []))
-                    self._drive_scan = None
-                    if not self.sim_mode and self._transport is not None:
-                        try:
-                            self._transport.write_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), False)
-                        except Exception as exc:
-                            log.debug("Failed to clear SDO read_req on drive scan cancel: %s", exc)
-                    self.drive_scan_finished.emit(results)
+            elif tag_name in self._SDO_COMMANDS:
+                self._handle_sdo_command(tag_name, payload)
             elif tag_name == "__STOP_ALL_AXES__":
-                with self._write_queue_lock:
-                    self._flush_queued_motion_locked()
-                if self.sim_mode and self._simulator is not None:
-                    with self._sim_lock:
-                        for sim in self._simulator._sims.values():
-                            for j_key in ("cmd_jog_fwd", "cmd_jog_rev"):
-                                sim.write(sim.t[j_key], False)
-                            sim.write(sim.t["cmd_stop"], True)
-                    for tmap in self._axis_tags.values():
-                        self._schedule_dedup_reset(time.monotonic() + 0.30, tmap["cmd_stop"], False, retries=0)
-                else:
-                    for tmap in self._axis_tags.values():
-                        for j_key in ("cmd_jog_fwd", "cmd_jog_rev"):
-                            j_tag = tmap.get(j_key)
-                            if j_tag and (not self._canonical_tags or j_tag.lower() in self._canonical_tags):
-                                self._write_single(j_tag, False)
-                        s_tag = tmap.get("cmd_stop")
-                        if s_tag and (not self._canonical_tags or s_tag.lower() in self._canonical_tags):
-                            if self._write_single(s_tag, True):
-                                self._schedule_dedup_reset(time.monotonic() + 0.30, s_tag, False, retries=0)
+                self._handle_stop_all_axes()
             elif tag_name == "__SERVO_OFF_ALL_AXES__":
-                with self._write_queue_lock:
-                    self._flush_queued_motion_locked()
-                if self.sim_mode and self._simulator is not None:
-                    with self._sim_lock:
-                        for sim in self._simulator._sims.values():
-                            for key in ("cmd_jog_fwd", "cmd_jog_rev", "cmd_servo_on"):
-                                sim.write(sim.t[key], False)
-                else:
-                    for tmap in self._axis_tags.values():
-                        for key in ("cmd_jog_fwd", "cmd_jog_rev", "cmd_servo_on"):
-                            tag = tmap.get(key)
-                            if tag and (not self._canonical_tags or tag.lower() in self._canonical_tags):
-                                self._write_single(tag, False)
+                self._handle_servo_off_all_axes()
             elif tag_name == "__WRITE_AXIS_KEY__":
-                axis_id, key_or_raw, val = payload
-                tmap = self._resolve_axis_tmap(axis_id, "__WRITE_AXIS_KEY__")
-                if tmap is None:
-                    continue
-                if self._is_stop_tag(key_or_raw, axis_id=str(axis_id)) and bool(val):
-                    with self._write_queue_lock:
-                        self._flush_queued_motion_locked(axis_id=str(axis_id))
-                resolved_tag = tmap.get(key_or_raw, key_or_raw)
-                if self.sim_mode and self._simulator is not None:
-                    sim = self._simulator._sims.get(str(axis_id))
-                    if sim is not None:
-                        with self._sim_lock:
-                            sim.write(resolved_tag, val)
-                else:
-                    ok = self._write_single(resolved_tag, val)
-                    jog_clear_tags = {tmap[k] for k in ("cmd_jog_fwd", "cmd_jog_rev") if k in tmap}
-                    if not ok and resolved_tag in jog_clear_tags and val is False:
-                        self._schedule_dedup_reset(time.monotonic() + 0.05, resolved_tag, False, retries=1)
+                self._handle_write_axis_key(payload)
             elif tag_name == "__PULSE_AXIS_KEY__":
-                axis_id, key_or_raw, duration_s = payload
-                tmap = self._resolve_axis_tmap(axis_id, "__PULSE_AXIS_KEY__")
-                if tmap is None:
-                    continue
-                if self._is_stop_tag(key_or_raw, axis_id=str(axis_id)):
-                    with self._write_queue_lock:
-                        self._flush_queued_motion_locked(axis_id=str(axis_id))
-                resolved_tag = tmap.get(key_or_raw, key_or_raw)
-                if self.sim_mode and self._simulator is not None:
-                    sim = self._simulator._sims.get(str(axis_id))
-                    if sim is not None:
-                        with self._sim_lock:
-                            sim.write(resolved_tag, True)
-                        self._schedule_dedup_reset(
-                            time.monotonic() + float(duration_s),
-                            resolved_tag,
-                            False,
-                            retries=0,
-                        )
-                elif self._write_single(resolved_tag, True):
-                    self._schedule_dedup_reset(
-                        time.monotonic() + float(duration_s),
-                        resolved_tag,
-                        False,
-                        retries=0,
-                    )
+                self._handle_pulse_axis_key(payload)
             elif tag_name == "__EXEC_MOVE_AXIS__":
-                spec = payload
-                axis_id = str(spec["axis_id"])
-                tmap = self._resolve_axis_tmap(axis_id, "__EXEC_MOVE_AXIS__")
-                if tmap is None:
-                    continue
-                cmd_tag = tmap[spec["cmd_key"]]
-                if any(r[1] == cmd_tag for r in self._scheduled_resets):
-                    continue
-                if self.sim_mode and self._simulator is not None:
-                    sim = self._simulator._sims.get(axis_id)
-                    if sim is not None:
-                        with self._sim_lock:
-                            for k, sk in (
-                                ("param_target_pos", "target"),
-                                ("param_target_vel", "vel"),
-                                ("param_accel", "accel"),
-                                ("param_decel", "decel"),
-                                ("param_jerk", "jerk"),
-                            ):
-                                sim.write(tmap[k], spec[sk])
-                            sim.write(cmd_tag, True)
-                        self._schedule_dedup_reset(
-                            time.monotonic() + float(spec.get("duration_s", 0.30)),
-                            cmd_tag,
-                            False,
-                            retries=0,
-                        )
-                    continue
-                params_ok = all(
-                    self._write_single(tmap[k], spec[sk])
+                self._handle_exec_move_axis(payload)
+            else:
+                self._write_single(tag_name, payload)
+
+    def _handle_write_key(self, payload: Any) -> None:
+        key_or_raw, val = payload
+        resolved_tag = self.tags.get(key_or_raw, key_or_raw)
+        if self._is_stop_tag(key_or_raw) and bool(val):
+            with self._write_queue_lock:
+                self._flush_queued_motion_locked()
+        ok = self._write_single(resolved_tag, val)
+        jog_clear_tags = {self.tags[k] for k in ("cmd_jog_fwd", "cmd_jog_rev") if k in self.tags}
+        if not ok and resolved_tag in jog_clear_tags and val is False:
+            self._schedule_dedup_reset(time.monotonic() + 0.05, resolved_tag, False, retries=1)
+
+    def _handle_pulse_key(self, payload: Any) -> None:
+        key_or_raw, duration_s = payload
+        resolved_tag = self.tags.get(key_or_raw, key_or_raw)
+        is_stop = self._is_stop_tag(key_or_raw)
+        if is_stop:
+            with self._write_queue_lock:
+                self._flush_queued_motion_locked()
+        if not is_stop and any(r[1] == resolved_tag for r in self._scheduled_resets):
+            cmd_log.debug("Ignored duplicate in-flight pulse for %s", resolved_tag)
+            return
+        if self._write_single(resolved_tag, True):
+            self._schedule_dedup_reset(time.monotonic() + float(duration_s), resolved_tag, False, retries=0)
+
+    def _handle_exec_move(self, payload: Any) -> None:
+        spec = payload
+        cmd_tag = self.tags[spec["cmd_key"]]
+        if any(r[1] == cmd_tag for r in self._scheduled_resets):
+            cmd_log.debug("Ignored duplicate in-flight move pulse for %s", cmd_tag)
+            return
+        params_ok = all(
+            self._write_single(self.tags[k], spec[sk])
+            for k, sk in (
+                ("param_target_pos", "target"),
+                ("param_target_vel", "vel"),
+                ("param_accel", "accel"),
+                ("param_decel", "decel"),
+                ("param_jerk", "jerk"),
+            )
+        )
+        if not params_ok:
+            msg = "Move aborted: parameter write or readback verification failed."
+            log.error(msg)
+            self.log_message.emit(msg)
+            return
+        if self._write_single(cmd_tag, True):
+            self._schedule_dedup_reset(
+                time.monotonic() + float(spec.get("duration_s", 0.30)),
+                cmd_tag,
+                False,
+                retries=0,
+            )
+
+    def _handle_start_jog(self, payload: Any) -> None:
+        spec = payload
+        opp_key = "cmd_jog_rev" if spec["direction"] == "fwd" else "cmd_jog_fwd"
+        act_key = "cmd_jog_fwd" if spec["direction"] == "fwd" else "cmd_jog_rev"
+        self._write_single(self.tags[opp_key], False)
+        params_ok = all(
+            self._write_single(self.tags[k], spec[sk])
+            for k, sk in (
+                ("param_target_vel", "vel"),
+                ("param_accel", "accel"),
+                ("param_decel", "decel"),
+                ("param_jerk", "jerk"),
+            )
+        )
+        if not params_ok:
+            msg = "Jog aborted: parameter write or readback verification failed."
+            log.error(msg)
+            self.log_message.emit(msg)
+            return
+        self._write_single(self.tags[act_key], True)
+
+    def _handle_select_axis(self, payload: Any) -> None:
+        target_axis = str(payload)
+        if target_axis in self._axis_tags and target_axis != self._active_axis_id:
+            for j_key in ("cmd_jog_fwd", "cmd_jog_rev"):
+                self._write_single(self.tags[j_key], False)
+            self._active_axis_id = target_axis
+            self.tags = self._axis_tags[target_axis]
+            self._rebuild_axis_safety_maps()
+            self._missing_optional_tags.clear()
+            if self._simulator is not None:
+                with self._sim_lock:
+                    self._simulator.select_axis(target_axis)
+            self.log_message.emit(f"Switched active axis to {target_axis}.")
+
+    def _handle_update_axes(self, payload: Any) -> None:
+        axes_list, target_axis = payload
+        self._axis_tags = self._build_axis_tag_maps(axes_list)
+        self._axis_meta = self._build_axis_meta(axes_list)
+        next_axis = target_axis if target_axis in self._axis_tags else next(iter(self._axis_tags))
+        if next_axis != self._active_axis_id:
+            for j_key in ("cmd_jog_fwd", "cmd_jog_rev"):
+                if j_key in self.tags:
+                    self._write_single(self.tags[j_key], False)
+        self._active_axis_id = next_axis
+        self.tags = self._axis_tags[next_axis]
+        self._rebuild_axis_safety_maps()
+        self._missing_optional_tags.clear()
+        if self._simulator is not None:
+            with self._sim_lock:
+                self._simulator.sync_axes(
+                    self._axis_tags,
+                    next_axis,
+                    axis_meta=self._axis_meta,
+                )
+                config_error = getattr(self._simulator, "configuration_error", "")
+                if config_error:
+                    self.log_message.emit(config_error)
+
+    def _handle_schedule_reset(self, payload: Any) -> None:
+        if len(payload) == 3:
+            self._schedule_dedup_reset(float(payload[0]), str(payload[1]), payload[2], retries=0)
+        else:
+            self._schedule_dedup_reset(
+                float(payload[0]),
+                str(payload[1]),
+                payload[2],
+                retries=int(payload[3]),
+            )
+
+    def _handle_sim_command(self, tag_name: str, payload: Any) -> None:
+        if self._simulator is None:
+            return
+        if tag_name == "__SIM_INJECT_FAULT__":
+            with self._sim_lock:
+                self._simulator.inject_fault(*payload)
+        elif tag_name == "__SIM_INJECT_WARNING__":
+            with self._sim_lock:
+                self._simulator.inject_warning(int(payload))
+        elif tag_name == "__SIM_TRIGGER_PROBE__":
+            probe, edge = payload
+            with self._sim_lock:
+                self._simulator.trigger_touch_probe(probe=probe, edge=edge)
+            self._diag_req_queue.append(("probe", 1))
+        elif tag_name == "__SIM_TOGGLE_DRV_READY__":
+            with self._sim_lock:
+                cur = bool(self._simulator.tags[self._simulator.t["sts_drv_ready"]])
+                self._simulator.set_drv_ready(not cur)
+        elif tag_name == "__SIM_TOGGLE_ECAT__":
+            with self._sim_lock:
+                cur = bool(self._simulator.tags[self._simulator.t["sts_ecat_ok"]])
+                self._simulator.set_ecat_ok(not cur)
+        elif tag_name == "__SIM_TOGGLE_ESTOP__":
+            with self._sim_lock:
+                cur = bool(self._simulator.tags.get(ESTOP_STATUS_TAG, False))
+                self._simulator.set_estop(not cur)
+        elif tag_name == "__SIM_SEED_SDO__":
+            with self._sim_lock:
+                if isinstance(payload, tuple) and len(payload) == 2:
+                    sdo_vals, target_aid = payload
+                    self._simulator.seed_sdo_values(sdo_vals, axis_id=target_aid)
+                else:
+                    self._simulator.seed_sdo_values(payload)
+
+    def _handle_sdo_command(self, tag_name: str, payload: Any) -> None:
+        if tag_name == "__ENQUEUE_SDO__":
+            node_adr, items = payload
+            for item in items:
+                self._sdo_queue.append((node_adr, item))
+        elif tag_name == "__ENQUEUE_SDO_WRITE__":
+            node_adr, items = payload
+            for item in items:
+                self._sdo_write_queue.append((node_adr, item))
+        elif tag_name == "__SCAN_DRIVES__":
+            nodes, exp_serials = payload
+            if not nodes:
+                self.drive_scan_finished.emit([])
+            else:
+                self._drive_scan = {
+                    "nodes": list(nodes),
+                    "total": len(nodes),
+                    "idx": 0,
+                    "results": [],
+                    "expected_serials": dict(exp_serials),
+                    "step_idx": 0,
+                    "node_data": {},
+                    "active": None,
+                }
+        elif tag_name == "__CANCEL_SCAN_DRIVES__":
+            if self._drive_scan is not None:
+                results = list(self._drive_scan.get("results", []))
+                self._drive_scan = None
+                if not self.sim_mode and self._transport is not None:
+                    try:
+                        self._transport.write_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["read_req"]), False)
+                    except Exception as exc:
+                        log.debug("Failed to clear SDO read_req on drive scan cancel: %s", exc)
+                self.drive_scan_finished.emit(results)
+
+    def _handle_stop_all_axes(self) -> None:
+        with self._write_queue_lock:
+            self._flush_queued_motion_locked()
+        if self.sim_mode and self._simulator is not None:
+            with self._sim_lock:
+                for sim in self._simulator._sims.values():
+                    for j_key in ("cmd_jog_fwd", "cmd_jog_rev"):
+                        sim.write(sim.t[j_key], False)
+                    sim.write(sim.t["cmd_stop"], True)
+            for tmap in self._axis_tags.values():
+                self._schedule_dedup_reset(time.monotonic() + 0.30, tmap["cmd_stop"], False, retries=0)
+        else:
+            for tmap in self._axis_tags.values():
+                for j_key in ("cmd_jog_fwd", "cmd_jog_rev"):
+                    j_tag = tmap.get(j_key)
+                    if j_tag and (not self._canonical_tags or j_tag.lower() in self._canonical_tags):
+                        self._write_single(j_tag, False)
+                s_tag = tmap.get("cmd_stop")
+                if s_tag and (not self._canonical_tags or s_tag.lower() in self._canonical_tags):
+                    if self._write_single(s_tag, True):
+                        self._schedule_dedup_reset(time.monotonic() + 0.30, s_tag, False, retries=0)
+
+    def _handle_servo_off_all_axes(self) -> None:
+        with self._write_queue_lock:
+            self._flush_queued_motion_locked()
+        if self.sim_mode and self._simulator is not None:
+            with self._sim_lock:
+                for sim in self._simulator._sims.values():
+                    for key in ("cmd_jog_fwd", "cmd_jog_rev", "cmd_servo_on"):
+                        sim.write(sim.t[key], False)
+        else:
+            for tmap in self._axis_tags.values():
+                for key in ("cmd_jog_fwd", "cmd_jog_rev", "cmd_servo_on"):
+                    tag = tmap.get(key)
+                    if tag and (not self._canonical_tags or tag.lower() in self._canonical_tags):
+                        self._write_single(tag, False)
+
+    def _handle_write_axis_key(self, payload: Any) -> None:
+        axis_id, key_or_raw, val = payload
+        tmap = self._resolve_axis_tmap(axis_id, "__WRITE_AXIS_KEY__")
+        if tmap is None:
+            return
+        if self._is_stop_tag(key_or_raw, axis_id=str(axis_id)) and bool(val):
+            with self._write_queue_lock:
+                self._flush_queued_motion_locked(axis_id=str(axis_id))
+        resolved_tag = tmap.get(key_or_raw, key_or_raw)
+        if self.sim_mode and self._simulator is not None:
+            sim = self._simulator._sims.get(str(axis_id))
+            if sim is not None:
+                with self._sim_lock:
+                    sim.write(resolved_tag, val)
+        else:
+            ok = self._write_single(resolved_tag, val)
+            jog_clear_tags = {tmap[k] for k in ("cmd_jog_fwd", "cmd_jog_rev") if k in tmap}
+            if not ok and resolved_tag in jog_clear_tags and val is False:
+                self._schedule_dedup_reset(time.monotonic() + 0.05, resolved_tag, False, retries=1)
+
+    def _handle_pulse_axis_key(self, payload: Any) -> None:
+        axis_id, key_or_raw, duration_s = payload
+        tmap = self._resolve_axis_tmap(axis_id, "__PULSE_AXIS_KEY__")
+        if tmap is None:
+            return
+        if self._is_stop_tag(key_or_raw, axis_id=str(axis_id)):
+            with self._write_queue_lock:
+                self._flush_queued_motion_locked(axis_id=str(axis_id))
+        resolved_tag = tmap.get(key_or_raw, key_or_raw)
+        if self.sim_mode and self._simulator is not None:
+            sim = self._simulator._sims.get(str(axis_id))
+            if sim is not None:
+                with self._sim_lock:
+                    sim.write(resolved_tag, True)
+                self._schedule_dedup_reset(
+                    time.monotonic() + float(duration_s),
+                    resolved_tag,
+                    False,
+                    retries=0,
+                )
+        elif self._write_single(resolved_tag, True):
+            self._schedule_dedup_reset(
+                time.monotonic() + float(duration_s),
+                resolved_tag,
+                False,
+                retries=0,
+            )
+
+    def _handle_exec_move_axis(self, payload: Any) -> None:
+        spec = payload
+        axis_id = str(spec["axis_id"])
+        tmap = self._resolve_axis_tmap(axis_id, "__EXEC_MOVE_AXIS__")
+        if tmap is None:
+            return
+        cmd_tag = tmap[spec["cmd_key"]]
+        if any(r[1] == cmd_tag for r in self._scheduled_resets):
+            return
+        if self.sim_mode and self._simulator is not None:
+            sim = self._simulator._sims.get(axis_id)
+            if sim is not None:
+                with self._sim_lock:
                     for k, sk in (
                         ("param_target_pos", "target"),
                         ("param_target_vel", "vel"),
                         ("param_accel", "accel"),
                         ("param_decel", "decel"),
                         ("param_jerk", "jerk"),
-                    )
+                    ):
+                        sim.write(tmap[k], spec[sk])
+                    sim.write(cmd_tag, True)
+                self._schedule_dedup_reset(
+                    time.monotonic() + float(spec.get("duration_s", 0.30)),
+                    cmd_tag,
+                    False,
+                    retries=0,
                 )
-                if not params_ok:
-                    continue
-                if self._write_single(cmd_tag, True):
-                    self._schedule_dedup_reset(
-                        time.monotonic() + float(spec.get("duration_s", 0.30)),
-                        cmd_tag,
-                        False,
-                        retries=0,
-                    )
-            else:
-                self._write_single(tag_name, payload)
+            return
+        params_ok = all(
+            self._write_single(tmap[k], spec[sk])
+            for k, sk in (
+                ("param_target_pos", "target"),
+                ("param_target_vel", "vel"),
+                ("param_accel", "accel"),
+                ("param_decel", "decel"),
+                ("param_jerk", "jerk"),
+            )
+        )
+        if not params_ok:
+            return
+        if self._write_single(cmd_tag, True):
+            self._schedule_dedup_reset(
+                time.monotonic() + float(spec.get("duration_s", 0.30)),
+                cmd_tag,
+                False,
+                retries=0,
+            )
 
     def _emit_discovered_symbols(self) -> None:
         """Discover all published PLC or simulated tags and emit ``symbols_discovered``."""
