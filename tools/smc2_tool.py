@@ -133,6 +133,16 @@ class Var:
 
 
 @dataclass
+class PouInfo:
+    name: str
+    subtype: str
+    program_id: str
+    var_table_id: str
+    body_entries: list[tuple[str, str, str]]  # (entry_path, subtype, name)
+    tasks: list[str]
+
+
+@dataclass
 class VarTable:
     entry: str          # zip entry name
     group: str          # VAR_GLOBAL / VAR (program local) ...
@@ -274,6 +284,75 @@ class Project:
         raise Smc2Error(
             f"POU variable table for '{pou_name}' not found. Available: {', '.join(available)}."
         )
+
+    def pous(self) -> list[PouInfo]:
+        """Return structured Program POU metadata resolved from ``.oem``."""
+        xml_by_stem = {
+            info.filename.rsplit("/", 1)[-1].rsplit(".", 1)[0].lower(): info.filename
+            for info in self.infos
+            if info.filename.lower().endswith(".xml")
+        }
+        tasks_by_pou: dict[str, list[str]] = {}
+        pous: list[PouInfo] = []
+
+        for info in self.infos:
+            if not info.filename.lower().endswith(".oem"):
+                continue
+            raw = self.edited.get(info.filename, self.data[info.filename])
+            try:
+                root = _safe_xml_fromstring(raw)
+            except ET.ParseError:
+                continue
+
+            for ent in root.iter("Entity"):
+                if ent.attrib.get("type") == "NexTask":
+                    task_name = ent.attrib.get("name", "").strip()
+                    if not task_name:
+                        continue
+                    for child in ent.iter("Entity"):
+                        if child is ent:
+                            continue
+                        if child.attrib.get("type") == "NexAssociatedProgram":
+                            assoc_name = child.attrib.get("name", "").strip()
+                            if assoc_name:
+                                bucket = tasks_by_pou.setdefault(assoc_name.lower(), [])
+                                if task_name not in bucket:
+                                    bucket.append(task_name)
+
+            for ent in root.iter("Entity"):
+                if ent.attrib.get("type") != "Program":
+                    continue
+                prog_name = ent.attrib.get("name", "").strip()
+                if not prog_name:
+                    continue
+                var_table_id = ""
+                body_entries: list[tuple[str, str, str]] = []
+                for child in ent.iter("Entity"):
+                    if child is ent:
+                        continue
+                    ctype = child.attrib.get("type", "")
+                    if ctype == "Variables" and not var_table_id:
+                        var_table_id = child.attrib.get("id", "").strip()
+                    elif ctype == "PouBody":
+                        bid = child.attrib.get("id", "").strip()
+                        entry_path = xml_by_stem.get(bid.lower(), "")
+                        body_entries.append(
+                            (entry_path, child.attrib.get("subtype", ""), child.attrib.get("name", ""))
+                        )
+                pous.append(
+                    PouInfo(
+                        name=prog_name,
+                        subtype=ent.attrib.get("subtype", ""),
+                        program_id=ent.attrib.get("id", "").strip(),
+                        var_table_id=var_table_id,
+                        body_entries=body_entries,
+                        tasks=[],
+                    )
+                )
+
+        for pou in pous:
+            pou.tasks = list(tasks_by_pou.get(pou.name.lower(), []))
+        return pous
 
     def _store(self, table: VarTable, text: str) -> None:
         try:
@@ -3695,6 +3774,206 @@ def _cmd_remove_var(args: argparse.Namespace) -> int:
     )
 
 
+def _read_local_tsv(path: Path) -> list[dict[str, str]]:
+    """Read a variable TSV requiring only ``Name`` and ``Data Type`` columns."""
+    lines = path.read_text(encoding="utf-8-sig").splitlines()
+    if not lines:
+        raise Smc2Error(f"{path} is empty")
+    header = [h.strip() for h in lines[0].split("\t")]
+    need = {"Name", "Data Type"}
+    if not need <= set(header):
+        raise Smc2Error(f"{path} must have columns {sorted(need)}; found {header}")
+    rows = []
+    for line in lines[1:]:
+        if not line.strip():
+            continue
+        cells = line.split("\t")
+        cells += [""] * (len(header) - len(cells))
+        rows.append(dict(zip(header, (c.strip() for c in cells), strict=False)))
+    return rows
+
+
+def _pou_short_type(subtype: str) -> str:
+    low = subtype.lower()
+    if "ladder" in low:
+        return "LD"
+    if "structuredtext" in low:
+        return "ST"
+    return subtype or "?"
+
+
+def _resolve_st_body(proj: Project, pou_name: str) -> tuple[PouInfo, str]:
+    pous = proj.pous()
+    if not pous:
+        raise Smc2Error("No Program POUs found (missing or empty .oem metadata).")
+    target = pou_name.strip().lower()
+    pou = next((p for p in pous if p.name.lower() == target), None)
+    if pou is None:
+        available = ", ".join(p.name for p in pous)
+        raise Smc2Error(f"POU '{pou_name}' not found. Available: {available}.")
+    st_entries = [
+        entry_path
+        for entry_path, subtype, _bname in pou.body_entries
+        if subtype == "StructuredText" and entry_path
+    ]
+    if not st_entries:
+        raise Smc2Error(
+            f"POU '{pou.name}' ({_pou_short_type(pou.subtype)}) has no StructuredText body entry."
+        )
+    return pou, st_entries[0]
+
+
+def op_export_st(proj: Project, pou_name: str) -> tuple[PouInfo, str]:
+    """Extract unescaped UTF-8 ST source (``\\n`` line endings) from ``pou_name``."""
+    pou, entry_path = _resolve_st_body(proj, pou_name)
+    raw = proj.edited.get(entry_path, proj.data[entry_path])
+    try:
+        root = _safe_xml_fromstring(raw)
+    except ET.ParseError as exc:
+        raise Smc2Error(f"Malformed ST XML in {entry_path}: {exc}") from exc
+    text_el = next((el for el in root.iter() if el.tag.rsplit("}", 1)[-1] == "Text"), None)
+    if text_el is None:
+        raise Smc2Error(f"No <Text> element found in ST entry {entry_path}.")
+    body = (text_el.text or "").replace("\r\n", "\n").replace("\r", "\n")
+    return pou, body
+
+
+def op_sync_st(
+    proj: Project,
+    pou_name: str,
+    st_source: str,
+    *,
+    globals_tsv: Path | None = None,
+    externals_tsv: Path | None = None,
+    internals_tsv: Path | None = None,
+    publish_value: str = DEFAULT_PUBLISH_VALUE,
+) -> list[str]:
+    """Replace ``<Text>`` in ``pou_name``'s ``<StructuredTextModel>`` and optionally sync TSVs."""
+    pou, entry_path = _resolve_st_body(proj, pou_name)
+    raw = proj.edited.get(entry_path, proj.data[entry_path])
+    bom = raw.startswith(b"\xef\xbb\xbf")
+    xml_txt = raw.decode("utf-8-sig")
+
+    normalized = st_source.replace("\r\n", "\n").replace("\r", "\n")
+    escaped = _xml_text(normalized).replace("\n", "&#xD;\n")
+    text_re = re.compile(r"(<Text\b[^>]*>.*?</Text>|<Text\b[^>]*/>)", re.DOTALL)
+    if not text_re.search(xml_txt):
+        raise Smc2Error(f"No <Text> element found in ST entry {entry_path}.")
+    updated_xml = text_re.sub(lambda _m: f"<Text>{escaped}</Text>", xml_txt, count=1)
+
+    out_bytes = (b"\xef\xbb\xbf" if bom else b"") + updated_xml.encode("utf-8")
+    try:
+        _safe_xml_fromstring(out_bytes)
+    except ET.ParseError as exc:
+        raise Smc2Error(f"Refusing to write malformed ST XML for {entry_path}: {exc}") from exc
+    proj.edited[entry_path] = out_bytes
+    log = [f"updated ST body in {pou.name} ({Path(entry_path).name}, {len(normalized.splitlines())} lines)"]
+
+    if globals_tsv is not None:
+        g_rows = read_tsv(globals_tsv)
+        log.extend(_op_sync_global(proj, g_rows, publish_value))
+    if externals_tsv is not None:
+        ext_rows = _read_local_tsv(externals_tsv)
+        for row in ext_rows:
+            name = row["Name"]
+            if not name or name.startswith("_"):
+                continue
+            log.extend(
+                op_add_var(
+                    proj,
+                    name,
+                    row["Data Type"],
+                    scope="external",
+                    pou=pou.name,
+                    comment=row.get("Comment", ""),
+                    update=True,
+                )
+            )
+    if internals_tsv is not None:
+        int_rows = _read_local_tsv(internals_tsv)
+        for row in int_rows:
+            name = row["Name"]
+            if not name or name.startswith("_"):
+                continue
+            log.extend(
+                op_add_var(
+                    proj,
+                    name,
+                    row["Data Type"],
+                    scope="local",
+                    pou=pou.name,
+                    initial=row.get("Initial Value", ""),
+                    comment=row.get("Comment", ""),
+                    update=True,
+                )
+            )
+    return log
+
+
+def _cmd_list_pous(args: argparse.Namespace) -> int:
+    proj = Project(Path(args.project))
+    pous = proj.pous()
+    if args.json:
+        payload = [
+            {
+                "name": p.name,
+                "subtype": p.subtype,
+                "type": _pou_short_type(p.subtype),
+                "program_id": p.program_id,
+                "var_table_id": p.var_table_id,
+                "body_entries": [
+                    {"entry": e, "subtype": s, "name": n} for e, s, n in p.body_entries
+                ],
+                "tasks": p.tasks,
+            }
+            for p in pous
+        ]
+        print(json.dumps(payload, indent=2))
+        return 0
+    if not pous:
+        print("No Program POUs found.")
+        return 0
+    print(f"{'POU':<20} {'Type':<6} {'Var Table GUID':<38} {'Bodies':<24} {'Tasks'}")
+    for p in pous:
+        bodies = f"{len(p.body_entries)}: " + ", ".join(n or s for _e, s, n in p.body_entries)
+        tasks = ", ".join(p.tasks) if p.tasks else "unassigned"
+        print(f"{p.name:<20} {_pou_short_type(p.subtype):<6} {p.var_table_id:<38} {bodies:<24} {tasks}")
+    return 0
+
+
+def _cmd_export_st(args: argparse.Namespace) -> int:
+    proj = Project(Path(args.project))
+    _pou, body = op_export_st(proj, args.pou)
+    if args.output:
+        out = Path(args.output)
+        if out.exists() and not args.force:
+            raise Smc2Error(f"{out} already exists; pass --force to overwrite it.")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(body, encoding="utf-8", newline="\n")
+        print(f"Exported ST source for '{args.pou}' to {out}")
+    else:
+        print(body, end="")
+    return 0
+
+
+def _cmd_sync_st(args: argparse.Namespace) -> int:
+    st_path = Path(args.st)
+    if not st_path.is_file():
+        raise Smc2Error(f"ST file not found: {st_path}")
+    st_source = st_path.read_text(encoding="utf-8-sig")
+    proj = Project(Path(args.project))
+    log = op_sync_st(
+        proj,
+        args.pou,
+        st_source,
+        globals_tsv=Path(args.globals_tsv) if args.globals_tsv else None,
+        externals_tsv=Path(args.externals_tsv) if args.externals_tsv else None,
+        internals_tsv=Path(args.internals_tsv) if args.internals_tsv else None,
+        publish_value=args.publish_value,
+    )
+    return _finish(proj, args, log)
+
+
 def _cmd_publish(args: argparse.Namespace) -> int:
     proj = Project(Path(args.project))
     return _finish(proj, args, op_publish(proj, args.names, args.publish_value))
@@ -4114,6 +4393,28 @@ def build_parser() -> argparse.ArgumentParser:
     add_edit_args(p)
     p.set_defaults(fn=_cmd_build_ladder)
 
+    p = sub.add_parser("list-pous")
+    p.add_argument("project")
+    p.add_argument("--json", action="store_true", help="emit machine-readable JSON")
+    p.set_defaults(fn=_cmd_list_pous)
+
+    p = sub.add_parser("export-st")
+    p.add_argument("project")
+    p.add_argument("--pou", required=True, help="target ST Program name (resolved from .oem)")
+    p.add_argument("-o", "--output", help="write ST source to file (default: stdout)")
+    p.add_argument("--force", action="store_true", help="overwrite output file if it exists")
+    p.set_defaults(fn=_cmd_export_st)
+
+    p = sub.add_parser("sync-st")
+    p.add_argument("project")
+    p.add_argument("--pou", required=True, help="target ST Program name (resolved from .oem)")
+    p.add_argument("--st", required=True, help="path to UTF-8 .st source file")
+    p.add_argument("--globals-tsv", default=None, help="optional TSV to sync into VAR_GLOBAL")
+    p.add_argument("--externals-tsv", default=None, help="optional TSV to sync into POU VAR_EXTERNAL")
+    p.add_argument("--internals-tsv", default=None, help="optional TSV to sync into POU local VAR")
+    add_edit_args(p)
+    p.set_defaults(fn=_cmd_sync_st)
+
     p = sub.add_parser("gen-multiaxis")
     p.add_argument("--axes", type=int, default=3, help="Number of servo axes (default: 3)")
     p.add_argument(
@@ -4140,6 +4441,7 @@ def main(argv: list[str] | None = None) -> int:
             "build-ladder",
             "add-var",
             "remove-var",
+            "sync-st",
         )
         and not args.dry_run
     ):
