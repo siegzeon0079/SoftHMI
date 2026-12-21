@@ -159,7 +159,9 @@ Keep motion-control and simulation work on a non-release feature branch until th
 - [x] **S3a (`f9353d4`):** `Project.added` / `Project.removed` archive support, `add-st-pou` (inserts new ST `Program` subtree into `.oem` `IecPous`, creates variables/`<StructuredTextModel>`/`.BookmarkGroup`, syncs optional TSVs and `--task`), and `set-task` (`--assign`/`--unassign` `NexAssociatedProgram` + `<AssociatedProgramModel>`).
 - [x] **S3b (`9fbf347`):** Allow `_sAXIS_REF` / `_sSDO_ACCESS` in `op_add_var(scope="external")`, add S3 mixed ST+LD and `set-task` tests in `tests/test_smc2_tool.py`, and sync `docs/SMC2_TOOL.md`, `docs/SMC2_ST_AGENT_GUIDE.md`, and `tools/README.md`.
 - [x] **S4a (`fc35bbc`):** `AxisInfo` / `Project.axes()`, `list-axes` (`--json`), `set-axis` (unit + `*Value2` label sync, `NexAxisPulseDenominator` recomputation, soft-limit `<IsEnabled>` toggle, numeric/homing validation), and `add-axis` (virtual/cloned axis across `.oem`, axis XML, `VariablesData`, and `VAR_GLOBAL` `_sAXIS_REF`).
-- [x] **S4b:** Add `test_s4_list_and_set_axis` and `test_s4_add_axis_virtual_and_guards` in `tests/test_smc2_tool.py` and sync `docs/SMC2_TOOL.md`, `docs/SMC2_ST_AGENT_GUIDE.md`, `tools/README.md`, `CHANGELOG.md`, and `docs/TODO.md`.
+- [x] **S4b (`6909473`):** Add `test_s4_list_and_set_axis` and `test_s4_add_axis_virtual_and_guards` in `tests/test_smc2_tool.py` and sync `docs/SMC2_TOOL.md`, `docs/SMC2_ST_AGENT_GUIDE.md`, `tools/README.md`, `CHANGELOG.md`, and `docs/TODO.md`.
+- [x] **S5a (`a26ec40`):** Declarative JSON rung compiler (`_compile_ld_spec` for `series`/`parallel_or`/`fb`/`move`), `export-ld` (`text`/`json` on XML/NDJSON), `sync-ld`, and `add-ld-pou` (`MultipartLadder` `.oem` + companion XMLs, TSVs, `--task`).
+- [x] **S5b:** Add `tools/gen_f7_validation_samples.py` (`F7_Val_LD_Only.smc2`, `F7_Val_ST_Only.smc2`, `F7_Val_Mixed_ST_LD.smc2`), S5 unit tests in `tests/test_smc2_tool.py`, and sync `docs/SMC2_TOOL.md`, `docs/SMC2_LADDER_SPEC.md`, `docs/SMC2_ST_AGENT_GUIDE.md`, `tools/README.md`, `CHANGELOG.md`, and `docs/TODO.md`.
 
 ### Phase 20 — Pure-ladder `.smc2` generator
 

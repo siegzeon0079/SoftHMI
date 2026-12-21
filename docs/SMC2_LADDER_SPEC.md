@@ -256,4 +256,10 @@ After generation:
 4. Open the exact output archive in the intended Sysmac Studio version, inspect the Ladder and variable tables, assign/check tasks as needed, and run `F7`. Record the actual result; never infer a successful F7 from offline tests.
 5. Before any transfer or motion, independently review physical E-Stop/STO, guarding, axis scaling/direction, motor and mechanical limits, and the commissioning procedure.
 
-For changes to ST source examples, POU declarations, or integration of ST into a `.smc2` project, use the [ST agent guide](SMC2_ST_AGENT_GUIDE.md). `build-ladder` edits Ladder and related variable tables; `sync` edits variable tables only. Neither command edits ST POU bodies or proves task assignment.
+For changes to ST source examples, POU declarations, or integration of ST into a `.smc2` project, use the [ST agent guide](SMC2_ST_AGENT_GUIDE.md). `build-ladder` edits Ladder and related variable tables; `sync` edits variable tables only.
+
+For declarative JSON Ladder specs (`export-ld`, `sync-ld`, `add-ld-pou`), `{"rungs": [...]}` supports `"series"`, `"parallel_or"`, `"fb"`, and `"move"` rungs:
+- Contacts accept `"var"`, `"!var"` (NC), or `{"var": "...", "nc": false, "pos_edge": false}`; coils accept `"var"` or `{"var": "...", "set": false, "reset": false, "negated": false}`.
+- FB pin dicts use `{"name": "PT", "type": "TIME", "var": "T#500ms"}` (for `TON`, set `"in_power_pin": "In"` and `"out_power_pin": "Q"`).
+
+To generate reproducible LD-only, ST-only, and Mixed ST+LD validation archives for Sysmac Studio `F7` testing, run `tools/gen_f7_validation_samples.py --out-dir <dir>` (see [`SMC2_TOOL.md`](SMC2_TOOL.md)).

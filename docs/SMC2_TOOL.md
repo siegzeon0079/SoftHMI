@@ -8,7 +8,7 @@ For pure-Ladder XML/NDJSON schemas and rung specifications, see [`SMC2_LADDER_SP
 
 ## 1. Overview & Non-Destructive Safety Model
 
-- **Immutable inputs:** Every archive-modifying subcommand (`publish`, `unpublish`, `add-var`, `remove-var`, `sync`, `sync-st`, `add-st-pou`, `set-task`, `set-axis`, `add-axis`, `fix-section0`, `build-ladder`) requires `-o` / `--output <new.smc2>` unless `--dry-run` is passed. The source `.smc2` is never modified in place.
+- **Immutable inputs:** Every archive-modifying subcommand (`publish`, `unpublish`, `add-var`, `remove-var`, `sync`, `sync-st`, `add-st-pou`, `sync-ld`, `add-ld-pou`, `set-task`, `set-axis`, `add-axis`, `fix-section0`, `build-ladder`) requires `-o` / `--output <new.smc2>` unless `--dry-run` is passed. The source `.smc2` is never modified in place.
 - **Overwrite protection:** Existing output files are refused unless `--force` is explicitly passed.
 - **Offline checks vs. Sysmac Studio `F7`:** `verify`, `audit`, and `catalog` perform offline ZIP/XML/NDJSON integrity, global/local shadowing, safety-pattern, and motor-drive pairing checks only. They do **not** compile controller code or replace Sysmac Studio **`Build Controller (F7)`**.
 
@@ -25,7 +25,7 @@ For pure-Ladder XML/NDJSON schemas and rung specifications, see [`SMC2_LADDER_SP
 | **POU local variables (`VAR`)** | **Yes** | `add-var --scope local` adds/updates local variables (including FB instances) in a POU resolved from `.oem` (`--pou`, auto-selected if 1 POU); `build-ladder` also ensures template-required locals (`_ensure_local_vars`). |
 | **Add / remove variables** | **Yes** | `add-var` adds or updates (`--update`) variables across `global`, `external`, and `local` scopes (XML + `[SLWD]`); `remove-var` removes variables while refusing system variables (`_`-prefixed) and LD/ST-referenced variables unless `--allow-referenced` is passed. |
 | **Network publishing** | **Yes** | `publish` and `sync` set `NetworkPublication` (default `PublicationOnly`, overridable via `--publish-value`); `unpublish` resets named globals to `NoPublication`. |
-| **Pure-Ladder (`LD`) generation & repair** | **Yes** | `build-ladder` replaces a Ladder section using `xml` (v1.30) or `ndjson` (v1.40+) with templates `3wire`, `servo`, `3wire-servo`, and `3servo-sequence`; `fix-section0` surgically patches `Section0` XML rungs. |
+| **Ladder (`LD`) inspect / export / sync / add POU** | **Yes (offline)** | `export-ld` reads XML/NDJSON Ladder sections (`text`/`json`); `sync-ld` compiles a declarative JSON rung spec (`series`, `parallel_or`, `fb`, `move`) into an existing LD section; `add-ld-pou` creates a new `MultipartLadder` POU from `--ld` or `--preset`; `build-ladder` replaces a section; `fix-section0` patches `Section0` Rung 4/5. Sysmac `F7` is still required. |
 | **Structured Text (`ST`) inspect / export / sync** | **Yes** | `list-pous` resolves LD/ST POUs and task assignments from `.oem`; `export-st` extracts `<StructuredTextModel><Text>`; `sync-st` replaces ST body XML (`&#xD;\n`) and optionally syncs globals/externals/locals TSVs. |
 | **Create new ST POU & assign tasks** | **Yes (offline)** | `add-st-pou` inserts a new `<Entity type="Program" subtype="StructuredText">` into `.oem` (with variables, `<StructuredTextModel>`, and `.BookmarkGroup`) and optionally syncs TSVs/task; `set-task` assigns/unassigns POUs on a `NexTask`. Sysmac Studio `Build Controller (F7)` is still required. |
 | **Axis inspection & settings editing** | **Yes (offline)** | `list-axes` reads `AxesRootEntity` / `AxisSettingEntity` XML settings; `set-axis` updates unit, scaling, velocity/accel/torque caps, soft limits, homing, count mode, and axis type/use. Sysmac Studio `F7` is still required. |
@@ -55,7 +55,7 @@ For pure-Ladder XML/NDJSON schemas and rung specifications, see [`SMC2_LADDER_SP
 
 Run from the repository root with `.venv\Scripts\python.exe tools\smc2_tool.py <subcommand> ...`:
 
-### Shared Edit Flags (`publish`, `unpublish`, `add-var`, `remove-var`, `sync`, `sync-st`, `add-st-pou`, `set-task`, `set-axis`, `add-axis`, `fix-section0`, `build-ladder`)
+### Shared Edit Flags (`publish`, `unpublish`, `add-var`, `remove-var`, `sync`, `sync-st`, `add-st-pou`, `sync-ld`, `add-ld-pou`, `set-task`, `set-axis`, `add-axis`, `fix-section0`, `build-ladder`)
 - `-o`, `--output <path>` — New `.smc2` archive to write (required unless `--dry-run`; input archive is never modified).
 - `--force` — Overwrite the output file if it already exists.
 - `--dry-run` — Preview changes without writing an output archive.
@@ -78,6 +78,9 @@ Run from the repository root with `.venv\Scripts\python.exe tools\smc2_tool.py <
 | **`export-st`** | `<project>` `--pou <name>` `[-o <path>]` `[--force]` | Extract unescaped UTF-8 ST source (`\n` line endings) from a POU's `<StructuredTextModel><Text>` (stdout by default). |
 | **`sync-st`** | `<project>` `--pou <name>` `--st <file.st>` `[--globals-tsv <path>]` `[--externals-tsv <path>]` `[--internals-tsv <path>]` + shared edit flags | Replace `<Text>` in the target POU's `<StructuredTextModel>` (`&#xD;\n`, validated XML) and optionally sync global/external/local TSVs. |
 | **`add-st-pou`** | `<project>` `--pou <name>` `--st <file.st>` `[--globals-tsv <path>]` `[--externals-tsv <path>]` `[--internals-tsv <path>]` `[--task <task_name>]` `[--unassign-pou <other_pou>]` + shared edit flags | Create a new Structured Text `Program` POU in `.oem` (`IecPous`), add its variable table / `<StructuredTextModel>` / `.BookmarkGroup`, sync optional TSVs, and optionally assign to `--task` (optionally unassigning `--unassign-pou`). |
+| **`export-ld`** | `<project>` `<pou_name>` `[--section <name>]` `[--format {text,json}]` `[-o <path>]` `[--force]` | Read-only export of an XML or NDJSON Ladder section as readable rung text (`text`, default) or structured JSON (`json`) to stdout or `-o`. |
+| **`sync-ld`** | `<project>` `--pou <name>` `--ld <spec.json>` `[--section <name>]` `[--globals-tsv <path>]` `[--externals-tsv <path>]` `[--internals-tsv <path>]` + shared edit flags | Compile a declarative JSON rung spec (`series`, `parallel_or`, `fb`, `move`) into an existing LD POU section (auto-detecting XML vs. NDJSON) and optionally sync TSVs. |
+| **`add-ld-pou`** | `<project>` `--pou <name>` `(--ld <spec.json> \| --preset {3wire,servo,3wire-servo,3servo-sequence})` `[--section <name>]` (default `Section0`) `[--axis <name>]` (default `MC_Axis000`) `[--globals-tsv <path>]` `[--externals-tsv <path>]` `[--internals-tsv <path>]` `[--task <task_name>]` `[--unassign-pou <other_pou>]` + shared edit flags | Create a new `MultipartLadder` POU in `.oem` (`IecPous`) with `DebugProgramSetting`, `Variables`, `PouBody`, `.BookmarkGroup`, and `PouBodySourceHolder`, sync optional TSVs, and optionally assign to `--task`. |
 | **`set-task`** | `<project>` `--task <task_name>` `[--assign <pou...>]` `[--unassign <pou...>]` + shared edit flags | Assign and/or unassign existing `Program` POUs on a `NexTask` in `.oem` (`NexAssociatedProgram` + `<AssociatedProgramModel>`). |
 | **`list-axes`** | `<project>` `[--json]` | Inspect all `AxisSettingEntity` axes (axis number, type, use, unit, pulses/travel per rev, velocity/torque caps, soft limits, homing, count mode, output device). |
 | **`set-axis`** | `<project>` `<axis_name>` `[--unit {pulse,mm,um,nm,deg,inch}]` `[--pulses-per-rev <n>]` `[--travel-per-rev <n>]` `[--max-vel <n>]` `[--max-jog-vel <n>]` `[--max-accel <n>]` `[--max-decel <n>]` `[--max-torque-pos <n>]` `[--max-torque-neg <n>]` `[--soft-limit-mode <mode>]` `[--soft-limit-pos <n>]` `[--soft-limit-neg <n>]` `[--homing-mode <str>]` `[--homing-vel <n>]` `[--count-mode {linear,rotary}]` `[--axis-type {servo,virtual-servo,encoder,virtual-encoder}]` `[--use-axis {using,unused}]` + shared edit flags | Update axis XML settings, sync `*Value2` unit labels, recompute `NexAxisPulseDenominator`, and toggle soft-limit `<IsEnabled>` flags (`--soft-limit-mode`: `invalid`, `cmd-decel`, `cmd-imm`, `fb-decel`, `fb-imm`, or raw Sysmac enum). |
@@ -109,6 +112,12 @@ See [`SMC2_LADDER_SPEC.md`](SMC2_LADDER_SPEC.md) for complete rung-by-rung, XML,
 ### Expected Sysmac Studio `F7` Warnings
 - **Network-published concurrency advisories:** Sysmac Studio emits a standard concurrency advisory for each `PublicationOnly` global variable; these are expected unless the application requires task-synchronized buffering.
 - **Unused FB output pins:** Pure-LD templates that leave optional FB output pins unwired or route them to scratchpad booleans may emit unused-output advisories (e.g., 19 advisories on `SoftHMI_3Wire_Servo_F7_Test.smc2`) with `0 Errors`.
+
+### Declarative JSON Ladder Spec (`--ld <spec.json>`) & `F7` Validation Generator
+- **JSON rung spec (`{"rungs": [...]}`):** Supports `"kind"` values `"series"`, `"parallel_or"`, `"fb"`, and `"move"`.
+  - Contacts accept `"var"`, `"!var"` (NC), or `{"var": "...", "nc": false, "pos_edge": false}`; coils accept `"var"` or `{"var": "...", "set": false, "reset": false, "negated": false}`.
+  - FB pin dicts use `{"name": "PT", "type": "TIME", "var": "T#500ms"}` (for `TON`, set `"in_power_pin": "In"` and `"out_power_pin": "Q"`).
+- **Reproducible `F7` validation samples:** Run `.venv\Scripts\python.exe tools\gen_f7_validation_samples.py --out-dir build\f7_samples` to generate `F7_Val_LD_Only.smc2`, `F7_Val_ST_Only.smc2`, and `F7_Val_Mixed_ST_LD.smc2` and verify each with `verify_archive()` and `audit_project()`.
 
 ### `F7`-Verified Baselines (`SMC2 samples/`)
 - **`SoftHMI_3Servo_Seq_F7_Test.smc2`** — 3-servo sequential CW/CCW pure-LD baseline (Sysmac Studio `F7`: `0 Errors`).

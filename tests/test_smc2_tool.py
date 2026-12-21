@@ -1440,3 +1440,144 @@ def test_s4_add_axis_virtual_and_guards(tmp_path: Path, capsys: pytest.CaptureFi
         st.op_add_axis(p_out, "MC_Axis002", axis_type="servo")
 
 
+def test_s5_export_ld_xml_and_guards(capsys: pytest.CaptureFixture[str]) -> None:
+    repo = Path(__file__).resolve().parent.parent
+    ld_sample = repo / "SMC2 samples" / "SoftHMI_3Wire_Servo_F7_Test.smc2"
+    st_sample = repo / "SMC2 samples" / "SoftHMI_NJ301_G5_ST_SDO_F7_Test_v2.smc2"
+    if not ld_sample.is_file() or not st_sample.is_file():
+        pytest.skip("F7 test samples not present")
+
+    assert st.main(["export-ld", str(ld_sample), "Program0", "--format", "text"]) == 0
+    txt = capsys.readouterr().out
+    assert "POU: Program0" in txt and "Section0" in txt
+
+    assert st.main(["export-ld", str(ld_sample), "Program0", "--format", "json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["pou"] == "Program0"
+    assert data["format"] == "xml"
+    assert data["rung_count"] > 0
+    assert any(r["contacts"] and r["coils"] for r in data["rungs"])
+    assert any(r["fbs"] for r in data["rungs"])
+
+    with pytest.raises(st.Smc2Error, match="no Ladder body"):
+        st.op_export_ld(st.Project(st_sample), "Program1")
+
+
+def test_s5_add_ld_pou_and_sync_ld_round_trip(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sample = Path(__file__).resolve().parent.parent / "SMC2 samples" / "SoftHMI_3Wire_Servo_F7_Test.smc2"
+    if not sample.is_file():
+        pytest.skip("SoftHMI_3Wire_Servo_F7_Test.smc2 not present")
+
+    spec1 = {
+        "rungs": [
+            {"kind": "series", "comment": "Start", "contacts": ["HMI_Btn_Start", "!HMI_Btn_Stop"], "coil": {"var": "HMI_Sts_Run", "set": True}},
+            {"kind": "parallel_or", "comment": "OR", "branches": [["HMI_Sts_Run"], ["HMI_Sts_Ready"]], "coil": "HMI_Sts_PLCRun"},
+            {"kind": "move", "comment": "Copy", "enable_contacts": ["P_On"], "src": "HMI_Param_TargetPos", "dst": "HMI_Act_Pos"},
+            {
+                "kind": "fb",
+                "comment": "Timer",
+                "fb_type": "TON",
+                "instance": "ldTon",
+                "enable_contacts": ["HMI_Sts_Run"],
+                "in_power_pin": "In",
+                "out_power_pin": "Q",
+                "out_coil": "ldTonQ",
+                "inputs": [{"name": "PT", "type": "TIME", "var": "T#500ms"}],
+                "outputs": [{"name": "ET", "type": "TIME", "var": "ldTonET"}],
+            },
+        ]
+    }
+    spec1_path = tmp_path / "spec1.json"
+    spec1_path.write_text(json.dumps(spec1), encoding="utf-8")
+
+    out_add = tmp_path / "added_ld.smc2"
+    rc = st.main(
+        [
+            "add-ld-pou",
+            str(sample),
+            "--pou",
+            "CustomLD",
+            "--ld",
+            str(spec1_path),
+            "--task",
+            "PrimaryTask",
+            "--unassign-pou",
+            "Program0",
+            "-o",
+            str(out_add),
+        ]
+    )
+    assert rc == 0
+    assert st.verify_archive(out_add) == []
+
+    capsys.readouterr()
+    assert st.main(["list-pous", str(out_add), "--json"]) == 0
+    pous = {p["name"]: p for p in json.loads(capsys.readouterr().out)}
+    assert pous["CustomLD"]["type"] == "LD"
+    assert pous["CustomLD"]["tasks"] == ["PrimaryTask"]
+    assert pous["Program0"]["tasks"] == []
+
+    assert st.main(["export-ld", str(out_add), "CustomLD", "--format", "json"]) == 0
+    exp1 = json.loads(capsys.readouterr().out)
+    assert exp1["rung_count"] == 4
+
+    spec2 = {
+        "rungs": [
+            {"kind": "series", "comment": "Rung 0", "contacts": ["P_On"], "coil": "HMI_Sts_PLCRun"},
+            {"kind": "series", "comment": "Rung 1", "contacts": ["HMI_Btn_Start"], "coil": "HMI_Sts_Run"},
+        ]
+    }
+    spec2_path = tmp_path / "spec2.json"
+    spec2_path.write_text(json.dumps(spec2), encoding="utf-8")
+    out_sync = tmp_path / "synced_ld.smc2"
+    assert st.main(["sync-ld", str(out_add), "--pou", "CustomLD", "--ld", str(spec2_path), "-o", str(out_sync)]) == 0
+    assert st.verify_archive(out_sync) == []
+
+    capsys.readouterr()
+    assert st.main(["export-ld", str(out_sync), "CustomLD", "--format", "json"]) == 0
+    exp2 = json.loads(capsys.readouterr().out)
+    assert exp2["rung_count"] == 2
+
+    # Guards: duplicate POU, invalid rung kind, neither/both --ld and --preset
+    p_add = st.Project(out_add)
+    with pytest.raises(st.Smc2Error, match="already exists"):
+        st.op_add_ld_pou(p_add, "CustomLD", ld_spec=spec2)
+    with pytest.raises(st.Smc2Error, match="unsupported kind"):
+        st._compile_ld_spec({"rungs": [{"kind": "bogus"}]})
+    with pytest.raises(st.Smc2Error, match="exactly one"):
+        st.op_add_ld_pou(p_add, "AnotherLD")
+    with pytest.raises(st.Smc2Error, match="exactly one"):
+        st.op_add_ld_pou(p_add, "AnotherLD", ld_spec=spec2, preset="3wire")
+
+
+def test_s5_f7_validation_generator_ld_st_mixed(tmp_path: Path) -> None:
+    sample = Path(__file__).resolve().parent.parent / "SMC2 samples" / "SoftHMI_3Wire_Servo_F7_Test.smc2"
+    if not sample.is_file():
+        pytest.skip("SoftHMI_3Wire_Servo_F7_Test.smc2 not present")
+
+    from tools import gen_f7_validation_samples as gen
+
+    out_dir = tmp_path / "f7_val"
+    assert gen.main(["--out-dir", str(out_dir), "--base", str(sample)]) == 0
+
+    expected = {
+        "F7_Val_LD_Only.smc2": ({"CustomLD"}, {"MC_Axis000", "MC_Axis001"}),
+        "F7_Val_ST_Only.smc2": ({"HMI_Interface"}, {"MC_Axis000", "MC_Axis001"}),
+        "F7_Val_Mixed_ST_LD.smc2": ({"HMI_Interface", "AuxLogicLD"}, {"MC_Axis000", "MC_Axis001"}),
+    }
+    for fname, (exp_primary, exp_axes) in expected.items():
+        arc = out_dir / fname
+        assert arc.is_file()
+        assert st.verify_archive(arc) == []
+        proj = st.Project(arc)
+        primary = {p.name for p in proj.pous() if "PrimaryTask" in p.tasks}
+        assert exp_primary <= primary
+        assert exp_axes <= {a.name for a in proj.axes()}
+        audit = {r["check"]: r for r in st.audit_project(arc)}
+        assert "referenced by" not in audit["POU Task Assignment"]["detail"]
+        if "ST W502 CheckReal Syntax" in audit:
+            assert audit["ST W502 CheckReal Syntax"]["status"] == "PASS"
+
+
