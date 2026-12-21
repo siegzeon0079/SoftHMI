@@ -1734,10 +1734,10 @@ class LadderBuilder:
             raise Smc2Error("add_parallel_or_rung requires at least 2 non-empty branches.")
 
         rung_id = self.next_guid()
-        conn_id = self.next_guid()
         coil_id = self.next_guid()
         left_id = self.next_guid()
         right_id = self.next_guid()
+        conn_id = self.next_guid()
 
         norm_branches = [[_normalize_contact(c) for c in b] for b in branches]
         branch_ids = [[self.next_guid() for _ in b] for b in norm_branches]
@@ -1824,8 +1824,9 @@ class LadderBuilder:
             )
         )
 
-        # LeftPowerRail connects to first contact of each branch
-        left_cps = "".join(self._stub_cp(b_ids[0]) for b_ids in branch_ids)
+        # LeftPowerRail lists branch first-contact stubs in reverse order (verified against Sysmac Studio v1.30
+        # parallel sample.smc2 and F7_Val_LD_Only_7.smc2).
+        left_cps = "".join(self._stub_cp(b_ids[0]) for b_ids in reversed(branch_ids))
         elements.append(
             f'<DiagramElement i:type="LeftPowerRail">{self._empty_comment()}'
             f"<Id>{left_id}</Id>"
