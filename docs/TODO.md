@@ -71,14 +71,14 @@ Keep motion-control and simulation work on a non-release feature branch until th
 - [x] Interlock `fbCoEWrite.Execute` against servo power, watchdog trip, E-Stop, read/write conflicts, and write busy state (`sdoWrArmed` gates new request arming while preserving W502 `Execute` edge semantics).
 - [x] Apply `CheckReal` or equivalent finite-value checks before arithmetic or `MIN/MAX` handling for velocity, acceleration, deceleration, jerk, and target position.
 - [x] Refuse motion commands for `NaN`, `±Inf`, or out-of-approved-range parameters; do not silently substitute fallback values (only `stopDecel` keeps a safe non-zero floor for `fbStop`).
-- [ ] Fix TSV defaults: initialize `HMI_Sts_PLCRun` / `HMI_Sts_ECATOk` to `FALSE`, and fix the `500.0 pls/s²` (20-second coasting stop) default.
-- [ ] Fix `sysmac_plc/Section0_Ladder_Guide.md`: clear `startpg := FALSE` on trip, add `[/ wd_trip]` on Rung 2, remove `[/ pwr_homed]` on Rung 4, and replace `_EC_ErrFlag`.
-- [ ] Move Section 6a ahead of Section 6 in `sysmac_plc/Commissioning_Checklist.md`.
+- [x] Fix TSV defaults: initialize `HMI_Sts_PLCRun` / `HMI_Sts_ECATOk` to `FALSE`, and fix the `500.0 pls/s²` (20-second coasting stop) default to `20000.0`.
+- [x] Fix `sysmac_plc/Section0_Ladder_Guide.md`: clear `startpg := FALSE` on trip, add `[/ wd_trip]` on Rung 2, remove `[/ pwr_homed]` on Rung 4, and replace `_EC_ErrFlag`.
+- [x] Move Section 6a ahead of Section 6 in `sysmac_plc/Commissioning_Checklist.md`.
 - [ ] Record live encoder/axis conversion and clarify `262,144` cycles/rev versus `1,048,576` counts/rev without changing numeric limits before Gate A2/A3.
 - [ ] Keep numeric motion limits unchanged until live scaling is verified and approved.
-- [ ] Assign `Commissioning Engineer` (human role) as the physical safety owner for E-Stop/STO polarity, watchdog behavior, SDO/EEPROM writes, and USB hardware writes.
-- [ ] Record approved `MAX_ACCEL`, `MAX_DECEL`, jog distance, position bounds, and velocity bounds after Gate A2.
-- [ ] Apply the initial software planning limits: `0.25 rev` maximum jog distance and `60 RPM` maximum velocity until Gate A4.
+- [x] Assign `Commissioning Engineer` (human role) as the physical safety owner for E-Stop/STO polarity, watchdog behavior, SDO/EEPROM writes, and USB hardware writes.
+- [ ] `[Post-Gate A2 — do not edit before live scaling verification]` Record approved `MAX_ACCEL`, `MAX_DECEL`, jog distance, position bounds, and velocity bounds after Gate A2.
+- [ ] `[Post-Gate A2 — do not edit before live scaling verification]` Apply the initial software planning limits: `0.25 rev` maximum jog distance and `60 RPM` maximum velocity until Gate A4.
 
 **T2a acceptance:** offline Sysmac Studio `Build Controller (F7)` reports 0 errors; live scaling and numeric limits remain gated until owner verification and A2/A3 sign-off.
 
