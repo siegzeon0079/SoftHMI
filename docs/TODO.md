@@ -131,10 +131,10 @@ Keep motion-control and simulation work on a non-release feature branch until th
 
 ##### T4b — Incremental Ruff rule expansion
 
-- [ ] Enable `I` and fix import-order findings in a separate commit.
-- [ ] Enable `B` and fix or document valid bugbear exceptions in a separate commit.
-- [ ] Enable `UP` and review modernization diffs in a separate commit.
-- [ ] Run lint and the full offscreen test suite after each rule expansion commit.
+- [x] Enable `I` and fix import-order findings in a separate commit (`4d7ab97`).
+- [x] Enable `B` and fix or document valid bugbear exceptions in a separate commit (`21bd12f`).
+- [x] Enable `UP` and review modernization diffs in a separate commit.
+- [x] Run lint and the full offscreen test suite after each rule expansion commit.
 
 ##### T5 — Replace silent exception swallowing
 

@@ -15,7 +15,6 @@ from __future__ import annotations
 import asyncio
 import importlib.metadata
 import logging
-import socket
 import struct
 from typing import Any
 
@@ -76,7 +75,7 @@ def patch_aphyt_eip(connect_timeout: float = 3.0, reply_timeout: float = 5.0) ->
             )
             self.host = host
             self.is_connected_explicit = True
-        except (socket.error, TimeoutError):
+        except (OSError, TimeoutError):
             self.is_connected_explicit = False
             writer = getattr(self, "stream_writer", None)
             if writer is not None:

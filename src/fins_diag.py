@@ -201,7 +201,7 @@ class FinsDiagnosticClient:
         try:
             sock.sendto(frame, (self._host, self._port))
             reply, _ = sock.recvfrom(2048)
-        except (socket.timeout, TimeoutError) as exc:
+        except TimeoutError as exc:
             raise FinsError(f"FINS/UDP request 0x{mrc:02X}{src:02X} timed out.") from exc
         except OSError as exc:
             raise FinsError(f"FINS/UDP socket error: {exc}") from exc

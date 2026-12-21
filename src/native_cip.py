@@ -195,7 +195,7 @@ def recv_exact(sock: socket.socket, n: int) -> bytes:
     while remaining > 0:
         try:
             chunk = sock.recv(remaining)
-        except (socket.timeout, TimeoutError) as exc:
+        except TimeoutError as exc:
             raise TransportError(f"Socket read timed out waiting for {n} bytes.") from exc
         except OSError as exc:
             raise TransportError(f"Socket read failed: {exc}") from exc

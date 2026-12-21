@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import sys
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 import shiboken6
 from g5_usb_direct import G5UsbDirectClient, sanitize_snapshot_for_clone
@@ -1685,7 +1685,7 @@ class UsbDirectDialog(QDialog):
 
     @staticmethod
     def _timestamped_backup_path(prefix: str) -> Path:
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
+        stamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S_%f")
         return writable_app_dir() / "logs" / f"{prefix}_{stamp}.json"
 
     @Slot()

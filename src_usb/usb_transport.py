@@ -15,9 +15,10 @@ import sys
 import threading
 import weakref
 from collections import deque
-from datetime import datetime, timezone
+from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Callable, Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 
 class UsbTransportError(RuntimeError):
@@ -712,7 +713,7 @@ class MockUsbTransport:
 
 def make_usb_trace_path(log_dir: Path, *, prefix: str = "usb_trace") -> Path:
     """Return a timestamped UTC log file path for raw USB frame/IOCTL tracing."""
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    stamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
     return Path(log_dir) / f"{prefix}_{stamp}.log"
 
 
@@ -744,7 +745,7 @@ class UsbTraceLogger:
         *,
         error: str = "",
     ) -> str:
-        ts = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+        ts = datetime.now(UTC).isoformat(timespec="milliseconds")
         parts = [ts, direction.upper(), f"backend={backend}"]
         if detail:
             parts.append(detail)

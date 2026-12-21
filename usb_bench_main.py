@@ -8,8 +8,8 @@ or EtherNet/IP CIP transport modules.
 from __future__ import annotations
 
 import sys
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
 _ROOT_DIR = Path(__file__).resolve().parent
 for _dir in (_ROOT_DIR / "src_usb", _ROOT_DIR / "src"):
