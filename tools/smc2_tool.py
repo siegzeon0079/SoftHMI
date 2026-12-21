@@ -3021,7 +3021,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     return 1 if problems else 0
 
 
-_SMC2_EXPLICIT_VERSION_RE = re.compile(r"(?i)[_-]?v(\d+(?:[._-]\d+)*)$")
+_SMC2_EXPLICIT_VERSION_RE = re.compile(r"(?i)(?:^|[\s_-])v(\d+(?:[._-]\d+)*)$")
 _SMC2_BARE_EDIT_RE = re.compile(r"[_-](\d+)$")
 
 
@@ -3071,9 +3071,10 @@ def catalog_smc2_directory(directory: Path) -> list[dict[str, Any]]:
 
 def _cmd_catalog(args: argparse.Namespace) -> int:
     catalog = catalog_smc2_directory(Path(args.directory))
+    entries = [entry for entry in catalog if not args.latest_only or entry["latest"]]
     if args.json:
         payload = []
-        for entry in catalog:
+        for entry in entries:
             item = {
                 "base": entry["base"],
                 "file": entry["path"].name,
@@ -3094,9 +3095,7 @@ def _cmd_catalog(args: argparse.Namespace) -> int:
         print(json.dumps(payload, indent=2))
         return 0
 
-    for entry in catalog:
-        if args.latest_only and not entry["latest"]:
-            continue
+    for entry in entries:
         marker = "  LATEST CANDIDATE" if entry["latest"] else ""
         version = entry["version"] or "unversioned"
         status = ""

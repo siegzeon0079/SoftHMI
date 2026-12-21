@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import zipfile
@@ -152,6 +153,23 @@ def test_catalog_prefers_highest_version_and_edit(tmp_path: Path) -> None:
     assert latest["unversioned sample"] == "unversioned sample.smc2"
 
 
+@pytest.mark.parametrize(
+    ("filename", "base", "version"),
+    (
+        ("Sample_v2.smc2", "Sample", "v2"),
+        ("Sample-V1_00.smc2", "Sample", "v1_00"),
+        ("Sample v2.smc2", "Sample", "v2"),
+        ("v2.smc2", "", "v2"),
+        ("Rev2.smc2", "Rev2", ""),
+        ("Dev1.smc2", "Dev1", ""),
+        ("SampleV2.smc2", "SampleV2", ""),
+    ),
+)
+def test_parse_smc2_explicit_version_boundaries(filename: str, base: str, version: str) -> None:
+    parsed_base, parsed_version, _ = st.parse_smc2_sample_name(Path(filename))
+    assert (parsed_base, parsed_version) == (base, version)
+
+
 def test_catalog_command_latest_only(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     (tmp_path / "Sample_v2.smc2").write_bytes(b"x")
     (tmp_path / "Sample_v7.smc2").write_bytes(b"x")
@@ -160,6 +178,14 @@ def test_catalog_command_latest_only(tmp_path: Path, capsys: pytest.CaptureFixtu
     assert "Sample_v7.smc2" in output
     assert "Sample_v2.smc2" not in output
     assert "not proof" in output
+
+
+def test_catalog_command_latest_only_json(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (tmp_path / "Sample_v2.smc2").write_bytes(b"x")
+    (tmp_path / "Sample_v7.smc2").write_bytes(b"x")
+    assert st.main(["catalog", str(tmp_path), "--latest-only", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert [item["file"] for item in payload] == ["Sample_v7.smc2"]
 
 
 def test_standard_generator_includes_safety_and_follow_error_extras() -> None:
