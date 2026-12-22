@@ -43,6 +43,7 @@ from .pous import (
     op_set_task,
     op_sync_st,
 )
+from .sim3d import format_sim3d_report, inspect_sim3d
 from .vars import (
     op_add_var,
     op_fix_section0,
@@ -74,6 +75,27 @@ def _cmd_info(args: argparse.Namespace) -> int:
         pub = sum(1 for v in t.vars if v.publication != "NoPublication")
         fmt_tag = "[SLWD]" if t.is_slwd else "[XML]"
         print(f"  [{kind}]{fmt_tag} {t.entry.split('/')[-1]}: {len(t.vars)} vars ({len(user)} user), {pub} published")
+    sim3d = inspect_sim3d(proj)
+    if sim3d["has_sim3d"]:
+        models = sim3d["models"]
+        if models:
+            m0 = models[0]
+            label = m0.get("mecha_type") or m0.get("entity_type") or "Model"
+            vars_0 = m0.get("variables") or []
+            if vars_0 and vars_0[0].get("name"):
+                label = f"{label}: {vars_0[0]['name']}"
+            elif m0.get("name"):
+                label = f"{label}: {m0['name']}"
+            model_str = f"{len(models)} model{'s' if len(models) != 1 else ''} ({label})"
+        else:
+            model_str = "0 models"
+        cad_parts = sum(len(m.get("cad_parts") or []) for m in models)
+        cad_mb = sim3d["cad_uncompressed_bytes"] / (1024 * 1024)
+        scripts_n = len(sim3d["shape_scripts"])
+        print(
+            f"  3D Sim: {model_str}, {cad_parts} CAD part{'s' if cad_parts != 1 else ''} "
+            f"({cad_mb:.1f} MB uncomp), {scripts_n} ShapeScript{'s' if scripts_n != 1 else ''}"
+        )
     return 0
 
 
@@ -564,6 +586,16 @@ def _cmd_diff(args: argparse.Namespace) -> int:
     return 1 if (args.exit_code and diff["has_changes"]) else 0
 
 
+def _cmd_sim3d(args: argparse.Namespace) -> int:
+    proj = Project(Path(args.project))
+    summary = inspect_sim3d(proj)
+    if args.json:
+        print(json.dumps(summary, indent=2))
+    else:
+        print(format_sim3d_report(summary))
+    return 0
+
+
 def _cmd_gen_multiaxis(args: argparse.Namespace) -> int:
     tsv_text = generate_multiaxis_tsv(
         num_axes=int(args.axes),
@@ -714,6 +746,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="return exit code 1 when differences exist, 0 when identical",
     )
     p.set_defaults(fn=_cmd_diff)
+
+    p = sub.add_parser("sim3d", help="inspect embedded 3D simulation metadata (read-only)")
+    p.add_argument("project")
+    p.add_argument("--json", action="store_true", help="print 3D simulation metadata JSON to stdout")
+    p.set_defaults(fn=_cmd_sim3d)
 
     p = sub.add_parser("fix-section0")
     p.add_argument("project")
