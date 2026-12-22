@@ -1000,3 +1000,9 @@ Open physical commissioning items remain mandatory release gates and must not be
 - [x] **S7f — Post-merge docs wrap-up (`6390b47`):** Updated `CHANGELOG.md` (`S7`), added `export-code` workflow recipe #5 and §7 Python API reference (`tools/smc2_svg.py`) to `docs/SMC2_TOOL.md`, and archived `S7a`–`S7e` into `docs/TODO-full-history.md` (`tests/test_docs_links.py` passed).
 - [x] **S7g — EN/ES README capability sync (`88d0aa3`):** Updated `README.md` and `README.es.md` with `export-ld --format svg` and `export-code` examples, `S3`–`S7` capability summaries, and `smc2_svg.py` under `tools/` (`tests/test_docs_links.py` passed).
 - [x] **S7h — EN/ES README `4b` repository layout refresh (`640cf9e`):** Updated section `4b` in `README.md` and `README.es.md` (`src_usb/`, `tools/` + `smc2_svg.py`, `scripts/`, `docs/`, `SMC2 samples/`, and `CHANGELOG.md`; `tests/test_docs_links.py` passed).
+
+### `refactor/smc2-tool-split` (`S8`)
+
+- [x] **S8a — Lower-layer `tools/smc2/` extraction (`d7c9e56`):** Created `tools/smc2/` and extracted `models.py`, `slwd.py`, `ld_builders.py`, `audit.py`, and `axes.py` with backward-compatible re-exports in `tools/smc2_tool.py`; `69 passed, 1 skipped`.
+- [x] **S8b — Upper-layer extraction & thin shim (`483c40a`):** Extracted `vars.py`, `ld_templates.py`, `ld_ops.py`, `pous.py`, and `cli.py`, reducing `tools/smc2_tool.py` to a `37`-line CLI/re-export shim; `ruff check` clean and `69 passed, 1 skipped`.
+- [x] **S8c — Documentation sync & full-suite verification:** Documented `tools/smc2/` across `tools/README.md`, `README.md`, `README.es.md`, `docs/SMC2_TOOL.md`, `CHANGELOG.md`, `docs/TODO.md`, and `docs/TODO-full-history.md`; ran `ruff check .`, `tests/test_docs_links.py`, and the full `pytest` suite.

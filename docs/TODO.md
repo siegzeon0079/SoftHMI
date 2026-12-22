@@ -161,5 +161,6 @@ Details for all completed items are archived in [TODO-full-history.md](TODO-full
 - **Wave 2 (`T4b`, `T5`, `T6`):** Ruff `I`/`B`/`UP`, `log.debug(...)` breadcrumbs, and `usb_direct_dialog.py` / `plc_worker.py` / `main.py` decompositions.
 - **`smc2_tool.py` (`S1a`–`S6b`, merged `b6ab66f`):** Variable CRUD, POU/ST/LD sync & generation, axis management, `[SLWD]` support, and 4/4 Sysmac `F7` (`0 Errors`) validation samples.
 - **Ladder SVG renderer & `export-code` (`S7`, merged `47892a1`):** Pure-stdlib XML/NDJSON SVG renderer (`tools/smc2_svg.py`, QtSvg 1.1 compatible), `export-ld --format svg`, `export-code` (ST + SVG + `index.md`, collision deduplication, atomic pre-flight), and `tests/test_smc2_svg.py`.
+- **`tools/smc2/` package split (`S8`, `refactor/smc2-tool-split`):** Extracted `tools/smc2_tool.py` (`7,202 → 37` line backward-compatible shim) into 10 focused modules under `tools/smc2/` with zero behavior or test changes.
 - **Build iteration speed:** Opt-in `-Dev` onedir builds benchmarked and documented; default onefile remains release/CI path.
 - **Calibration wizard & servo plant core:** Read-only calibration wizard implemented; generic mechanics core added in `src/servo_plant.py` (hardware calibration pending).

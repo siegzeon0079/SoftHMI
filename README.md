@@ -154,7 +154,7 @@ $env:QT_QPA_PLATFORM='offscreen'
 - `usb_bench_main.py` — standalone USB Direct & FINS-over-USB bench utility entrypoint (`SoftHMI-USB.exe`, zero `pyqtgraph`/`numpy`/CIP imports)
 - [`src/`](src/) — core Main HMI Python modules (CIP/FINS/UDP transports, motion simulator, PySide6 dialogs, i18n, safety/role policy)
 - [`src_usb/`](src_usb/) — isolated USB Direct & G5 CN7 / `NSX_CUSB` bench modules (`usb_discovery.py`, `usb_transport.py`, `g5_usb_direct.py`, `plc_usb_direct.py`, `usb_direct_dialog.py`, `usb_direct_panels.py`, `winusb_installer.py`)
-- [`tools/`](tools/README.md) — standalone CLI tools (`plc_tag_checker.py`, `smc2_tool.py`, `gen_f7_validation_samples.py`, `fins_diag_tool.py`, `usb_direct_tool.py`) and the `smc2_svg.py` Ladder SVG renderer module
+- [`tools/`](tools/README.md) — standalone CLI tools (`plc_tag_checker.py`, `smc2_tool.py` shim + `smc2/` package, `gen_f7_validation_samples.py`, `fins_diag_tool.py`, `usb_direct_tool.py`) and the `smc2_svg.py` Ladder SVG renderer module
 - [`sysmac_plc/`](sysmac_plc/README.md) — Sysmac Studio Ladder/ST guides and `Publish Only` Global Variable TSVs
 - `SMC2 samples/` — reference Sysmac Studio `.smc2` archives
 - [`scripts/`](scripts/build_exe.ps1) — Windows PyInstaller build (`SoftHMI.spec`, `SoftHMI-USB.spec`, `build_exe.ps1`), `fetch_libwdi.py`, and release packager (`package_release.ps1`)
