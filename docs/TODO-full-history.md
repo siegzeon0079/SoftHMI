@@ -1007,3 +1007,10 @@ Open physical commissioning items remain mandatory release gates and must not be
 - [x] **S8a — Lower-layer `tools/smc2/` extraction (`d7c9e56`):** Created `tools/smc2/` and extracted `models.py`, `slwd.py`, `ld_builders.py`, `audit.py`, and `axes.py` with backward-compatible re-exports in `tools/smc2_tool.py`; `69 passed, 1 skipped`.
 - [x] **S8b — Upper-layer extraction & thin shim (`483c40a`):** Extracted `vars.py`, `ld_templates.py`, `ld_ops.py`, `pous.py`, and `cli.py`, reducing `tools/smc2_tool.py` to a `37`-line CLI/re-export shim; `ruff check` clean and `69 passed, 1 skipped`.
 - [x] **S8c — Documentation sync & full-suite verification (`f18f7b5`):** Documented `tools/smc2/` across `tools/README.md`, `README.md`, `README.es.md`, `docs/SMC2_TOOL.md`, `CHANGELOG.md`, `docs/TODO.md`, and `docs/TODO-full-history.md`; `ruff check .` (`0` errors), `tests/test_docs_links.py` (`1 passed`), and full `pytest` (`324 passed, 6 skipped`).
+
+### `feat/smc2-hmi-bridge` (`S9`)
+
+- [x] **S9a — Branch setup (`b218296`):** Synced `main` and created `feat/smc2-hmi-bridge` tracking `origin/feat/smc2-hmi-bridge`.
+- [x] **S9b — Offline tag-contract checker (`180dceb`):** Added `tools/smc2/contract.py` (`check_contract()`, `format_contract_report()`), `check-contract` CLI subcommand (`--profile`, `--config`, `--json`, `--export-contract`, `--force`), `smc2_tool.py` re-exports, and `tests/test_smc2_contract.py` (`ruff` clean, `16 passed`).
+- [x] **S9c — Semantic `.smc2` diff (`d211262`):** Added `tools/smc2/diff.py` (`semantic_diff()`, `format_semantic_diff()`), `diff` CLI subcommand (`--json`, `--raw`, `--exit-code`), `smc2_tool.py` re-exports, and `tests/test_smc2_diff.py` (`ruff` clean, `12 passed`).
+- [x] **S9d — Documentation sync & full-suite verification:** Updated `docs/SMC2_TOOL.md`, `tools/README.md`, `README.md`, `README.es.md`, `CHANGELOG.md`, `docs/TODO.md`, and `docs/TODO-full-history.md` for `check-contract` and `diff`; verified `ruff check .`, `tests/test_docs_links.py`, and full `pytest`.
