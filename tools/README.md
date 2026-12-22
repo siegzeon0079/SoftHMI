@@ -7,7 +7,8 @@ Run any tool from the repository root with `.venv\Scripts\python.exe` (or `pytho
 | Tool | Purpose | Safety / Mode |
 |---|---|---|
 | [`plc_tag_checker.py`](plc_tag_checker.py) | Audit published NJ301 EtherNet/IP CIP tags against SoftHMI tag profiles | **Read-only** (`NativeCipTransport` default or `--backend aphyt`) |
-| [`smc2_tool.py`](smc2_tool.py) | Catalog and inspect `.smc2` samples, sync globals (`Publish Only`), manage ST/LD POUs, tasks, and axes, verify, audit, generate pure-Ladder `.smc2` sections, and generate multi-axis TSV tables (full reference: [`docs/SMC2_TOOL.md`](../docs/SMC2_TOOL.md)) | **Offline**, non-destructive (`-o` required for archive writes) |
+| [`smc2_tool.py`](smc2_tool.py) | Catalog and inspect `.smc2` samples, sync globals (`Publish Only`), manage ST/LD POUs, tasks, and axes, verify, audit, generate pure-Ladder `.smc2` sections, export ST/LD SVG code dumps, and generate multi-axis TSV tables (full reference: [`docs/SMC2_TOOL.md`](../docs/SMC2_TOOL.md)) | **Offline**, non-destructive (`-o` required for archive writes) |
+| [`smc2_svg.py`](smc2_svg.py) | Pure-Python stdlib SVG renderer for Sysmac Studio XML and NDJSON Ladder sections (used by `smc2_tool.py export-ld --format svg` and `export-code`, compatible with `QSvgWidget`) | **Offline**, read-only |
 | [`gen_f7_validation_samples.py`](gen_f7_validation_samples.py) | Generate reproducible LD-only, ST-only, and Mixed ST+LD `.smc2` archives for Sysmac Studio `F7` testing | **Offline** (writes to `--out-dir`) |
 | [`fins_diag_tool.py`](fins_diag_tool.py) | Query NJ301 CPU mode (`0601`), clock (`0701`), error log (`2102`), and `DM`/`CIO`/`WR`/`HR` memory over FINS/UDP (`9600/UDP`) | **Read-only** |
 | [`usb_direct_tool.py`](usb_direct_tool.py) | Discover Omron `VID_0590` USB devices, check driver health, probe descriptors, dump/restore/clone G5 `Pn*` snapshots, apply CN1/torque-cap bench presets, recover PLC IP, and log hex/IOCTL traces (`--trace`) | **Read-only / Dry-Run** (hardware writes locked OFF until Gate B read-only verification & trace checks pass) |
@@ -34,7 +35,8 @@ Run any tool from the repository root with `.venv\Scripts\python.exe` (or `pytho
 .venv\Scripts\python.exe tools\smc2_tool.py list-axes project.smc2
 .venv\Scripts\python.exe tools\smc2_tool.py set-axis project.smc2 MC_Axis000 --unit mm --pulses-per-rev 1048576 --travel-per-rev 5 -o axis_scaled.smc2
 .venv\Scripts\python.exe tools\smc2_tool.py add-axis axis_scaled.smc2 MC_Axis001 -o two_axes.smc2
-.venv\Scripts\python.exe tools\smc2_tool.py export-ld project.smc2 Program0 --format text
+.venv\Scripts\python.exe tools\smc2_tool.py export-ld project.smc2 Program0 --format svg -o Program0.svg
+.venv\Scripts\python.exe tools\smc2_tool.py export-code project.smc2 -o exported_code --st-ext .st
 .venv\Scripts\python.exe tools\gen_f7_validation_samples.py --out-dir build\f7_samples
 .venv\Scripts\python.exe tools\smc2_tool.py audit  project_synced.smc2
 .venv\Scripts\python.exe tools\smc2_tool.py gen-multiaxis --axes 3 -o MultiAxis_3Axes_GlobalVariables.tsv
@@ -69,7 +71,7 @@ Run any tool from the repository root with `.venv\Scripts\python.exe` (or `pytho
 | **Local program variables** | **Yes** | `add-var --scope local` adds/updates local variables (including FB types) in a POU resolved from `.oem` (`--pou`); `build-ladder` also adds template-required FB instances and internal locals (`VAR`). |
 | **Add / remove variables** | **Yes** | `add-var` adds or updates (`--update`) variables across `global`, `external`, and `local` scopes (XML + `[SLWD]`); `remove-var` removes variables while refusing system variables and LD/ST-referenced variables unless `--allow-referenced`. |
 | **Network publishing** | **Yes** | `publish` and `sync` set `NetworkPublication` (default `PublicationOnly`, overridable via `--publish-value`); `unpublish` resets named globals to `NoPublication`. |
-| **Ladder (`LD`) inspect, export, sync & add POU** | **Yes (offline)** | `export-ld` reads XML/NDJSON rungs (`text`/`json`); `sync-ld` compiles a JSON rung spec into an existing LD section; `add-ld-pou` creates a new `MultipartLadder` POU (`--ld` or `--preset`); `build-ladder` replaces a section; `fix-section0` patches `Section0` Rung 4/5. Sysmac `F7` is still required. |
+| **Ladder (`LD`) inspect, export, sync & add POU** | **Yes (offline)** | `export-ld` reads XML/NDJSON rungs (`text`/`json`/`svg`); `export-code` exports all ST POUs and LD SVGs + `index.md`; `sync-ld` compiles a JSON rung spec into an existing LD section; `add-ld-pou` creates a new `MultipartLadder` POU (`--ld` or `--preset`); `build-ladder` replaces a section; `fix-section0` patches `Section0` Rung 4/5. Sysmac `F7` is still required. |
 | **Structured Text (`ST`) inspect / export / sync** | **Yes** | `list-pous` lists POUs/tasks from `.oem`; `export-st` extracts ST source; `sync-st` updates `<StructuredTextModel><Text>` and optionally syncs global/external/local TSVs. |
 | **Create new ST POU & assign tasks** | **Yes (offline)** | `add-st-pou` inserts a new ST `Program` POU into `.oem` (with variables, `<StructuredTextModel>`, `.BookmarkGroup`, optional TSVs, and `--task`); `set-task` assigns/unassigns POUs on a `NexTask`. Sysmac `F7` build is still required. |
 | **Axis inspection, settings & virtual axes** | **Yes (offline)** | `list-axes` inspects `AxisSettingEntity` XML; `set-axis` edits unit/scaling/limits/homing/type; `add-axis` clones an axis (`virtual-servo` default) across `.oem`, `VariablesData`, and `VAR_GLOBAL`. Physical EtherCAT slave/PDO binding stays in Sysmac Studio. |
@@ -97,7 +99,8 @@ Run any tool from the repository root with `.venv\Scripts\python.exe` (or `pytho
 - `export-st <project>` — Extract unescaped UTF-8 ST source from `<StructuredTextModel><Text>` (`--pou <name>` required, `-o`/`--output` default stdout, `--force`).
 - `sync-st <project>` — Replace ST `<Text>` (`&#xD;\n`) and optionally sync TSVs (`--pou <name>` required, `--st <file.st>` required, `--globals-tsv`, `--externals-tsv`, `--internals-tsv`, + shared edit flags).
 - `add-st-pou <project>` — Create a new ST `Program` POU in `.oem` (`--pou <name>` required, `--st <file.st>` required, `--globals-tsv`, `--externals-tsv`, `--internals-tsv`, `--task <name>`, `--unassign-pou <name>`, + shared edit flags).
-- `export-ld <project> <pou_name>` — Read-only export of an XML or NDJSON Ladder section (`--section <name>`, `--format {text,json}` default `text`, `-o`/`--output` default stdout, `--force`).
+- `export-ld <project> <pou_name>` — Read-only export of an XML or NDJSON Ladder section (`--section <name>`, `--format {text,json,svg}` default `text`, `-o`/`--output` default stdout, `--force`).
+- `export-code <project>` — Export all ST POUs (`--st-ext {.st,.txt}` default `.st`) and Ladder sections (`<POU>__<Section>.svg`) plus `index.md` to `-o`/`--output` (required), with collision deduplication, atomic pre-flight checks, and `--force`.
 - `sync-ld <project>` — Compile JSON rung spec (`--ld <spec.json>` required) into an existing LD POU (`--pou <name>` required, `--section <name>`, `--globals-tsv`, `--externals-tsv`, `--internals-tsv`, + shared edit flags).
 - `add-ld-pou <project>` — Create a new `MultipartLadder` POU in `.oem` (`--pou <name>` required, `--ld <spec.json>` or `--preset {3wire,servo,3wire-servo,3servo-sequence}`, `--section` default `Section0`, `--axis` default `MC_Axis000`, `--globals-tsv`, `--externals-tsv`, `--internals-tsv`, `--task`, `--unassign-pou`, + shared edit flags).
 - `set-task <project>` — Assign/unassign POUs on a `NexTask` in `.oem` (`--task <name>` required, `--assign <pou...>`, `--unassign <pou...>`, + shared edit flags).

@@ -6250,19 +6250,170 @@ def _load_ld_spec(path: Path) -> dict[str, Any] | list[dict[str, Any]]:
         raise Smc2Error(f"Invalid JSON in ladder spec '{path}': {exc}") from exc
 
 
+def _import_smc2_svg():
+    try:
+        from tools import smc2_svg  # type: ignore[import-not-found]
+    except ImportError:
+        import smc2_svg  # type: ignore[import-not-found]
+    return smc2_svg
+
+
+def _safe_filename_stem(name: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", name.strip()).strip("._")
+    return cleaned or "unnamed"
+
+
+def op_export_ld_svg(
+    proj: Project,
+    pou_name: str,
+    *,
+    section: str | None = None,
+) -> tuple[str, str, str]:
+    """Render a Ladder section to a standalone SVG string.
+
+    Returns ``(pou_name, section_name, svg_text)``.
+    """
+    pou, entry_path, sec_name = _resolve_ld_section(proj, pou_name, section=section)
+    all_entries = dict(proj._iter_entries())
+    raw = all_entries.get(entry_path)
+    if raw is None:
+        raise Smc2Error(f"Ladder entry '{entry_path}' not found in archive.")
+    txt = raw.decode("utf-8-sig", errors="ignore")
+    svg_mod = _import_smc2_svg()
+    svg = svg_mod.render_ladder_svg(txt, pou_name=pou.name, section_name=sec_name)
+    return pou.name, sec_name, svg
+
+
+def _allocate_unique_filename(stem: str, ext: str, used_lower: set[str]) -> str:
+    """Allocate a case-insensitively unique filename ``<stem><ext>``."""
+    candidate = f"{stem}{ext}"
+    if candidate.lower() not in used_lower:
+        used_lower.add(candidate.lower())
+        return candidate
+    suffix = 2
+    while True:
+        candidate = f"{stem}_{suffix}{ext}"
+        if candidate.lower() not in used_lower:
+            used_lower.add(candidate.lower())
+            return candidate
+        suffix += 1
+
+
+def op_export_code(
+    proj: Project,
+    out_dir: Path,
+    *,
+    st_ext: str = ".st",
+    force: bool = False,
+) -> dict[str, Any]:
+    """Export all ST POUs (as text) and Ladder sections (as SVG) to ``out_dir``."""
+    ext = st_ext if st_ext.startswith(".") else f".{st_ext}"
+    all_entries = dict(proj._iter_entries())
+    svg_mod = _import_smc2_svg()
+
+    st_files: list[dict[str, str]] = []
+    ld_files: list[dict[str, str]] = []
+    planned_writes: list[tuple[Path, str]] = []
+    used_names: set[str] = {"index.md"}
+    pous = proj.pous()
+
+    for pou in pous:
+        ptype = _pou_short_type(pou.subtype)
+        pou_stem = _safe_filename_stem(pou.name)
+        if ptype == "ST":
+            _p, body = op_export_st(proj, pou.name)
+            fname = _allocate_unique_filename(pou_stem, ext, used_names)
+            planned_writes.append((out_dir / fname, body))
+            st_files.append({"pou": pou.name, "file": fname, "tasks": ", ".join(pou.tasks) or "unassigned"})
+        elif ptype == "LD":
+            for entry_path, _sub, sec_name in pou.body_entries:
+                raw = all_entries.get(entry_path)
+                if raw is None:
+                    continue
+                txt = raw.decode("utf-8-sig", errors="ignore")
+                display_sec = sec_name or "Section0"
+                svg = svg_mod.render_ladder_svg(txt, pou_name=pou.name, section_name=display_sec)
+                sec_stem = _safe_filename_stem(display_sec)
+                fname = _allocate_unique_filename(f"{pou_stem}__{sec_stem}", ".svg", used_names)
+                planned_writes.append((out_dir / fname, svg))
+                ld_files.append(
+                    {
+                        "pou": pou.name,
+                        "section": display_sec,
+                        "file": fname,
+                        "tasks": ", ".join(pou.tasks) or "unassigned",
+                    }
+                )
+
+    index_lines = [
+        f"# {proj.path.name} — Exported Code",
+        "",
+        f"- **ST POUs:** {len(st_files)}",
+        f"- **Ladder Sections:** {len(ld_files)}",
+        "",
+    ]
+    if st_files:
+        index_lines.append("## Structured Text (ST)")
+        index_lines.append("")
+        for item in st_files:
+            index_lines.append(f"- [`{item['pou']}`]({item['file']}) *(Tasks: {item['tasks']})*")
+        index_lines.append("")
+    if ld_files:
+        index_lines.append("## Ladder Diagrams (LD)")
+        index_lines.append("")
+        for item in ld_files:
+            index_lines.append(f"### {item['pou']} — {item['section']} *(Tasks: {item['tasks']})*")
+            index_lines.append("")
+            index_lines.append(f"![{item['pou']} {item['section']}]({item['file']})")
+            index_lines.append("")
+
+    planned_writes.append((out_dir / "index.md", "\n".join(index_lines)))
+
+    # Pre-flight all target paths before writing anything to avoid partial writes
+    if not force:
+        collisions = [target for target, _ in planned_writes if target.exists()]
+        if collisions:
+            raise Smc2Error(f"{collisions[0]} already exists; pass --force to overwrite it.")
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for target, content in planned_writes:
+        target.write_text(content, encoding="utf-8", newline="\n")
+
+    return {
+        "out_dir": str(out_dir),
+        "st_files": st_files,
+        "ld_files": ld_files,
+        "index": "index.md",
+    }
+
+
 def _cmd_export_ld(args: argparse.Namespace) -> int:
     proj = Project(Path(args.project))
-    data = op_export_ld(proj, args.pou_name, section=args.section)
-    rendered = json.dumps(data, indent=2) + "\n" if args.format == "json" else _format_ld_export_text(data)
+    if args.format == "svg":
+        pou_name, sec_name, rendered = op_export_ld_svg(proj, args.pou_name, section=args.section)
+    else:
+        data = op_export_ld(proj, args.pou_name, section=args.section)
+        pou_name, sec_name = data["pou"], data["section"]
+        rendered = json.dumps(data, indent=2) + "\n" if args.format == "json" else _format_ld_export_text(data)
     if args.output:
         out = Path(args.output)
         if out.exists() and not args.force:
             raise Smc2Error(f"{out} already exists; pass --force to overwrite it.")
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(rendered, encoding="utf-8", newline="\n")
-        print(f"Exported LD section '{data['section']}' of '{data['pou']}' to {out}")
+        print(f"Exported LD section '{sec_name}' of '{pou_name}' to {out}")
     else:
         print(rendered, end="")
+    return 0
+
+
+def _cmd_export_code(args: argparse.Namespace) -> int:
+    proj = Project(Path(args.project))
+    result = op_export_code(proj, Path(args.output), st_ext=args.st_ext, force=args.force)
+    print(
+        f"Exported {len(result['st_files'])} ST POU(s) and {len(result['ld_files'])} LD section(s) "
+        f"to {result['out_dir']} (index: {result['index']})"
+    )
     return 0
 
 
@@ -6835,10 +6986,22 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("project")
     p.add_argument("pou_name")
     p.add_argument("--section", default=None, help="Ladder section name (required if >1 section)")
-    p.add_argument("--format", choices=["text", "json"], default="text")
+    p.add_argument("--format", choices=["text", "json", "svg"], default="text")
     p.add_argument("-o", "--output", default=None, help="write exported output to file (default: stdout)")
     p.add_argument("--force", action="store_true", help="overwrite output file if it exists")
     p.set_defaults(fn=_cmd_export_ld)
+
+    p = sub.add_parser("export-code")
+    p.add_argument("project")
+    p.add_argument("-o", "--output", required=True, help="output directory for exported ST and LD SVG files")
+    p.add_argument(
+        "--st-ext",
+        choices=[".st", ".txt"],
+        default=".st",
+        help="file extension for exported ST POUs (default: .st)",
+    )
+    p.add_argument("--force", action="store_true", help="overwrite existing files in output directory")
+    p.set_defaults(fn=_cmd_export_code)
 
     p = sub.add_parser("sync-ld")
     p.add_argument("project")
