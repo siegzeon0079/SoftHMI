@@ -47,44 +47,45 @@ def _single_axis_entries() -> tuple[dict[str, bytes], int]:
         '<?xml version="1.0" encoding="utf-8"?>'
         "<Project>"
         '  <Entity type="Device" name="Ctrl_Sim" id="dev-1" />'
-        f'  <Entity type="PhrEquipmentObjectCad" name="LinearStage" id="{eid}" comment="Y stage" />'
+        f'  <Entity type="PhrEquipmentObject" subtype="PhrEquipmentObjectCad" name="LinearStage" id="{eid}" comment="Y stage" />'
         "</Project>"
     ).encode()
-    # Include UTF-8 BOM to verify BOM tolerance.
-    model_xml = (
-        b"\xef\xbb\xbf"
-        + (
-            b'<?xml version="1.0" encoding="utf-8"?>'
-            b"<ModelData>"
-            b"  <MechaType>SingleAxis</MechaType>"
-            b"  <FileVersion>2.1</FileVersion>"
-            b"  <LocalPosition><X>1.5</X><Y>0</Y><Z>2.0</Z></LocalPosition>"
-            b"  <WorldPosition><X>10</X><Y>20</Y><Z>30</Z></WorldPosition>"
-            b"  <ToolCenterPoint><X>0</X><Y>0</Y><Z>5</Z></ToolCenterPoint>"
-            b"  <IsUseMultipleHullsList>true</IsUseMultipleHullsList>"
-            b"  <VariableList>"
-            b"    <Variable>"
-            b"      <VariableName>MC_AxisY</VariableName>"
-            b"      <ValueType>_sAXIS_REF</ValueType>"
-            b"      <IsRotate>false</IsRotate>"
-            b"      <AxisTrackingId>axis-y</AxisTrackingId>"
-            b"      <ConvertCoefficient>1</ConvertCoefficient>"
-            b"      <Description>Y axis link</Description>"
-            b"    </Variable>"
-            b"  </VariableList>"
-            b"  <MoveDirection>"
-            b"    <Value>"
-            b"      <Key>MC_AxisY</Key>"
-            b"      <X>0</X><Y>1</Y><Z>0</Z>"
-            b"      <SelectedArrowType>PlusY</SelectedArrowType>"
-            b"    </Value>"
-            b"  </MoveDirection>"
-            b"  <PropertyList>"
-            b"    <Property><Description>Stroke</Description><Value>200</Value></Property>"
-            b"    <Property><Description>EmptyProp</Description><Value></Value></Property>"
-            b"  </PropertyList>"
-            b"</ModelData>"
-        )
+    # Include UTF-8 BOM and nested DependingData/MechanicalData layout.
+    model_xml = b"\xef\xbb\xbf" + (
+        b'<?xml version="1.0" encoding="utf-8"?>'
+        b"<ModelData>"
+        b"  <DependingData>"
+        b"    <LocalPosition><X>1.5</X><Y>0</Y><Z>2.0</Z></LocalPosition>"
+        b"    <WorldPosition><X>10</X><Y>20</Y><Z>30</Z></WorldPosition>"
+        b"    <ToolCenterPoint><X>0</X><Y>0</Y><Z>5</Z></ToolCenterPoint>"
+        b"    <IsUseMultipleHullsList>true</IsUseMultipleHullsList>"
+        b"    <VariableList>"
+        b"      <Variable>"
+        b"        <VariableName>MC_AxisY</VariableName>"
+        b"        <ValueType>_sAXIS_REF</ValueType>"
+        b"        <IsRotate>false</IsRotate>"
+        b"        <AxisTrackingId>axis-y</AxisTrackingId>"
+        b"        <ConvertCoefficient>1</ConvertCoefficient>"
+        b"        <Description>Y axis link</Description>"
+        b"      </Variable>"
+        b"    </VariableList>"
+        b"  </DependingData>"
+        b"  <MechanicalData>"
+        b"    <MechaType>SingleAxis</MechaType>"
+        b"    <FileVersion>2.1</FileVersion>"
+        b"    <MoveDirection>"
+        b"      <Value>"
+        b"        <Key>MC_AxisY</Key>"
+        b"        <X>0</X><Y>1</Y><Z>0</Z>"
+        b"        <SelectedArrowType>PlusY</SelectedArrowType>"
+        b"      </Value>"
+        b"    </MoveDirection>"
+        b"    <PropertyList>"
+        b"      <Property><Description>Stroke</Description><Value>200</Value></Property>"
+        b"      <Property><Description>EmptyProp</Description><Value></Value></Property>"
+        b"    </PropertyList>"
+        b"  </MechanicalData>"
+        b"</ModelData>"
     )
     base_obj = b"v 0 0 0\n" * 10
     table_obj = b"v 1 0 0\n" * 20
@@ -105,46 +106,53 @@ def _air_cylinder_entries() -> dict[str, bytes]:
     oem = (
         '<?xml version="1.0" encoding="utf-8"?>'
         "<Project>"
-        f'  <Entity type="PhrEquipmentObjectCad" name="ClampCyl" id="{eid}" />'
-        '  <Entity type="AppMgr3D/ShapeScript" name="WorkpieceScript" id="ss-1" />'
-        '  <Entity type="AppMgr3D/ShapeScriptSequence" name="MainSeq" id="seq-1" />'
-        '  <Entity type="AppMgr3D/Cylinder" name="GuidePin" id="prim-1" />'
+        f'  <Entity type="PhrEquipmentObject" subtype="PhrEquipmentObjectCad" name="ClampCyl" id="{eid}" />'
+        '  <Entity type="AppMgr3D" subtype="ShapeScript" name="WorkpieceScript" id="ss-1" />'
+        '  <Entity type="AppMgr3D" subtype="ShapeScriptSequence" name="MainSeq" id="seq-1" />'
+        '  <Entity type="AppMgr3D" subtype="Cylinder" name="GuidePin" id="prim-1" />'
         "</Project>"
     ).encode()
     model_xml = (
         b'<?xml version="1.0" encoding="utf-8"?>'
         b"<ModelData>"
-        b"  <MechaType>AirCylinder_DoubleSolenoidType</MechaType>"
-        b"  <FileVersion>1.0</FileVersion>"
-        b"  <VariableList>"
-        b"    <Variable>"
-        b"      <VariableName>Push</VariableName>"
-        b"      <ValueType>BOOL</ValueType>"
-        b"      <IsRotate>false</IsRotate>"
-        b"      <AxisTrackingId />"
-        b"      <ConvertCoefficient>1</ConvertCoefficient>"
-        b"      <Description>Extend solenoid</Description>"
-        b"    </Variable>"
-        b"    <Variable>"
-        b"      <VariableName>Pull</VariableName>"
-        b"      <ValueType>BOOL</ValueType>"
-        b"      <IsRotate>false</IsRotate>"
-        b"      <AxisTrackingId />"
-        b"      <ConvertCoefficient>1</ConvertCoefficient>"
-        b"      <Description>Retract solenoid</Description>"
-        b"    </Variable>"
-        b"    <Variable>"
-        b"      <VariableName>ForwardEnd</VariableName>"
-        b"      <ValueType>BOOL</ValueType>"
-        b"      <IsRotate>false</IsRotate>"
-        b"      <AxisTrackingId />"
-        b"      <ConvertCoefficient>1</ConvertCoefficient>"
-        b"      <Description>Forward limit</Description>"
-        b"    </Variable>"
-        b"  </VariableList>"
-        b"  <RotateAxis>"
-        b"    <Axis><Key>ClampCyl</Key><X>1</X><Y>2</Y><Z>3</Z><Yaw>0</Yaw><Pitch>90</Pitch><Roll>0</Roll></Axis>"
-        b"  </RotateAxis>"
+        b"  <DependingData>"
+        b"    <VariableList>"
+        b"      <Variable>"
+        b"        <VariableName>Push</VariableName>"
+        b"        <ValueType>BOOL</ValueType>"
+        b"        <IsRotate>false</IsRotate>"
+        b"        <AxisTrackingId />"
+        b"        <ConvertCoefficient>1</ConvertCoefficient>"
+        b"        <Description>Extend solenoid</Description>"
+        b"      </Variable>"
+        b"      <Variable>"
+        b"        <VariableName>Pull</VariableName>"
+        b"        <ValueType>BOOL</ValueType>"
+        b"        <IsRotate>false</IsRotate>"
+        b"        <AxisTrackingId />"
+        b"        <ConvertCoefficient>1</ConvertCoefficient>"
+        b"        <Description>Retract solenoid</Description>"
+        b"      </Variable>"
+        b"      <Variable>"
+        b"        <VariableName>ForwardEnd</VariableName>"
+        b"        <ValueType>BOOL</ValueType>"
+        b"        <IsRotate>false</IsRotate>"
+        b"        <AxisTrackingId />"
+        b"        <ConvertCoefficient>1</ConvertCoefficient>"
+        b"        <Description>Forward limit</Description>"
+        b"      </Variable>"
+        b"    </VariableList>"
+        b"  </DependingData>"
+        b"  <MechanicalData>"
+        b"    <MechaType>AirCylinder_DoubleSolenoidType</MechaType>"
+        b"    <FileVersion>1.0</FileVersion>"
+        b"    <RotateAxis>"
+        b"      <Axis>"
+        b"        <Key>Rotate Axis</Key>"
+        b"        <Value><X>211.5</X><Y>2</Y><Z>3</Z><Yaw>0</Yaw><Pitch>90</Pitch><Roll>0</Roll></Value>"
+        b"      </Axis>"
+        b"    </RotateAxis>"
+        b"  </MechanicalData>"
         b"</ModelData>"
     )
     return {
@@ -242,7 +250,7 @@ def test_air_cylinder_and_appmgr3d_entities(tmp_path: Path) -> None:
     assert [v["name"] for v in model["variables"]] == ["Push", "Pull", "ForwardEnd"]
     assert all(v["value_type"] == "BOOL" for v in model["variables"])
     assert model["rotate_axes"] == [
-        {"key": "ClampCyl", "X": 1.0, "Y": 2.0, "Z": 3.0, "Yaw": 0.0, "Pitch": 90.0, "Roll": 0.0}
+        {"key": "Rotate Axis", "X": 211.5, "Y": 2.0, "Z": 3.0, "Yaw": 0.0, "Pitch": 90.0, "Roll": 0.0}
     ]
     assert model["cad_parts"] == ["Body", "Rod"]
 

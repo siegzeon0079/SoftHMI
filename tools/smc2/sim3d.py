@@ -101,8 +101,13 @@ def _parse_model_data(raw: bytes) -> dict[str, Any] | None:
         if md is None:
             return None
 
+    dep_el = _find_child(md, "DependingData")
+    dep = dep_el if dep_el is not None else md
+    mech_el = _find_child(md, "MechanicalData")
+    mech = mech_el if mech_el is not None else md
+
     variables: list[dict[str, Any]] = []
-    var_list = _find_child(md, "VariableList")
+    var_list = _find_child(dep, "VariableList")
     if var_list is not None:
         for var_el in _find_children(var_list, "Variable"):
             vt_el = None
@@ -123,7 +128,7 @@ def _parse_model_data(raw: bytes) -> dict[str, Any] | None:
             )
 
     move_directions: list[dict[str, Any]] = []
-    move_el = _find_child(md, "MoveDirection")
+    move_el = _find_child(mech, "MoveDirection")
     if move_el is not None:
         for val_el in _find_children(move_el, "Value"):
             key = (
@@ -149,7 +154,7 @@ def _parse_model_data(raw: bytes) -> dict[str, Any] | None:
             )
 
     rotate_axes: list[dict[str, Any]] = []
-    rot_el = _find_child(md, "RotateAxis")
+    rot_el = _find_child(mech, "RotateAxis")
     if rot_el is not None:
         for ax_el in _find_children(rot_el, "Axis"):
             entry: dict[str, Any] = {
@@ -159,14 +164,16 @@ def _parse_model_data(raw: bytes) -> dict[str, Any] | None:
                     or ax_el.attrib.get("Key", "")
                 ).strip()
             }
+            val_el = _find_child(ax_el, "Value")
+            pose_src = val_el if val_el is not None else ax_el
             for field in _POSE_KEYS:
-                child = _find_child(ax_el, field)
+                child = _find_child(pose_src, field)
                 if child is not None:
                     entry[field] = _to_number_or_str(child.text)
             rotate_axes.append(entry)
 
     properties: dict[str, str] = {}
-    prop_list = _find_child(md, "PropertyList")
+    prop_list = _find_child(mech, "PropertyList")
     if prop_list is not None:
         for prop_el in _find_children(prop_list, "Property"):
             desc = _find_text(prop_el, "Description")
@@ -175,12 +182,12 @@ def _parse_model_data(raw: bytes) -> dict[str, Any] | None:
                 properties[desc] = val
 
     return {
-        "mecha_type": _find_text(md, "MechaType"),
-        "file_version": _find_text(md, "FileVersion"),
-        "local_position": _parse_pose_element(_find_child(md, "LocalPosition")),
-        "world_position": _parse_pose_element(_find_child(md, "WorldPosition")),
-        "tcp": _parse_pose_element(_find_child(md, "ToolCenterPoint")),
-        "has_multiple_hulls": _find_child(md, "IsUseMultipleHullsList") is not None,
+        "mecha_type": _find_text(mech, "MechaType"),
+        "file_version": _find_text(mech, "FileVersion"),
+        "local_position": _parse_pose_element(_find_child(dep, "LocalPosition")),
+        "world_position": _parse_pose_element(_find_child(dep, "WorldPosition")),
+        "tcp": _parse_pose_element(_find_child(dep, "ToolCenterPoint")),
+        "has_multiple_hulls": _find_child(dep, "IsUseMultipleHullsList") is not None,
         "variables": variables,
         "move_directions": move_directions,
         "rotate_axes": rotate_axes,
@@ -260,13 +267,18 @@ def inspect_sim3d(project: Project) -> dict[str, Any]:
             if _local_tag(ent) != "Entity":
                 continue
             ent_type = (ent.attrib.get("type") or "").strip()
+            ent_subtype = (ent.attrib.get("subtype") or "").strip()
             name = (ent.attrib.get("name") or "").strip()
             entity_id = (ent.attrib.get("id") or "").strip()
             comment = (ent.attrib.get("comment") or ent.attrib.get("Comment") or "").strip()
 
             if ent_type in ("PhrEquipmentObject", "PhrEquipmentObjectCad"):
+                is_cad_model = (
+                    ent_type == "PhrEquipmentObjectCad"
+                    or ent_subtype == "PhrEquipmentObjectCad"
+                )
                 model: dict[str, Any] = {
-                    "entity_type": ent_type,
+                    "entity_type": ent_subtype if is_cad_model else ent_type,
                     "name": name,
                     "entity_id": entity_id,
                     "comment": comment,
@@ -282,20 +294,24 @@ def inspect_sim3d(project: Project) -> dict[str, Any]:
                     "properties": {},
                     "cad_parts": _cad_parts_for_entity(entity_id, cad_filenames),
                 }
-                if ent_type == "PhrEquipmentObjectCad":
+                if is_cad_model or ent_type == "PhrEquipmentObject":
                     md_raw = _find_model_xml_bytes(entity_id, xml_entries)
                     if md_raw is not None:
                         parsed = _parse_model_data(md_raw)
                         if parsed is not None:
                             model.update(parsed)
                 models.append(model)
-            elif ent_type == "AppMgr3D/ShapeScript":
-                shape_scripts.append({"name": name, "entity_id": entity_id})
-            elif ent_type == "AppMgr3D/ShapeScriptSequence":
-                shape_script_sequences.append({"name": name, "entity_id": entity_id})
-            elif ent_type.startswith("AppMgr3D/"):
-                subtype = ent_type.split("/", 1)[1]
-                if subtype:
+            elif ent_type == "AppMgr3D" or ent_type.startswith("AppMgr3D/"):
+                subtype = (
+                    ent_subtype
+                    if ent_type == "AppMgr3D"
+                    else ent_type.split("/", 1)[1]
+                )
+                if subtype == "ShapeScript":
+                    shape_scripts.append({"name": name, "entity_id": entity_id})
+                elif subtype == "ShapeScriptSequence":
+                    shape_script_sequences.append({"name": name, "entity_id": entity_id})
+                elif subtype:
                     primitives.append({"type": subtype, "name": name, "entity_id": entity_id})
 
     has_sim3d = bool(
