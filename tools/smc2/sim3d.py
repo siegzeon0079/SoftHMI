@@ -1,0 +1,400 @@
+"""Read-only 3D simulation metadata inspector for Sysmac Studio ``.smc2`` archives.
+
+Pure Python (zero Qt) using only the Python standard library.  Inspects
+``.oem`` entity declarations, ``<ModelData>`` XML descriptors, and ``CAD/``
+archive member metadata (``ZipInfo.filename`` / ``ZipInfo.file_size``) without
+decoding or parsing ``.obj``, ``.mtl``, ``.extobj``, or ``.hulobj`` contents.
+"""
+
+from __future__ import annotations
+
+import re
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from typing import Any
+
+from .models import Project
+
+_DOCTYPE_OR_ENTITY_RE = re.compile(r"<!\s*(DOCTYPE|ENTITY)\b", re.IGNORECASE)
+_POSE_KEYS = ("X", "Y", "Z", "Yaw", "Pitch", "Roll")
+_VEC_KEYS = ("X", "Y", "Z")
+
+
+def _parse_xml_bytes(raw: bytes) -> ET.Element | None:
+    """Decode UTF-8 (with optional BOM) and parse XML safely; return ``None`` on error."""
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return None
+    if _DOCTYPE_OR_ENTITY_RE.search(text):
+        return None
+    try:
+        return ET.fromstring(text)
+    except ET.ParseError:
+        return None
+
+
+def _is_cad_entry(filename: str) -> bool:
+    norm = filename.replace("\\", "/")
+    norm_lower = norm.lower()
+    return norm_lower.startswith("cad/") or "/cad/" in norm_lower
+
+
+def _to_number_or_str(text: str | None) -> float | str:
+    val = (text or "").strip()
+    if not val:
+        return ""
+    try:
+        return float(val)
+    except ValueError:
+        return val
+
+
+def _parse_pose_element(elem: ET.Element | None) -> dict[str, float | str] | str | None:
+    if elem is None:
+        return None
+    children = list(elem)
+    if children:
+        out: dict[str, float | str] = {}
+        for child in children:
+            tag = child.tag.split("}")[-1]
+            out[tag] = _to_number_or_str(child.text)
+        return out
+    text = (elem.text or "").strip()
+    return text if text else None
+
+
+def _local_tag(elem: ET.Element) -> str:
+    return elem.tag.split("}")[-1]
+
+
+def _find_child(parent: ET.Element, tag_name: str) -> ET.Element | None:
+    for child in parent:
+        if _local_tag(child) == tag_name:
+            return child
+    return None
+
+
+def _find_children(parent: ET.Element, tag_name: str) -> list[ET.Element]:
+    return [child for child in parent if _local_tag(child) == tag_name]
+
+
+def _find_text(parent: ET.Element, tag_name: str) -> str:
+    child = _find_child(parent, tag_name)
+    if child is None or child.text is None:
+        return ""
+    return child.text.strip()
+
+
+def _parse_model_data(raw: bytes) -> dict[str, Any] | None:
+    root = _parse_xml_bytes(raw)
+    if root is None:
+        return None
+    if _local_tag(root) == "ModelData":
+        md = root
+    else:
+        md = None
+        for elem in root.iter():
+            if _local_tag(elem) == "ModelData":
+                md = elem
+                break
+        if md is None:
+            return None
+
+    variables: list[dict[str, Any]] = []
+    var_list = _find_child(md, "VariableList")
+    if var_list is not None:
+        for var_el in _find_children(var_list, "Variable"):
+            vt_el = None
+            for sub in var_el.iter():
+                if _local_tag(sub) == "ValueType":
+                    vt_el = sub
+                    break
+            value_type = (vt_el.text or "").strip() if vt_el is not None else ""
+            variables.append(
+                {
+                    "name": _find_text(var_el, "VariableName"),
+                    "value_type": value_type,
+                    "is_rotate": _find_text(var_el, "IsRotate").lower() == "true",
+                    "axis_tracking_id": _find_text(var_el, "AxisTrackingId"),
+                    "convert_coefficient": _find_text(var_el, "ConvertCoefficient"),
+                    "description": _find_text(var_el, "Description"),
+                }
+            )
+
+    move_directions: list[dict[str, Any]] = []
+    move_el = _find_child(md, "MoveDirection")
+    if move_el is not None:
+        for val_el in _find_children(move_el, "Value"):
+            key = (
+                _find_text(val_el, "Key")
+                or val_el.attrib.get("key", "")
+                or val_el.attrib.get("Key", "")
+            ).strip()
+            direction: list[float | str] = []
+            vec_source = val_el
+            if _find_child(val_el, "X") is None:
+                for sub in val_el:
+                    if _find_child(sub, "X") is not None:
+                        vec_source = sub
+                        break
+            for axis_key in _VEC_KEYS:
+                direction.append(_to_number_or_str(_find_text(vec_source, axis_key)))
+            move_directions.append(
+                {
+                    "key": key,
+                    "direction": direction,
+                    "arrow_type": _find_text(val_el, "SelectedArrowType"),
+                }
+            )
+
+    rotate_axes: list[dict[str, Any]] = []
+    rot_el = _find_child(md, "RotateAxis")
+    if rot_el is not None:
+        for ax_el in _find_children(rot_el, "Axis"):
+            entry: dict[str, Any] = {
+                "key": (
+                    _find_text(ax_el, "Key")
+                    or ax_el.attrib.get("key", "")
+                    or ax_el.attrib.get("Key", "")
+                ).strip()
+            }
+            for field in _POSE_KEYS:
+                child = _find_child(ax_el, field)
+                if child is not None:
+                    entry[field] = _to_number_or_str(child.text)
+            rotate_axes.append(entry)
+
+    properties: dict[str, str] = {}
+    prop_list = _find_child(md, "PropertyList")
+    if prop_list is not None:
+        for prop_el in _find_children(prop_list, "Property"):
+            desc = _find_text(prop_el, "Description")
+            val = _find_text(prop_el, "Value")
+            if desc and val:
+                properties[desc] = val
+
+    return {
+        "mecha_type": _find_text(md, "MechaType"),
+        "file_version": _find_text(md, "FileVersion"),
+        "local_position": _parse_pose_element(_find_child(md, "LocalPosition")),
+        "world_position": _parse_pose_element(_find_child(md, "WorldPosition")),
+        "tcp": _parse_pose_element(_find_child(md, "ToolCenterPoint")),
+        "has_multiple_hulls": _find_child(md, "IsUseMultipleHullsList") is not None,
+        "variables": variables,
+        "move_directions": move_directions,
+        "rotate_axes": rotate_axes,
+        "properties": properties,
+    }
+
+
+def _find_model_xml_bytes(
+    entity_id: str,
+    xml_entries: list[tuple[str, bytes]],
+) -> bytes | None:
+    target = entity_id.strip().lower()
+    if not target:
+        return None
+    suffix_stem_match: bytes | None = None
+    for norm_lower, raw in xml_entries:
+        stem = Path(norm_lower).stem
+        if stem == target:
+            return raw
+        if suffix_stem_match is None and stem.endswith(target):
+            suffix_stem_match = raw
+    return suffix_stem_match
+
+
+def _cad_parts_for_entity(entity_id: str, cad_filenames: list[str]) -> list[str]:
+    target = entity_id.strip().lower()
+    if not target:
+        return []
+    needle = f"/cad/{target}/"
+    parts: set[str] = set()
+    for norm in cad_filenames:
+        padded = f"/{norm}"
+        if needle in padded.lower() and norm.lower().endswith(".obj"):
+            parts.add(Path(norm).stem)
+    return sorted(parts)
+
+
+def inspect_sim3d(project: Project) -> dict[str, Any]:
+    """Inspect 3D simulation metadata in a ``Project`` without reading CAD payloads."""
+    cad_filenames: list[str] = []
+    cad_uncompressed_bytes = 0
+    has_hulobj = False
+
+    for info in project.infos:
+        if info.is_dir():
+            continue
+        norm = info.filename.replace("\\", "/")
+        if _is_cad_entry(norm):
+            cad_filenames.append(norm)
+            cad_uncompressed_bytes += int(info.file_size)
+            if norm.lower().endswith(".hulobj"):
+                has_hulobj = True
+
+    cad_entry_count = len(cad_filenames)
+
+    xml_entries: list[tuple[str, bytes]] = []
+    oem_entries: list[bytes] = []
+    for name, raw in project._iter_entries():
+        norm_lower = name.replace("\\", "/").lower()
+        if _is_cad_entry(norm_lower):
+            continue
+        if norm_lower.endswith(".oem"):
+            oem_entries.append(raw)
+        elif norm_lower.endswith(".xml"):
+            xml_entries.append((norm_lower, raw))
+
+    models: list[dict[str, Any]] = []
+    primitives: list[dict[str, str]] = []
+    shape_scripts: list[dict[str, str]] = []
+    shape_script_sequences: list[dict[str, str]] = []
+
+    for oem_raw in oem_entries:
+        root = _parse_xml_bytes(oem_raw)
+        if root is None:
+            continue
+        for ent in root.iter():
+            if _local_tag(ent) != "Entity":
+                continue
+            ent_type = (ent.attrib.get("type") or "").strip()
+            name = (ent.attrib.get("name") or "").strip()
+            entity_id = (ent.attrib.get("id") or "").strip()
+            comment = (ent.attrib.get("comment") or ent.attrib.get("Comment") or "").strip()
+
+            if ent_type in ("PhrEquipmentObject", "PhrEquipmentObjectCad"):
+                model: dict[str, Any] = {
+                    "entity_type": ent_type,
+                    "name": name,
+                    "entity_id": entity_id,
+                    "comment": comment,
+                    "mecha_type": "",
+                    "file_version": "",
+                    "local_position": None,
+                    "world_position": None,
+                    "tcp": None,
+                    "has_multiple_hulls": False,
+                    "variables": [],
+                    "move_directions": [],
+                    "rotate_axes": [],
+                    "properties": {},
+                    "cad_parts": _cad_parts_for_entity(entity_id, cad_filenames),
+                }
+                if ent_type == "PhrEquipmentObjectCad":
+                    md_raw = _find_model_xml_bytes(entity_id, xml_entries)
+                    if md_raw is not None:
+                        parsed = _parse_model_data(md_raw)
+                        if parsed is not None:
+                            model.update(parsed)
+                models.append(model)
+            elif ent_type == "AppMgr3D/ShapeScript":
+                shape_scripts.append({"name": name, "entity_id": entity_id})
+            elif ent_type == "AppMgr3D/ShapeScriptSequence":
+                shape_script_sequences.append({"name": name, "entity_id": entity_id})
+            elif ent_type.startswith("AppMgr3D/"):
+                subtype = ent_type.split("/", 1)[1]
+                if subtype:
+                    primitives.append({"type": subtype, "name": name, "entity_id": entity_id})
+
+    has_sim3d = bool(
+        models
+        or primitives
+        or shape_scripts
+        or shape_script_sequences
+        or cad_entry_count > 0
+    )
+
+    return {
+        "project": project.path.name,
+        "has_sim3d": has_sim3d,
+        "cad_entry_count": cad_entry_count,
+        "cad_uncompressed_bytes": cad_uncompressed_bytes,
+        "has_hulobj": has_hulobj,
+        "models": models,
+        "primitives": primitives,
+        "shape_scripts": shape_scripts,
+        "shape_script_sequences": shape_script_sequences,
+    }
+
+
+def _format_size_mb(size_bytes: int) -> str:
+    return f"{size_bytes / (1024 * 1024):.1f} MB"
+
+
+def format_sim3d_report(summary: dict[str, Any]) -> str:
+    """Format an ``inspect_sim3d`` summary dict into a readable text report."""
+    if not summary.get("has_sim3d"):
+        return "No embedded 3D simulation data found."
+
+    lines: list[str] = [
+        f"3D Simulation Metadata: {summary['project']}",
+        (
+            f"  CAD entries: {summary['cad_entry_count']} "
+            f"({_format_size_mb(summary['cad_uncompressed_bytes'])} uncompressed)"
+            + (" [has .hulobj]" if summary.get("has_hulobj") else "")
+        ),
+    ]
+
+    models = summary.get("models") or []
+    lines.append(f"  Models ({len(models)}):")
+    for m in models:
+        label = m.get("name") or m.get("entity_id") or "<unnamed>"
+        mecha = m.get("mecha_type") or ""
+        header = f"    - {label} ({m['entity_type']}"
+        if mecha:
+            header += f", MechaType={mecha}"
+        if m.get("file_version"):
+            header += f", v{m['file_version']}"
+        header += ")"
+        lines.append(header)
+        if m.get("comment"):
+            lines.append(f"      Comment: {m['comment']}")
+        cad_parts = m.get("cad_parts") or []
+        if cad_parts:
+            lines.append(f"      CAD parts ({len(cad_parts)}): {', '.join(cad_parts)}")
+        variables = m.get("variables") or []
+        if variables:
+            lines.append(f"      Variables ({len(variables)}):")
+            for v in variables:
+                vtype = v.get("value_type") or "?"
+                extra: list[str] = []
+                if v.get("is_rotate"):
+                    extra.append("rotate")
+                if v.get("convert_coefficient"):
+                    extra.append(f"scale={v['convert_coefficient']}")
+                if v.get("axis_tracking_id"):
+                    extra.append(f"axis_id={v['axis_tracking_id']}")
+                extra_str = f" [{', '.join(extra)}]" if extra else ""
+                lines.append(f"        * {v['name']}: {vtype}{extra_str}")
+        if m.get("move_directions"):
+            lines.append(f"      Move directions: {len(m['move_directions'])}")
+        if m.get("rotate_axes"):
+            lines.append(f"      Rotate axes: {len(m['rotate_axes'])}")
+        if m.get("has_multiple_hulls"):
+            lines.append("      Multiple hulls: yes")
+        props = m.get("properties") or {}
+        if props:
+            prop_str = ", ".join(f"{k}={v}" for k, v in props.items())
+            lines.append(f"      Properties: {prop_str}")
+
+    primitives = summary.get("primitives") or []
+    if primitives:
+        lines.append(f"  Primitives ({len(primitives)}):")
+        for p in primitives:
+            lines.append(f"    - {p['type']}: {p.get('name') or p.get('entity_id')}")
+
+    scripts = summary.get("shape_scripts") or []
+    if scripts:
+        lines.append(f"  ShapeScripts ({len(scripts)}):")
+        for s in scripts:
+            lines.append(f"    - {s.get('name') or s.get('entity_id')}")
+
+    sequences = summary.get("shape_script_sequences") or []
+    if sequences:
+        lines.append(f"  ShapeScriptSequences ({len(sequences)}):")
+        for s in sequences:
+            lines.append(f"    - {s.get('name') or s.get('entity_id')}")
+
+    return "\n".join(lines)
