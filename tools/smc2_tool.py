@@ -411,6 +411,75 @@ class Project:
             f"POU variable table for '{pou_name}' not found. Available: {', '.join(available)}."
         )
 
+    def project_metadata(self) -> dict[str, Any]:
+        """Return controller model/version and unique variable-table/Ladder formats."""
+        all_entries = self._iter_entries()
+        xml_by_stem = {
+            name.rsplit("/", 1)[-1].rsplit(".", 1)[0].lower(): raw
+            for name, raw in all_entries
+            if name.lower().endswith(".xml")
+        }
+        controller = ""
+        version = ""
+        for name, raw in all_entries:
+            if not name.lower().endswith(".oem"):
+                continue
+            try:
+                root = _safe_xml_fromstring(raw)
+            except ET.ParseError:
+                continue
+            for el in root.iter():
+                if el.attrib.get("type") != "Device":
+                    continue
+                did = (el.attrib.get("id") or "").strip().lower()
+                d_raw = xml_by_stem.get(did)
+                if not d_raw:
+                    continue
+                try:
+                    d_root = _safe_xml_fromstring(d_raw)
+                except ET.ParseError:
+                    continue
+                model = (d_root.findtext("ModelName") or "").strip()
+                detail = (d_root.findtext("ModelDetail") or "").strip()
+                if not model:
+                    continue
+                controller = f"{model}-{detail}" if detail else model
+                maj = (d_root.findtext("MajorVersion") or "").strip()
+                min_v = (d_root.findtext("MinorVersion") or "").strip()
+                rev = (d_root.findtext("Revision") or "").strip()
+                if maj:
+                    version = f"v{maj}.{min_v or '0'}.{rev or '0'}"
+                break
+            if controller:
+                break
+
+        var_formats: list[str] = []
+        for t in self.tables():
+            vfmt = "SLWD" if t.is_slwd else "XML"
+            if vfmt not in var_formats:
+                var_formats.append(vfmt)
+
+        entry_map = dict(all_entries)
+        ld_formats: list[str] = []
+        for pou in self.pous():
+            for ep, sub, _bname in pou.body_entries:
+                if sub != "Ladder" or not ep:
+                    continue
+                l_raw = entry_map.get(ep)
+                if not l_raw:
+                    continue
+                head = l_raw.decode("utf-8-sig", errors="ignore").lstrip()
+                lfmt = "NDJSON" if head.startswith("{") else "XML"
+                if lfmt not in ld_formats:
+                    ld_formats.append(lfmt)
+
+        return {
+            "controller": controller,
+            "version": version,
+            "var_formats": var_formats,
+            "ladder_formats": ld_formats,
+        }
+
     def pous(self) -> list[PouInfo]:
         """Return structured Program POU metadata resolved from ``.oem``."""
         all_entries = self._iter_entries()
@@ -3799,6 +3868,17 @@ def audit_project(
 def _cmd_info(args: argparse.Namespace) -> int:
     proj = Project(Path(args.project))
     print(f"{proj.path.name}: {len(proj.infos)} entries")
+    meta = proj.project_metadata()
+    summary_parts: list[str] = []
+    if meta["controller"]:
+        ctrl_str = f"{meta['controller']} {meta['version']}".strip()
+        summary_parts.append(f"Controller: {ctrl_str}")
+    if meta["var_formats"]:
+        summary_parts.append(f"Vars: {'/'.join(meta['var_formats'])}")
+    if meta["ladder_formats"]:
+        summary_parts.append(f"Ladder: {'/'.join(meta['ladder_formats'])}")
+    if summary_parts:
+        print(f"  {' | '.join(summary_parts)}")
     for t in proj.tables():
         user = [v for v in t.vars if not v.is_system]
         kind = "GLOBAL" if t.is_global else "POU-LOCAL"
@@ -5817,7 +5897,7 @@ def op_export_ld(
     stripped = txt.lstrip()
 
     rungs_out: list[dict[str, Any]] = []
-    if stripped.startswith(('{"CMT"', '{"CLs"')):
+    if stripped.startswith("{"):
         fmt = "ndjson"
         for idx, r in enumerate(NdjsonLadderBuilder.parse_ndjson(txt)):
             contacts = []
@@ -5826,9 +5906,18 @@ def op_export_ld(
             functions = []
             for cl in r.get("CLs", []):
                 t = cl.get("T")
+                native_type = cl.get("__type")
                 if t == "C":
                     contacts.append(
                         {"var": cl.get("V", ""), "nc": bool(cl.get("NC")), "pos_edge": bool(cl.get("PE"))}
+                    )
+                elif native_type == "LD":
+                    contacts.append(
+                        {
+                            "var": cl.get("Var", ""),
+                            "nc": bool(cl.get("Not") or cl.get("Neg")),
+                            "pos_edge": bool(cl.get("Up")),
+                        }
                     )
                 elif t == "O":
                     coils.append(
@@ -5839,22 +5928,41 @@ def op_export_ld(
                             "negated": bool(cl.get("N")),
                         }
                     )
-                elif t == "FB":
-                    fbs.append(
+                elif native_type == "ST":
+                    coils.append(
                         {
-                            "definition": cl.get("D", ""),
-                            "instance": cl.get("I", ""),
-                            "inputs": cl.get("IN", []),
-                            "outputs": cl.get("OUT", []),
+                            "var": cl.get("Var", ""),
+                            "set": bool(cl.get("Set") or cl.get("S")),
+                            "reset": bool(cl.get("Rst") or cl.get("Reset") or cl.get("R")),
+                            "negated": bool(cl.get("Not") or cl.get("Neg")),
                         }
                     )
-                elif t == "FN":
+                elif t == "FB" or native_type == "FB":
+                    if native_type == "FB":
+                        fbs.append(
+                            {
+                                "definition": cl.get("Name", "") or cl.get("D", ""),
+                                "instance": cl.get("Var", "") or cl.get("I", ""),
+                                "inputs": cl.get("In", []),
+                                "outputs": cl.get("Out", []),
+                            }
+                        )
+                    else:
+                        fbs.append(
+                            {
+                                "definition": cl.get("D", ""),
+                                "instance": cl.get("I", ""),
+                                "inputs": cl.get("IN", []),
+                                "outputs": cl.get("OUT", []),
+                            }
+                        )
+                elif t == "FN" or native_type in ("FUN", "FN"):
                     functions.append(
                         {
-                            "name": cl.get("D", ""),
+                            "name": cl.get("Name", "") or cl.get("D", ""),
                             "data_type": cl.get("DT", ""),
-                            "in": cl.get("IN", ""),
-                            "out": cl.get("OUT", ""),
+                            "in": cl.get("In", cl.get("IN", "")),
+                            "out": cl.get("Out", cl.get("OUT", "")),
                         }
                     )
             rungs_out.append(

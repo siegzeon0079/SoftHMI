@@ -397,3 +397,103 @@ def test_cli_export_code_mixed_project(tmp_path: Path):
 
     st_txt = (out_dir / "HMI_Interface.txt").read_text(encoding="utf-8")
     assert len(st_txt.strip()) > 100
+
+
+def test_sysmac_native_ndjson_types_and_per_row_vls():
+    """Verify real Sysmac v1.40-v1.60 NDJSON (__type LD/ST/FB/FUN + per-row VLs)."""
+    rungs_raw = [
+        {
+            "CMT": "Native FB fan-out",
+            "CLs": [
+                {"__type": "LD", "Up": True, "Var": "Position2"},
+                {
+                    "__type": "FB",
+                    "Name": "MC_MoveAbsolute",
+                    "Var": "mv_X",
+                    "X": 1,
+                    "In": [
+                        {"__type": "PRM", "Arg": "Axis", "Var": "MC_AxisX"},
+                        {"__type": "PF", "Arg": "Execute"},
+                    ],
+                    "Out": [
+                        {"__type": "PRM", "Arg": "Axis", "Var": "MC_AxisX"},
+                        {"__type": "PF", "Arg": "Done"},
+                    ],
+                },
+                {
+                    "__type": "FB",
+                    "Name": "MC_MoveAbsolute",
+                    "Var": "mv_Y",
+                    "X": 1,
+                    "Y": 1,
+                    "In": [{"__type": "PF", "Arg": "Execute"}],
+                    "Out": [{"__type": "PF", "Arg": "Done"}],
+                },
+                {
+                    "__type": "FB",
+                    "Name": "MC_MoveAbsolute",
+                    "Var": "mv_Z",
+                    "X": 1,
+                    "Y": 2,
+                    "In": [{"__type": "PF", "Arg": "Execute"}],
+                    "Out": [{"__type": "PF", "Arg": "Done"}],
+                },
+                {
+                    "__type": "FB",
+                    "Name": "MC_MoveAbsolute",
+                    "Var": "mv_R",
+                    "X": 1,
+                    "Y": 3,
+                    "In": [{"__type": "PF", "Arg": "Execute"}],
+                    "Out": [{"__type": "PF", "Arg": "Done"}],
+                },
+                {"__type": "ST", "Set": True, "Var": "DoneFlag", "X": 2},
+            ],
+            "VLs": [
+                {"Ix": 63, "X": 1},
+                {"Ix": 63, "X": 1, "Y": 1},
+                {"Ix": 63, "X": 1, "Y": 2},
+            ],
+        },
+        {
+            "CLs": [
+                {"__type": "LD", "Not": True, "Var": "Inhibit"},
+                {
+                    "__type": "FUN",
+                    "Name": "MOVE",
+                    "X": 1,
+                    "In": [
+                        {"__type": "PF", "Arg": "EN"},
+                        {"__type": "PRM", "Arg": "In", "Var": "SrcVal"},
+                    ],
+                    "Out": [
+                        {"__type": "PF", "Arg": "ENO"},
+                        {"__type": "PRM", "Arg": "Out", "Var": "DstVal"},
+                    ],
+                },
+            ],
+            "VLs": [],
+        },
+    ]
+    ndjson_text = "\n".join(json.dumps(r) for r in rungs_raw) + "\n"
+    fmt, rungs = smc2_svg.parse_ladder_rungs(ndjson_text)
+    assert fmt == "ndjson"
+    assert len(rungs) == 2
+    assert rungs[0].v_buses == [smc2_svg.VerticalBus(col_boundary=1, row_top=0, row_bottom=3)]
+    assert all(n.kind != "unknown" for r in rungs for n in r.nodes)
+    ld_node = rungs[0].nodes[0]
+    assert ld_node.kind == "contact" and ld_node.pos_edge and ld_node.label == "Position2"
+    st_node = next(n for n in rungs[0].nodes if n.kind == "coil")
+    assert st_node.set_coil and st_node.label == "DoneFlag"
+    fn_node = next(n for n in rungs[1].nodes if n.kind == "fn")
+    assert fn_node.definition == "MOVE"
+    assert any(p.pin_name == "In" and p.var_name == "SrcVal" for p in fn_node.in_pins)
+
+    svg = smc2_svg.render_ladder_svg(ndjson_text, pou_name="NativeLD", section_name="Section0")
+    ET.fromstring(svg.encode("utf-8"))
+    assert "class=\"unk-box\"" not in svg
+    assert "MC_MoveAbsolute" in svg
+    assert "MC_AxisX" in svg
+    assert "Position2" in svg
+    assert "DoneFlag" in svg
+    assert "SrcVal" in svg and "DstVal" in svg

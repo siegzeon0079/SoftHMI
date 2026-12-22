@@ -473,6 +473,26 @@ def _extract_xml_rung(rung_el: ET.Element, idx: int) -> RungModel:
 # ---------------------------------------------------------------------------
 
 
+def _parse_sysmac_ndjson_pins(raw_pins: Any, *, is_input: bool) -> list[PinWire]:
+    """Parse Sysmac v1.40–v1.60 NDJSON ``In``/``Out`` pin lists (``PF``/``PRM``)."""
+    pins: list[PinWire] = []
+    if not isinstance(raw_pins, list):
+        return pins
+    for pin in raw_pins:
+        if not isinstance(pin, dict):
+            continue
+        ptype = str(pin.get("__type", "") or "")
+        arg = str(pin.get("Arg", pin.get("name", "")) or "")
+        var = str(pin.get("Var", pin.get("var", "")) or "")
+        if ptype == "PF":
+            pins.append(PinWire(pin_name=arg, is_power=True, is_input=is_input))
+        elif ptype == "PRM":
+            pins.append(PinWire(pin_name=arg, var_name=var, is_power=False, is_input=is_input))
+        else:
+            pins.append(PinWire(pin_name=arg, var_name=var, is_power=False, is_input=is_input))
+    return pins
+
+
 def _extract_ndjson_rung(raw_rung: dict[str, Any], idx: int) -> RungModel:
     comment = str(raw_rung.get("CMT", "") or "").strip()
     cls = raw_rung.get("CLs", []) or []
@@ -482,9 +502,10 @@ def _extract_ndjson_rung(raw_rung: dict[str, Any], idx: int) -> RungModel:
     pos_map: dict[tuple[int, int], LadderNode] = {}
 
     for ci, cl in enumerate(cls):
-        t = str(cl.get("T", ""))
-        x = int(cl.get("X", 0))
-        y = int(cl.get("Y", 0))
+        t = str(cl.get("T", "") or "")
+        native_type = str(cl.get("__type", "") or "")
+        x = int(cl.get("X", 0) or 0)
+        y = int(cl.get("Y", 0) or 0)
         nid = f"nd_{idx}_{ci}"
 
         if t == "C":
@@ -495,6 +516,17 @@ def _extract_ndjson_rung(raw_rung: dict[str, Any], idx: int) -> RungModel:
                 nc=bool(cl.get("NC")),
                 pos_edge=bool(cl.get("PE")),
                 neg_edge=bool(cl.get("NE")),
+                col=x,
+                row=y,
+            )
+        elif native_type == "LD":
+            node = LadderNode(
+                node_id=nid,
+                kind="contact",
+                label=str(cl.get("Var", "")),
+                nc=bool(cl.get("Not") or cl.get("Neg")),
+                pos_edge=bool(cl.get("Up")),
+                neg_edge=bool(cl.get("Down") or cl.get("Dn")),
                 col=x,
                 row=y,
             )
@@ -509,58 +541,96 @@ def _extract_ndjson_rung(raw_rung: dict[str, Any], idx: int) -> RungModel:
                 col=x,
                 row=y,
             )
-        elif t == "FB":
-            ipp = str(cl.get("IPP", "Enable") or "Enable")
-            opp = str(cl.get("OPP", "Done") or "Done")
-            in_pins = [PinWire(pin_name=ipp, is_power=True, is_input=True)]
-            for pin in cl.get("IN", []) or []:
-                if isinstance(pin, (list, tuple)) and len(pin) >= 3:
-                    in_pins.append(PinWire(pin_name=str(pin[0]), var_name=str(pin[2]), is_input=True))
-                elif isinstance(pin, dict):
-                    in_pins.append(
-                        PinWire(pin_name=str(pin.get("name", "")), var_name=str(pin.get("var", "")), is_input=True)
-                    )
-            out_pins = [PinWire(pin_name=opp, is_power=True, is_input=False)]
-            for pin in cl.get("OUT", []) or []:
-                if isinstance(pin, (list, tuple)) and len(pin) >= 3:
-                    out_pins.append(PinWire(pin_name=str(pin[0]), var_name=str(pin[2]), is_input=False))
-                elif isinstance(pin, dict):
-                    out_pins.append(
-                        PinWire(pin_name=str(pin.get("name", "")), var_name=str(pin.get("var", "")), is_input=False)
-                    )
+        elif native_type == "ST":
             node = LadderNode(
                 node_id=nid,
-                kind="fb",
-                label=str(cl.get("I", "")),
-                definition=str(cl.get("D", "")),
-                in_pins=in_pins,
-                out_pins=out_pins,
+                kind="coil",
+                label=str(cl.get("Var", "")),
+                set_coil=bool(cl.get("Set") or cl.get("S")),
+                reset_coil=bool(cl.get("Rst") or cl.get("Reset") or cl.get("R")),
+                negated_coil=bool(cl.get("Not") or cl.get("Neg")),
                 col=x,
                 row=y,
             )
-        elif t == "FN":
-            in_pins = [PinWire(pin_name="EN", is_power=True, is_input=True)]
-            if cl.get("IN"):
-                in_pins.append(PinWire(pin_name="In", var_name=str(cl.get("IN")), is_input=True))
-            out_pins = [PinWire(pin_name="ENO", is_power=True, is_input=False)]
-            if cl.get("OUT"):
-                out_pins.append(PinWire(pin_name="Out", var_name=str(cl.get("OUT")), is_input=False))
+        elif t == "FB" or native_type == "FB":
+            if native_type == "FB":
+                in_pins = _parse_sysmac_ndjson_pins(cl.get("In"), is_input=True)
+                out_pins = _parse_sysmac_ndjson_pins(cl.get("Out"), is_input=False)
+                if not any(p.is_power for p in in_pins):
+                    in_pins.insert(0, PinWire(pin_name="Enable", is_power=True, is_input=True))
+                if not any(p.is_power for p in out_pins):
+                    out_pins.insert(0, PinWire(pin_name="Done", is_power=True, is_input=False))
+                node = LadderNode(
+                    node_id=nid,
+                    kind="fb",
+                    label=str(cl.get("Var", "") or cl.get("I", "")),
+                    definition=str(cl.get("Name", "") or cl.get("D", "")),
+                    in_pins=in_pins,
+                    out_pins=out_pins,
+                    col=x,
+                    row=y,
+                )
+            else:
+                ipp = str(cl.get("IPP", "Enable") or "Enable")
+                opp = str(cl.get("OPP", "Done") or "Done")
+                in_pins = [PinWire(pin_name=ipp, is_power=True, is_input=True)]
+                for pin in cl.get("IN", []) or []:
+                    if isinstance(pin, (list, tuple)) and len(pin) >= 3:
+                        in_pins.append(PinWire(pin_name=str(pin[0]), var_name=str(pin[2]), is_input=True))
+                    elif isinstance(pin, dict):
+                        in_pins.append(
+                            PinWire(pin_name=str(pin.get("name", "")), var_name=str(pin.get("var", "")), is_input=True)
+                        )
+                out_pins = [PinWire(pin_name=opp, is_power=True, is_input=False)]
+                for pin in cl.get("OUT", []) or []:
+                    if isinstance(pin, (list, tuple)) and len(pin) >= 3:
+                        out_pins.append(PinWire(pin_name=str(pin[0]), var_name=str(pin[2]), is_input=False))
+                    elif isinstance(pin, dict):
+                        out_pins.append(
+                            PinWire(pin_name=str(pin.get("name", "")), var_name=str(pin.get("var", "")), is_input=False)
+                        )
+                node = LadderNode(
+                    node_id=nid,
+                    kind="fb",
+                    label=str(cl.get("I", "")),
+                    definition=str(cl.get("D", "")),
+                    in_pins=in_pins,
+                    out_pins=out_pins,
+                    col=x,
+                    row=y,
+                )
+        elif t == "FN" or native_type in ("FUN", "FN"):
+            if native_type in ("FUN", "FN") and (cl.get("In") is not None or cl.get("Out") is not None):
+                in_pins = _parse_sysmac_ndjson_pins(cl.get("In"), is_input=True)
+                out_pins = _parse_sysmac_ndjson_pins(cl.get("Out"), is_input=False)
+                if not any(p.is_power for p in in_pins):
+                    in_pins.insert(0, PinWire(pin_name="EN", is_power=True, is_input=True))
+                if not any(p.is_power for p in out_pins):
+                    out_pins.insert(0, PinWire(pin_name="ENO", is_power=True, is_input=False))
+            else:
+                in_pins = [PinWire(pin_name="EN", is_power=True, is_input=True)]
+                if cl.get("IN"):
+                    in_pins.append(PinWire(pin_name="In", var_name=str(cl.get("IN")), is_input=True))
+                out_pins = [PinWire(pin_name="ENO", is_power=True, is_input=False)]
+                if cl.get("OUT"):
+                    out_pins.append(PinWire(pin_name="Out", var_name=str(cl.get("OUT")), is_input=False))
             node = LadderNode(
                 node_id=nid,
                 kind="fn",
                 label="",
-                definition=str(cl.get("D", "FN")),
+                definition=str(cl.get("Name", "") or cl.get("D", "FN")),
                 in_pins=in_pins,
                 out_pins=out_pins,
                 col=x,
                 row=y,
             )
         else:
+            disp_type = native_type or t or "Cell"
             node = LadderNode(
                 node_id=nid,
                 kind="unknown",
-                label=str(cl.get("V", "") or cl.get("D", "") or t),
-                definition=t or "Cell",
+                label=str(cl.get("Var", "") or cl.get("V", "") or cl.get("Name", "") or cl.get("D", "") or disp_type),
+                definition=disp_type,
                 col=x,
                 row=y,
             )
@@ -568,12 +638,31 @@ def _extract_ndjson_rung(raw_rung: dict[str, Any], idx: int) -> RungModel:
         pos_map[(x, y)] = node
 
     v_buses: list[VerticalBus] = []
+    # Group native Sysmac per-row VL segments (Ix + X + optional Y, connecting row Y to Y+1)
+    native_vl_rows: dict[int, list[int]] = {}
     for vl in vls:
-        vx = int(vl.get("X", 0))
-        y1 = int(vl.get("Y1", vl.get("Y", 0)))
-        y2 = int(vl.get("Y2", y1 + int(vl.get("H", 1)) - 1))
-        if y2 > y1:
-            v_buses.append(VerticalBus(col_boundary=vx, row_top=y1, row_bottom=y2))
+        vx = int(vl.get("X", 0) or 0)
+        if "Y1" in vl or "Y2" in vl or "H" in vl:
+            y1 = int(vl.get("Y1", vl.get("Y", 0)) or 0)
+            y2 = int(vl.get("Y2", y1 + int(vl.get("H", 1)) - 1))
+            if y2 > y1:
+                v_buses.append(VerticalBus(col_boundary=vx, row_top=y1, row_bottom=y2))
+        else:
+            vy = int(vl.get("Y", 0) or 0)
+            native_vl_rows.setdefault(vx, []).append(vy)
+
+    for vx, ys in sorted(native_vl_rows.items()):
+        sorted_ys = sorted(set(ys))
+        run_start = sorted_ys[0]
+        run_end = sorted_ys[0]
+        for y in sorted_ys[1:]:
+            if y == run_end + 1:
+                run_end = y
+            else:
+                v_buses.append(VerticalBus(col_boundary=vx, row_top=run_start, row_bottom=run_end + 1))
+                run_start = y
+                run_end = y
+        v_buses.append(VerticalBus(col_boundary=vx, row_top=run_start, row_bottom=run_end + 1))
 
     # Build horizontal adjacency edges on each row
     num_cols = max((n.col + 1 for n in nodes), default=1)

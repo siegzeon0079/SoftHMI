@@ -38,6 +38,21 @@ Heading levels: `##` major sections → `###` epics/branches → `####` individu
 
 ## Open software work
 
+### `fix/smc2-ndjson-svg` (`S7i`)
+
+#### S7i — Real Sysmac NDJSON Parsing (`smc2_svg.py` / `export-ld`) & Project Metadata in `smc2_tool.py info`
+
+- **Scope:** Allowed edits: `tools/smc2_svg.py`, `tools/smc2_tool.py`, `tests/test_smc2_svg.py`, `tests/test_smc2_tool.py`, `docs/SMC2_TOOL.md`, `CHANGELOG.md`. Read-only: `src/`, `src_usb/`, `SMC2 samples/`, `sysmac_plc/`, `scripts/`. Do NOT add or commit any 3D-simulation `.smc2` archive into the repo (use synthetic fixture-free unit tests in `tests/`).
+- [x] **S7i.1 — Sync `main` & branch:** Run `git checkout main && git pull --ff-only origin main && git checkout -B fix/smc2-ndjson-svg` (confirm `HEAD` at `fd89592`).
+- [x] **S7i.2 — Support real Sysmac v1.40–v1.60 NDJSON in `tools/smc2_svg.py` (`_extract_ndjson_rung`):** Keep synthetic `"T": "C"|"O"|"FB"|"FN"` intact; add native `"__type"` support (`LD` → `contact`, `ST` → `coil`, `FB` → `fb` with `PF`/`PRM` pins, `FUN`/`FN` → `fn`); fix `VLs` vertical bus parsing for per-row segments (`{"Ix": ..., "X": vx, "Y": vy}` defaulting `Y` to `0`, merged into `VerticalBus(col_boundary=vx, row_top=run_start, row_bottom=run_end + 1)`) while preserving legacy `Y1`/`Y2`/`H`.
+- [x] **S7i.3 — Update `op_export_ld` (`--format text`) & `smc2_tool.py info` in `tools/smc2_tool.py`:** Handle real Sysmac NDJSON `"__type"` cells (`LD`, `ST`, `FB`, `FUN`) alongside synthetic `"T"` cells in `op_export_ld`; add `Project.project_metadata()` reading controller `<ModelName>`, `<ModelDetail>`, `<MajorVersion>`, `<MinorVersion>`, `<Revision>` from `.oem` `<Entity type="Device">` plus unique var-table (`XML`/`SLWD`) and Ladder (`XML`/`NDJSON`) formats; print summary line below entry count in `smc2_tool.py info`.
+- [x] **S7i.4 — Add fixture-free unit tests:** Add tests in `tests/test_smc2_svg.py` (real `__type` NDJSON + per-row `VLs` fan-out, zero `unk-box`, `VerticalBus(col_boundary=1, row_top=0, row_bottom=3)`, SVG/`QSvgRenderer`) and `tests/test_smc2_tool.py` (`op_export_ld --format text` on `__type` NDJSON and `info` controller/format summary).
+- [x] **S7i.5 — Update docs (`docs/SMC2_TOOL.md`, `CHANGELOG.md`):** Document the `info` controller/format summary line and real Sysmac NDJSON (`__type` + per-row `VLs`) support.
+- [x] **S7i.6 — Lint & test (`60 s` timeout each):** Run `.venv\Scripts\ruff.exe check tools/smc2_svg.py tools/smc2_tool.py tests/test_smc2_svg.py tests/test_smc2_tool.py` (0 errors) and `$env:QT_QPA_PLATFORM='offscreen'; .venv\Scripts\pytest.exe -q tests/test_smc2_svg.py tests/test_smc2_tool.py tests/test_docs_links.py` (0 failures). *(`55 passed, 1 skipped in 52.13s`.)*
+- [x] **S7i.7 — Commit & push:** Audit `git status --short` / `git diff --stat`, commit with `fix(smc2): parse Sysmac NDJSON __type/VLs in SVG/export-ld and show project format in info`, and push `fix/smc2-ndjson-svg`.
+
+**S7i acceptance:** Real Sysmac NDJSON (`__type` `LD`/`ST`/`FB`/`FUN` + per-row `VLs`) renders with zero `unk-box` fallbacks, `smc2_tool.py info` reports controller model/version + var/ladder formats, `ruff` and `pytest` pass, and the branch is pushed.
+
 ### Remediation follow-ups (remaining)
 
 - [ ] **T0 follow-up (non-blocking):** No periodic background `io` SDO poll feeds the `60FDh` cache, so live `sto_active` from `60FDh` only updates when a Drive I/O read is requested; revisit with the Gate C soak, and keep `HMI_Sts_EStop` as the primary live STO indicator until then.
