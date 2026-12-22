@@ -108,6 +108,8 @@ See [tools/README.md](tools/README.md) for the full command reference. `.smc2` p
 .venv\Scripts\python.exe tools\smc2_tool.py list   project.smc2 --scope local
 .venv\Scripts\python.exe tools\smc2_tool.py sync   project.smc2 --tsv sysmac_plc\TestLadder_GlobalVariables.tsv -o project_synced.smc2
 .venv\Scripts\python.exe tools\smc2_tool.py build-ladder baseline.smc2 --template 3wire-servo -o project_ladder.smc2
+.venv\Scripts\python.exe tools\smc2_tool.py export-ld project.smc2 Program0 --format svg -o Program0.svg
+.venv\Scripts\python.exe tools\smc2_tool.py export-code project.smc2 -o exported_code --st-ext .st
 .venv\Scripts\python.exe tools\smc2_tool.py verify project.smc2 project_synced.smc2
 .venv\Scripts\python.exe tools\smc2_tool.py audit  project_synced.smc2
 .venv\Scripts\python.exe tools\smc2_tool.py gen-multiaxis --axes 3 -o sysmac_plc\MultiAxis_3Axes_GlobalVariables.tsv
@@ -116,7 +118,7 @@ See [tools/README.md](tools/README.md) for the full command reference. `.smc2` p
 .venv\Scripts\python.exe tools\usb_direct_tool.py driver-check
 ```
 
-`sync` publishes TSV variables as globals (`Publish Only`); `add-var`, `remove-var`, `publish`, and `unpublish` manage individual variables; `list-pous`, `export-st`, and `sync-st` inspect and update existing ST POU bodies; and `build-ladder` replaces a Ladder section (it does not create brand-new ST POUs or task assignments). Add `--dry-run` to supported preview operations. Always retain the original and open generated archives in Sysmac Studio for inspection and `F7`; offline archive checks are not a controller build. For details, see [`docs/SMC2_TOOL.md`](docs/SMC2_TOOL.md), [the ST guide](docs/SMC2_ST_AGENT_GUIDE.md), and [the LD generation specification](docs/SMC2_LADDER_SPEC.md).
+`sync` publishes TSV variables as globals (`Publish Only`); `add-var`, `remove-var`, `publish`, and `unpublish` manage individual variables; `list-pous`, `export-st`, `sync-st`, `add-st-pou`, and `set-task` inspect, update, create, and assign ST POUs; `list-axes`, `set-axis`, and `add-axis` inspect, configure, and clone axes; `export-ld --format svg` and `export-code` export Ladder diagrams as standalone SVGs (via `tools/smc2_svg.py`) and project-wide ST/SVG dumps with `index.md`; and `add-ld-pou` / `build-ladder` create or replace Ladder sections. Add `--dry-run` to supported preview operations. Always retain the original and open generated archives in Sysmac Studio for inspection and `F7`; offline archive checks are not a controller build. For details, see [`docs/SMC2_TOOL.md`](docs/SMC2_TOOL.md), [the ST guide](docs/SMC2_ST_AGENT_GUIDE.md), and [the LD generation specification](docs/SMC2_LADDER_SPEC.md).
 
 ## 4. Testing & Rebuilding `SoftHMI.exe`
 ```powershell
@@ -152,7 +154,7 @@ $env:QT_QPA_PLATFORM='offscreen'
 - `usb_bench_main.py` — standalone USB Direct & FINS-over-USB bench utility entrypoint (`SoftHMI-USB.exe`, zero `pyqtgraph`/`numpy`/CIP imports)
 - [`src/`](src/) — core Main HMI Python modules (CIP/FINS/UDP transports, motion simulator, PySide6 dialogs, i18n, safety/role policy)
 - [`src_usb/`](src_usb/) — isolated USB Direct & G5 CN7 / `NSX_CUSB` bench modules (`usb_discovery.py`, `usb_transport.py`, `g5_usb_direct.py`, `plc_usb_direct.py`, `usb_direct_dialog.py`)
-- [`tools/`](tools/README.md) — standalone CLI tools (`plc_tag_checker.py`, `smc2_tool.py`, `fins_diag_tool.py`, `usb_direct_tool.py`)
+- [`tools/`](tools/README.md) — standalone CLI tools (`plc_tag_checker.py`, `smc2_tool.py`, `smc2_svg.py`, `fins_diag_tool.py`, `usb_direct_tool.py`)
 - [`sysmac_plc/`](sysmac_plc/README.md) — Sysmac Studio Ladder/ST guides and `Publish Only` Global Variable TSVs
 - [`scripts/`](scripts/build_exe.ps1) — Windows PyInstaller build (`SoftHMI.spec`, `SoftHMI-USB.spec`, `build_exe.ps1`) and release packager (`package_release.ps1`)
 - [`docs/`](docs/HARDWARE_RESEARCH.md) — hardware notes (`HARDWARE_RESEARCH.md`) and roadmap (`TODO.md`)

@@ -106,6 +106,8 @@ Consulte [tools/README.md](tools/README.md) y [docs/SMC2_TOOL.md](docs/SMC2_TOOL
 .venv\Scripts\python.exe tools\smc2_tool.py list-pous project.smc2
 .venv\Scripts\python.exe tools\smc2_tool.py list      project.smc2 --scope local
 .venv\Scripts\python.exe tools\smc2_tool.py sync      project.smc2 --tsv sysmac_plc\TestLadder_GlobalVariables.tsv -o project_synced.smc2
+.venv\Scripts\python.exe tools\smc2_tool.py export-ld project.smc2 Program0 --format svg -o Program0.svg
+.venv\Scripts\python.exe tools\smc2_tool.py export-code project.smc2 -o exported_code --st-ext .st
 .venv\Scripts\python.exe tools\smc2_tool.py verify    project.smc2 project_synced.smc2
 .venv\Scripts\python.exe tools\smc2_tool.py audit     project_synced.smc2
 .venv\Scripts\python.exe tools\smc2_tool.py gen-multiaxis --axes 3 -o sysmac_plc\MultiAxis_3Axes_GlobalVariables.tsv
@@ -114,7 +116,7 @@ Consulte [tools/README.md](tools/README.md) y [docs/SMC2_TOOL.md](docs/SMC2_TOOL
 .venv\Scripts\python.exe tools\usb_direct_tool.py driver-check
 ```
 
-`sync` publica variables del TSV como globales (`Publish Only`), `add-var`/`remove-var`/`publish`/`unpublish` gestionan variables individuales, `export-st`/`sync-st` actualizan cuerpos ST existentes y `build-ladder` reemplaza una sección Ladder (no crea nuevos POUs ST ni asignaciones de tareas). Use `--dry-run` para vista previa. Abra siempre el resultado en Sysmac Studio, presione `F7` y conserve el original.
+`sync` publica variables del TSV como globales (`Publish Only`); `add-var`/`remove-var`/`publish`/`unpublish` gestionan variables individuales; `list-pous`/`export-st`/`sync-st`/`add-st-pou`/`set-task` inspeccionan, actualizan, crean y asignan POUs ST; `list-axes`/`set-axis`/`add-axis` inspeccionan, configuran y clonan ejes; `export-ld --format svg` y `export-code` exportan diagramas Ladder como SVG independientes (mediante `tools/smc2_svg.py`) y volcados completos ST/SVG con `index.md`; y `add-ld-pou`/`build-ladder` crean o reemplazan secciones Ladder. Use `--dry-run` para vista previa. Abra siempre el resultado en Sysmac Studio, presione `F7` y conserve el original.
 
 ## 4. Pruebas y Recompilación de `SoftHMI.exe`
 ```powershell
@@ -149,7 +151,7 @@ $env:QT_QPA_PLATFORM='offscreen'
 - `usb_bench_main.py` — utilidad independiente USB Directa y FINS por USB (`SoftHMI-USB.exe`, sin `pyqtgraph`/`numpy`/CIP)
 - [`src/`](src/) — módulos Python del HMI principal (transportes CIP/FINS/UDP, simulador de movimiento, diálogos PySide6, i18n, roles)
 - [`src_usb/`](src_usb/) — módulos aislados USB Directo / G5 CN7 / `NSX_CUSB` (`usb_discovery.py`, `usb_transport.py`, `g5_usb_direct.py`, `plc_usb_direct.py`, `usb_direct_dialog.py`)
-- [`tools/`](tools/README.md) — utilidades CLI independientes (`plc_tag_checker.py`, `smc2_tool.py`, `fins_diag_tool.py`, `usb_direct_tool.py`)
+- [`tools/`](tools/README.md) — utilidades CLI independientes (`plc_tag_checker.py`, `smc2_tool.py`, `smc2_svg.py`, `fins_diag_tool.py`, `usb_direct_tool.py`)
 - [`sysmac_plc/`](sysmac_plc/README.md) — guías Ladder/ST de Sysmac Studio y tablas TSV `Publish Only`
 - [`scripts/`](scripts/build_exe.ps1) — scripts de compilación PyInstaller (`SoftHMI.spec`, `SoftHMI-USB.spec`, `build_exe.ps1`) y empaquetado (`package_release.ps1`)
 - [`docs/`](docs/HARDWARE_RESEARCH.md) — notas de hardware (`HARDWARE_RESEARCH.md`) y hoja de ruta (`TODO.md`)
