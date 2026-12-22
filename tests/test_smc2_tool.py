@@ -1668,3 +1668,93 @@ def test_s6_slwd_info_list_audit_and_add_axis(tmp_path: Path, capsys: pytest.Cap
 
 
 
+
+
+def test_s7i_native_ndjson_export_ld_and_info_metadata(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Verify op_export_ld on real Sysmac __type NDJSON and info metadata summary."""
+    import json
+    import zipfile
+
+    oem_xml = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<Solution id="sol1" name="Synth">'
+        '<Entities>'
+        '<Entity type="Device" subtype="NJ501" id="dev-1" name="ctrl0" />'
+        '<Entity type="Program" subtype="MultipartLadder" id="pou-1" name="Program0">'
+        '<ChildEntities>'
+        '<Entity type="Variables" id="var-1" name="Variables" />'
+        '<Entity type="PouBody" subtype="Ladder" id="body-1" name="Section0" />'
+        '</ChildEntities>'
+        '</Entity>'
+        '<Entity type="NexTask" id="tsk-1" name="PrimaryTask">'
+        '<ChildEntities>'
+        '<Entity type="NexAssociatedProgram" id="ap-1" name="Program0" />'
+        '</ChildEntities>'
+        '</Entity>'
+        '</Entities>'
+        '</Solution>'
+    )
+    device_xml = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<data>'
+        '<ModelName>NJ501</ModelName>'
+        '<ModelDetail>1500</ModelDetail>'
+        '<MajorVersion>1</MajorVersion>'
+        '<MinorVersion>40</MinorVersion>'
+        '<Revision>0</Revision>'
+        '</data>'
+    )
+    slwd_vars = (
+        "[SLWD version=1.0]\n"
+        "_EN=Variables\n"
+        "_GN=VAR_GLOBAL\n"
+        "+GN=VAR_GLOBAL\tGVT=GlobalNamespaceGroup\n"
+        "++D=BOOL\tN=RunFlag\tG=VAR_GLOBAL\tNP=PublicationOnly\n"
+    )
+    native_rung = {
+        "CMT": "Native rung",
+        "CLs": [
+            {"__type": "LD", "Up": True, "Var": "StartBtn"},
+            {
+                "__type": "FB",
+                "Name": "MC_Power",
+                "Var": "pwr0",
+                "In": [{"__type": "PF", "Arg": "Enable"}],
+                "Out": [{"__type": "PF", "Arg": "Status"}],
+            },
+            {
+                "__type": "FUN",
+                "Name": "MOVE",
+                "In": [{"__type": "PF", "Arg": "EN"}],
+                "Out": [{"__type": "PF", "Arg": "ENO"}],
+            },
+            {"__type": "ST", "Set": True, "Var": "RunFlag"},
+        ],
+        "VLs": [],
+    }
+    smc2_path = tmp_path / "synth_native_ndjson.smc2"
+    with zipfile.ZipFile(smc2_path, "w") as zf:
+        zf.writestr("proj.oem", oem_xml)
+        zf.writestr("sol1/dev-1.xml", device_xml)
+        zf.writestr("sol1/var-1.xml", slwd_vars)
+        zf.writestr("sol1/body-1.xml", json.dumps(native_rung) + "\n")
+
+    proj = st.Project(smc2_path)
+    meta = proj.project_metadata()
+    assert meta["controller"] == "NJ501-1500"
+    assert meta["version"] == "v1.40.0"
+    assert meta["var_formats"] == ["SLWD"]
+    assert meta["ladder_formats"] == ["NDJSON"]
+
+    exported = st.op_export_ld(proj, "Program0")
+    assert exported["format"] == "ndjson"
+    rung0 = exported["rungs"][0]
+    assert rung0["contacts"] == [{"var": "StartBtn", "nc": False, "pos_edge": True}]
+    assert rung0["coils"] == [{"var": "RunFlag", "set": True, "reset": False, "negated": False}]
+    assert rung0["fbs"][0]["definition"] == "MC_Power"
+    assert rung0["fbs"][0]["instance"] == "pwr0"
+    assert rung0["functions"][0]["name"] == "MOVE"
+
+    assert st.main(["info", str(smc2_path)]) == 0
+    out = capsys.readouterr().out
+    assert "Controller: NJ501-1500 v1.40.0 | Vars: SLWD | Ladder: NDJSON" in out
