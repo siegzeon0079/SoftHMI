@@ -902,3 +902,90 @@ Open physical commissioning items remain mandatory release gates and must not be
 | `btn_lab_exercises` | `QPushButton` | HMI Local | *(Classroom Auto-Grader)* | — | — | Opens [lab_exercises_dialog.py](../src/lab_exercises_dialog.py) 5-lab live objective tracker & export |
 | `btn_fins_diag` | `QPushButton` | HMI Local | *(Read-Only FINS/UDP)* | — | — | Opens [fins_diag_dialog.py](../src/fins_diag_dialog.py) for tagless NJ301 CPU status, clock, error log, and `DM`/`CIO`/`WR`/`HR` reads |
 | `btn_stage_view` | `QPushButton` | HMI Local | *(3-Axis Trajectory Canvas)* | — | — | Opens [stage_visualizer_dialog.py](../src/stage_visualizer_dialog.py) (`Top X-Y` / `Side X-Z` / `Isometric 3D`, auto-fit scaling, planned waypoints) from `MultiAxisOverviewDialog` |
+
+---
+
+## Archived Completed Work (moved from `docs/TODO.md` on 2026-12-22)
+
+### Audit remediation — Wave 1 & Wave 2 completed checklists
+
+- **T0 — Worker safety, SDO mutex, and snapshot fail-safe (`src/plc_worker.py`, `src/sdo_mailbox.py`, `src/sequence_runner.py`):**
+  - [x] Enforce per-axis 3,000 RPM velocity clamp, parameter write readback verification, and toggle verification across all axes in `PlcWorker._write_single()` (not only `self.tags`); add jog-clear retry to `__WRITE_AXIS_KEY__`.
+  - [x] Add a shared mailbox-owner exclusion check in `src/sdo_mailbox.py` across `_step_sdo_queue()`, `_step_drive_scan()`, `_step_sdo_write_queue()`, and `_step_diag_requests()`.
+  - [x] Restrict `_missing_optional_tags` blacklisting to `TagNotFoundError` in **both** batched and non-batched read paths in `src/plc_worker.py`.
+  - [x] Default missing snapshot status flags (`mc_en`, `drv_ready`, `plc_run`, `ecat_ok`, `drv_main_pwr`) to fail-safe `False`, wire `sto_active` with cached `60FDh` (`SF1`/`SF2`) alongside `estop_active`, and update any tests affected by fail-safe `False` defaults.
+  - [x] Add `math.isfinite()` guards to `SequenceStep.__post_init__` and abort `SequenceRunner.tick()` on `wd_trip` or `travel_blocked`.
+  - [x] T0b: compute `sto_active` through one helper using `decode_g5_digital_inputs(...).sto_active` (sim path reads simulated `60FDh`); clear `_live_sdo_status_by_node` in `_disconnect_live()`; store a `digital_inputs_ts` timestamp but never auto-expire a tripped STO without a fresh `60FDh` read or disconnect.
+  - [x] T0b: translate aphyt `CIPException` status `0x04`/`0x05` to `TagNotFoundError` in `AphytCipTransport.read_tag()`, and gate `extra_read_tags` on the base symbol (`tag.split(".", 1)[0].split("[", 1)[0].lower()`) against discovered PLC variables.
+  - [x] T0b: extend `tests/test_t0_worker_safety.py` (per-axis clamp and live `__UPDATE_AXES__` refresh, all four SDO state machines under contention, `__WRITE_AXIS_KEY__` jog-clear retry, `_read_staggered_tag`, E-Stop/extra-tag blacklist branches, sim-path STO, disconnect cache clear, aphyt translation).
+
+- **T1 — Calibration dialog safety and atomic retry:**
+  - [x] Synchronize the target axis label and window title in `set_target()`; reset prior samples and retargeting state.
+  - [x] Add the unit-aware drift threshold `max(0.5, 0.001 * pulses_per_rev)` in native axis units.
+  - [x] Align `_consistency_pct()` in `src/position_calibration.py` with Gate A3 (`max(fwd, rev)` denominator).
+  - [x] Guard servo-on and disconnect (`set_connection()`) transitions (keep idle unchanged, abort in-flight capture, preserve completed read-only review).
+  - [x] Stop `self._sample_timeout` on dialog `closeEvent` / `reject`.
+  - [x] Make the final sample atomic (validate before appending, advance `_stage_index` only on success, preserve first two readings for retry).
+  - [x] Add focused tests for retargeting, state transitions, unit-aware drift, SDO timeout, final-sample retry, negative-first rotation, and boolean drive-position inputs.
+
+- **T2a — Offline PLC ST, TSV, ladder guide, and checklist safety:**
+  - [x] Two-path stop behavior in `sysmac_plc/HMI_Interface.st` (`wd_trip OR HMI_Sts_EStop` clears motion state/`HMI_SDO_WriteReq`, `MC_Stop` when not `ErrorStop`, `MC_ImmediateStop` when `ErrorStop`).
+  - [x] Interlock `fbCoEWrite.Execute` (`sdoWrArmed` gates arming while preserving W502 `Execute` edge semantics).
+  - [x] Apply `CheckReal` / finite-value checks and refuse `NaN`, `±Inf`, or out-of-range parameters.
+  - [x] Fix TSV defaults (`HMI_Sts_PLCRun` / `HMI_Sts_ECATOk` `FALSE`, `500.0` → `20000.0` `pls/s²`).
+  - [x] Fix `sysmac_plc/Section0_Ladder_Guide.md` and move Section 6a ahead of Section 6 in `sysmac_plc/Commissioning_Checklist.md`.
+  - [x] Assign `Commissioning Engineer` (human role) as physical safety owner.
+  - [x] Offline Sysmac Studio `F7` verified 2026-12-21 on `SoftHMI_NJ301_G5_ST_SDO_F7_Test_v2.smc2` (`0 Errors`, `64 Warnings`).
+
+- **T2b — Pure-ladder generator (`tools/smc2_tool.py`) safety fixes:**
+  - [x] Fix `3servo-sequence` Rung 0 self-blocking `StartPulse` logic, `StopReq`/`PowerReq` `ErrorStop` deadlock, `HMI_Sts_Busy` double-coil output, and add jog mutual exclusion.
+  - [x] Wire `HMI_Sts_EStop` in `_add_servo_rungs()` (keep `HMI_Act_FollowErr` published-only in pure-LD until `SUB` XML is `F7`-verified).
+  - [x] Fix `op_build_ladder()`, `verify_archive()` BOM-prefixed NDJSON, and `audit_project()` scoped literal regex & multi-drive pairing.
+  - [x] Sync `docs/SMC2_LADDER_SPEC.md` and `tools/README.md`.
+  - [x] Sysmac Studio `F7` verified 2026-12-21 (`SoftHMI_3Servo_Seq_F7_Test.smc2`: `0 Errors`, `77 Warnings`; `SoftHMI_3Wire_Servo_F7_Test.smc2`: `0 Errors`, `74 Warnings`).
+
+- **T3 — Native CIP frame validation, polling timeout, and tag checker:**
+  - [x] Preserve outgoing sender context and verify `reply_cmd`, `sender_context`, `reply_session`, and `reply_service` (`cip_request[0] | 0x80`).
+  - [x] Close/invalidate socket on mismatch; cap `refresh_variables()` pagination; raise `TransportError`/`ValueError` instead of raw `struct.error` in `encode_cip_value()`.
+  - [x] Keep `reply_timeout=5.0 s` for connect/discovery; apply `poll_timeout=1.5 s` after `refresh_variables()`.
+  - [x] Fix `tools/plc_tag_checker.py` exit codes and `[WARN]` batch fallback logging.
+  - [x] Add focused tests and record CIP soak criteria (warning p95 `150 ms` / max `300 ms`; failure max `500 ms`).
+
+- **T4a — Completed build/USB/CI/simulator/reader/docs items:**
+  - [x] Restore `SOFTHMI_LITE`, `SOFTHMI_ONEDIR`, and `QT_QPA_PLATFORM` after build success or failure (verified on Windows failure path).
+  - [x] Install `requirements-usb.txt` in CI.
+  - [x] `scripts/fetch_libwdi.py` fails closed when `WDI_SIMPLE_SHA256` is empty; `.github/workflows/release.yml` gated on verified pin; notices in `THIRD_PARTY_NOTICES.md` and `docs/WINUSB_SETUP.md`.
+  - [x] Fix `src_usb/g5_usb_direct.py` `read_parameter()` `INT16`/`INT8`/`UINT16`/`UINT8` unpacking and `2,097,152` wording in `docs/HARDWARE_RESEARCH.md`.
+  - [x] Guard `resolve_usb_backend_and_target()` against passing `"0590:005b"` into `CreateFileW`.
+  - [x] T4c: fix stale SDO keys (`0x371E`/`0x371F`/`0x3727` → `0x3730`/`0x3731`/`0x3739`), `wd_trip` latch parity in `src/motion_simulator.py`, and `Pn739` label / ZIP-order pairing / `[SLWD]` variable table parsing in `src/smc2_reader.py`.
+  - [x] Document simulation EtherCAT node placeholders (`1`, `2`, `3`) in `sysmac_plc/README.md`; add `tests/test_docs_links.py` (0 broken links).
+
+- **Wave 1 final verification:**
+  - [x] `ruff check .` clean; `QT_QPA_PLATFORM=offscreen pytest -q` (`302 passed, 6 skipped`; CI `#111` green on `e04206f` in `2m 54s`); diff safety review passed.
+
+- **Wave 2 — Quality and maintainability (`T4b`, `T5`, `T6`):**
+  - [x] **T4b:** Enable Ruff `I` (`4d7ab97`), `B` (`21bd12f`), and `UP`, with lint + full offscreen tests after each.
+  - [x] **T5:** Replace silent `except ...: pass` in transport, USB, and config layers with `log.debug(...)` (`3c49034`, `src_usb/`).
+  - [x] **T6:** Split `src_usb/usb_direct_dialog.py` (`05b970e`, `src_usb/usb_direct_panels.py`), extract `src/plc_worker.py` command dispatch (`0cc29cd`), and extract `main.py` helpers (`src/ui_widget_binder.py`, `src/ui_telemetry.py`).
+
+### `smc2_tool.py` capabilities (`S1a`–`S6b`, merged to `main` in `b6ab66f`)
+
+- [x] **S1a (`bb3c353`):** `.oem` POU resolver, `add-var`, and `remove-var` (XML + `[SLWD]`).
+- [x] **S1b (`4b0def3`):** `unpublish`, `--pou` scoping, `patch_slwd_variables()`, S1 tests (`36 passed, 1 skipped`), docs sync.
+- [x] **S2a (`30d5682`):** `PouInfo` / `Project.pous()`, `list-pous`, `export-st`, `sync-st`.
+- [x] **S2b (`cec38fd`):** `audit_project()` `POU Task Assignment` & `ST W502 CheckReal Syntax`, S2 tests, docs sync.
+- [x] **S3a (`f9353d4`):** `Project.added` / `Project.removed`, `add-st-pou`, `set-task`.
+- [x] **S3b (`9fbf347`):** `_sAXIS_REF` / `_sSDO_ACCESS` in `op_add_var(scope="external")`, S3 mixed ST+LD tests, docs sync.
+- [x] **S4a (`fc35bbc`):** `AxisInfo` / `Project.axes()`, `list-axes`, `set-axis`, `add-axis`.
+- [x] **S4b (`6909473`):** S4 unit tests and docs sync.
+- [x] **S5a (`a26ec40`):** Declarative JSON rung compiler (`series`/`parallel_or`/`fb`/`move`), `export-ld`, `sync-ld`, `add-ld-pou`.
+- [x] **S5b (`aa0d706`, `a7d620a`):** `tools/gen_f7_validation_samples.py`, S5 tests, docs sync. Sysmac Studio `F7` verified 2026-12-21 (`0 Errors` on `F7_Val_ST_Only.smc2` `107 Warnings`, `F7_Val_Mixed_ST_LD.smc2` `110 Warnings`, `F7_Val_LD_Only.smc2` after `9f88432`, and `F7_Val_Parallel_Cases.smc2`).
+- [x] **S6a (`ea44236`):** Extend `info`, `list`, `audit`, `set-axis`, and `add-axis` for `[SLWD]` variable tables.
+- [x] **S6b (`1d41202`):** S6 synthetic `[SLWD]` tests and docs sync.
+
+### Build iteration speed
+
+- [x] Recorded clean PyInstaller build times (Windows 11 / Python 3.12.10 / PyInstaller 6.22.3): full 84.4 s + 20.1 s smoke; Lite 87.5 s + 19.4 s; USB 53.3 s + 13.8 s.
+- [x] Compared repeated no-clean USB builds (48.9–55.0 s vs 53.3 s clean; no reliable speedup due to `excludes changed`).
+- [x] Benchmarked onedir vs onefile: full 58.5 s + 6.3 s vs 71.4 s + 19.7 s; Lite 55.6 s + 6.3 s vs 69.9 s + 16.4 s; USB 32.1 s + 4.1 s vs 45.2 s + 12.8 s (bundles: full 166.34 MB, Lite 158.42 MB, USB 115.76 MB).
+- [x] Verified full/Lite/USB onedir and onefile builds; added opt-in `-Dev` onedir builds while keeping default onefile for release packaging and CI.
