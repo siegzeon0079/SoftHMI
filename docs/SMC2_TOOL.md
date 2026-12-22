@@ -8,6 +8,7 @@ For pure-Ladder XML/NDJSON schemas and rung specifications, see [`SMC2_LADDER_SP
 
 ## 1. Overview & Non-Destructive Safety Model
 
+- **Modular package layout:** `tools/smc2_tool.py` is a thin backward-compatible CLI and re-export shim over `tools/smc2/` (`models.py`, `slwd.py`, `vars.py`, `ld_builders.py`, `ld_templates.py`, `ld_ops.py`, `axes.py`, `pous.py`, `audit.py`, `cli.py`). Both `from tools import smc2_tool` and direct CLI execution (`python tools/smc2_tool.py ...`) remain unchanged.
 - **Immutable inputs:** Every archive-modifying subcommand (`publish`, `unpublish`, `add-var`, `remove-var`, `sync`, `sync-st`, `add-st-pou`, `sync-ld`, `add-ld-pou`, `set-task`, `set-axis`, `add-axis`, `fix-section0`, `build-ladder`) requires `-o` / `--output <new.smc2>` unless `--dry-run` is passed. The source `.smc2` is never modified in place.
 - **Overwrite protection:** Existing output files are refused unless `--force` is explicitly passed.
 - **Offline checks vs. Sysmac Studio `F7`:** `verify`, `audit`, and `catalog` perform offline ZIP/XML/NDJSON integrity, global/local shadowing, safety-pattern, and motor-drive pairing checks only. They do **not** compile controller code or replace Sysmac Studio **`Build Controller (F7)`**.
