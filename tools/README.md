@@ -7,7 +7,7 @@ Run any tool from the repository root with `.venv\Scripts\python.exe` (or `pytho
 | Tool | Purpose | Safety / Mode |
 |---|---|---|
 | [`plc_tag_checker.py`](plc_tag_checker.py) | Audit published NJ301 EtherNet/IP CIP tags against SoftHMI tag profiles | **Read-only** (`NativeCipTransport` default or `--backend aphyt`) |
-| [`smc2_tool.py`](smc2_tool.py) | Thin backward-compatible CLI/re-export shim over [`tools/smc2/`](smc2/) (`models.py`, `slwd.py`, `vars.py`, `ld_builders.py`, `ld_templates.py`, `ld_ops.py`, `axes.py`, `pous.py`, `audit.py`, `cli.py`) to catalog and inspect `.smc2` samples, sync globals (`Publish Only`), manage ST/LD POUs, tasks, and axes, verify, audit, generate pure-Ladder `.smc2` sections, export ST/LD SVG code dumps, and generate multi-axis TSV tables (full reference: [`docs/SMC2_TOOL.md`](../docs/SMC2_TOOL.md)) | **Offline**, non-destructive (`-o` required for archive writes) |
+| [`smc2_tool.py`](smc2_tool.py) | Thin backward-compatible CLI/re-export shim over [`tools/smc2/`](smc2/) (`models.py`, `slwd.py`, `vars.py`, `ld_builders.py`, `ld_templates.py`, `ld_ops.py`, `axes.py`, `pous.py`, `audit.py`, `contract.py`, `diff.py`, `cli.py`) to catalog and inspect `.smc2` samples, sync globals (`Publish Only`), manage ST/LD POUs, tasks, and axes, verify, audit, check HMI tag contracts, diff archives semantically, generate pure-Ladder `.smc2` sections, export ST/LD SVG code dumps, and generate multi-axis TSV tables (full reference: [`docs/SMC2_TOOL.md`](../docs/SMC2_TOOL.md)) | **Offline**, non-destructive (`-o` required for archive writes) |
 | [`smc2_svg.py`](smc2_svg.py) | Pure-Python stdlib SVG renderer for Sysmac Studio XML and NDJSON Ladder sections (used by `smc2_tool.py export-ld --format svg` and `export-code`, compatible with `QSvgWidget`) | **Offline**, read-only |
 | [`gen_f7_validation_samples.py`](gen_f7_validation_samples.py) | Generate reproducible LD-only, ST-only, and Mixed ST+LD `.smc2` archives for Sysmac Studio `F7` testing | **Offline** (writes to `--out-dir`) |
 | [`fins_diag_tool.py`](fins_diag_tool.py) | Query NJ301 CPU mode (`0601`), clock (`0701`), error log (`2102`), and `DM`/`CIO`/`WR`/`HR` memory over FINS/UDP (`9600/UDP`) | **Read-only** |
@@ -39,6 +39,8 @@ Run any tool from the repository root with `.venv\Scripts\python.exe` (or `pytho
 .venv\Scripts\python.exe tools\smc2_tool.py export-code project.smc2 -o exported_code --st-ext .st
 .venv\Scripts\python.exe tools\gen_f7_validation_samples.py --out-dir build\f7_samples
 .venv\Scripts\python.exe tools\smc2_tool.py audit  project_synced.smc2
+.venv\Scripts\python.exe tools\smc2_tool.py check-contract project_synced.smc2 --profile "Test Ladder (Section0)"
+.venv\Scripts\python.exe tools\smc2_tool.py diff   project.smc2 project_synced.smc2
 .venv\Scripts\python.exe tools\smc2_tool.py gen-multiaxis --axes 3 -o MultiAxis_3Axes_GlobalVariables.tsv
 
 # 3. Read-only Omron FINS/UDP PLC diagnostics
@@ -108,6 +110,8 @@ Run any tool from the repository root with `.venv\Scripts\python.exe` (or `pytho
 - `set-axis <project> <axis_name>` — Edit axis unit, scaling, velocity/accel/torque limits, soft limits, homing, count mode, and type/use (+ shared edit flags).
 - `add-axis <project> <axis_name>` — Clone an axis XML (`--axis-type` default `virtual-servo`, `--axis-number`, `--from-axis`, `--output-device`, + override and shared edit flags; physical EtherCAT slave binding stays in Sysmac Studio).
 - `audit <project>` — Run offline pre-transfer safety & readiness checks (`--motor` default `R88M-K20030H-BS2`, `--profile {auto, Standard (HMI_*), Test Ladder (Section0), 3-Servo Sequence}` default `auto`), including `POU Task Assignment` and `ST W502 CheckReal Syntax`.
+- `check-contract <project>` — Verify all expected SoftHMI tags exist in `VAR_GLOBAL` and are published (`--profile`, `--config <softhmi_config.json>`, `--json`, `--export-contract <path>`, `--force`; exits `0` when OK, `1` on mismatch).
+- `diff <old_project> <new_project>` — Semantic diff comparing controller metadata, variables (XML & `[SLWD]`), ST POUs, LD sections, and axes (`--json`, `--raw` for ZIP-member diff, `--exit-code`).
 - `fix-section0 <project>` — Surgically patch `Section0` `<LadderDiagram>` XML (`Rung 4` `HM.Done` coil `HMI_Cmd_MoveRel` → `Hm_D`, `Rung 5` `MC_MoveRelative` swapped `Busy`/`Active` pins `mv_Actv` ↔ `mv_Bsy`, + shared edit flags).
 - `build-ladder <project>` — Generate pure-Ladder section and sync tables (`--template {3wire,servo,3wire-servo,3servo-sequence}` default `3wire-servo`, `--axis` default `MC_Axis000`, `--max-rpm` default `3000.0`, `--pulses-per-rev` default `1048576.0`, `--ramp-seconds` default `10.0`, `--backend {auto,xml,ndjson}` default `auto`, `--parallel-latch` for OR seal-in branch instead of Set/Reset coils, + shared edit flags).
 - `gen-multiaxis` — Generate multi-axis Sysmac Global Variables TSV (`--axes` default `3`, `--profile {Standard (HMI_*), Test Ladder (Section0)}` default `Standard (HMI_*)`, `--no-sdo`, `-o` / `--output` default stdout, `--force`).

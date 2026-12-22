@@ -15,6 +15,8 @@ from .audit import (
     verify_archive,
 )
 from .axes import generate_multiaxis_tsv, op_add_axis, op_set_axis
+from .contract import _load_tag_profiles, check_contract, format_contract_report
+from .diff import format_semantic_diff, semantic_diff
 from .ld_ops import (
     _format_ld_export_text,
     _load_ld_spec,
@@ -526,6 +528,42 @@ def _cmd_audit(args: argparse.Namespace) -> int:
     return 1 if has_fail else 0
 
 
+def _cmd_check_contract(args: argparse.Namespace) -> int:
+    proj = Project(Path(args.project))
+    report = check_contract(
+        proj,
+        profile=args.profile,
+        config_path=Path(args.config) if args.config else None,
+    )
+    if args.export_contract:
+        out = Path(args.export_contract)
+        if out.exists() and not args.force:
+            raise Smc2Error(f"{out} already exists; pass --force to overwrite it.")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n")
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        print(format_contract_report(report))
+    return 0 if report["ok"] else 1
+
+
+def _cmd_diff(args: argparse.Namespace) -> int:
+    proj_a = Project(Path(args.old_project))
+    proj_b = Project(Path(args.new_project))
+    if args.raw:
+        raw_lines = diff_archives(proj_a, proj_b)
+        for line in raw_lines:
+            print(line)
+        return 1 if (args.exit_code and raw_lines) else 0
+    diff = semantic_diff(proj_a, proj_b)
+    if args.json:
+        print(json.dumps(diff, indent=2))
+    else:
+        print(format_semantic_diff(diff))
+    return 1 if (args.exit_code and diff["has_changes"]) else 0
+
+
 def _cmd_gen_multiaxis(args: argparse.Namespace) -> int:
     tsv_text = generate_multiaxis_tsv(
         num_axes=int(args.axes),
@@ -638,6 +676,44 @@ def build_parser() -> argparse.ArgumentParser:
         help="SoftHMI tag profile to audit against (default: auto)",
     )
     p.set_defaults(fn=_cmd_audit)
+
+    tag_profiles, default_profile = _load_tag_profiles()
+    profile_list = ", ".join(repr(name) for name in sorted(tag_profiles))
+    p = sub.add_parser("check-contract")
+    p.add_argument("project")
+    p.add_argument(
+        "--profile",
+        default=None,
+        help=(
+            f"SoftHMI tag profile to check (default: config tag_profile or {default_profile!r}; "
+            f"available: {profile_list})"
+        ),
+    )
+    p.add_argument(
+        "--config",
+        default=None,
+        help="optional SoftHMI JSON config (e.g. softhmi_config.json) for profile/tag overrides",
+    )
+    p.add_argument("--json", action="store_true", help="print JSON report to stdout")
+    p.add_argument(
+        "--export-contract",
+        default=None,
+        help="write JSON contract report to file (refuses overwrite unless --force)",
+    )
+    p.add_argument("--force", action="store_true", help="allow overwriting --export-contract target")
+    p.set_defaults(fn=_cmd_check_contract)
+
+    p = sub.add_parser("diff")
+    p.add_argument("old_project")
+    p.add_argument("new_project")
+    p.add_argument("--json", action="store_true", help="print semantic diff JSON to stdout")
+    p.add_argument("--raw", action="store_true", help="print raw ZIP-member diff_archives() lines")
+    p.add_argument(
+        "--exit-code",
+        action="store_true",
+        help="return exit code 1 when differences exist, 0 when identical",
+    )
+    p.set_defaults(fn=_cmd_diff)
 
     p = sub.add_parser("fix-section0")
     p.add_argument("project")
