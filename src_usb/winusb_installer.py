@@ -56,7 +56,7 @@ SW_HIDE = 0
 # Official libwdi release binary SHA-256 pin (update via scripts/fetch_libwdi.py --print-sha256
 # when fetching/updating third_party/libwdi/wdi-simple.exe).
 WDI_SIMPLE_VERSION = "1.5.1"
-WDI_SIMPLE_SHA256 = ""
+WDI_SIMPLE_SHA256 = "64a0266e0c81e5baa58c6782aae7d12dcd142c93f801f8331af11275ebfb47a8"
 
 _INSTANCE_ID_RE = re.compile(
     r"^USB\\VID_0590&PID_(0085|005B|004E)\\[A-Za-z0-9&_.\-]+$",
