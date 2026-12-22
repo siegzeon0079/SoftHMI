@@ -31,7 +31,7 @@ For pure-Ladder XML/NDJSON schemas and rung specifications, see [`SMC2_LADDER_SP
 | **Axis inspection & settings editing** | **Yes (offline)** | `list-axes` reads `AxesRootEntity` / `AxisSettingEntity` XML settings; `set-axis` updates unit, scaling, velocity/accel/torque caps, soft limits, homing, count mode, and axis type/use (both v1.30 XML and v1.33–v1.64 `[SLWD]` archives). Sysmac Studio `F7` is still required. |
 | **Virtual / cloned axis creation** | **Yes (offline)** | `add-axis` clones an existing axis XML (`virtual-servo` by default) and updates `.oem`, `VariablesData`, and `VAR_GLOBAL` (`_sAXIS_REF`) in both v1.30 XML and v1.33–v1.64 `[SLWD]` archives. Physical EtherCAT slave/PDO mapping must still be bound in Sysmac Studio. |
 | **Multi-axis TSV generation** | **Yes** | `gen-multiaxis` generates paste-ready multi-axis Sysmac Global Variables TSV tables (`Standard (HMI_*)` or `Test Ladder (Section0)`). |
-| **Cataloging, auditing & verification** | **Yes** | `info`, `list`, `catalog`, `verify` (1-arg structural check vs. 2-arg archive diff), and `audit` (pre-transfer safety/readiness report). `info`, `list`, `audit`, `add-var`, `remove-var`, `unpublish`, `set-axis`, and `add-axis` all support both v1.30 XML and v1.33–v1.64 (`v1.40+`) `[SLWD]` archives. |
+| **Cataloging, auditing & verification** | **Yes** | `info` (entry count, controller model/version, and var/Ladder format summary via `Project.project_metadata()`), `list`, `catalog`, `verify` (1-arg structural check vs. 2-arg archive diff), and `audit` (pre-transfer safety/readiness report). `info`, `list`, `audit`, `add-var`, `remove-var`, `unpublish`, `set-axis`, and `add-axis` all support both v1.30 XML and v1.33–v1.64 (`v1.40+`) `[SLWD]` archives. |
 
 ---
 
@@ -175,7 +175,7 @@ Get-Content build\exported_code\index.md
 
 [`tools/smc2_svg.py`](../tools/smc2_svg.py) is a pure-stdlib library module (no standalone `__main__` CLI; invoked via `smc2_tool.py export-ld --format svg` and `export-code`).
 
-- **`parse_ladder_rungs(raw_text: str) -> tuple[str, list[RungModel]]`** — Parse raw Sysmac XML (`<LadderDiagram>`) or NDJSON (`CLs` + `VLs`) text into `(format_name, rungs)` where `format_name` is `"xml"` or `"ndjson"`.
+- **`parse_ladder_rungs(raw_text: str) -> tuple[str, list[RungModel]]`** — Parse raw Sysmac XML (`<LadderDiagram>`) or NDJSON (`CLs` + `VLs`, supporting both legacy synthetic `"T"` / `Y1`/`Y2`/`H` and native v1.40–v1.60 `"__type"` `LD`/`ST`/`FB`/`FUN` + per-row `VLs`) text into `(format_name, rungs)` where `format_name` is `"xml"` or `"ndjson"`.
 - **`render_ladder_svg(raw_text: str, *, pou_name: str = "Program0", section_name: str = "Section0", title: str | None = None) -> str`** — Render a raw Sysmac XML or NDJSON Ladder section to a standalone, QtSvg 1.1-compatible SVG string.
 - **Dataclasses:**
   - `PinWire(pin_name: str, var_name: str = "", is_power: bool = False, is_input: bool = True)` — Single input or output pin on an FB/FN block.

@@ -86,7 +86,7 @@ Run any tool from the repository root with `.venv\Scripts\python.exe` (or `pytho
 - `--publish-value <val>`: XML `NetworkPublication` value (default: `PublicationOnly`).
 
 ### Subcommands
-- `info <project>` — Summarize ZIP entry count and `[GLOBAL]` / `[POU-LOCAL]` variable tables.
+- `info <project>` — Summarize ZIP entry count, controller model/version + variable/Ladder formats (`Controller: <Model> <ver> | Vars: XML|SLWD | Ladder: XML|NDJSON`), and `[GLOBAL]` / `[POU-LOCAL]` variable tables.
 - `list <project>` — List variables (`--scope {global,local}`, `--pou <name>` to filter local variables to a Program from `.oem`, `--published`, `--all` to include `_`-prefixed system variables).
 - `publish <project> <names...>` — Promote named global variables to `PublicationOnly` (+ shared edit flags).
 - `unpublish <project> <names...>` — Reset named global variables to `NoPublication` (XML + `[SLWD]`, refusing system variables, + shared edit flags).
@@ -99,7 +99,7 @@ Run any tool from the repository root with `.venv\Scripts\python.exe` (or `pytho
 - `export-st <project>` — Extract unescaped UTF-8 ST source from `<StructuredTextModel><Text>` (`--pou <name>` required, `-o`/`--output` default stdout, `--force`).
 - `sync-st <project>` — Replace ST `<Text>` (`&#xD;\n`) and optionally sync TSVs (`--pou <name>` required, `--st <file.st>` required, `--globals-tsv`, `--externals-tsv`, `--internals-tsv`, + shared edit flags).
 - `add-st-pou <project>` — Create a new ST `Program` POU in `.oem` (`--pou <name>` required, `--st <file.st>` required, `--globals-tsv`, `--externals-tsv`, `--internals-tsv`, `--task <name>`, `--unassign-pou <name>`, + shared edit flags).
-- `export-ld <project> <pou_name>` — Read-only export of an XML or NDJSON Ladder section (`--section <name>`, `--format {text,json,svg}` default `text`, `-o`/`--output` default stdout, `--force`).
+- `export-ld <project> <pou_name>` — Read-only export of an XML or NDJSON Ladder section (including native Sysmac v1.40–v1.60 `__type` `LD`/`ST`/`FB`/`FUN` cells and per-row `VLs` segments, `--section <name>`, `--format {text,json,svg}` default `text`, `-o`/`--output` default stdout, `--force`).
 - `export-code <project>` — Export all ST POUs (`--st-ext {.st,.txt}` default `.st`) and Ladder sections (`<POU>__<Section>.svg`) plus `index.md` to `-o`/`--output` (required), with collision deduplication, atomic pre-flight checks, and `--force`.
 - `sync-ld <project>` — Compile JSON rung spec (`--ld <spec.json>` required) into an existing LD POU (`--pou <name>` required, `--section <name>`, `--globals-tsv`, `--externals-tsv`, `--internals-tsv`, + shared edit flags).
 - `add-ld-pou <project>` — Create a new `MultipartLadder` POU in `.oem` (`--pou <name>` required, `--ld <spec.json>` or `--preset {3wire,servo,3wire-servo,3servo-sequence}`, `--section` default `Section0`, `--axis` default `MC_Axis000`, `--globals-tsv`, `--externals-tsv`, `--internals-tsv`, `--task`, `--unassign-pou`, + shared edit flags).

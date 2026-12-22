@@ -281,3 +281,18 @@ Confirmed across `F7_Val_ST_Only.smc2` (`0 Errors`, `107` warnings), `F7_Val_Mix
   - `VAR_EXTERNAL` entries must inherit `IsConstant="true"` from matching `VAR_GLOBAL` entries (e.g., `MC_Axis000`, `_EC_PDActive`, `_EC_ErrSta`).
   - Do not skip `_`-prefixed controller globals (`_EC_PDActive`, `_EC_ErrSta`) when syncing `--externals-tsv`.
   - When injecting `HMI_Interface.st`, ensure `SDO_Mailbox_GlobalVariables.tsv` (`HMI_SDO_*`) is synced into `VAR_GLOBAL`.
+
+## 9. Native Sysmac Studio v1.40–v1.60 NDJSON Schema (`S7i`)
+
+Observed in real Sysmac Studio v1.40+ NDJSON Ladder sections and supported by `tools/smc2_svg.py` (`_extract_ndjson_rung`) and `tools/smc2_tool.py` (`op_export_ld`) alongside legacy synthetic `"T"` entries:
+
+- **Cell dispatch (`"__type"`):**
+  - `"LD"` → `contact` (`"Var"`, modifiers `"Up"` → `pos_edge`, `"Down"`/`"Dn"` → `neg_edge`, `"Not"`/`"Neg"` → `nc`).
+  - `"ST"` → `coil` (`"Var"`, modifiers `"Set"`/`"S"` → `set_coil`, `"Rst"`/`"Reset"`/`"R"` → `reset_coil`, `"Not"`/`"Neg"` → `negated_coil`).
+  - `"FB"` → `fb` (`"Name"` → definition, `"Var"` → instance label, `"In"`/`"Out"` pin lists).
+  - `"FUN"` / `"FN"` → `fn` (`"Name"` or `"D"` → definition, `"In"`/`"Out"` or legacy `"IN"`/`"OUT"` pins).
+- **FB/FUN pin entries (`"In"` / `"Out"`):**
+  - `{"__type": "PF", "Arg": "<pin>"}` → power-flow pin (`PinWire(pin_name=Arg, is_power=True, ...)`).
+  - `{"__type": "PRM", "Arg": "<pin>", "Var": "<var_or_literal>"}` → parameter/variable pin (`PinWire(pin_name=Arg, var_name=Var, is_power=False, ...)`).
+- **Implicit grid coordinates:** Omitted `"X"` or `"Y"` on a cell or `VLs` entry defaults to `0`.
+- **Per-row vertical bus segments (`"VLs"`):** Real Sysmac NDJSON emits per-row segments (e.g., `{"Ix": 63, "X": 1}`, `{"Ix": 63, "X": 1, "Y": 1}`, `{"Ix": 63, "X": 1, "Y": 2}`), where each segment spans row `Y` to `Y + 1`. `smc2_svg.py` groups segments by `X` and merges contiguous `Y` runs into `VerticalBus(col_boundary=X, row_top=run_start, row_bottom=run_end + 1)`, while keeping legacy `Y1`/`Y2`/`H` entries supported.
