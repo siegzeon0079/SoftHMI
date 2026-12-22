@@ -150,12 +150,14 @@ $env:QT_QPA_PLATFORM='offscreen'
 - `main.py`, `main_window.ui`, `styles.qss` — punto de entrada del HMI principal y diseño visual Qt Designer (`SoftHMI.exe`)
 - `usb_bench_main.py` — utilidad independiente USB Directa y FINS por USB (`SoftHMI-USB.exe`, sin `pyqtgraph`/`numpy`/CIP)
 - [`src/`](src/) — módulos Python del HMI principal (transportes CIP/FINS/UDP, simulador de movimiento, diálogos PySide6, i18n, roles)
-- [`src_usb/`](src_usb/) — módulos aislados USB Directo / G5 CN7 / `NSX_CUSB` (`usb_discovery.py`, `usb_transport.py`, `g5_usb_direct.py`, `plc_usb_direct.py`, `usb_direct_dialog.py`)
-- [`tools/`](tools/README.md) — utilidades CLI independientes (`plc_tag_checker.py`, `smc2_tool.py`, `smc2_svg.py`, `fins_diag_tool.py`, `usb_direct_tool.py`)
+- [`src_usb/`](src_usb/) — módulos aislados USB Directo / G5 CN7 / `NSX_CUSB` (`usb_discovery.py`, `usb_transport.py`, `g5_usb_direct.py`, `plc_usb_direct.py`, `usb_direct_dialog.py`, `usb_direct_panels.py`, `winusb_installer.py`)
+- [`tools/`](tools/README.md) — utilidades CLI independientes (`plc_tag_checker.py`, `smc2_tool.py`, `gen_f7_validation_samples.py`, `fins_diag_tool.py`, `usb_direct_tool.py`) y el módulo renderizador SVG Ladder `smc2_svg.py`
 - [`sysmac_plc/`](sysmac_plc/README.md) — guías Ladder/ST de Sysmac Studio y tablas TSV `Publish Only`
-- [`scripts/`](scripts/build_exe.ps1) — scripts de compilación PyInstaller (`SoftHMI.spec`, `SoftHMI-USB.spec`, `build_exe.ps1`) y empaquetado (`package_release.ps1`)
-- [`docs/`](docs/HARDWARE_RESEARCH.md) — notas de hardware (`HARDWARE_RESEARCH.md`) y hoja de ruta (`TODO.md`)
+- `SMC2 samples/` — archivos `.smc2` de referencia de Sysmac Studio
+- [`scripts/`](scripts/build_exe.ps1) — scripts de compilación PyInstaller (`SoftHMI.spec`, `SoftHMI-USB.spec`, `build_exe.ps1`), `fetch_libwdi.py` y empaquetado (`package_release.ps1`)
+- [`docs/`](docs/HARDWARE_RESEARCH.md) — `HARDWARE_RESEARCH.md`, `SMC2_TOOL.md`, `SMC2_LADDER_SPEC.md`, `SMC2_ST_AGENT_GUIDE.md`, `WINUSB_SETUP.md`, `TODO.md` y `TODO-full-history.md`
 - `tests/` — suite `pytest` sin conexión (Modo Simulación + servidores locales simulados CIP/FINS/USB)
+- [CHANGELOG.md](CHANGELOG.md) — historial de versiones
 - [CONTRIBUTING.md](CONTRIBUTING.md) — guía de contribución y verificación PR
 
 ---
