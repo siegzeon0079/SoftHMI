@@ -1,1 +1,1 @@
-"""Lower-layer modules extracted from ``tools.smc2_tool``."""
+"""Modular offline inspector and generator package for Sysmac Studio ``.smc2`` archives."""

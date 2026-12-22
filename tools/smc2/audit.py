@@ -124,10 +124,8 @@ def audit_project(
     proj = Project(src)
     pub_names = {v.name.lower() for v in proj.global_table().vars if v.publication != "NoPublication"}
 
-    try:
-        from tools.smc2_tool import THREE_SERVO_SEQUENCE_GLOBALS, read_tsv
-    except ImportError:
-        from smc2_tool import THREE_SERVO_SEQUENCE_GLOBALS, read_tsv
+    from .ld_templates import THREE_SERVO_SEQUENCE_GLOBALS
+    from .vars import read_tsv
 
     # 2. Profile resolution & SoftHMI Published Globals coverage
     tsv_main = root_dir / "sysmac_plc" / "TestLadder_GlobalVariables.tsv"

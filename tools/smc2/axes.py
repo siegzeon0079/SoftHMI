@@ -373,28 +373,13 @@ def op_add_axis(
     count_mode: str | None = None,
 ) -> list[str]:
     """Create a new virtual (or cloned) axis across ``.oem``, axis XML, VariablesData, and ``VAR_GLOBAL``."""
-    try:
-        from tools.smc2_tool import (
-            _attr,
-            _collect_all_guids,
-            _find_entity_span,
-            _fresh_uuid,
-            _insert_into_child_entities,
-            _insert_xml_var_into_group,
-            _is_valid_ident,
-            _store_oem,
-        )
-    except ImportError:
-        from smc2_tool import (
-            _attr,
-            _collect_all_guids,
-            _find_entity_span,
-            _fresh_uuid,
-            _insert_into_child_entities,
-            _insert_xml_var_into_group,
-            _is_valid_ident,
-            _store_oem,
-        )
+    from .pous import (
+        _collect_all_guids,
+        _find_entity_span,
+        _insert_into_child_entities,
+        _store_oem,
+    )
+    from .vars import _attr, _fresh_uuid, _insert_xml_var_into_group, _is_valid_ident
 
     if not _is_valid_ident(axis_name):
         raise Smc2Error(f"Invalid axis name '{axis_name}'.")
