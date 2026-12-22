@@ -38,21 +38,6 @@ Heading levels: `##` major sections → `###` epics/branches → `####` individu
 
 ## Open software work
 
-### `fix/smc2-ndjson-svg` (`S7i`)
-
-#### S7i — Real Sysmac NDJSON Parsing (`smc2_svg.py` / `export-ld`) & Project Metadata in `smc2_tool.py info`
-
-- **Scope:** Allowed edits: `tools/smc2_svg.py`, `tools/smc2_tool.py`, `tests/test_smc2_svg.py`, `tests/test_smc2_tool.py`, `docs/SMC2_TOOL.md`, `CHANGELOG.md`. Read-only: `src/`, `src_usb/`, `SMC2 samples/`, `sysmac_plc/`, `scripts/`. Do NOT add or commit any 3D-simulation `.smc2` archive into the repo (use synthetic fixture-free unit tests in `tests/`).
-- [x] **S7i.1 — Sync `main` & branch:** Run `git checkout main && git pull --ff-only origin main && git checkout -B fix/smc2-ndjson-svg` (confirm `HEAD` at `fd89592`).
-- [x] **S7i.2 — Support real Sysmac v1.40–v1.60 NDJSON in `tools/smc2_svg.py` (`_extract_ndjson_rung`):** Keep synthetic `"T": "C"|"O"|"FB"|"FN"` intact; add native `"__type"` support (`LD` → `contact`, `ST` → `coil`, `FB` → `fb` with `PF`/`PRM` pins, `FUN`/`FN` → `fn`); fix `VLs` vertical bus parsing for per-row segments (`{"Ix": ..., "X": vx, "Y": vy}` defaulting `Y` to `0`, merged into `VerticalBus(col_boundary=vx, row_top=run_start, row_bottom=run_end + 1)`) while preserving legacy `Y1`/`Y2`/`H`.
-- [x] **S7i.3 — Update `op_export_ld` (`--format text`) & `smc2_tool.py info` in `tools/smc2_tool.py`:** Handle real Sysmac NDJSON `"__type"` cells (`LD`, `ST`, `FB`, `FUN`) alongside synthetic `"T"` cells in `op_export_ld`; add `Project.project_metadata()` reading controller `<ModelName>`, `<ModelDetail>`, `<MajorVersion>`, `<MinorVersion>`, `<Revision>` from `.oem` `<Entity type="Device">` plus unique var-table (`XML`/`SLWD`) and Ladder (`XML`/`NDJSON`) formats; print summary line below entry count in `smc2_tool.py info`.
-- [x] **S7i.4 — Add fixture-free unit tests:** Add tests in `tests/test_smc2_svg.py` (real `__type` NDJSON + per-row `VLs` fan-out, zero `unk-box`, `VerticalBus(col_boundary=1, row_top=0, row_bottom=3)`, SVG/`QSvgRenderer`) and `tests/test_smc2_tool.py` (`op_export_ld --format text` on `__type` NDJSON and `info` controller/format summary).
-- [x] **S7i.5 — Update docs (`docs/SMC2_TOOL.md`, `CHANGELOG.md`):** Document the `info` controller/format summary line and real Sysmac NDJSON (`__type` + per-row `VLs`) support.
-- [x] **S7i.6 — Lint & test (`60 s` timeout each):** Run `.venv\Scripts\ruff.exe check tools/smc2_svg.py tools/smc2_tool.py tests/test_smc2_svg.py tests/test_smc2_tool.py` (0 errors) and `$env:QT_QPA_PLATFORM='offscreen'; .venv\Scripts\pytest.exe -q tests/test_smc2_svg.py tests/test_smc2_tool.py tests/test_docs_links.py` (0 failures). *(`55 passed, 1 skipped in 52.13s`.)*
-- [x] **S7i.7 — Commit & push:** Audit `git status --short` / `git diff --stat`, commit with `fix(smc2): parse Sysmac NDJSON __type/VLs in SVG/export-ld and show project format in info`, and push `fix/smc2-ndjson-svg`.
-
-**S7i acceptance:** Real Sysmac NDJSON (`__type` `LD`/`ST`/`FB`/`FUN` + per-row `VLs`) renders with zero `unk-box` fallbacks, `smc2_tool.py info` reports controller model/version + var/ladder formats, `ruff` and `pytest` pass, and the branch is pushed.
-
 ### Remediation follow-ups (remaining)
 
 - [ ] **T0 follow-up (non-blocking):** No periodic background `io` SDO poll feeds the `60FDh` cache, so live `sto_active` from `60FDh` only updates when a Drive I/O read is requested; revisit with the Gate C soak, and keep `HMI_Sts_EStop` as the primary live STO indicator until then.
@@ -61,20 +46,6 @@ Heading levels: `##` major sections → `###` epics/branches → `####` individu
 - [ ] **T2a `[Post-Gate A2]`:** Record approved `MAX_ACCEL`, `MAX_DECEL`, jog distance, position bounds, and velocity bounds after Gate A2.
 - [ ] **T2a `[Post-Gate A2]`:** Apply initial software planning limits (`0.25 rev` max jog distance, `60 RPM` max velocity) until Gate A4.
 - [x] **T4a (SHA pinned):** Pinned and verified `WDI_SIMPLE_SHA256` (`64a0266e0c81e5baa58c6782aae7d12dcd142c93f801f8331af11275ebfb47a8`) for a local `pbatard/libwdi` `v1.5.1` (`Release|x64`, WinUSB-only, MSVC `v145`) build of `wdi-simple.exe`. `third_party/` is gitignored and `scripts/fetch_libwdi.py` verifies the pinned hash.
-
-#### T4a — Build `wdi-simple.exe` (`libwdi` `v1.5.1`, WinUSB-only x64) & Pin `WDI_SIMPLE_SHA256`
-
-- **Scope:** Allowed edits: `src_usb/winusb_installer.py`, `.gitignore`, `THIRD_PARTY_NOTICES.md`, `docs/TODO.md`. Local untracked build artifact: `third_party/libwdi/wdi-simple.exe` (must be gitignored — never commit `.exe` binaries). External scratch dir: `$env:TEMP\libwdi_v151`. Read-only: `src/`, `tools/`, `SMC2 samples/`, `sysmac_plc/`, `scripts/SoftHMI-USB.spec`, `scripts/fetch_libwdi.py`.
-- [x] **T4a.1 — Sync `main` & branch:** Run `git checkout main && git pull --ff-only origin main && git checkout -B chore/t4a-wdi-simple-pin` (confirm clean working tree on latest `origin/main`).
-- [x] **T4a.2 — Fetch `pbatard/libwdi` `v1.5.1` source & inspect build config:** Clone `https://github.com/pbatard/libwdi.git` at tag `v1.5.1` (`--depth 1`) into `$env:TEMP\libwdi_v151`; inspect `msvc/config.h` and `.github/workflows/` to confirm WinUSB-only `x64` flags (`LIBUSB0_DIR`, `LIBUSBK_DIR`, and `USER_DIR` disabled/commented out).
-- [x] **T4a.3 — Compile `wdi-simple.exe` (`Release|x64`, `180 s` timeout):** Locate `MSBuild.exe` via `vswhere.exe` (Visual Studio Build Tools 2026); build `wdi-simple` (`Release|x64`) from `$env:TEMP\libwdi_v151\libwdi.sln` (pass `/p:PlatformToolset=<installed_toolset>` if needed); verify `wdi-simple.exe --help` runs cleanly (do not install any driver on host). *(Built with MSVC `v145`, `OPT_ARM` disabled and `installer_arm64.vcxproj` ref removed in scratch copy.)*
-- [x] **T4a.4 — Stage & hash via `scripts/fetch_libwdi.py`:** Run `.venv\Scripts\python.exe scripts\fetch_libwdi.py --local-file <built_wdi_simple.exe> --print-sha256`, capture the 64-char lowercase SHA-256 digest, and confirm `third_party\libwdi\wdi-simple.exe` exists.
-- [x] **T4a.5 — Pin SHA-256, ignore `third_party/`, and update docs:** Add `third_party/` to `.gitignore`; set `WDI_SIMPLE_SHA256 = "<captured_sha256>"` in `src_usb/winusb_installer.py`; re-run `scripts\fetch_libwdi.py --local-file <built_wdi_simple.exe>` (without `--print-sha256`) and confirm exit code `0`; update `THIRD_PARTY_NOTICES.md` (`v1.5.1` x64 WinUSB-only local build + LGPL-3.0-or-later) and mark `T4a` complete in `docs/TODO.md` (checklist + Gate table).
-- [x] **T4a.6 — Lint, test & guardrail audit (`60 s` timeout each):** Run `.venv\Scripts\ruff.exe check src_usb/winusb_installer.py scripts/fetch_libwdi.py` (0 errors); run `$env:QT_QPA_PLATFORM='offscreen'; .venv\Scripts\pytest.exe -q tests/test_winusb_installer.py tests/test_usb_bench_app.py tests/test_docs_links.py` (0 failures); verify `git status --short` shows only the 4 allowed files and no `.exe` or `third_party/` files.
-- [x] **T4a.7 — Commit & push:** Stage the 4 allowed files, commit with `chore(usb): pin WDI_SIMPLE_SHA256 for libwdi v1.5.1 and gitignore third_party`, and push `chore/t4a-wdi-simple-pin`.
-- [x] **T4a.8 — Sync `docs/WINUSB_SETUP.md` and `CHANGELOG.md`:** Updated `docs/WINUSB_SETUP.md` (`L15`) for the pinned `WDI_SIMPLE_SHA256` local `v1.5.1` (`Release|x64`, WinUSB-only) build + Zadig fallback, added the `T4a` SHA pin bullet to `CHANGELOG.md`, and verified `tests/test_docs_links.py`.
-
-**T4a acceptance:** `wdi-simple.exe` builds cleanly (`Release|x64`), `scripts/fetch_libwdi.py` verifies the pinned SHA-256 with exit code `0`, `ruff` and targeted `pytest` pass, no binary is tracked in git, and the branch is pushed.
 
 ### Phase 20 — Pure-ladder `.smc2` generator *(legacy ID; new `.smc2` work uses `S*`)*
 
@@ -160,7 +131,7 @@ Details for all completed items are archived in [TODO-full-history.md](TODO-full
 - **Wave 1 (`T0`, `T1`, `T2a`/`T2b` offline, `T3`, `T4a` except SHA pin):** Verified (`ruff check .` clean, `302 passed, 6 skipped`, CI `#111` green).
 - **Wave 2 (`T4b`, `T5`, `T6`):** Ruff `I`/`B`/`UP`, `log.debug(...)` breadcrumbs, and `usb_direct_dialog.py` / `plc_worker.py` / `main.py` decompositions.
 - **`smc2_tool.py` (`S1a`–`S6b`, merged `b6ab66f`):** Variable CRUD, POU/ST/LD sync & generation, axis management, `[SLWD]` support, and 4/4 Sysmac `F7` (`0 Errors`) validation samples.
-- **Ladder SVG renderer & `export-code` (`S7`, merged `47892a1`):** Pure-stdlib XML/NDJSON SVG renderer (`tools/smc2_svg.py`, QtSvg 1.1 compatible), `export-ld --format svg`, `export-code` (ST + SVG + `index.md`, collision deduplication, atomic pre-flight), and `tests/test_smc2_svg.py`.
-- **`tools/smc2/` package split (`S8`, `refactor/smc2-tool-split`):** Extracted `tools/smc2_tool.py` (`7,202 → 37` line backward-compatible shim) into 10 focused modules under `tools/smc2/` with zero behavior or test changes.
+- **Ladder SVG renderer & `export-code` (`S7` / `S7i`, merged `47892a1` / `45b7b4f`):** Pure-stdlib XML/NDJSON SVG renderer (`tools/smc2_svg.py`, QtSvg 1.1 compatible, including native Sysmac v1.40–v1.60 `__type` and per-row `VLs` parsing), `export-ld --format svg`, `export-code` (ST + SVG + `index.md`, collision deduplication, atomic pre-flight), `smc2_tool.py info` controller/format summary, and `tests/test_smc2_svg.py`.
+- **`tools/smc2/` package split (`S8`, merged `9cebc2e`):** Extracted `tools/smc2_tool.py` (`7,202 → 37` line backward-compatible shim) into 10 focused modules under `tools/smc2/` with zero behavior or test changes.
 - **Build iteration speed:** Opt-in `-Dev` onedir builds benchmarked and documented; default onefile remains release/CI path.
 - **Calibration wizard & servo plant core:** Read-only calibration wizard implemented; generic mechanics core added in `src/servo_plant.py` (hardware calibration pending).
