@@ -161,3 +161,24 @@ See [`SMC2_LADDER_SPEC.md`](SMC2_LADDER_SPEC.md) for complete rung-by-rung, XML,
 .venv\Scripts\python.exe tools\smc2_tool.py add-axis axis_scaled.smc2 MC_Axis001 --unit mm --pulses-per-rev 1048576 --travel-per-rev 5 -o two_axes.smc2
 .venv\Scripts\python.exe tools\smc2_tool.py verify axis_scaled.smc2 two_axes.smc2
 ```
+
+**5. Project-Wide Code Export (`export-code`) & Visual Inspection**
+```powershell
+.venv\Scripts\python.exe tools\smc2_tool.py export-code "SMC2 samples\F7_Val_Mixed_ST_LD.smc2" -o build\exported_code --st-ext .txt --force
+Get-Content build\exported_code\index.md
+# Open generated *.svg files in a browser or load into PySide6 QSvgWidget
+```
+
+---
+
+## 7. Python API (`tools/smc2_svg.py`)
+
+[`tools/smc2_svg.py`](../tools/smc2_svg.py) is a pure-stdlib library module (no standalone `__main__` CLI; invoked via `smc2_tool.py export-ld --format svg` and `export-code`).
+
+- **`parse_ladder_rungs(raw_text: str) -> tuple[str, list[RungModel]]`** — Parse raw Sysmac XML (`<LadderDiagram>`) or NDJSON (`CLs` + `VLs`) text into `(format_name, rungs)` where `format_name` is `"xml"` or `"ndjson"`.
+- **`render_ladder_svg(raw_text: str, *, pou_name: str = "Program0", section_name: str = "Section0", title: str | None = None) -> str`** — Render a raw Sysmac XML or NDJSON Ladder section to a standalone, QtSvg 1.1-compatible SVG string.
+- **Dataclasses:**
+  - `PinWire(pin_name: str, var_name: str = "", is_power: bool = False, is_input: bool = True)` — Single input or output pin on an FB/FN block.
+  - `LadderNode(node_id: str, kind: str, ...)` — Visual element placed on a rung grid (`contact`, `coil`, `fb`, `fn`, `inline_st`, `unknown`) with flags (`nc`, `pos_edge`, `neg_edge`, `set_coil`, `reset_coil`, `negated_coil`), `in_pins` / `out_pins`, `col` / `row`, and computed pixel geometry (`x`, `y`, `out_y`, `w`, `h`, `left_label_w`, `right_label_w`, `box_top_offset`, `box_bottom_offset`).
+  - `VerticalBus(col_boundary: int, row_top: int, row_bottom: int)` — Orthogonal vertical branch/merge wire at a grid column boundary.
+  - `RungModel(index: int, comment: str, nodes: list[LadderNode], edges: list[tuple[str, str]], v_buses: list[VerticalBus], num_cols: int = 1, num_rows: int = 1)` — Parsed, laid-out representation of a single Ladder rung.

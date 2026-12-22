@@ -989,3 +989,11 @@ Open physical commissioning items remain mandatory release gates and must not be
 - [x] Compared repeated no-clean USB builds (48.9–55.0 s vs 53.3 s clean; no reliable speedup due to `excludes changed`).
 - [x] Benchmarked onedir vs onefile: full 58.5 s + 6.3 s vs 71.4 s + 19.7 s; Lite 55.6 s + 6.3 s vs 69.9 s + 16.4 s; USB 32.1 s + 4.1 s vs 45.2 s + 12.8 s (bundles: full 166.34 MB, Lite 158.42 MB, USB 115.76 MB).
 - [x] Verified full/Lite/USB onedir and onefile builds; added opt-in `-Dev` onedir builds while keeping default onefile for release packaging and CI.
+
+### `feat/smc2-svg-export` (`S7`, merged `47892a1` / `45fab5c`)
+
+- [x] **S7a — Branch setup and v2 patch application:** Applied `feat-smc2-svg-export-v2.patch` onto `feat/smc2-svg-export` (`tools/smc2_svg.py`, `tools/smc2_tool.py`, `tests/test_smc2_svg.py`).
+- [x] **S7b — Lint and automated test verification:** Fixed `UP012` (`tests/test_smc2_svg.py:262-263`) and `B905` (`tools/smc2_svg.py:591`); `ruff check` clean, `tests/test_smc2_svg.py` (`7 passed`), `tests/test_smc2_tool.py` (`45 passed, 1 skipped`).
+- [x] **S7c — CLI smoke test, `QSvgWidget`, and visual SVG check:** Tuned `_CHAR_W`/`_MONO_CHAR_W` (`7.6`), contact/coil padding/cap (`+32`/`360.0`), FB/FN pin gap (`+60`), and unquoted CSS font names; verified `ParallelLD.svg` (`750x902`) and `parallel_sample.svg` (`1030x1326`) via `QSvgRenderer` (0 warnings) and visual inspection.
+- [x] **S7d — Documentation sync:** Updated `docs/SMC2_TOOL.md` and `tools/README.md` for `export-ld --format svg`, `export-code`, and `tools/smc2_svg.py`; `tests/test_docs_links.py` passed.
+- [x] **S7e — Final verification and PR:** `ruff check .` (0 errors), `QT_QPA_PLATFORM=offscreen pytest -q` (`320 passed, 8 skipped in 123.13s`), committed (`45fab5c`), pushed `feat/smc2-svg-export`, and merged PR #7 (`47892a1`).
