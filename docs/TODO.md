@@ -40,58 +40,58 @@ Heading levels: `##` major sections → `###` epics/branches → `####` individu
 
 ### `feat/smc2-svg-export` (`S7`)
 
-- **Guardrails:** Do not modify any `.smc2` fixture under `SMC2 samples/`, do not add third-party dependencies to `tools/smc2_svg.py` (stdlib only), and leave `src/`, `src_usb/`, and safety/hardware limits untouched. *(Commit or stash uncommitted `docs/TODO*.md` edits before starting `S7a`; commands below use bash syntax.)*
+- **Guardrails:** Do not modify any `.smc2` fixture under `SMC2 samples/`, do not add third-party dependencies to `tools/smc2_svg.py` (stdlib only), and leave `src/`, `src_usb/`, and safety/hardware limits untouched. *(Commands below use bash syntax.)*
 
 #### S7a — Branch setup and v2 patch application (`tools/smc2_svg.py`, `tools/smc2_tool.py`, `tests/test_smc2_svg.py`)
 
-- [ ] **S7a.1 — Create branch:** Run `git checkout main && git pull && git checkout -B feat/smc2-svg-export`.
-- [ ] **S7a.2 — Dry-run check:** Run `git apply --check C:/Users/David/Downloads/feat-smc2-svg-export-v2.patch`. Stop immediately if exit code != 0.
-- [ ] **S7a.3 — Apply patch:** Run `git apply C:/Users/David/Downloads/feat-smc2-svg-export-v2.patch` (do not use `git am`).
-- [ ] **S7a.4 — Verify file list:** Run `git status --short` and confirm output is exactly `M tools/smc2_tool.py`, `?? tools/smc2_svg.py`, `?? tests/test_smc2_svg.py`.
+- [x] **S7a.1 — Create branch:** Run `git checkout main && git pull && git checkout -B feat/smc2-svg-export`.
+- [x] **S7a.2 — Dry-run check:** Run `git apply --check feat-smc2-svg-export-v2.patch`. Stop immediately if exit code != 0.
+- [x] **S7a.3 — Apply patch:** Run `git apply feat-smc2-svg-export-v2.patch` (do not use `git am`).
+- [x] **S7a.4 — Verify file list:** Run `git status --short` and confirm output is exactly `M tools/smc2_tool.py`, `?? tools/smc2_svg.py`, `?? tests/test_smc2_svg.py`. *(Also `M docs/TODO.md` from pending TODO edits.)*
 
 **S7a acceptance:** exit code 0 on all 4 commands; exact 3-file working tree.
 
 #### S7b — Lint and automated test verification (`tools/smc2_svg.py`, `tools/smc2_tool.py`, `tests/test_smc2_svg.py`)
 
-- [ ] **S7b.1 — Run Ruff on changed files:** Run `ruff check tools/smc2_svg.py tools/smc2_tool.py tests/test_smc2_svg.py`.
-- [ ] **S7b.2 — Fix Ruff findings (if any):** Apply minimal lint/import fixes only on reported lines, then re-run `S7b.1` until 0 errors.
-- [ ] **S7b.3 — Run new SVG tests (`60 s` timeout):** Run `QT_QPA_PLATFORM=offscreen pytest -q tests/test_smc2_svg.py` and confirm `7 passed`.
-- [ ] **S7b.4 — Run existing `smc2_tool` tests (`60 s` timeout):** Run `QT_QPA_PLATFORM=offscreen pytest -q tests/test_smc2_tool.py` and confirm 0 failures.
+- [x] **S7b.1 — Run Ruff on changed files:** Run `ruff check tools/smc2_svg.py tools/smc2_tool.py tests/test_smc2_svg.py`.
+- [x] **S7b.2 — Fix Ruff findings (if any):** Apply minimal lint/import fixes only on reported lines, then re-run `S7b.1` until 0 errors. *(Fixed `UP012` in `tests/test_smc2_svg.py:262-263` and `B905` in `tools/smc2_svg.py:591`; 0 errors.)*
+- [x] **S7b.3 — Run new SVG tests (`60 s` timeout):** Run `QT_QPA_PLATFORM=offscreen pytest -q tests/test_smc2_svg.py` and confirm `7 passed`.
+- [x] **S7b.4 — Run existing `smc2_tool` tests (`60 s` timeout):** Run `QT_QPA_PLATFORM=offscreen pytest -q tests/test_smc2_tool.py` and confirm 0 failures. *(`45 passed, 1 skipped in 38.23s` prior to `S7c.4`.)*
 
 **S7b acceptance:** `ruff check` = 0 errors; `tests/test_smc2_svg.py` (`7 passed`) and `tests/test_smc2_tool.py` green under `QT_QPA_PLATFORM=offscreen`.
 
 #### S7c — CLI smoke test, `QSvgWidget`, and visual SVG check (`tools/smc2_svg.py`)
 
-- [ ] **S7c.1 — Generate sample SVGs & project dump:**
+- [x] **S7c.1 — Generate sample SVGs & project dump** *(run `S7c.1` and `S7c.2` in the same shell so `/tmp/svg_check` resolves identically; on Windows PowerShell/CMD prefer `$env:TEMP\svg_check` / `%TEMP%\svg_check`)*:
   ```bash
   python tools/smc2_tool.py export-ld "SMC2 samples/F7_Val_Parallel_Cases.smc2" ParallelLD --format svg -o /tmp/svg_check/ParallelLD.svg --force
   python tools/smc2_tool.py export-ld "SMC2 samples/parallel sample.smc2" Program0 --format svg -o /tmp/svg_check/parallel_sample.svg --force
   python tools/smc2_tool.py export-code "SMC2 samples/F7_Val_Mixed_ST_LD.smc2" -o /tmp/svg_check/mixed --st-ext .txt --force
   ```
-- [ ] **S7c.2 — Run automated `QSvgRenderer` check (`60 s` timeout):** Run a one-liner under `QT_QPA_PLATFORM=offscreen` loading `/tmp/svg_check/ParallelLD.svg` and `/tmp/svg_check/parallel_sample.svg` into `PySide6.QtSvg.QSvgRenderer` and asserting `r.isValid() and not r.defaultSize().isEmpty()` with zero QtSvg warnings.
-- [ ] **S7c.3 — Visual inspection:** Open `ParallelLD.svg`, `parallel_sample.svg`, and `/tmp/svg_check/mixed/` and verify:
-  - [ ] 3-branch OR, seal-in with `post_contacts`, and unequal-length (2/1/2) vertical merge bars in `ParallelLD.svg`.
-  - [ ] `MC` (Rung 0), `MC_Power` with parallel contacts (Rung 2 — merge bus clears `MC_Axis000` pin label), `MCR` (Rung 3), and `MC_MoveRelative` pins (Rung 5) in `parallel_sample.svg`.
-  - [ ] No text clipping/overlap on long names (`MC_Axis000.DrvStatus.Ready`).
-- [ ] **S7c.4 — Tune layout constants (skip if `S7c.3` is clean):** Adjust `_CHAR_W`, `_CONTACT_W`, or `_FB_MIN_W` in `tools/smc2_svg.py` only if clipping/overlap was observed, then re-run `S7b.1`–`S7b.3`.
+- [x] **S7c.2 — Run automated `QSvgRenderer` check (`60 s` timeout):** Run a one-liner under `QT_QPA_PLATFORM=offscreen` loading `/tmp/svg_check/ParallelLD.svg` and `/tmp/svg_check/parallel_sample.svg` into `PySide6.QtSvg.QSvgRenderer` and asserting `r.isValid() and not r.defaultSize().isEmpty()` with zero QtSvg warnings. *(`ParallelLD.svg` `750x902`, `parallel_sample.svg` `1030x1326`, 0 warnings.)*
+- [x] **S7c.3 — Visual inspection:** Open `ParallelLD.svg`, `parallel_sample.svg`, and `/tmp/svg_check/mixed/` and verify:
+  - [x] 3-branch OR, seal-in with `post_contacts`, and unequal-length (2/1/2) vertical merge bars in `ParallelLD.svg`.
+  - [x] `MC` (Rung 0), `MC_Power` with parallel contacts (Rung 2 — merge bus clears `MC_Axis000` pin label), `MCR` (Rung 3), and `MC_MoveRelative` pins (Rung 5) in `parallel_sample.svg`.
+  - [x] No text clipping/overlap on long names (`MC_Axis000.DrvStatus.Ready`).
+- [x] **S7c.4 — Tune layout constants (skip if `S7c.3` is clean):** Adjust `_CHAR_W`, `_CONTACT_W`, or `_FB_MIN_W` in `tools/smc2_svg.py` only if clipping/overlap was observed, then re-run `S7b.1`–`S7b.3`. *(`_CHAR_W`/`_MONO_CHAR_W` `7.6`, contact/coil `+32`/`360.0`, FB/FN `+60`, unquoted font names; `S7b.1`–`S7b.3` re-verified.)*
 
 **S7c acceptance:** `QSvgRenderer.isValid()` passes with zero warnings and visual check confirms clean topology and legible labels.
 
 #### S7d — Documentation sync (`docs/SMC2_TOOL.md`, `tools/README.md`)
 
-- [ ] **S7d.1 — Capture exact CLI help:** Run `python tools/smc2_tool.py export-ld --help` and `python tools/smc2_tool.py export-code --help`.
-- [ ] **S7d.2 — Update `docs/SMC2_TOOL.md`:** Add `--format svg` under `export-ld` and document `export-code` (`-o <dir>`, `--st-ext {.st,.txt}`, `--force`, filename collision deduplication, atomic pre-flight, and `index.md`) matching `--help` verbatim.
-- [ ] **S7d.3 — Check `tools/README.md`:** Add `tools/smc2_svg.py` and the new CLI options only if `tools/README.md` already lists `tools/` modules or `smc2_tool.py` subcommands.
-- [ ] **S7d.4 — Run doc link test (`60 s` timeout):** Run `pytest -q tests/test_docs_links.py` and confirm 0 broken links.
+- [x] **S7d.1 — Capture exact CLI help:** Run `python tools/smc2_tool.py export-ld --help` and `python tools/smc2_tool.py export-code --help`.
+- [x] **S7d.2 — Update `docs/SMC2_TOOL.md`:** Add `--format svg` under `export-ld` and document `export-code` (`-o <dir>`, `--st-ext {.st,.txt}`, `--force`, filename collision deduplication, atomic pre-flight, and `index.md`) matching `--help` verbatim.
+- [x] **S7d.3 — Check `tools/README.md`:** Add `tools/smc2_svg.py` and the new CLI options only if `tools/README.md` already lists `tools/` modules or `smc2_tool.py` subcommands.
+- [x] **S7d.4 — Run doc link test (`60 s` timeout):** Run `pytest -q tests/test_docs_links.py` and confirm 0 broken links.
 
 **S7d acceptance:** CLI `--help` matches docs verbatim and `tests/test_docs_links.py` passes.
 
 #### S7e — Final verification and PR (`feat/smc2-svg-export`)
 
-- [ ] **S7e.1 — Full lint:** Run `ruff check .` (0 errors).
-- [ ] **S7e.2 — Full test suite (`180 s` timeout):** Run `QT_QPA_PLATFORM=offscreen pytest -q` and record exact passed/skipped counts.
-- [ ] **S7e.3 — Diff & guardrail audit:** Run `git status --short` and `git diff --stat` — confirm no temp files, no `.smc2` changes, and no edits under `src/` or `src_usb/`.
-- [ ] **S7e.4 — Commit & push:** Stage `tools/smc2_svg.py`, `tools/smc2_tool.py`, `tests/test_smc2_svg.py`, and updated docs; commit with `git commit -m "feat(smc2): add Ladder SVG renderer and project-wide code export"`, push `feat/smc2-svg-export`, and open the PR.
+- [x] **S7e.1 — Full lint:** Run `ruff check .` (0 errors).
+- [x] **S7e.2 — Full test suite (`180 s` timeout):** Run `QT_QPA_PLATFORM=offscreen pytest -q` and record exact passed/skipped counts. *(`320 passed, 8 skipped in 123.13s`.)*
+- [x] **S7e.3 — Diff & guardrail audit:** Run `git status --short` and `git diff --stat` — confirm no temp files, no `.smc2` changes, and no edits under `src/` or `src_usb/`.
+- [x] **S7e.4 — Commit & push:** Stage `tools/smc2_svg.py`, `tools/smc2_tool.py`, `tests/test_smc2_svg.py`, and updated docs; commit with `git commit -m "feat(smc2): add Ladder SVG renderer and project-wide code export"`, push `feat/smc2-svg-export`, and open the PR.
 
 ### Remediation follow-ups (remaining)
 
