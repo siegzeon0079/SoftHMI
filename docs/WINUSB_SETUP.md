@@ -12,7 +12,7 @@ For the standalone USB bench app (`SoftHMI-USB.exe`), install optional USB depen
 .venv\Scripts\pip.exe install -r requirements-usb.txt
 ```
 
-SoftHMI also includes a built-in, non-elevated-by-default WinUSB helper (`src_usb/winusb_installer.py`) that invokes an elevated `wdi-simple.exe` (`pbatard/libwdi` `v1.5.1`, GNU LGPL-3.0-or-later, upstream source: <https://github.com/pbatard/libwdi/releases/tag/v1.5.1>) out-of-process. `scripts/fetch_libwdi.py` fails closed until `WDI_SIMPLE_SHA256` is pinned in `src_usb/winusb_installer.py` (use `--print-sha256` to compute the digest from an official download). Automated bundling in `.github/workflows/release.yml` remains gated on a verified non-empty `WDI_SIMPLE_SHA256` pin.
+SoftHMI also includes a built-in, non-elevated-by-default WinUSB helper (`src_usb/winusb_installer.py`) that invokes an elevated `wdi-simple.exe` (`pbatard/libwdi` `v1.5.1`, GNU LGPL-3.0-or-later, upstream source: <https://github.com/pbatard/libwdi/releases/tag/v1.5.1>) out-of-process. `WDI_SIMPLE_SHA256` is pinned in `src_usb/winusb_installer.py` for the local `pbatard/libwdi` `v1.5.1` (`Release|x64`, WinUSB-only) build staged via `scripts/fetch_libwdi.py --local-file`; `scripts/fetch_libwdi.py` still fails closed on any unverified or mismatched binary, and **Zadig** remains supported as the manual fallback. Automated bundling in `.github/workflows/release.yml` remains gated on a verified non-empty `WDI_SIMPLE_SHA256` pin.
 
 ---
 
