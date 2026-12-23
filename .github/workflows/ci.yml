@@ -2,7 +2,14 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
+    paths-ignore:
+      - "**.md"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -20,12 +27,15 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: requirements*.txt
-      - run: python -m pip install -r requirements-dev.txt
+      - name: Install dependencies
+        run: |
+          python -m pip install --disable-pip-version-check uv
+          uv pip install --system -r requirements-dev.txt
       - name: Lint
         run: ruff check .
       - name: Tests
         run: python -m pytest -q
       - name: USB transport checks (isolated from core build)
         run: |
-          python -m pip install -r requirements-usb.txt
+          uv pip install --system -r requirements-usb.txt
           python -m pytest -q tests/test_usb_direct.py tests/test_winusb_installer.py tests/test_usb_bench_app.py
