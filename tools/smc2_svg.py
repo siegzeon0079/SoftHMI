@@ -53,7 +53,7 @@ class LadderNode:
     """Visual element placed on a rung grid."""
 
     node_id: str
-    kind: str  # contact | coil | fb | fn | inline_st | unknown
+    kind: str  # contact | coil | fb | fn | inline_st | hline | unknown
     label: str = ""
     definition: str = ""
     nc: bool = False
@@ -547,7 +547,7 @@ def _extract_ndjson_rung(raw_rung: dict[str, Any], idx: int) -> RungModel:
                 kind="coil",
                 label=str(cl.get("Var", "")),
                 set_coil=bool(cl.get("Set") or cl.get("S")),
-                reset_coil=bool(cl.get("Rst") or cl.get("Reset") or cl.get("R")),
+                reset_coil=bool(cl.get("Rst") or cl.get("Reset") or cl.get("R") or cl.get("RS")),
                 negated_coil=bool(cl.get("Not") or cl.get("Neg")),
                 col=x,
                 row=y,
@@ -599,8 +599,8 @@ def _extract_ndjson_rung(raw_rung: dict[str, Any], idx: int) -> RungModel:
                     col=x,
                     row=y,
                 )
-        elif t == "FN" or native_type in ("FUN", "FN"):
-            if native_type in ("FUN", "FN") and (cl.get("In") is not None or cl.get("Out") is not None):
+        elif t == "FN" or native_type in ("FUN", "FN", "F"):
+            if native_type in ("FUN", "FN", "F") and (cl.get("In") is not None or cl.get("Out") is not None):
                 in_pins = _parse_sysmac_ndjson_pins(cl.get("In"), is_input=True)
                 out_pins = _parse_sysmac_ndjson_pins(cl.get("Out"), is_input=False)
                 if not any(p.is_power for p in in_pins):
@@ -621,6 +621,13 @@ def _extract_ndjson_rung(raw_rung: dict[str, Any], idx: int) -> RungModel:
                 definition=str(cl.get("Name", "") or cl.get("D", "FN")),
                 in_pins=in_pins,
                 out_pins=out_pins,
+                col=x,
+                row=y,
+            )
+        elif native_type == "HL":
+            node = LadderNode(
+                node_id=nid,
+                kind="hline",
                 col=x,
                 row=y,
             )
@@ -741,7 +748,7 @@ def parse_ladder_rungs(raw_text: str) -> tuple[str, list[RungModel]]:
 
 def _measure_node(node: LadderNode) -> None:
     """Compute required width, label gutters, and vertical extents for a node."""
-    if node.kind in ("contact", "coil"):
+    if node.kind in ("contact", "coil", "hline"):
         lbl_w = max(len(node.label) * _CHAR_W + 32, _CONTACT_W)
         node.w = min(max(lbl_w, _CONTACT_W), 360.0)
         node.h = _ROW_H
@@ -1071,7 +1078,10 @@ def _draw_node(parts: list[str], n: LadderNode) -> None:
     cx = n.x + n.w * 0.5
     py = n.y
 
-    if n.kind == "contact":
+    if n.kind == "hline":
+        parts.append(f'  <line class="wire" x1="{n.x:.1f}" y1="{py:.1f}" x2="{n.x + n.w:.1f}" y2="{py:.1f}" />')
+
+    elif n.kind == "contact":
         gap = 10.0
         bar_h = 12.0
         # Lead wires inside the contact cell

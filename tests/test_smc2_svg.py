@@ -497,3 +497,71 @@ def test_sysmac_native_ndjson_types_and_per_row_vls():
     assert "Position2" in svg
     assert "DoneFlag" in svg
     assert "SrcVal" in svg and "DstVal" in svg
+
+
+def test_ndjson_f_hl_and_st_rs_reset_coil():
+    rungs_raw = [
+        {
+            "CLs": [
+                {"__type": "LD", "Up": True, "Var": "Trigger", "X": 0, "Y": 0},
+                {
+                    "__type": "F",
+                    "Name": "MOVE",
+                    "X": 1,
+                    "Y": 0,
+                    "In": [
+                        {"__type": "PF", "Arg": "EN"},
+                        {"__type": "PRM", "Arg": "In", "Var": "UDINT#1"},
+                    ],
+                    "Out": [
+                        {"__type": "PF", "Arg": "ENO"},
+                        {"__type": "PRM", "Arg": "Out", "Var": "Movement_Index"},
+                    ],
+                },
+                {"__type": "ST", "RS": True, "Var": "BusyFlag", "X": 2, "Y": 0},
+            ],
+            "VLs": [],
+        },
+        {
+            "CLs": [
+                {"__type": "LD", "Var": "Demo_Push", "X": 0, "Y": 0},
+                {"__type": "HL", "X": 1, "Y": 0},
+                {"__type": "LD", "Var": "Manual_Push", "X": 0, "Y": 1},
+                {"__type": "LD", "Not": True, "Var": "Manual_Pull", "X": 1, "Y": 1},
+                {"__type": "ST", "Var": "Push", "X": 2, "Y": 0},
+            ],
+            "VLs": [{"Ix": 9, "X": 2}],
+        },
+    ]
+    ndjson_text = "\n".join(json.dumps(r) for r in rungs_raw) + "\n"
+    fmt, rungs = smc2_svg.parse_ladder_rungs(ndjson_text)
+    assert fmt == "ndjson"
+    assert len(rungs) == 2
+    assert all(n.kind != "unknown" for r in rungs for n in r.nodes)
+
+    ld_node = next(n for n in rungs[0].nodes if n.kind == "contact")
+    assert ld_node.pos_edge is True
+    assert ld_node.label == "Trigger"
+
+    fn_node = next(n for n in rungs[0].nodes if n.kind == "fn")
+    assert fn_node.definition == "MOVE"
+    assert any(p.is_power and p.pin_name == "EN" for p in fn_node.in_pins)
+    assert any(p.is_power and p.pin_name == "ENO" for p in fn_node.out_pins)
+    assert any(p.pin_name == "In" and p.var_name == "UDINT#1" for p in fn_node.in_pins)
+    assert any(p.pin_name == "Out" and p.var_name == "Movement_Index" for p in fn_node.out_pins)
+
+    rst_node = next(n for n in rungs[0].nodes if n.kind == "coil")
+    assert rst_node.reset_coil is True
+    assert rst_node.label == "BusyFlag"
+
+    hl_node = next(n for n in rungs[1].nodes if n.kind == "hline")
+    assert hl_node.col == 1 and hl_node.row == 0
+
+    svg = smc2_svg.render_ladder_svg(ndjson_text, pou_name="S7jTest", section_name="Section0")
+    ET.fromstring(svg.encode("utf-8"))
+    assert 'class="unk-box"' not in svg
+    assert ">MOVE<" in svg
+    assert ">EN<" in svg and ">ENO<" in svg
+    assert ">R<" in svg
+    assert ">P<" in svg
+    assert '<line class="wire"' in svg
