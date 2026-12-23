@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -18,8 +19,10 @@ def test_conftest_timeout_defaults_and_options(request: Any) -> None:
     """Verify default watchdog constants and registered pytest CLI options."""
     assert softhmi_conftest.DEFAULT_TEST_TIMEOUT_SEC == 30.0
     assert softhmi_conftest.DEFAULT_SUITE_TIMEOUT_SEC == 180.0
-    assert float(request.config.getoption("--test-timeout")) == 30.0
-    assert float(request.config.getoption("--suite-timeout")) == 180.0
+    expected_test = float(os.environ.get("SOFTHMI_TEST_TIMEOUT", softhmi_conftest.DEFAULT_TEST_TIMEOUT_SEC))
+    expected_suite = float(os.environ.get("SOFTHMI_SUITE_TIMEOUT", softhmi_conftest.DEFAULT_SUITE_TIMEOUT_SEC))
+    assert float(request.config.getoption("--test-timeout")) == expected_test
+    assert float(request.config.getoption("--suite-timeout")) == expected_suite
 
 
 def test_build_and_release_scripts_have_timeout_guards() -> None:
