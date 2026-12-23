@@ -276,3 +276,115 @@ def test_smc2_tool_reexports() -> None:
     assert callable(smc2_tool.inspect_sim3d)
     assert callable(smc2_tool.format_sim3d_report)
     assert callable(smc2_tool._cmd_sim3d)
+
+
+def test_custom_mechanics_filedetails_and_report(tmp_path: Path) -> None:
+    eid = "cccc1111-dddd-2222-eeee-333333333333"
+    oem = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        "<Project>"
+        f'  <Entity type="CustomMechanics" subtype="Mechanics" name="Custom Gripper" id="{eid}" />'
+        "</Project>"
+    ).encode()
+    cm_xml = (
+        b'<?xml version="1.0" encoding="utf-8"?>'
+        b'<SOAP-ENV:Envelope xmlns:SOAP-ENV="http://schemas.xmlsoap.org/soap/envelope/">'
+        b"  <SOAP-ENV:Body>"
+        b'    <a1:CustomMechanics id="ref-1" xmlns:a1="urn:cm">'
+        b"      <CustomMechanicsItemCount>3</CustomMechanicsItemCount>"
+        b'      <CustomMechanicsItem0 href="#ref-7" />'
+        b'      <CustomMechanicsItem1 href="#ref-8" />'
+        b'      <CustomMechanicsItem2 href="#ref-9" />'
+        b"      <MechanicsJointItemCount>2</MechanicsJointItemCount>"
+        b'      <MovableMotionPart0 href="#ref-11" />'
+        b'      <MovableMotionPart1 href="#ref-12" />'
+        b'      <MechanicsMovableDirectionItem0 href="#ref-17" />'
+        b'      <MechanicsMovableDirectionItem1 href="#ref-18" />'
+        b"    </a1:CustomMechanics>"
+        b'    <a1:CustomMechanicsItem id="ref-7" xmlns:a1="urn:cm">'
+        b'      <WavefrontFileName id="f0">aaa00001.obj</WavefrontFileName>'
+        b'      <ItemKey id="k0">Base.STEP</ItemKey>'
+        b"    </a1:CustomMechanicsItem>"
+        b'    <a1:CustomMechanicsItem id="ref-8" xmlns:a1="urn:cm">'
+        b'      <WavefrontFileName id="f1">bbb00002.obj</WavefrontFileName>'
+        b'      <ItemKey id="k1">Finger1.stp</ItemKey>'
+        b"    </a1:CustomMechanicsItem>"
+        b'    <a1:CustomMechanicsItem id="ref-9" xmlns:a1="urn:cm">'
+        b'      <WavefrontFileName id="f2">ccc00003.obj</WavefrontFileName>'
+        b'      <ItemKey id="k2">ArmRot.STEP</ItemKey>'
+        b"    </a1:CustomMechanicsItem>"
+        b'    <MechanicsMovableMotionPart id="ref-11">'
+        b'      <ItemKey href="#k1" />'
+        b'      <StartIoName id="s_start">Grip_Start</StartIoName>'
+        b"      <CurrentLinearPositionIoName>Finger1_Pos</CurrentLinearPositionIoName>"
+        b"      <CurrentRotatePositionIoName></CurrentRotatePositionIoName>"
+        b"    </MechanicsMovableMotionPart>"
+        b'    <MechanicsMovableMotionPart id="ref-12">'
+        b'      <ItemKey href="#k2" />'
+        b'      <StartIoName href="#s_start" />'
+        b"      <CurrentLinearPositionIoName></CurrentLinearPositionIoName>"
+        b"      <CurrentRotatePositionIoName>ArmRot_Pos</CurrentRotatePositionIoName>"
+        b"    </MechanicsMovableMotionPart>"
+        b'    <MechanicsMovableDirectionItem id="ref-17">'
+        b'      <MechanicsMovableDirectionModel href="#ref-27" />'
+        b"    </MechanicsMovableDirectionItem>"
+        b'    <MechanicsMovableDirectionModel id="ref-27">'
+        b'      <ItemKey href="#k1" />'
+        b"      <MechanicsType>LinearAxis</MechanicsType>"
+        b"      <DirectionVector><X>0</X><Y>0</Y><Z>1</Z></DirectionVector>"
+        b"      <ArrowIndex>ZPlus</ArrowIndex>"
+        b"    </MechanicsMovableDirectionModel>"
+        b'    <MechanicsMovableDirectionItem id="ref-18">'
+        b'      <MechanicsMovableDirectionModel href="#ref-28" />'
+        b"    </MechanicsMovableDirectionItem>"
+        b'    <MechanicsMovableDirectionModel id="ref-28">'
+        b'      <ItemKey href="#k2" />'
+        b"      <MechanicsType>RotationAxis</MechanicsType>"
+        b"      <DirectionVector><X>1</X><Y>0</Y><Z>0</Z></DirectionVector>"
+        b"    </MechanicsMovableDirectionModel>"
+        b"  </SOAP-ENV:Body>"
+        b"</SOAP-ENV:Envelope>"
+    )
+    obj_a = b"v 0 0 0\n" * 4
+    obj_b = b"v 1 0 0\n" * 4
+    hul_a = b"HULL_A"
+    entries = {
+        "sol/project.oem": oem,
+        f"sol/{eid}.xml": cm_xml,
+        f"sol/{eid}.FileDetails/aaa00001.obj": obj_a,
+        f"sol/{eid}.FileDetails/bbb00002.obj": obj_b,
+        f"sol/{eid}.FileDetails/aaa00001.hulobj": hul_a,
+    }
+    archive = _write_synthetic_smc2(tmp_path / "cm_gripper.smc2", entries)
+    summary = inspect_sim3d(Project(archive))
+
+    assert summary["has_sim3d"] is True
+    assert summary["cad_entry_count"] == 3
+    assert summary["cad_uncompressed_bytes"] == len(obj_a) + len(obj_b) + len(hul_a)
+    assert summary["has_hulobj"] is True
+    assert len(summary["models"]) == 1
+
+    model = summary["models"][0]
+    assert model["entity_type"] == "CustomMechanics"
+    assert model["mecha_type"] == "CustomMechanics"
+    assert model["cad_parts"] == ["Base", "Finger1", "ArmRot"]
+    assert model["properties"] == {"JointCount": "2"}
+    assert model["move_directions"] == [
+        {"key": "Finger1", "direction": [0.0, 0.0, 1.0], "arrow_type": "ZPlus"}
+    ]
+    assert model["rotate_axes"] == [
+        {"key": "ArmRot", "direction": [1.0, 0.0, 0.0]}
+    ]
+    assert model["variables"] == [
+        {"name": "Finger1_Pos", "value_type": "", "is_rotate": False},
+        {"name": "ArmRot_Pos", "value_type": "", "is_rotate": True},
+    ]
+
+    report = format_sim3d_report(summary)
+    assert "Custom Gripper" in report
+    assert "MechaType=CustomMechanics" in report
+    assert "[has .hulobj]" in report
+    assert "Base, Finger1, ArmRot" in report
+    assert "Finger1_Pos" in report
+    assert "ArmRot_Pos" in report
+    assert "JointCount=2" in report

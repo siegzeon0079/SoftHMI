@@ -37,7 +37,11 @@ def _parse_xml_bytes(raw: bytes) -> ET.Element | None:
 def _is_cad_entry(filename: str) -> bool:
     norm = filename.replace("\\", "/")
     norm_lower = norm.lower()
-    return norm_lower.startswith("cad/") or "/cad/" in norm_lower
+    return (
+        norm_lower.startswith("cad/")
+        or "/cad/" in norm_lower
+        or ".filedetails/" in norm_lower
+    )
 
 
 def _to_number_or_str(text: str | None) -> float | str:
@@ -216,13 +220,147 @@ def _cad_parts_for_entity(entity_id: str, cad_filenames: list[str]) -> list[str]
     target = entity_id.strip().lower()
     if not target:
         return []
-    needle = f"/cad/{target}/"
+    cad_needle = f"/cad/{target}/"
+    fd_needle = f"/{target}.filedetails/"
     parts: set[str] = set()
     for norm in cad_filenames:
-        padded = f"/{norm}"
-        if needle in padded.lower() and norm.lower().endswith(".obj"):
+        padded_lower = f"/{norm}".lower()
+        if (cad_needle in padded_lower or fd_needle in padded_lower) and norm.lower().endswith(".obj"):
             parts.add(Path(norm).stem)
     return sorted(parts)
+
+
+def _strip_cad_ext(raw_name: str) -> str:
+    return re.sub(r"\.(step|stp|obj)$", "", raw_name.strip(), flags=re.IGNORECASE)
+
+
+def _parse_custom_mechanics(raw: bytes) -> dict[str, Any] | None:
+    """Parse ``<CustomMechanics>`` SOAP XML metadata without reading mesh payloads."""
+    root = _parse_xml_bytes(raw)
+    if root is None:
+        return None
+
+    by_id: dict[str, ET.Element] = {}
+    cm_root: ET.Element | None = None
+    for elem in root.iter():
+        ref_id = (elem.attrib.get("id") or "").strip()
+        if ref_id:
+            by_id[ref_id] = elem
+        if cm_root is None and _local_tag(elem) == "CustomMechanics":
+            cm_root = elem
+
+    if cm_root is None:
+        return None
+
+    def _resolve(el: ET.Element | None) -> ET.Element | None:
+        if el is None:
+            return None
+        href = (el.attrib.get("href") or "").strip()
+        if href.startswith("#"):
+            return by_id.get(href[1:].strip())
+        return el
+
+    def _resolve_text(parent: ET.Element, tag_name: str) -> str:
+        target = _resolve(_find_child(parent, tag_name))
+        if target is None or target.text is None:
+            return ""
+        return target.text.strip()
+
+    def _parse_vec3(el: ET.Element | None) -> list[float | str]:
+        if el is None:
+            return []
+        return [_to_number_or_str(_find_text(el, axis_key)) for axis_key in _VEC_KEYS]
+
+    cad_parts: list[str] = []
+    move_directions: list[dict[str, Any]] = []
+    rotate_axes: list[dict[str, Any]] = []
+    variables: list[dict[str, Any]] = []
+    properties: dict[str, str] = {}
+    seen_vars: set[str] = set()
+
+    joint_count_txt = _find_text(cm_root, "MechanicsJointItemCount")
+    if joint_count_txt:
+        try:
+            joint_count = int(joint_count_txt)
+        except ValueError:
+            joint_count = 0
+        if joint_count > 0:
+            properties["JointCount"] = str(joint_count)
+
+    for child in cm_root:
+        tag = _local_tag(child)
+        if re.match(r"^CustomMechanicsItem\d+$", tag):
+            item_el = _resolve(child)
+            if item_el is None:
+                continue
+            item_key = _resolve_text(item_el, "ItemKey")
+            wf_name = _resolve_text(item_el, "WavefrontFileName")
+            if item_key:
+                cad_parts.append(_strip_cad_ext(item_key))
+            elif wf_name:
+                cad_parts.append(Path(wf_name.replace("\\", "/")).stem)
+        elif re.match(r"^MechanicsMovableDirectionItem\d+$", tag):
+            dir_item = _resolve(child)
+            if dir_item is None:
+                continue
+            model_el = _resolve(_find_child(dir_item, "MechanicsMovableDirectionModel"))
+            if model_el is None:
+                continue
+            raw_key = _resolve_text(model_el, "ItemKey")
+            key = _strip_cad_ext(raw_key)
+            mech_type = _resolve_text(model_el, "MechanicsType")
+            direction = _parse_vec3(_find_child(model_el, "DirectionVector"))
+            if "rotat" in mech_type.lower():
+                rotate_axes.append(
+                    {
+                        "key": key,
+                        "direction": direction,
+                    }
+                )
+            else:
+                move_directions.append(
+                    {
+                        "key": key,
+                        "direction": direction,
+                        "arrow_type": _resolve_text(model_el, "ArrowIndex"),
+                    }
+                )
+        elif re.match(r"^MovableMotionPart\d+$", tag):
+            part_el = _resolve(child)
+            if part_el is None:
+                continue
+            cur_lin = _resolve_text(part_el, "CurrentLinearPositionIoName")
+            cur_rot = _resolve_text(part_el, "CurrentRotatePositionIoName")
+            start_io = _resolve_text(part_el, "StartIoName")
+            if cur_rot:
+                var_name = cur_rot
+                is_rotate = True
+            elif cur_lin:
+                var_name = cur_lin
+                is_rotate = False
+            else:
+                var_name = start_io
+                is_rotate = False
+            if var_name and var_name not in seen_vars:
+                seen_vars.add(var_name)
+                variables.append(
+                    {
+                        "name": var_name,
+                        "value_type": "",
+                        "is_rotate": is_rotate,
+                    }
+                )
+
+    result: dict[str, Any] = {
+        "mecha_type": "CustomMechanics",
+        "variables": variables,
+        "move_directions": move_directions,
+        "rotate_axes": rotate_axes,
+        "properties": properties,
+    }
+    if cad_parts:
+        result["cad_parts"] = cad_parts
+    return result
 
 
 def inspect_sim3d(project: Project) -> dict[str, Any]:
@@ -301,6 +439,30 @@ def inspect_sim3d(project: Project) -> dict[str, Any]:
                         if parsed is not None:
                             model.update(parsed)
                 models.append(model)
+            elif ent_type == "CustomMechanics":
+                cm_model: dict[str, Any] = {
+                    "entity_type": ent_type,
+                    "name": name,
+                    "entity_id": entity_id,
+                    "comment": comment,
+                    "mecha_type": "CustomMechanics",
+                    "file_version": "",
+                    "local_position": None,
+                    "world_position": None,
+                    "tcp": None,
+                    "has_multiple_hulls": False,
+                    "variables": [],
+                    "move_directions": [],
+                    "rotate_axes": [],
+                    "properties": {},
+                    "cad_parts": _cad_parts_for_entity(entity_id, cad_filenames),
+                }
+                cm_raw = _find_model_xml_bytes(entity_id, xml_entries)
+                if cm_raw is not None:
+                    parsed_cm = _parse_custom_mechanics(cm_raw)
+                    if parsed_cm is not None:
+                        cm_model.update(parsed_cm)
+                models.append(cm_model)
             elif ent_type == "AppMgr3D" or ent_type.startswith("AppMgr3D/"):
                 subtype = (
                     ent_subtype
