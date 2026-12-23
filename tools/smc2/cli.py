@@ -56,7 +56,7 @@ from .vars import (
 
 
 def _cmd_info(args: argparse.Namespace) -> int:
-    proj = Project(Path(args.project))
+    proj = Project(Path(args.project), skip_cad_payloads=True)
     print(f"{proj.path.name}: {len(proj.infos)} entries")
     meta = proj.project_metadata()
     summary_parts: list[str] = []
@@ -100,7 +100,7 @@ def _cmd_info(args: argparse.Namespace) -> int:
 
 
 def _cmd_list(args: argparse.Namespace) -> int:
-    proj = Project(Path(args.project))
+    proj = Project(Path(args.project), skip_cad_payloads=True)
     if getattr(args, "pou", None):
         if args.scope == "global":
             raise Smc2Error("--pou cannot be combined with --scope global.")
@@ -171,7 +171,7 @@ def _cmd_remove_var(args: argparse.Namespace) -> int:
 
 
 def _cmd_list_axes(args: argparse.Namespace) -> int:
-    proj = Project(Path(args.project))
+    proj = Project(Path(args.project), skip_cad_payloads=True)
     axes = proj.axes()
     if args.json:
         payload = [
@@ -271,7 +271,7 @@ def _cmd_add_axis(args: argparse.Namespace) -> int:
 
 
 def _cmd_list_pous(args: argparse.Namespace) -> int:
-    proj = Project(Path(args.project))
+    proj = Project(Path(args.project), skip_cad_payloads=True)
     pous = proj.pous()
     if args.json:
         payload = [
@@ -302,7 +302,7 @@ def _cmd_list_pous(args: argparse.Namespace) -> int:
 
 
 def _cmd_export_st(args: argparse.Namespace) -> int:
-    proj = Project(Path(args.project))
+    proj = Project(Path(args.project), skip_cad_payloads=True)
     _pou, body = op_export_st(proj, args.pou)
     if args.output:
         out = Path(args.output)
@@ -343,7 +343,7 @@ def _cmd_set_task(args: argparse.Namespace) -> int:
 
 
 def _cmd_export_ld(args: argparse.Namespace) -> int:
-    proj = Project(Path(args.project))
+    proj = Project(Path(args.project), skip_cad_payloads=True)
     if args.format == "svg":
         pou_name, sec_name, rendered = op_export_ld_svg(proj, args.pou_name, section=args.section)
     else:
@@ -363,7 +363,7 @@ def _cmd_export_ld(args: argparse.Namespace) -> int:
 
 
 def _cmd_export_code(args: argparse.Namespace) -> int:
-    proj = Project(Path(args.project))
+    proj = Project(Path(args.project), skip_cad_payloads=True)
     result = op_export_code(proj, Path(args.output), st_ext=args.st_ext, force=args.force)
     print(
         f"Exported {len(result['st_files'])} ST POU(s) and {len(result['ld_files'])} LD section(s) "
@@ -551,7 +551,7 @@ def _cmd_audit(args: argparse.Namespace) -> int:
 
 
 def _cmd_check_contract(args: argparse.Namespace) -> int:
-    proj = Project(Path(args.project))
+    proj = Project(Path(args.project), skip_cad_payloads=True)
     report = check_contract(
         proj,
         profile=args.profile,
@@ -571,8 +571,9 @@ def _cmd_check_contract(args: argparse.Namespace) -> int:
 
 
 def _cmd_diff(args: argparse.Namespace) -> int:
-    proj_a = Project(Path(args.old_project))
-    proj_b = Project(Path(args.new_project))
+    skip_cad = not args.raw
+    proj_a = Project(Path(args.old_project), skip_cad_payloads=skip_cad)
+    proj_b = Project(Path(args.new_project), skip_cad_payloads=skip_cad)
     if args.raw:
         raw_lines = diff_archives(proj_a, proj_b)
         for line in raw_lines:
@@ -587,7 +588,7 @@ def _cmd_diff(args: argparse.Namespace) -> int:
 
 
 def _cmd_sim3d(args: argparse.Namespace) -> int:
-    proj = Project(Path(args.project))
+    proj = Project(Path(args.project), skip_cad_payloads=True)
     summary = inspect_sim3d(proj)
     if args.json:
         print(json.dumps(summary, indent=2))

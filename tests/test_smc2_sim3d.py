@@ -512,3 +512,28 @@ def test_custom_mechanics_rotation_zaxis_pivot_and_hinge_joints(tmp_path: Path) 
     assert "Joints (1):" in report
     assert "Hinge: Grip1_OutsideArm <-> Grip1_Finger" in report
     assert "[-50.0..50.0 deg]" in report
+
+
+def test_cli_readonly_commands_use_skip_cad_payloads(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Read-only CLI commands pass skip_cad_payloads=True; mutating commands do not."""
+    import tools.smc2.cli as cli_mod
+
+    archive = _write_synthetic_smc2(tmp_path / "sample.smc2", _non_3d_entries())
+    calls: list[bool] = []
+    real_project = cli_mod.Project
+
+    def _spy_project(*args, **kwargs):
+        calls.append(bool(kwargs.get("skip_cad_payloads", False)))
+        return real_project(*args, **kwargs)
+
+    monkeypatch.setattr(cli_mod, "Project", _spy_project)
+
+    assert main(["sim3d", str(archive)]) == 0
+    assert main(["info", str(archive)]) == 0
+    assert main(["diff", str(archive), str(archive)]) == 0
+    assert main(["diff", str(archive), str(archive), "--raw"]) == 0
+    capsys.readouterr()
+
+    assert calls == [True, True, True, True, False, False]
