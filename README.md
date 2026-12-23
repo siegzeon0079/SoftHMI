@@ -12,6 +12,15 @@ Standalone PySide6 + PyQtGraph desktop HMI designed as an open-source alternativ
 
 > **Safety & Warranty Disclaimer:** SoftHMI is an educational and bench commissioning desktop HMI — it is **not** a safety-rated controller (SIL/PL). Always maintain hardwired safety circuits (CN8 STO `SF1`/`SF2`, physical E-Stop, hardware limits) and safe torque limits (`60E0h`/`60E1h`) when operating live servo hardware. See [SECURITY.md](SECURITY.md).
 
+## Tools & Entry Points
+
+| Tool / Entry Point | Purpose | Guide |
+| :--- | :--- | :--- |
+| `main.py` (`SoftHMI.exe`) | Main desktop operator HMI (Simulation, EtherNet/IP CIP, FINS/UDP) | [Quick Start](#1-quick-start) |
+| `usb_bench_main.py` (`SoftHMI-USB.exe`) | Standalone USB Direct & FINS-over-USB (`NSX_CUSB`) diagnostic bench | [docs/USB_BENCH.md](docs/USB_BENCH.md) |
+| `smc2_utility_main.py` & `tools/smc2_tool.py` | Standalone `.smc2` inspection GUI (`SMC2 Utility`) & offline CLI | [tools/smc2/README.md](tools/smc2/README.md) · [docs/SMC2_TOOL.md](docs/SMC2_TOOL.md) |
+| `smc2-3d-viewer` | Decoupled browser-based 3D `.smc2` mesh & kinematics viewer | [GitHub](https://github.com/siegzeon0079/smc2-3d-viewer) · [Live Demo](https://siegzeon0079.github.io/smc2-3d-viewer/) |
+
 ---
 
 ## Screenshots (Simulation Mode)
@@ -97,28 +106,9 @@ Edit the layout visually in Qt Designer:
 
 ---
 
-## 3b. Offline & Diagnostic CLI Tools (`tools/`)
+## 3b. Offline & Diagnostic Tools (`tools/`, `SMC2 Utility`, `USB Bench`)
 
-See [tools/README.md](tools/README.md) for the full command reference. `.smc2` projects are Sysmac Studio archives containing project metadata, variable tables, and program bodies. Archive-editing commands require a separate output path and leave the source archive unchanged:
-
-```powershell
-.venv\Scripts\python.exe tools\smc2_tool.py info   project.smc2
-.venv\Scripts\python.exe tools\smc2_tool.py catalog "SMC2 samples" --latest-only --verify
-.venv\Scripts\python.exe tools\smc2_tool.py catalog "SMC2 samples" --latest-only --audit
-.venv\Scripts\python.exe tools\smc2_tool.py list   project.smc2 --scope local
-.venv\Scripts\python.exe tools\smc2_tool.py sync   project.smc2 --tsv sysmac_plc\TestLadder_GlobalVariables.tsv -o project_synced.smc2
-.venv\Scripts\python.exe tools\smc2_tool.py build-ladder baseline.smc2 --template 3wire-servo -o project_ladder.smc2
-.venv\Scripts\python.exe tools\smc2_tool.py export-ld project.smc2 Program0 --format svg -o Program0.svg
-.venv\Scripts\python.exe tools\smc2_tool.py export-code project.smc2 -o exported_code --st-ext .st
-.venv\Scripts\python.exe tools\smc2_tool.py verify project.smc2 project_synced.smc2
-.venv\Scripts\python.exe tools\smc2_tool.py audit  project_synced.smc2
-.venv\Scripts\python.exe tools\smc2_tool.py gen-multiaxis --axes 3 -o sysmac_plc\MultiAxis_3Axes_GlobalVariables.tsv
-.venv\Scripts\python.exe tools\fins_diag_tool.py --ip 192.168.250.1 --status --clock --errors
-.venv\Scripts\python.exe tools\usb_direct_tool.py scan
-.venv\Scripts\python.exe tools\usb_direct_tool.py driver-check
-```
-
-`sync` publishes TSV variables as globals (`Publish Only`); `add-var`, `remove-var`, `publish`, and `unpublish` manage individual variables; `list-pous`, `export-st`, `sync-st`, `add-st-pou`, and `set-task` inspect, update, create, and assign ST POUs; `list-axes`, `set-axis`, and `add-axis` inspect, configure, and clone axes; `export-ld --format svg` and `export-code` export Ladder diagrams as standalone SVGs (via `tools/smc2_svg.py`) and project-wide ST/SVG dumps with `index.md`; `check-contract` validates published globals against SoftHMI tag profiles, `diff` compares `.smc2` archives semantically, and `sim3d` inspects embedded 3D simulation metadata read-only without decompressing CAD meshes; and `add-ld-pou` / `build-ladder` create or replace Ladder sections. Add `--dry-run` to supported preview operations. Always retain the original and open generated archives in Sysmac Studio for inspection and `F7`; offline archive checks are not a controller build. For details, see [`docs/SMC2_TOOL.md`](docs/SMC2_TOOL.md), [the ST guide](docs/SMC2_ST_AGENT_GUIDE.md), and [the LD generation specification](docs/SMC2_LADDER_SPEC.md).
+For offline `.smc2` inspection, Ladder SVG export, Tag Contract auditing, and Semantic Diff, use the standalone `SMC2 Utility` GUI (`python smc2_utility_main.py`) or `tools/smc2_tool.py` CLI — see [tools/smc2/README.md](tools/smc2/README.md) and [docs/SMC2_TOOL.md](docs/SMC2_TOOL.md) (plus [the ST guide](docs/SMC2_ST_AGENT_GUIDE.md) and [LD specification](docs/SMC2_LADDER_SPEC.md)). For USB Direct / `NSX_CUSB` bench diagnostics (`usb_bench_main.py` / `tools/usb_direct_tool.py`), see [docs/USB_BENCH.md](docs/USB_BENCH.md); for the full CLI index (`plc_tag_checker.py`, `fins_diag_tool.py`), see [tools/README.md](tools/README.md). Always retain original `.smc2` files and validate generated archives in Sysmac Studio (`F7`).
 
 ## 4. Testing & Rebuilding `SoftHMI.exe`
 ```powershell
@@ -151,14 +141,15 @@ $env:QT_QPA_PLATFORM='offscreen'
 
 ## 4b. Repository Layout
 - `main.py`, `main_window.ui`, `styles.qss` — main operator HMI entrypoint and Qt Designer UI/stylesheet (`SoftHMI.exe`)
-- `usb_bench_main.py` — standalone USB Direct & FINS-over-USB bench utility entrypoint (`SoftHMI-USB.exe`, zero `pyqtgraph`/`numpy`/CIP imports)
+- `usb_bench_main.py` — standalone USB Direct & FINS-over-USB bench utility entrypoint (`SoftHMI-USB.exe`, zero `pyqtgraph`/`numpy`/CIP imports; see [docs/USB_BENCH.md](docs/USB_BENCH.md))
+- `smc2_utility_main.py` — standalone `.smc2` inspection GUI entrypoint (`SMC2 Utility`; see [tools/smc2/README.md](tools/smc2/README.md))
 - [`src/`](src/) — core Main HMI Python modules (CIP/FINS/UDP transports, motion simulator, PySide6 dialogs, i18n, safety/role policy)
 - [`src_usb/`](src_usb/) — isolated USB Direct & G5 CN7 / `NSX_CUSB` bench modules (`usb_discovery.py`, `usb_transport.py`, `g5_usb_direct.py`, `plc_usb_direct.py`, `usb_direct_dialog.py`, `usb_direct_panels.py`, `winusb_installer.py`)
-- [`tools/`](tools/README.md) — standalone CLI tools (`plc_tag_checker.py`, `smc2_tool.py` shim + `smc2/` package, `gen_f7_validation_samples.py`, `fins_diag_tool.py`, `usb_direct_tool.py`) and the `smc2_svg.py` Ladder SVG renderer module
+- [`tools/`](tools/README.md) — standalone CLI tools (`plc_tag_checker.py`, `smc2_tool.py` shim + [`smc2/`](tools/smc2/README.md) package, `gen_f7_validation_samples.py`, `fins_diag_tool.py`, `usb_direct_tool.py`) and the `smc2_svg.py` Ladder SVG renderer module
 - [`sysmac_plc/`](sysmac_plc/README.md) — Sysmac Studio Ladder/ST guides and `Publish Only` Global Variable TSVs
 - `SMC2 samples/` — reference Sysmac Studio `.smc2` archives
 - [`scripts/`](scripts/build_exe.ps1) — Windows PyInstaller build (`SoftHMI.spec`, `SoftHMI-USB.spec`, `build_exe.ps1`), `fetch_libwdi.py`, and release packager (`package_release.ps1`)
-- [`docs/`](docs/HARDWARE_RESEARCH.md) — `HARDWARE_RESEARCH.md`, `SMC2_TOOL.md`, `SMC2_LADDER_SPEC.md`, `SMC2_ST_AGENT_GUIDE.md`, `WINUSB_SETUP.md`, `TODO.md`, and `TODO-full-history.md`
+- [`docs/`](docs/HARDWARE_RESEARCH.md) — `HARDWARE_RESEARCH.md`, `USB_BENCH.md`, `SMC2_TOOL.md`, `SMC2_LADDER_SPEC.md`, `SMC2_ST_AGENT_GUIDE.md`, `WINUSB_SETUP.md`, `TODO.md`, and `TODO-full-history.md`
 - `tests/` — offline `pytest` suite (Simulation Mode + loopback CIP/FINS/USB mocks)
 - [CHANGELOG.md](CHANGELOG.md) — versioned release history
 - [CONTRIBUTING.md](CONTRIBUTING.md) — contributor setup and PR checklist

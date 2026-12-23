@@ -1,0 +1,52 @@
+# SMC2 Tools & Standalone `SMC2 Utility` GUI
+
+Offline inspection, auditing, diffing, and code/SVG export tools for Omron Sysmac Studio `.smc2` project archives.
+
+Back to [SoftHMI README](../../README.md) · Full CLI reference: [docs/SMC2_TOOL.md](../../docs/SMC2_TOOL.md)
+
+---
+
+## 1. Standalone `SMC2 Utility` GUI (`smc2_utility_main.py`)
+
+Launch the dedicated PySide6 desktop utility without starting the main HMI:
+
+```powershell
+.venv\Scripts\python.exe smc2_utility_main.py
+.venv\Scripts\python.exe smc2_utility_main.py --smoke-test
+```
+
+### Capabilities
+- **Read-only & CAD-safe:** Opens `.smc2` archives with `skip_cad_payloads=True`, so embedded `.obj` / `.hulobj` CAD payloads are never decompressed or imported.
+- **5 inspection tabs:**
+  1. **Overview:** Controller metadata, axes, and global variables.
+  2. **POU Viewer (ST + Ladder):** Structured Text viewer and interactive `QGraphicsSvgItem` Ladder Diagram viewer (with deferred `fit_width()`).
+  3. **3D Sim Metadata:** Read-only `sim3d` inspection of `CustomMechanics` parts, `MovableMotionPart` bindings, `ZAxis` / `MechanicsMovableDirectionItem` axes, and hinge joints.
+  4. **Tag Contract Audit:** Offline `check-contract` validation of published globals against SoftHMI tag profiles.
+  5. **Semantic Diff:** Compare two `.smc2` archives (`diff`) across variables, POUs, and axes.
+- **Live EN / ES toggle & offscreen smoke test:** Switch languages live in the toolbar, or run `--smoke-test` with `QT_QPA_PLATFORM=offscreen` in CI.
+
+For interactive 3D mesh & kinematics visualization, use the decoupled **[smc2-3d-viewer](https://github.com/siegzeon0079/smc2-3d-viewer)** project ([live GitHub Pages demo](https://siegzeon0079.github.io/smc2-3d-viewer/)).
+
+---
+
+## 2. `tools/smc2_tool.py` CLI
+
+`tools/smc2_tool.py` delegates to the modular `tools/smc2/` package and `tools/smc2_svg.py` (pure-stdlib XML/NDJSON Ladder SVG renderer, QtSvg 1.1 compatible). Archive-editing commands require `-o <output.smc2>` and never overwrite the source archive.
+
+```powershell
+.venv\Scripts\python.exe tools\smc2_tool.py info project.smc2
+.venv\Scripts\python.exe tools\smc2_tool.py sim3d project.smc2
+.venv\Scripts\python.exe tools\smc2_tool.py audit project.smc2
+.venv\Scripts\python.exe tools\smc2_tool.py check-contract project.smc2
+.venv\Scripts\python.exe tools\smc2_tool.py diff base.smc2 updated.smc2
+.venv\Scripts\python.exe tools\smc2_tool.py export-ld project.smc2 Program0 --format svg -o Program0.svg
+.venv\Scripts\python.exe tools\smc2_tool.py export-code project.smc2 -o exported_code --st-ext .st
+```
+
+---
+
+## 3. Related Documentation
+
+- [docs/SMC2_TOOL.md](../../docs/SMC2_TOOL.md) — full `smc2_tool.py` subcommands, flags, and examples (`list`, `sync`, `add-var`, `build-ladder`, `add-axis`, `verify`, `catalog`)
+- [docs/SMC2_LADDER_SPEC.md](../../docs/SMC2_LADDER_SPEC.md) — Ladder Diagram XML/`[SLWD]` generation specification and Sysmac `F7` rules
+- [docs/SMC2_ST_AGENT_GUIDE.md](../../docs/SMC2_ST_AGENT_GUIDE.md) — Structured Text generation guide and 3D-simulation reference boundary
