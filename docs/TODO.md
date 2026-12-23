@@ -45,7 +45,6 @@ Heading levels: `##` major sections → `###` epics/branches → `####` individu
 - [ ] **T2a (gated on A2/A3):** Keep numeric motion limits unchanged until live scaling is verified and approved.
 - [ ] **T2a `[Post-Gate A2]`:** Record approved `MAX_ACCEL`, `MAX_DECEL`, jog distance, position bounds, and velocity bounds after Gate A2.
 - [ ] **T2a `[Post-Gate A2]`:** Apply initial software planning limits (`0.25 rev` max jog distance, `60 RPM` max velocity) until Gate A4.
-- [x] **T4a (SHA pinned):** Pinned and verified `WDI_SIMPLE_SHA256` (`64a0266e0c81e5baa58c6782aae7d12dcd142c93f801f8331af11275ebfb47a8`) for a local `pbatard/libwdi` `v1.5.1` (`Release|x64`, WinUSB-only, MSVC `v145`) build of `wdi-simple.exe`. `third_party/` is gitignored and `scripts/fetch_libwdi.py` verifies the pinned hash.
 
 ### Phase 20 — Pure-ladder `.smc2` generator *(legacy ID; new `.smc2` work uses `S*`)*
 
@@ -118,34 +117,6 @@ Heading levels: `##` major sections → `###` epics/branches → `####` individu
 
 Commissioning procedures: [hardware checklist](../sysmac_plc/Commissioning_Checklist.md) and [WinUSB setup guide](WINUSB_SETUP.md).
 
-## V1 — Standalone `.smc2` 3D Viewer MVP (Clean-Room)
-
-- [ ] **V1a — Repo bootstrap & clean-room hygiene**
-  - Scope: Initialize `smc2-3d-viewer` with `LICENSE` (MIT), `README.md`, `THIRD_PARTY_NOTICES.md` (Three.js + fflate MIT notices; vendor `.smc2`/`.STEP`/CAD exclusion notice), `.gitignore` (`*.smc2`, `*.zip`, `*.step`, `*.stp`, `*.obj`, `*.mtl`, `*.extobj`, `*.hulobj`, `*.pdf`, `dist/`, `node_modules/`), `package.json` (Vite + `vite-plugin-singlefile` + Vitest + ESLint), and `TODO.md`.
-  - Gate: `git status --short` clean; `npm ci` succeeds (< 60 s).
-
-- [ ] **V1b.1 — Apply parser & kinematics patch (`src/smc2_parser.js`, `src/obj_scanner.js`, `src/kinematics.js`)**
-  - Scope: Port the validated prototype logic into modular ES files:
-    1. `src/smc2_parser.js`: `.smc2` + 1-level `.zip` unwrapping via `fflate`, `.oem` / `<ModelData>` / SOAP primitive XML parsing, English-first property lookup (`Stage:Length`, `Rotate Direction`) with Japanese fallback only when English is absent.
-    2. `src/obj_scanner.js`: Zero-string-allocation `Uint8Array` `.obj`/`.mtl` scanner returning `Float32Array` position/normal buffers per material group (Web Worker-ready).
-    3. `src/kinematics.js`: `W618-E1-10` right-handed Z-up (mm), intrinsic `Z-Y-Z` Euler (`Rz(yaw)·Ry(pitch)·Rz(roll)`), `SelectedArrowType` (`0..5`), `Cw`/`Ccw` rotation sign, and `Box`/`Cylinder` bottom-face `+Z` origin helpers.
-  - Gate: `npx eslint src/` exits 0 (< 60 s).
-
-- [ ] **V1b.2 — Apply viewport & single-file build (`index.html`, `src/viewer.js`, `vite.config.js`)**
-  - Scope: Wire Three.js Z-up viewport, CAD orbit/pan/zoom controller, Axes & I/O sliders, Scene tree, Z-Y-Z Euler Lab, synthetic default demo scene, and `vite-plugin-singlefile` build producing portable `dist/index.html` (no `localhost` calls in offline mode; non-safety-rated visual/educational disclaimer).
-  - Gate: `npx eslint src/` exits 0 and `npm run build` outputs single-file `dist/index.html` (< 60 s).
-
-- [ ] **V1c — Synthetic unit tests & check suite (`tests/`)**
-  - Scope: Add 100% synthetic Vitest suites (zero vendor files):
-    - `tests/kinematics.test.js`: `Z-Y-Z` Euler identity, `+90° X` (`-90, 90, 90`), `SelectedArrowType` `0..5`, `Cw` vs `Ccw` sign, and English-first / Japanese-fallback property resolution.
-    - `tests/obj_scanner.test.js`: Unindexed triangles (`v//vn`), indexed quads, multi-`usemtl` `.mtl` diffuse/opacity parsing.
-    - `tests/smc2_parser.test.js`: Synthetic `.smc2` ZIP + outer `.zip` wrapper unwrapping, `XYStage` / `XYZStage` / `XYTheta` / `XYZUpwardRotation` / `AirCylinder` metadata.
-  - Gate: `npx vitest run` all green (< 60 s) and `npx eslint src/ tests/` exits 0.
-
-- [ ] **V1d — Local browser smoke check & PR verification**
-  - Scope: Run `npm run preview` (or open `dist/index.html`) locally and drop representative `.smc2` / `.zip` samples (English-first: Samples `10`, `17`, `19`, plus `01`, `15`, `29`, `CKD`; spot-check `21` for `-Z` Y-axis & 58 MB load time). Confirm orientation, `Cw` rotation sign, slider ranges, and zero console errors. Mark `V1a`–`V1d` done in `TODO.md`, commit, and open PR.
-  - Gate: `npm run lint && npx vitest run && npm run build` all pass (< 180 s); `git status` confirms zero vendor CAD/archive files tracked.
-
 ## Standing boundaries & parked roadmap
 
 - **Omron manual/3D boundaries:** Prefer English manuals over Japanese duplicates. Do not import 3D models, CAD geometry, shape scripts, or 3D-simulation project assets (`W618-E1-10` is reference-only; `StageVisualizerDialog` stays 2D and 3D-mesh-free; keep `MAX_SMC2_TOTAL_BYTES = 100 MB`). See [Omron 3D-simulation reference boundary](SMC2_ST_AGENT_GUIDE.md#omron-3d-simulation-reference-boundary).
@@ -156,12 +127,13 @@ Commissioning procedures: [hardware checklist](../sysmac_plc/Commissioning_Check
 
 Details for all completed items are archived in [TODO-full-history.md](TODO-full-history.md) and [CHANGELOG.md](../CHANGELOG.md):
 
-- **Wave 1 (`T0`, `T1`, `T2a`/`T2b` offline, `T3`, `T4a` except SHA pin):** Verified (`ruff check .` clean, `302 passed, 6 skipped`, CI `#111` green).
+- **Wave 1 (`T0`, `T1`, `T2a`/`T2b` offline, `T3`, `T4a`):** Verified (`ruff check .` clean, `302 passed, 6 skipped`, CI `#111` green); `WDI_SIMPLE_SHA256` pinned and verified in `scripts/fetch_libwdi.py` for `pbatard/libwdi` `v1.5.1` (`Release|x64`, WinUSB-only, MSVC `v145`).
 - **Wave 2 (`T4b`, `T5`, `T6`):** Ruff `I`/`B`/`UP`, `log.debug(...)` breadcrumbs, and `usb_direct_dialog.py` / `plc_worker.py` / `main.py` decompositions.
 - **`smc2_tool.py` (`S1a`–`S6b`, merged `b6ab66f`):** Variable CRUD, POU/ST/LD sync & generation, axis management, `[SLWD]` support, and 4/4 Sysmac `F7` (`0 Errors`) validation samples.
 - **Ladder SVG renderer & `export-code` (`S7` / `S7i`, merged `47892a1` / `45b7b4f`):** Pure-stdlib XML/NDJSON SVG renderer (`tools/smc2_svg.py`, QtSvg 1.1 compatible, including native Sysmac v1.40–v1.60 `__type` and per-row `VLs` parsing), `export-ld --format svg`, `export-code` (ST + SVG + `index.md`, collision deduplication, atomic pre-flight), `smc2_tool.py info` controller/format summary, and `tests/test_smc2_svg.py`.
 - **`tools/smc2/` package split (`S8`, merged `9cebc2e`):** Extracted `tools/smc2_tool.py` (`7,202 → 37` line backward-compatible shim) into 10 focused modules under `tools/smc2/` with zero behavior or test changes.
-- **Offline HMI tag-contract checker & semantic diff (`S9`, `feat/smc2-hmi-bridge`):** Added `tools/smc2/contract.py` (`check-contract`) and `tools/smc2/diff.py` (`diff`) with XML/`[SLWD]` support, JSON/CLI outputs, and unit/CLI tests (`tests/test_smc2_contract.py`, `tests/test_smc2_diff.py`).
-- **Read-only 3D simulation metadata inspector (`S10`, `feat/smc2-sim3d-metadata`):** Added `tools/smc2/sim3d.py` (`sim3d` subcommand, `info` 1-line `3D Sim:` summary), clean-room CAD `.gitignore` / `THIRD_PARTY_NOTICES.md` exclusions, and synthetic unit/CLI tests (`tests/test_smc2_sim3d.py`).
+- **Offline HMI tag-contract checker & semantic diff (`S9`, merged):** Added `tools/smc2/contract.py` (`check-contract`) and `tools/smc2/diff.py` (`diff`) with XML/`[SLWD]` support, JSON/CLI outputs, and unit/CLI tests (`tests/test_smc2_contract.py`, `tests/test_smc2_diff.py`).
+- **Read-only 3D simulation metadata inspector (`S10`, merged `9ca9524` / `21d47a8`):** Added `tools/smc2/sim3d.py` (`sim3d` subcommand, `info` 1-line `3D Sim:` summary, plus `CustomMechanics` and `.FileDetails/` metadata detection for `<ItemKey>` part names, `MovableMotionPart` variables, `MechanicsMovableDirectionItem` axes, `JointCount`, and `[has .hulobj]`), clean-room CAD `.gitignore` / `THIRD_PARTY_NOTICES.md` exclusions, and synthetic unit/CLI tests (`tests/test_smc2_sim3d.py`).
+- **Standalone `.smc2` 3D viewer (`smc2-3d-viewer`):** Spun out into the sibling `siegzeon0079/smc2-3d-viewer` repository and shipped through `v0.2.0` (V1 viewer + V2a–V2d BVH collision, `.hulobj` convex hulls, Web Worker `.obj` parser, `CustomMechanics` motion, and GitHub Pages deployment).
 - **Build iteration speed:** Opt-in `-Dev` onedir builds benchmarked and documented; default onefile remains release/CI path.
 - **Calibration wizard & servo plant core:** Read-only calibration wizard implemented; generic mechanics core added in `src/servo_plant.py` (hardware calibration pending).
