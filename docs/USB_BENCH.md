@@ -4,6 +4,10 @@ Standalone Windows USB Direct & FINS-over-USB (`NSX_CUSB`) diagnostic bench for 
 
 Back to [SoftHMI README](../README.md) · Driver setup: [WINUSB_SETUP.md](WINUSB_SETUP.md)
 
+## Screenshot (Mock USB Bench)
+
+![SoftHMI-USB — Mock USB Bench Mode](../assets/screenshots/usb_bench_mock.png)
+
 ---
 
 ## 1. Launching the Utility

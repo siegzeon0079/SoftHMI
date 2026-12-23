@@ -4,6 +4,12 @@ Offline inspection, auditing, diffing, and code/SVG export tools for Omron Sysma
 
 Back to [SoftHMI README](../../README.md) · Full CLI reference: [docs/SMC2_TOOL.md](../../docs/SMC2_TOOL.md)
 
+## Screenshots
+
+![SMC2 Utility — Overview Tab](../../assets/screenshots/smc2_utility_overview.png)
+
+![SMC2 Utility — Ladder SVG Viewer](../../assets/screenshots/smc2_utility_ladder.png)
+
 ---
 
 ## 1. Standalone `SMC2 Utility` GUI (`smc2_utility_main.py`)
