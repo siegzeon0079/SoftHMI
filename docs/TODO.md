@@ -42,6 +42,10 @@ Heading levels: `##` major sections → `###` epics/branches → `####` individu
 
 - [ ] **T8a — Offline simulator fault injector & realism polish (PR 3):** Add a sim-mode-only Fault & Disturbance Panel for `MotionSimulator` / `MultiAxisSimulator` / `ThreeServoSequenceSimulator` (synthetic G5 drive alarms, following error, over-travel, E-stop, watchdog timeout, simulated CIP drop, load torque disturbance) so `AlarmManager`, recovery flows, `StageVisualizerDialog`, PyQtGraph traces, and `LabExercises` can be regression-tested offline.
 - [ ] **T8b — Optional local 3D telemetry bridge (PR 4, opt-in):** Add an opt-in `ws://localhost` sim-mode telemetry publisher paired with a decoupled listener in standalone `smc2-3d-viewer` (`v0.3.0`) for live local 3D visualization without adding 3D dependencies to `SoftHMI`.
+- [ ] **DOC1 — Slim root `README.md` and add per-tool guides:**
+  - Create `tools/smc2/README.md` covering `SMC2 Utility` (`smc2_utility_main.py`, 5 tabs, live EN/ES, `--smoke-test`, `skip_cad_payloads=True`) and `tools/smc2_tool.py` CLI, linking to `docs/SMC2_TOOL.md`, `docs/SMC2_LADDER_SPEC.md`, and standalone `smc2-3d-viewer`.
+  - Create `docs/USB_BENCH.md` documenting `usb_bench_main.py` / `SoftHMI-USB.exe` (`allow_hardware_writes=False` default, `--smoke-test`, `tools/cip_soak_tool.py`, and `WINUSB_SETUP.md`).
+  - Slim root `README.md` (add **Tools & Entry Points** table, condense Section `3b`, update `## 4b. Repository Layout`, preserve safety disclaimers, screenshots, build/test basics, and Section 5), and verify all relative Markdown links.
 
 ### Remediation follow-ups (remaining)
 
