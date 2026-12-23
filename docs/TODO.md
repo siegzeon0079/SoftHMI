@@ -38,6 +38,13 @@ Heading levels: `##` major sections → `###` epics/branches → `####` individu
 
 ## Open software work
 
+### Offline tooling & simulator polish (hardware-free track)
+
+- [ ] **S11a — Standalone `SMC2 Utility` GUI (PR 1 — Overview, POU Viewer, `sim3d`):** Add `smc2_utility_main.py` and `src/smc2_utility_window.py` mirroring `usb_bench_main.py` standalone conventions (EN/ES switching, dark QSS, `--smoke-test`, forbidden-module isolation). Expose `project_metadata()`, axes/globals tables, ST viewer (`op_export_st`), interactive QtSvg Ladder viewer (`tools/smc2_svg.py` via `QGraphicsView`), `export-code`, and read-only `sim3d` metadata tab (`tools/smc2/sim3d.py`) without modifying legacy `src/smc2_dialog.py` or `src/smc2_reader.py`.
+- [ ] **S11b — `SMC2 Utility` Contract Audit & Semantic Diff (PR 2):** Add a **Tag Contract** tab (`tools/smc2/contract.py`) to validate `.smc2` archives against SoftHMI tag profiles and a **Semantic Diff** tab (`tools/smc2/diff.py`) to compare two `.smc2` snapshots side-by-side in the GUI, with synthetic offscreen Qt tests.
+- [ ] **T8a — Offline simulator fault injector & realism polish (PR 3):** Add a sim-mode-only Fault & Disturbance Panel for `MotionSimulator` / `MultiAxisSimulator` / `ThreeServoSequenceSimulator` (synthetic G5 drive alarms, following error, over-travel, E-stop, watchdog timeout, simulated CIP drop, load torque disturbance) so `AlarmManager`, recovery flows, `StageVisualizerDialog`, PyQtGraph traces, and `LabExercises` can be regression-tested offline.
+- [ ] **T8b — Optional local 3D telemetry bridge (PR 4, opt-in):** Add an opt-in `ws://localhost` sim-mode telemetry publisher paired with a decoupled listener in standalone `smc2-3d-viewer` (`v0.3.0`) for live local 3D visualization without adding 3D dependencies to `SoftHMI`.
+
 ### Remediation follow-ups (remaining)
 
 - [ ] **T0 follow-up (non-blocking):** No periodic background `io` SDO poll feeds the `60FDh` cache, so live `sto_active` from `60FDh` only updates when a Drive I/O read is requested; revisit with the Gate C soak, and keep `HMI_Sts_EStop` as the primary live STO indicator until then.
