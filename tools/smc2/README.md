@@ -35,6 +35,8 @@ For interactive 3D mesh & kinematics visualization, use the decoupled **[smc2-3d
 
 ```powershell
 .venv\Scripts\python.exe tools\smc2_tool.py info project.smc2
+.venv\Scripts\python.exe tools\smc2_tool.py hardware project.smc2
+.venv\Scripts\python.exe tools\smc2_tool.py list-axes project.smc2 --verbose
 .venv\Scripts\python.exe tools\smc2_tool.py sim3d project.smc2
 .venv\Scripts\python.exe tools\smc2_tool.py audit project.smc2
 .venv\Scripts\python.exe tools\smc2_tool.py check-contract project.smc2

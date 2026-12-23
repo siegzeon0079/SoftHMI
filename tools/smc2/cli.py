@@ -17,6 +17,7 @@ from .audit import (
 from .axes import generate_multiaxis_tsv, op_add_axis, op_set_axis
 from .contract import _load_tag_profiles, check_contract, format_contract_report
 from .diff import format_semantic_diff, semantic_diff
+from .hardware import format_hardware_report, inspect_hardware
 from .ld_ops import (
     _format_ld_export_text,
     _load_ld_spec,
@@ -218,6 +219,28 @@ def _cmd_list_axes(args: argparse.Namespace) -> int:
             f"{a.pulses_per_rev:<10} {a.travel_per_rev:<10} {a.max_velocity:<12} {a.max_jog_velocity:<11} "
             f"{a.soft_limit_mode:<12} {a.homing_mode:<14} {a.count_mode:<7} {a.output_device}"
         )
+        if getattr(args, "verbose", False):
+            unit_sfx = f" {a.unit}" if a.unit else ""
+            print(
+                f"    SoftLimits: {a.soft_limit_mode or 'n/a'} "
+                f"({a.soft_limit_neg or 'n/a'}..{a.soft_limit_pos or 'n/a'}{unit_sfx}) | "
+                f"Accel/Decel: {a.max_accel or 'n/a'}/{a.max_decel or 'n/a'} | "
+                f"Torque+/−: {a.max_torque_pos or 'n/a'}/{a.max_torque_neg or 'n/a'}"
+            )
+            print(
+                f"    Homing: {a.homing_mode or 'n/a'} @ {a.homing_velocity or 'n/a'} | "
+                f"Count: {a.count_mode or 'n/a'} | Encoder: {a.encoder_type or 'n/a'}"
+            )
+    return 0
+
+
+def _cmd_hardware(args: argparse.Namespace) -> int:
+    proj = Project(Path(args.project), skip_cad_payloads=True)
+    summary = inspect_hardware(proj)
+    if args.json:
+        print(json.dumps(summary.to_dict(), indent=2))
+    else:
+        print(format_hardware_report(summary))
     return 0
 
 
@@ -753,6 +776,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true", help="print 3D simulation metadata JSON to stdout")
     p.set_defaults(fn=_cmd_sim3d)
 
+    p = sub.add_parser("hardware", help="inspect controller, PLC tasks, servo drives, and axis settings (read-only)")
+    p.add_argument("project")
+    p.add_argument("--json", action="store_true", help="print hardware summary JSON to stdout")
+    p.set_defaults(fn=_cmd_hardware)
+
     p = sub.add_parser("fix-section0")
     p.add_argument("project")
     add_edit_args(p)
@@ -797,6 +825,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("list-axes")
     p.add_argument("project")
     p.add_argument("--json", action="store_true", help="emit machine-readable JSON")
+    p.add_argument("-v", "--verbose", action="store_true", help="show soft limits, dynamics, torque, homing, and encoder details")
     p.set_defaults(fn=_cmd_list_axes)
 
     p = sub.add_parser("set-axis")

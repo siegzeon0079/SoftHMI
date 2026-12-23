@@ -44,6 +44,7 @@ from PySide6.QtWidgets import (
 
 from tools.smc2.contract import _load_tag_profiles, check_contract, format_contract_report
 from tools.smc2.diff import format_semantic_diff, semantic_diff
+from tools.smc2.hardware import HardwareSummary, inspect_hardware
 from tools.smc2.models import AxisInfo, PouInfo, Project, Smc2Error, Var
 from tools.smc2.pous import op_export_code, op_export_ld_svg, op_export_st
 from tools.smc2.sim3d import inspect_sim3d
@@ -227,6 +228,7 @@ class Smc2UtilityWindow(QMainWindow):
         self._axes: list[AxisInfo] = []
         self._globals: list[Var] = []
         self._pous: list[PouInfo] = []
+        self._hardware: HardwareSummary | None = None
         self._sim3d: dict[str, Any] = {}
         self._current_pou: PouInfo | None = None
         self._current_st_text: str = ""
@@ -345,9 +347,9 @@ class Smc2UtilityWindow(QMainWindow):
 
         self._meta_keys: dict[str, QLabel] = {}
         self._meta_vals: dict[str, QLabel] = {}
-        fields = ("project", "controller", "version", "axes", "globals", "pous")
+        fields = ("project", "controller", "version", "pous", "axes", "globals", "tasks", "drives")
         for i, key in enumerate(fields):
-            row, col = divmod(i, 3)
+            row, col = divmod(i, 4)
             k_lbl = QLabel(card)
             k_lbl.setStyleSheet("font-weight: bold;")
             v_lbl = QLabel("—", card)
@@ -362,8 +364,37 @@ class Smc2UtilityWindow(QMainWindow):
         self.overview_empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.overview_empty_label)
 
-        # Split Axes & Globals tables
+        # Split Hardware (Tasks/Drives), Axes & Globals tables
         splitter = QSplitter(Qt.Orientation.Vertical, tab)
+
+        hw_splitter = QSplitter(Qt.Orientation.Horizontal, splitter)
+
+        tasks_box = QWidget(hw_splitter)
+        tasks_layout = QVBoxLayout(tasks_box)
+        tasks_layout.setContentsMargins(0, 0, 0, 0)
+        self.tasks_section_label = QLabel(tasks_box)
+        self.tasks_section_label.setStyleSheet("font-weight: bold;")
+        tasks_layout.addWidget(self.tasks_section_label)
+        self.tasks_table = QTableWidget(0, 4, tasks_box)
+        self.tasks_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.tasks_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.tasks_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        tasks_layout.addWidget(self.tasks_table)
+
+        drives_box = QWidget(hw_splitter)
+        drives_layout = QVBoxLayout(drives_box)
+        drives_layout.setContentsMargins(0, 0, 0, 0)
+        self.drives_section_label = QLabel(drives_box)
+        self.drives_section_label.setStyleSheet("font-weight: bold;")
+        drives_layout.addWidget(self.drives_section_label)
+        self.drives_table = QTableWidget(0, 4, drives_box)
+        self.drives_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.drives_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.drives_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        drives_layout.addWidget(self.drives_table)
+
+        hw_splitter.addWidget(tasks_box)
+        hw_splitter.addWidget(drives_box)
 
         axes_box = QWidget(splitter)
         axes_layout = QVBoxLayout(axes_box)
@@ -379,10 +410,11 @@ class Smc2UtilityWindow(QMainWindow):
         axes_hdr.addWidget(self.axes_filter_edit)
         axes_layout.addLayout(axes_hdr)
 
-        self.axes_table = QTableWidget(0, 4, axes_box)
+        self.axes_table = QTableWidget(0, 8, axes_box)
         self.axes_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.axes_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        self.axes_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.axes_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        self.axes_table.horizontalHeader().setStretchLastSection(True)
         axes_layout.addWidget(self.axes_table)
 
         globals_box = QWidget(splitter)
@@ -405,10 +437,12 @@ class Smc2UtilityWindow(QMainWindow):
         self.globals_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         globals_layout.addWidget(self.globals_table)
 
+        splitter.addWidget(hw_splitter)
         splitter.addWidget(axes_box)
         splitter.addWidget(globals_box)
         splitter.setStretchFactor(0, 1)
-        splitter.setStretchFactor(1, 2)
+        splitter.setStretchFactor(1, 1)
+        splitter.setStretchFactor(2, 2)
         layout.addWidget(splitter, 1)
         return tab
 
@@ -706,17 +740,50 @@ class Smc2UtilityWindow(QMainWindow):
         self.tabs.setTabText(3, t("smc2_util.tab_contract", active))
         self.tabs.setTabText(4, t("smc2_util.tab_diff", active))
 
+        is_es = active == "es"
         for key, lbl in self._meta_keys.items():
-            lbl.setText(f"{t(f'smc2_util.meta_{key}', active)}:")
+            if key == "tasks":
+                lbl.setText("Tareas PLC:" if is_es else "PLC Tasks:")
+            elif key == "drives":
+                lbl.setText("Dispositivos:" if is_es else "Drives/Devices:")
+            else:
+                lbl.setText(f"{t(f'smc2_util.meta_{key}', active)}:")
 
+        self.tasks_section_label.setText("Tareas PLC" if is_es else "PLC Tasks")
+        self.drives_section_label.setText("Servo Drives / Dispositivos" if is_es else "Servo Drives / Devices")
+        self.tasks_table.setHorizontalHeaderLabels(
+            ["Tarea", "Periodo (ms)", "Prioridad", "Programas"]
+            if is_es
+            else ["Task", "Period (ms)", "Priority", "Programs"]
+        )
+        self.drives_table.setHorizontalHeaderLabels(
+            ["Nodo / Dispositivo", "Tipo", "Modelo / Familia", "Firmware"]
+            if is_es
+            else ["Node / Device", "Type", "Model / Family", "Firmware"]
+        )
         self.axes_section_label.setText(t("smc2_util.section_axes", active))
         self.globals_section_label.setText(t("smc2_util.section_globals", active))
         self.axes_table.setHorizontalHeaderLabels(
             [
-                t("smc2_util.col_name", active),
-                t("smc2_util.col_type", active),
-                t("smc2_util.col_node", active),
-                t("smc2_util.col_unit", active),
+                "Eje (#)",
+                "Tipo / Dispositivo",
+                "Unidad / Escala",
+                "Vel / Jog / Acel / Dec",
+                "Torque (+/-)",
+                "Límites Soft (neg..pos)",
+                "Homing",
+                "Encoder / Conteo",
+            ]
+            if is_es
+            else [
+                "Axis (#)",
+                "Type / Output Device",
+                "Unit / Scale",
+                "Vel / Jog / Acc / Dec",
+                "Torque (+/-)",
+                "Soft Limits (neg..pos)",
+                "Homing",
+                "Encoder / Count",
             ]
         )
         self.globals_table.setHorizontalHeaderLabels(
@@ -841,6 +908,7 @@ class Smc2UtilityWindow(QMainWindow):
             except Smc2Error:
                 gvars = []
             pous = proj.pous()
+            hardware = inspect_hardware(proj)
             sim3d = inspect_sim3d(proj)
         except Exception as exc:  # noqa: BLE001 - display cleanly in GUI
             QMessageBox.critical(
@@ -856,6 +924,7 @@ class Smc2UtilityWindow(QMainWindow):
         self._axes = axes
         self._globals = gvars
         self._pous = pous
+        self._hardware = hardware
         self._sim3d = sim3d
         self._current_pou = None
         self._current_st_text = ""
@@ -896,8 +965,53 @@ class Smc2UtilityWindow(QMainWindow):
         self._meta_vals["axes"].setText(str(len(self._axes)))
         self._meta_vals["globals"].setText(str(len(self._globals)))
         self._meta_vals["pous"].setText(str(len(self._pous)))
+        tasks_n = len(self._hardware.tasks) if self._hardware is not None else 0
+        drives_n = len(self._hardware.drives) if self._hardware is not None else 0
+        self._meta_vals["tasks"].setText(str(tasks_n))
+        self._meta_vals["drives"].setText(str(drives_n))
+        self._populate_tasks_table()
+        self._populate_drives_table()
         self._populate_axes_table()
         self._populate_globals_table()
+
+    def _populate_tasks_table(self) -> None:
+        tasks = self._hardware.tasks if self._hardware is not None else []
+        self.tasks_table.setRowCount(len(tasks))
+        for r, task in enumerate(tasks):
+            period_s = f"{task.period_ms:g}" if task.period_ms is not None else "—"
+            prio_s = str(task.priority) if task.priority is not None else "—"
+            progs_s = ", ".join(p.get("program_name", "") for p in task.programs if p.get("program_name")) or "—"
+            tip_bits: list[str] = []
+            if task.timeout_ms is not None:
+                tip_bits.append(f"Timeout: {task.timeout_ms:g} ms")
+            if task.cycle_time_over_detection:
+                tip_bits.append(f"Overrun: {task.cycle_time_over_detection}")
+            if task.variable_access_time_ratio:
+                tip_bits.append(f"VarRatio: {task.variable_access_time_ratio}")
+            tip = " | ".join(tip_bits)
+            for c, val in enumerate((task.name, period_s, prio_s, progs_s)):
+                item = QTableWidgetItem(val)
+                if tip:
+                    item.setToolTip(tip)
+                self.tasks_table.setItem(r, c, item)
+
+    def _populate_drives_table(self) -> None:
+        drives = self._hardware.drives if self._hardware is not None else []
+        self.drives_table.setRowCount(len(drives))
+        for r, drv in enumerate(drives):
+            type_s = drv.drive_type or drv.subtype or "—"
+            if drv.model and drv.family:
+                model_s = f"{drv.model} ({drv.family})"
+            else:
+                model_s = drv.model or drv.family or "—"
+            fw_s = drv.firmware or "—"
+            tip_bits = [b for b in (f"Subtype: {drv.subtype}" if drv.subtype else "", f"Motor: {drv.motor_model}" if drv.motor_model else "") if b]
+            tip = " | ".join(tip_bits)
+            for c, val in enumerate((drv.name, type_s, model_s, fw_s)):
+                item = QTableWidgetItem(val)
+                if tip:
+                    item.setToolTip(tip)
+                self.drives_table.setItem(r, c, item)
 
     def _populate_axes_table(self) -> None:
         needle = self.axes_filter_edit.text().strip().lower()
@@ -911,16 +1025,26 @@ class Smc2UtilityWindow(QMainWindow):
         ]
         self.axes_table.setRowCount(len(rows))
         for r, ax in enumerate(rows):
-            self.axes_table.setItem(r, 0, QTableWidgetItem(ax.name))
-            self.axes_table.setItem(r, 1, QTableWidgetItem(ax.axis_type))
-            node_text = f"Axis {ax.axis_number}" if ax.axis_number >= 0 else ax.output_device
-            if ax.output_device and ax.axis_number >= 0:
-                node_text = f"{node_text} ({ax.output_device})"
-            self.axes_table.setItem(r, 2, QTableWidgetItem(node_text))
+            name_text = f"{ax.name} (#{ax.axis_number})" if ax.axis_number >= 0 else ax.name
+            type_text = ax.axis_type or "—"
+            if ax.output_device:
+                type_text = f"{type_text} / {ax.output_device}"
             unit_text = ax.unit or "—"
-            if ax.pulses_per_rev:
-                unit_text = f"{unit_text} ({ax.pulses_per_rev} ppr)"
-            self.axes_table.setItem(r, 3, QTableWidgetItem(unit_text))
+            if ax.pulses_per_rev or ax.travel_per_rev:
+                unit_text = f"{unit_text} ({ax.pulses_per_rev or '—'} ppr / {ax.travel_per_rev or '—'})"
+            dyn_text = (
+                f"v={ax.max_velocity or '—'} | j={ax.max_jog_velocity or '—'} | "
+                f"a={ax.max_accel or '—'} | d={ax.max_decel or '—'}"
+            )
+            torque_text = f"{ax.max_torque_pos or '—'} / {ax.max_torque_neg or '—'}"
+            unit_sfx = f" {ax.unit}" if ax.unit else ""
+            limits_text = f"{ax.soft_limit_neg or '—'}..{ax.soft_limit_pos or '—'}{unit_sfx} ({ax.soft_limit_mode or '—'})"
+            homing_text = f"{ax.homing_mode or '—'} @ {ax.homing_velocity or '—'}"
+            enc_text = f"{ax.encoder_type or '—'} / {ax.count_mode or '—'}"
+            for c, val in enumerate(
+                (name_text, type_text, unit_text, dyn_text, torque_text, limits_text, homing_text, enc_text)
+            ):
+                self.axes_table.setItem(r, c, QTableWidgetItem(val))
 
     def _populate_globals_table(self) -> None:
         needle = self.globals_filter_edit.text().strip().lower()
