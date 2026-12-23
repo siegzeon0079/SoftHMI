@@ -388,3 +388,127 @@ def test_custom_mechanics_filedetails_and_report(tmp_path: Path) -> None:
     assert "Finger1_Pos" in report
     assert "ArmRot_Pos" in report
     assert "JointCount=2" in report
+
+
+def test_custom_mechanics_rotation_zaxis_pivot_and_hinge_joints(tmp_path: Path) -> None:
+    eid = "dddd1111-eeee-2222-ffff-444444444444"
+    oem = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        "<Project>"
+        f'  <Entity type="CustomMechanics" subtype="Mechanics" name="DualJaw" id="{eid}" />'
+        "</Project>"
+    ).encode()
+    cm_xml = (
+        b'<?xml version="1.0" encoding="utf-8"?>'
+        b'<SOAP-ENV:Envelope xmlns:SOAP-ENV="http://schemas.xmlsoap.org/soap/envelope/">'
+        b"  <SOAP-ENV:Body>"
+        b'    <a1:CustomMechanics id="ref-1" xmlns:a1="urn:cm">'
+        b"      <MechanicsJointItemCount>1</MechanicsJointItemCount>"
+        b'      <MechanicsJointItem0 href="#ref-j0" />'
+        b'      <MechanicsMovableDirectionItem0 href="#ref-d0" />'
+        b'      <MechanicsMovableDirectionItem1 href="#ref-d1" />'
+        b'      <MechanicsMovableDirectionItem2 href="#ref-d2" />'
+        b"    </a1:CustomMechanics>"
+        b'    <ItemKey id="k_arm1">Grip1_OutsideArm.STEP</ItemKey>'
+        b'    <ItemKey id="k_arm2">Grip2_OutsideArm.stp</ItemKey>'
+        b'    <ItemKey id="k_arm3">FallbackArm.STEP</ItemKey>'
+        b'    <ItemKey id="k_f1">Grip1_Finger.STEP</ItemKey>'
+        b'    <MechanicsMovableDirectionItem id="ref-d0">'
+        b'      <MechanicsMovableDirectionModel href="#ref-m0" />'
+        b"    </MechanicsMovableDirectionItem>"
+        b'    <MechanicsMovableDirectionModel id="ref-m0">'
+        b'      <ItemKey href="#k_arm1" />'
+        b"      <MechanicsType>RotationAxis</MechanicsType>"
+        b"      <DirectionVector><X>1</X><Y>0</Y><Z>0</Z></DirectionVector>"
+        b'      <RotateCenterPosition href="#ref-rc0" />'
+        b"    </MechanicsMovableDirectionModel>"
+        b'    <Transform3D id="ref-rc0">'
+        b"      <Offset><X>-15.0</X><Y>17.25</Y><Z>8.6</Z></Offset>"
+        b"      <XAxis><X>1</X><Y>0</Y><Z>0</Z></XAxis>"
+        b"      <YAxis><X>0</X><Y>1</Y><Z>0</Z></YAxis>"
+        b"    </Transform3D>"
+        b'    <MechanicsMovableDirectionItem id="ref-d1">'
+        b'      <MechanicsMovableDirectionModel href="#ref-m1" />'
+        b"    </MechanicsMovableDirectionItem>"
+        b'    <MechanicsMovableDirectionModel id="ref-m1">'
+        b'      <ItemKey href="#k_arm2" />'
+        b"      <MechanicsType>RotationAxis</MechanicsType>"
+        b"      <DirectionVector><X>1</X><Y>0</Y><Z>0</Z></DirectionVector>"
+        b'      <RotateCenterPosition href="#ref-rc1" />'
+        b"    </MechanicsMovableDirectionModel>"
+        b'    <Transform3D id="ref-rc1">'
+        b"      <Offset><X>-14.5</X><Y>-17.25</Y><Z>8.6</Z></Offset>"
+        b"      <XAxis><X>-1</X><Y>0</Y><Z>-1.2246063538223773E-16</Z></XAxis>"
+        b"      <YAxis><X>0</X><Y>1</Y><Z>0</Z></YAxis>"
+        b"    </Transform3D>"
+        b'    <MechanicsMovableDirectionItem id="ref-d2">'
+        b'      <MechanicsMovableDirectionModel href="#ref-m2" />'
+        b"    </MechanicsMovableDirectionItem>"
+        b'    <MechanicsMovableDirectionModel id="ref-m2">'
+        b'      <ItemKey href="#k_arm3" />'
+        b"      <MechanicsType>RotationAxis</MechanicsType>"
+        b"      <DirectionVector><X>0</X><Y>1</Y><Z>0</Z></DirectionVector>"
+        b"    </MechanicsMovableDirectionModel>"
+        b'    <MechanicsJointItem id="ref-j0">'
+        b'      <Target1_SelectedParts href="#k_arm1" />'
+        b'      <Target2_SelectedParts href="#k_f1" />'
+        b'      <JointSettingModel href="#ref-js0" />'
+        b"    </MechanicsJointItem>"
+        b'    <JointSettingModel id="ref-js0">'
+        b"      <JointType>Hinge</JointType>"
+        b'      <JointPoint href="#ref-jp0" />'
+        b"      <MinimumAngle>-50</MinimumAngle>"
+        b"      <MaximumAngle>50</MaximumAngle>"
+        b"    </JointSettingModel>"
+        b'    <DxTransform id="ref-jp0">'
+        b"      <Offset><X>93.241</X><Y>-31.307</Y><Z>0</Z></Offset>"
+        b"      <XAxis><X>0</X><Y>0</Y><Z>1</Z></XAxis>"
+        b"      <YAxis><X>0</X><Y>1</Y><Z>0</Z></YAxis>"
+        b"    </DxTransform>"
+        b"  </SOAP-ENV:Body>"
+        b"</SOAP-ENV:Envelope>"
+    )
+    archive = _write_synthetic_smc2(
+        tmp_path / "dual_jaw.smc2",
+        {
+            "sol/project.oem": oem,
+            f"sol/{eid}.xml": cm_xml,
+        },
+    )
+    summary = inspect_sim3d(Project(archive))
+    model = summary["models"][0]
+
+    assert model["rotate_axes"] == [
+        {
+            "key": "Grip1_OutsideArm",
+            "direction": [0.0, 0.0, 1.0],
+            "pivot_offset": [-15.0, 17.25, 8.6],
+            "pivot_relative_to_bbox_center": True,
+        },
+        {
+            "key": "Grip2_OutsideArm",
+            "direction": [0.0, 0.0, -1.0],
+            "pivot_offset": [-14.5, -17.25, 8.6],
+            "pivot_relative_to_bbox_center": True,
+        },
+        {
+            "key": "FallbackArm",
+            "direction": [0.0, 1.0, 0.0],
+        },
+    ]
+    assert model["joints"] == [
+        {
+            "joint_type": "Hinge",
+            "target1": "Grip1_OutsideArm",
+            "target2": "Grip1_Finger",
+            "point": [93.241, -31.307, 0.0],
+            "axis": [-1.0, 0.0, 0.0],
+            "min_angle": -50.0,
+            "max_angle": 50.0,
+        }
+    ]
+
+    report = format_sim3d_report(summary)
+    assert "Joints (1):" in report
+    assert "Hinge: Grip1_OutsideArm <-> Grip1_Finger" in report
+    assert "[-50.0..50.0 deg]" in report

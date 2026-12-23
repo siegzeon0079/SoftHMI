@@ -271,9 +271,45 @@ def _parse_custom_mechanics(raw: bytes) -> dict[str, Any] | None:
             return []
         return [_to_number_or_str(_find_text(el, axis_key)) for axis_key in _VEC_KEYS]
 
+    def _clean_float(val: float) -> float:
+        return 0.0 if abs(val) < 1e-12 else val
+
+    def _parse_numeric_vec3(el: ET.Element | None) -> list[float] | None:
+        if el is None:
+            return None
+        vec = _parse_vec3(el)
+        if len(vec) != 3 or not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in vec):
+            return None
+        return [_clean_float(float(v)) for v in vec]
+
+    def _transform_z_axis(tf_el: ET.Element | None) -> list[float] | None:
+        if tf_el is None:
+            return None
+        x_vec = _parse_numeric_vec3(_resolve(_find_child(tf_el, "XAxis")))
+        y_vec = _parse_numeric_vec3(_resolve(_find_child(tf_el, "YAxis")))
+        if x_vec is None or y_vec is None:
+            return None
+        cx = x_vec[1] * y_vec[2] - x_vec[2] * y_vec[1]
+        cy = x_vec[2] * y_vec[0] - x_vec[0] * y_vec[2]
+        cz = x_vec[0] * y_vec[1] - x_vec[1] * y_vec[0]
+        mag = (cx * cx + cy * cy + cz * cz) ** 0.5
+        if mag < 1e-12:
+            return None
+        return [_clean_float(cx / mag), _clean_float(cy / mag), _clean_float(cz / mag)]
+
+    def _parse_optional_float(parent: ET.Element, tag_name: str) -> float | None:
+        txt = _resolve_text(parent, tag_name)
+        if not txt:
+            return None
+        try:
+            return _clean_float(float(txt))
+        except ValueError:
+            return None
+
     cad_parts: list[str] = []
     move_directions: list[dict[str, Any]] = []
     rotate_axes: list[dict[str, Any]] = []
+    joints: list[dict[str, Any]] = []
     variables: list[dict[str, Any]] = []
     properties: dict[str, str] = {}
     seen_vars: set[str] = set()
@@ -311,12 +347,18 @@ def _parse_custom_mechanics(raw: bytes) -> dict[str, Any] | None:
             mech_type = _resolve_text(model_el, "MechanicsType")
             direction = _parse_vec3(_find_child(model_el, "DirectionVector"))
             if "rotat" in mech_type.lower():
-                rotate_axes.append(
-                    {
-                        "key": key,
-                        "direction": direction,
-                    }
-                )
+                rot_center = _resolve(_find_child(model_el, "RotateCenterPosition"))
+                z_axis = _transform_z_axis(rot_center)
+                rot_entry: dict[str, Any] = {
+                    "key": key,
+                    "direction": z_axis if z_axis is not None else direction,
+                }
+                if rot_center is not None:
+                    pivot_offset = _parse_numeric_vec3(_resolve(_find_child(rot_center, "Offset")))
+                    if pivot_offset is not None:
+                        rot_entry["pivot_offset"] = pivot_offset
+                        rot_entry["pivot_relative_to_bbox_center"] = True
+                rotate_axes.append(rot_entry)
             else:
                 move_directions.append(
                     {
@@ -325,6 +367,41 @@ def _parse_custom_mechanics(raw: bytes) -> dict[str, Any] | None:
                         "arrow_type": _resolve_text(model_el, "ArrowIndex"),
                     }
                 )
+        elif re.match(r"^MechanicsJointItem\d+$", tag):
+            joint_item = _resolve(child)
+            if joint_item is None:
+                continue
+            target1 = _strip_cad_ext(_resolve_text(joint_item, "Target1_SelectedParts"))
+            target2 = _strip_cad_ext(_resolve_text(joint_item, "Target2_SelectedParts"))
+            joint_setting = _resolve(_find_child(joint_item, "JointSettingModel"))
+            if joint_setting is None:
+                joint_setting = joint_item
+            joint_type = _resolve_text(joint_setting, "JointType")
+            joint_point = _resolve(_find_child(joint_setting, "JointPoint"))
+            point = (
+                _parse_numeric_vec3(_resolve(_find_child(joint_point, "Offset")))
+                if joint_point is not None
+                else None
+            )
+            axis = _transform_z_axis(joint_point)
+            min_angle = _parse_optional_float(joint_setting, "MinimumAngle")
+            max_angle = _parse_optional_float(joint_setting, "MaximumAngle")
+            if not (joint_type or target1 or target2):
+                continue
+            joint_entry: dict[str, Any] = {
+                "joint_type": joint_type,
+                "target1": target1,
+                "target2": target2,
+            }
+            if point is not None:
+                joint_entry["point"] = point
+            if axis is not None:
+                joint_entry["axis"] = axis
+            if min_angle is not None:
+                joint_entry["min_angle"] = min_angle
+            if max_angle is not None:
+                joint_entry["max_angle"] = max_angle
+            joints.append(joint_entry)
         elif re.match(r"^MovableMotionPart\d+$", tag):
             part_el = _resolve(child)
             if part_el is None:
@@ -358,6 +435,8 @@ def _parse_custom_mechanics(raw: bytes) -> dict[str, Any] | None:
         "rotate_axes": rotate_axes,
         "properties": properties,
     }
+    if joints:
+        result["joints"] = joints
     if cad_parts:
         result["cad_parts"] = cad_parts
     return result
@@ -550,6 +629,17 @@ def format_sim3d_report(summary: dict[str, Any]) -> str:
             lines.append(f"      Move directions: {len(m['move_directions'])}")
         if m.get("rotate_axes"):
             lines.append(f"      Rotate axes: {len(m['rotate_axes'])}")
+        joints = m.get("joints") or []
+        if joints:
+            lines.append(f"      Joints ({len(joints)}):")
+            for j in joints:
+                jtype = j.get("joint_type") or "Joint"
+                t1 = j.get("target1") or "?"
+                t2 = j.get("target2") or "?"
+                jline = f"        * {jtype}: {t1} <-> {t2}"
+                if j.get("min_angle") is not None or j.get("max_angle") is not None:
+                    jline += f" [{j.get('min_angle')}..{j.get('max_angle')} deg]"
+                lines.append(jline)
         if m.get("has_multiple_hulls"):
             lines.append("      Multiple hulls: yes")
         props = m.get("properties") or {}
