@@ -390,3 +390,30 @@ def test_semantic_diff_tab_variants_identical_and_corrupt(
         assert len(calls) == 1
     finally:
         win.close()
+
+
+def test_ladder_svg_deferred_initial_fit_width(qapp: QApplication, tmp_path: Path) -> None:
+    archive = _build_full_synthetic_smc2(tmp_path / "svg_zoom.smc2")
+    win = Smc2UtilityWindow(initial_path=archive)
+    try:
+        win.resize(1200, 800)
+        win.show()
+        qapp.processEvents()
+        # Ensure Tab 1 (Overview) is active when selecting the Ladder POU
+        assert win.tabs.currentIndex() == 0
+        win.pou_list.setCurrentRow(1)
+        qapp.processEvents()
+        assert win.pou_stack.currentIndex() == 2
+        assert win.ladder_view._pending_initial_fit is True
+
+        # Switching to Tab 2 (POU Viewer) triggers deferred fit_width()
+        win.tabs.setCurrentIndex(1)
+        qapp.processEvents()
+        qapp.processEvents()
+        assert win.ladder_view._pending_initial_fit is False
+        scale = win.ladder_view.transform().m11()
+        assert 0.5 <= scale <= 1.5
+        assert win.ladder_view.horizontalScrollBar().value() == 0
+        assert win.ladder_view.verticalScrollBar().value() == 0
+    finally:
+        win.close()

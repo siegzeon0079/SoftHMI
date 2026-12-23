@@ -10,8 +10,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QByteArray, Qt
-from PySide6.QtGui import QColor, QDragEnterEvent, QDropEvent, QFont, QWheelEvent
+from PySide6.QtCore import QByteArray, Qt, QTimer
+from PySide6.QtGui import QColor, QDragEnterEvent, QDropEvent, QFont, QShowEvent, QWheelEvent
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtSvgWidgets import QGraphicsSvgItem
 from PySide6.QtWidgets import (
@@ -57,6 +57,10 @@ except ImportError:  # pragma: no cover - fallback when repo root is on sys.path
 _MIN_ZOOM = 0.1
 _MAX_ZOOM = 10.0
 _ZOOM_STEP = 1.2
+_FIT_WIDTH_MIN_SCALE = 0.5
+_FIT_WIDTH_MAX_SCALE = 1.5
+_FIT_WIDTH_MARGIN = 24
+_MIN_VISIBLE_VIEWPORT_WIDTH = 200
 
 
 def _pou_short_kind(subtype: str) -> str:
@@ -95,16 +99,19 @@ class _LadderGraphicsView(QGraphicsView):
         self._renderer: QSvgRenderer | None = None
         self._svg_item: QGraphicsSvgItem | None = None
         self._zoom_factor = 1.0
+        self._pending_initial_fit = False
 
         self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
         self.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
+        self.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
         self.setRenderHints(self.renderHints())
 
     def load_svg(self, svg_text: str) -> bool:
         """Render ``svg_text`` into the scene. Returns ``True`` if valid."""
         self._scene.clear()
         self._svg_item = None
+        self._pending_initial_fit = False
         renderer = QSvgRenderer(QByteArray(svg_text.encode("utf-8")))
         if not renderer.isValid():
             self._renderer = None
@@ -123,11 +130,13 @@ class _LadderGraphicsView(QGraphicsView):
         self._svg_item = None
         self._renderer = None
         self._zoom_factor = 1.0
+        self._pending_initial_fit = False
 
     def _apply_zoom(self, scale_delta: float) -> None:
         new_zoom = self._zoom_factor * scale_delta
         if new_zoom < _MIN_ZOOM or new_zoom > _MAX_ZOOM:
             return
+        self._pending_initial_fit = False
         self._zoom_factor = new_zoom
         self.scale(scale_delta, scale_delta)
 
@@ -138,8 +147,41 @@ class _LadderGraphicsView(QGraphicsView):
         self._apply_zoom(1.0 / _ZOOM_STEP)
 
     def zoom_reset(self) -> None:
+        self._pending_initial_fit = False
         self.resetTransform()
         self._zoom_factor = 1.0
+
+    def request_initial_fit(self) -> None:
+        """Fit width immediately if visible and sized, else defer until shown."""
+        if self._svg_item is None:
+            return
+        if not self.isVisible() or self.viewport().width() < _MIN_VISIBLE_VIEWPORT_WIDTH:
+            self._pending_initial_fit = True
+            return
+        self.fit_width()
+
+    def fit_width(self) -> None:
+        """Scale SVG to viewport width (clamped to readable range) at top-left."""
+        if self._svg_item is None:
+            return
+        rect = self._scene.sceneRect()
+        if rect.isEmpty():
+            return
+        vp_width = self.viewport().width()
+        if not self.isVisible() or vp_width < _MIN_VISIBLE_VIEWPORT_WIDTH:
+            self._pending_initial_fit = True
+            return
+        self._pending_initial_fit = False
+        available = max(1, vp_width - _FIT_WIDTH_MARGIN)
+        scale = max(
+            _FIT_WIDTH_MIN_SCALE,
+            min(_FIT_WIDTH_MAX_SCALE, available / rect.width()),
+        )
+        self.resetTransform()
+        self.scale(scale, scale)
+        self._zoom_factor = scale
+        self.horizontalScrollBar().setValue(0)
+        self.verticalScrollBar().setValue(0)
 
     def fit_in_view(self) -> None:
         if self._svg_item is None:
@@ -147,9 +189,15 @@ class _LadderGraphicsView(QGraphicsView):
         rect = self._scene.sceneRect()
         if rect.isEmpty():
             return
+        self._pending_initial_fit = False
         self.resetTransform()
         self.fitInView(rect, Qt.AspectRatioMode.KeepAspectRatio)
         self._zoom_factor = max(_MIN_ZOOM, min(_MAX_ZOOM, self.transform().m11()))
+
+    def showEvent(self, event: QShowEvent) -> None:  # noqa: N802 - Qt override
+        super().showEvent(event)
+        if self._pending_initial_fit:
+            QTimer.singleShot(0, self.fit_width)
 
     def wheelEvent(self, event: QWheelEvent) -> None:  # noqa: N802 - Qt override
         delta = event.angleDelta().y()
@@ -271,6 +319,7 @@ class Smc2UtilityWindow(QMainWindow):
         self.tabs.addTab(self._build_sim3d_tab(), "")
         self.tabs.addTab(self._build_contract_tab(), "")
         self.tabs.addTab(self._build_diff_tab(), "")
+        self.tabs.currentChanged.connect(self._on_tab_changed)
         root_layout.addWidget(self.tabs, 1)
 
         # Status bar
@@ -982,7 +1031,11 @@ class Smc2UtilityWindow(QMainWindow):
             self.pou_stack.setCurrentIndex(0)
             return
         self.pou_stack.setCurrentIndex(2)
-        self.ladder_view.fit_in_view()
+        self.ladder_view.request_initial_fit()
+
+    def _on_tab_changed(self, index: int) -> None:
+        if index == 1 and self.pou_stack.currentIndex() == 2 and self.ladder_view._pending_initial_fit:
+            QTimer.singleShot(0, self.ladder_view.fit_width)
 
     def _on_copy_st_clicked(self) -> None:
         if not self._current_st_text:
