@@ -1,0 +1,888 @@
+"""Standalone read-only GUI window for inspecting Sysmac Studio ``.smc2`` archives.
+
+Reuses ``tools/smc2/`` and ``tools/smc2_svg.py`` without importing hardware,
+network, or plotting modules (``pyqtgraph``, ``numpy``, ``aphyt``,
+``native_cip``, ``plc_transport``, ``plc_worker``).
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from PySide6.QtCore import QByteArray, Qt
+from PySide6.QtGui import QDragEnterEvent, QDropEvent, QFont, QWheelEvent
+from PySide6.QtSvg import QSvgRenderer
+from PySide6.QtSvgWidgets import QGraphicsSvgItem
+from PySide6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QFileDialog,
+    QFrame,
+    QGraphicsScene,
+    QGraphicsView,
+    QGridLayout,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMainWindow,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QSplitter,
+    QStackedWidget,
+    QStatusBar,
+    QTableWidget,
+    QTableWidgetItem,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from tools.smc2.models import AxisInfo, PouInfo, Project, Smc2Error, Var
+from tools.smc2.pous import op_export_code, op_export_ld_svg, op_export_st
+from tools.smc2.sim3d import inspect_sim3d
+
+try:
+    from i18n import get_language, normalize_language, set_language, t
+except ImportError:  # pragma: no cover - fallback when repo root is on sys.path only
+    from src.i18n import get_language, normalize_language, set_language, t
+
+
+_MIN_ZOOM = 0.1
+_MAX_ZOOM = 10.0
+_ZOOM_STEP = 1.2
+
+
+def _pou_short_kind(subtype: str) -> str:
+    low = (subtype or "").strip().lower()
+    if "structuredtext" in low or low == "st":
+        return "ST"
+    if "ladder" in low or low == "ld":
+        return "LD"
+    if "functionblock" in low or low == "fb":
+        return "FB"
+    if "function" in low or low == "fun":
+        return "FUN"
+    return subtype or "POU"
+
+
+def _pou_badge(pou: PouInfo) -> str:
+    subtypes = {b_sub.strip().lower() for _ep, b_sub, _bn in pou.body_entries if b_sub}
+    if "structuredtext" in subtypes or "st" in subtypes:
+        return "ST"
+    if "ladder" in subtypes or "ld" in subtypes:
+        return "LD"
+    return _pou_short_kind(pou.subtype)
+
+
+def _format_size_mb(size_bytes: int) -> str:
+    return f"{size_bytes / (1024 * 1024):.1f} MB"
+
+
+class _LadderGraphicsView(QGraphicsView):
+    """Interactive pan/zoom SVG viewport backed by ``QGraphicsSvgItem``."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._scene = QGraphicsScene(self)
+        self.setScene(self._scene)
+        self._renderer: QSvgRenderer | None = None
+        self._svg_item: QGraphicsSvgItem | None = None
+        self._zoom_factor = 1.0
+
+        self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
+        self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
+        self.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
+        self.setRenderHints(self.renderHints())
+
+    def load_svg(self, svg_text: str) -> bool:
+        """Render ``svg_text`` into the scene. Returns ``True`` if valid."""
+        self._scene.clear()
+        self._svg_item = None
+        renderer = QSvgRenderer(QByteArray(svg_text.encode("utf-8")))
+        if not renderer.isValid():
+            self._renderer = None
+            return False
+        self._renderer = renderer
+        item = QGraphicsSvgItem()
+        item.setSharedRenderer(renderer)
+        self._scene.addItem(item)
+        self._scene.setSceneRect(item.boundingRect())
+        self._svg_item = item
+        self.zoom_reset()
+        return True
+
+    def clear_svg(self) -> None:
+        self._scene.clear()
+        self._svg_item = None
+        self._renderer = None
+        self._zoom_factor = 1.0
+
+    def _apply_zoom(self, scale_delta: float) -> None:
+        new_zoom = self._zoom_factor * scale_delta
+        if new_zoom < _MIN_ZOOM or new_zoom > _MAX_ZOOM:
+            return
+        self._zoom_factor = new_zoom
+        self.scale(scale_delta, scale_delta)
+
+    def zoom_in(self) -> None:
+        self._apply_zoom(_ZOOM_STEP)
+
+    def zoom_out(self) -> None:
+        self._apply_zoom(1.0 / _ZOOM_STEP)
+
+    def zoom_reset(self) -> None:
+        self.resetTransform()
+        self._zoom_factor = 1.0
+
+    def fit_in_view(self) -> None:
+        if self._svg_item is None:
+            return
+        rect = self._scene.sceneRect()
+        if rect.isEmpty():
+            return
+        self.resetTransform()
+        self.fitInView(rect, Qt.AspectRatioMode.KeepAspectRatio)
+        self._zoom_factor = max(_MIN_ZOOM, min(_MAX_ZOOM, self.transform().m11()))
+
+    def wheelEvent(self, event: QWheelEvent) -> None:  # noqa: N802 - Qt override
+        delta = event.angleDelta().y()
+        if delta > 0:
+            self.zoom_in()
+            event.accept()
+            return
+        if delta < 0:
+            self.zoom_out()
+            event.accept()
+            return
+        super().wheelEvent(event)
+
+
+class Smc2UtilityWindow(QMainWindow):
+    """Standalone read-only ``.smc2`` inspector window."""
+
+    def __init__(
+        self,
+        initial_path: str | Path | None = None,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._proj: Project | None = None
+        self._current_path: Path | None = None
+        self._metadata: dict[str, Any] = {}
+        self._axes: list[AxisInfo] = []
+        self._globals: list[Var] = []
+        self._pous: list[PouInfo] = []
+        self._sim3d: dict[str, Any] = {}
+        self._current_pou: PouInfo | None = None
+        self._current_st_text: str = ""
+        self._current_svg_text: str = ""
+
+        self.setAcceptDrops(True)
+        self.resize(1160, 760)
+        self._build_ui()
+        self.retranslate(get_language())
+
+        if initial_path is not None:
+            self.load_archive(initial_path)
+
+    # ------------------------------------------------------------------
+    # Properties
+    # ------------------------------------------------------------------
+    @property
+    def project(self) -> Project | None:
+        return self._proj
+
+    @property
+    def current_path(self) -> Path | None:
+        return self._current_path
+
+    @property
+    def current_svg_text(self) -> str:
+        return self._current_svg_text
+
+    # ------------------------------------------------------------------
+    # UI construction
+    # ------------------------------------------------------------------
+    def _build_ui(self) -> None:
+        central = QWidget(self)
+        self.setCentralWidget(central)
+        root_layout = QVBoxLayout(central)
+        root_layout.setContentsMargins(10, 10, 10, 8)
+        root_layout.setSpacing(8)
+
+        # Header toolbar
+        header = QFrame(central)
+        header_layout = QHBoxLayout(header)
+        header_layout.setContentsMargins(6, 4, 6, 4)
+        header_layout.setSpacing(8)
+
+        self.header_title_label = QLabel(header)
+        title_font = QFont()
+        title_font.setPointSize(12)
+        title_font.setBold(True)
+        self.header_title_label.setFont(title_font)
+        header_layout.addWidget(self.header_title_label)
+        header_layout.addStretch(1)
+
+        self.btn_open = QPushButton(header)
+        self.btn_open.clicked.connect(self._on_open_clicked)
+        header_layout.addWidget(self.btn_open)
+
+        self.btn_reload = QPushButton(header)
+        self.btn_reload.setEnabled(False)
+        self.btn_reload.clicked.connect(self.reload_archive)
+        header_layout.addWidget(self.btn_reload)
+
+        self.btn_export_code = QPushButton(header)
+        self.btn_export_code.setEnabled(False)
+        self.btn_export_code.clicked.connect(self._on_export_code_clicked)
+        header_layout.addWidget(self.btn_export_code)
+
+        self.lang_label = QLabel(header)
+        header_layout.addWidget(self.lang_label)
+
+        self.lang_combo = QComboBox(header)
+        self.lang_combo.addItem("English", "en")
+        self.lang_combo.addItem("Español", "es")
+        active_lang = normalize_language(get_language())
+        idx = self.lang_combo.findData(active_lang)
+        self.lang_combo.setCurrentIndex(max(0, idx))
+        self.lang_combo.currentIndexChanged.connect(self._on_language_changed)
+        header_layout.addWidget(self.lang_combo)
+
+        root_layout.addWidget(header)
+
+        # Tabs
+        self.tabs = QTabWidget(central)
+        self.tabs.addTab(self._build_overview_tab(), "")
+        self.tabs.addTab(self._build_pou_tab(), "")
+        self.tabs.addTab(self._build_sim3d_tab(), "")
+        root_layout.addWidget(self.tabs, 1)
+
+        # Status bar
+        status_bar = QStatusBar(self)
+        self.setStatusBar(status_bar)
+        self.status_file_label = QLabel(self)
+        self.status_readonly_label = QLabel(self)
+        status_bar.addWidget(self.status_file_label, 1)
+        status_bar.addPermanentWidget(self.status_readonly_label)
+
+    def _build_overview_tab(self) -> QWidget:
+        tab = QWidget(self)
+        layout = QVBoxLayout(tab)
+        layout.setSpacing(8)
+
+        # Summary card
+        card = QFrame(tab)
+        card.setFrameShape(QFrame.Shape.StyledPanel)
+        grid = QGridLayout(card)
+        grid.setContentsMargins(10, 8, 10, 8)
+        grid.setHorizontalSpacing(14)
+        grid.setVerticalSpacing(4)
+
+        self._meta_keys: dict[str, QLabel] = {}
+        self._meta_vals: dict[str, QLabel] = {}
+        fields = ("project", "controller", "version", "axes", "globals", "pous")
+        for i, key in enumerate(fields):
+            row, col = divmod(i, 3)
+            k_lbl = QLabel(card)
+            k_lbl.setStyleSheet("font-weight: bold;")
+            v_lbl = QLabel("—", card)
+            v_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            grid.addWidget(k_lbl, row, col * 2)
+            grid.addWidget(v_lbl, row, col * 2 + 1)
+            self._meta_keys[key] = k_lbl
+            self._meta_vals[key] = v_lbl
+        layout.addWidget(card)
+
+        self.overview_empty_label = QLabel(tab)
+        self.overview_empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self.overview_empty_label)
+
+        # Split Axes & Globals tables
+        splitter = QSplitter(Qt.Orientation.Vertical, tab)
+
+        axes_box = QWidget(splitter)
+        axes_layout = QVBoxLayout(axes_box)
+        axes_layout.setContentsMargins(0, 0, 0, 0)
+        axes_hdr = QHBoxLayout()
+        self.axes_section_label = QLabel(axes_box)
+        self.axes_section_label.setStyleSheet("font-weight: bold;")
+        self.axes_filter_edit = QLineEdit(axes_box)
+        self.axes_filter_edit.setPlaceholderText("Filter...")
+        self.axes_filter_edit.textChanged.connect(self._populate_axes_table)
+        axes_hdr.addWidget(self.axes_section_label)
+        axes_hdr.addStretch(1)
+        axes_hdr.addWidget(self.axes_filter_edit)
+        axes_layout.addLayout(axes_hdr)
+
+        self.axes_table = QTableWidget(0, 4, axes_box)
+        self.axes_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.axes_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.axes_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        axes_layout.addWidget(self.axes_table)
+
+        globals_box = QWidget(splitter)
+        globals_layout = QVBoxLayout(globals_box)
+        globals_layout.setContentsMargins(0, 0, 0, 0)
+        globals_hdr = QHBoxLayout()
+        self.globals_section_label = QLabel(globals_box)
+        self.globals_section_label.setStyleSheet("font-weight: bold;")
+        self.globals_filter_edit = QLineEdit(globals_box)
+        self.globals_filter_edit.setPlaceholderText("Filter...")
+        self.globals_filter_edit.textChanged.connect(self._populate_globals_table)
+        globals_hdr.addWidget(self.globals_section_label)
+        globals_hdr.addStretch(1)
+        globals_hdr.addWidget(self.globals_filter_edit)
+        globals_layout.addLayout(globals_hdr)
+
+        self.globals_table = QTableWidget(0, 4, globals_box)
+        self.globals_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.globals_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.globals_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        globals_layout.addWidget(self.globals_table)
+
+        splitter.addWidget(axes_box)
+        splitter.addWidget(globals_box)
+        splitter.setStretchFactor(0, 1)
+        splitter.setStretchFactor(1, 2)
+        layout.addWidget(splitter, 1)
+        return tab
+
+    def _build_pou_tab(self) -> QWidget:
+        tab = QWidget(self)
+        layout = QVBoxLayout(tab)
+        splitter = QSplitter(Qt.Orientation.Horizontal, tab)
+
+        # Left pane: POU list
+        left = QWidget(splitter)
+        left_layout = QVBoxLayout(left)
+        left_layout.setContentsMargins(0, 0, 0, 0)
+        self.pou_list_label = QLabel(left)
+        self.pou_list_label.setStyleSheet("font-weight: bold;")
+        left_layout.addWidget(self.pou_list_label)
+
+        self.pou_list = QListWidget(left)
+        self.pou_list.currentRowChanged.connect(self._on_pou_selected)
+        left_layout.addWidget(self.pou_list, 1)
+
+        # Right pane: stacked ST / LD / Fallback
+        self.pou_stack = QStackedWidget(splitter)
+
+        # Page 0: Empty / fallback
+        self.pou_fallback_label = QLabel(self.pou_stack)
+        self.pou_fallback_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.pou_fallback_label.setWordWrap(True)
+        self.pou_stack.addWidget(self.pou_fallback_label)
+
+        # Page 1: ST viewer
+        st_page = QWidget(self.pou_stack)
+        st_layout = QVBoxLayout(st_page)
+        st_layout.setContentsMargins(0, 0, 0, 0)
+        st_bar = QHBoxLayout()
+        self.st_title_label = QLabel(st_page)
+        self.st_title_label.setStyleSheet("font-weight: bold;")
+        self.btn_copy_st = QPushButton(st_page)
+        self.btn_copy_st.clicked.connect(self._on_copy_st_clicked)
+        st_bar.addWidget(self.st_title_label)
+        st_bar.addStretch(1)
+        st_bar.addWidget(self.btn_copy_st)
+        st_layout.addLayout(st_bar)
+
+        self.st_editor = QPlainTextEdit(st_page)
+        self.st_editor.setReadOnly(True)
+        mono = QFont("Consolas")
+        mono.setStyleHint(QFont.StyleHint.Monospace)
+        mono.setPointSize(10)
+        self.st_editor.setFont(mono)
+        st_layout.addWidget(self.st_editor, 1)
+        self.pou_stack.addWidget(st_page)
+
+        # Page 2: Ladder SVG viewer
+        ld_page = QWidget(self.pou_stack)
+        ld_layout = QVBoxLayout(ld_page)
+        ld_layout.setContentsMargins(0, 0, 0, 0)
+        ld_bar = QHBoxLayout()
+        self.ld_section_combo = QComboBox(ld_page)
+        self.ld_section_combo.currentIndexChanged.connect(self._on_ld_section_changed)
+        ld_bar.addWidget(self.ld_section_combo)
+        ld_bar.addStretch(1)
+
+        self.btn_zoom_in = QPushButton(ld_page)
+        self.btn_zoom_out = QPushButton(ld_page)
+        self.btn_zoom_fit = QPushButton(ld_page)
+        self.btn_zoom_reset = QPushButton(ld_page)
+        self.btn_save_svg = QPushButton(ld_page)
+
+        self.ladder_view = _LadderGraphicsView(ld_page)
+        self.btn_zoom_in.clicked.connect(self.ladder_view.zoom_in)
+        self.btn_zoom_out.clicked.connect(self.ladder_view.zoom_out)
+        self.btn_zoom_fit.clicked.connect(self.ladder_view.fit_in_view)
+        self.btn_zoom_reset.clicked.connect(self.ladder_view.zoom_reset)
+        self.btn_save_svg.clicked.connect(self._on_save_svg_clicked)
+
+        for btn in (
+            self.btn_zoom_in,
+            self.btn_zoom_out,
+            self.btn_zoom_fit,
+            self.btn_zoom_reset,
+            self.btn_save_svg,
+        ):
+            ld_bar.addWidget(btn)
+        ld_layout.addLayout(ld_bar)
+        ld_layout.addWidget(self.ladder_view, 1)
+        self.pou_stack.addWidget(ld_page)
+
+        splitter.addWidget(left)
+        splitter.addWidget(self.pou_stack)
+        splitter.setStretchFactor(0, 1)
+        splitter.setStretchFactor(1, 3)
+        layout.addWidget(splitter, 1)
+        return tab
+
+    def _build_sim3d_tab(self) -> QWidget:
+        tab = QWidget(self)
+        layout = QVBoxLayout(tab)
+        layout.setSpacing(8)
+
+        self.sim3d_header_label = QLabel(tab)
+        self.sim3d_header_label.setStyleSheet("font-weight: bold;")
+        layout.addWidget(self.sim3d_header_label)
+
+        summary_card = QFrame(tab)
+        summary_card.setFrameShape(QFrame.Shape.StyledPanel)
+        s_grid = QGridLayout(summary_card)
+        s_grid.setContentsMargins(10, 8, 10, 8)
+        self._sim3d_keys: dict[str, QLabel] = {}
+        self._sim3d_vals: dict[str, QLabel] = {}
+        for col, key in enumerate(("models", "cad_entries", "hulobj")):
+            k_lbl = QLabel(summary_card)
+            k_lbl.setStyleSheet("font-weight: bold;")
+            v_lbl = QLabel("—", summary_card)
+            s_grid.addWidget(k_lbl, 0, col * 2)
+            s_grid.addWidget(v_lbl, 0, col * 2 + 1)
+            self._sim3d_keys[key] = k_lbl
+            self._sim3d_vals[key] = v_lbl
+        layout.addWidget(summary_card)
+
+        self.sim3d_empty_label = QLabel(tab)
+        self.sim3d_empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self.sim3d_empty_label)
+
+        self.sim3d_table = QTableWidget(0, 5, tab)
+        self.sim3d_table.setHorizontalHeaderLabels(
+            ["Model", "Mecha Type", "CAD Parts", "Motion Axes / Joints", ".hulobj"]
+        )
+        self.sim3d_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.sim3d_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.sim3d_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        layout.addWidget(self.sim3d_table, 1)
+        return tab
+
+    # ------------------------------------------------------------------
+    # i18n
+    # ------------------------------------------------------------------
+    def _on_language_changed(self) -> None:
+        lang = str(self.lang_combo.currentData() or "en")
+        set_language(lang)
+        self.retranslate(lang)
+
+    def retranslate(self, lang: str | None = None) -> None:
+        """Apply live translations for ``lang`` (or active language)."""
+        active = normalize_language(lang if lang is not None else get_language())
+        self.setWindowTitle(t("smc2_util.title", active))
+        self.header_title_label.setText(t("smc2_util.header_title", active))
+        self.btn_open.setText(t("smc2_util.btn_open", active))
+        self.btn_reload.setText(t("smc2_util.btn_reload", active))
+        self.btn_export_code.setText(t("smc2_util.btn_export_code", active))
+        self.lang_label.setText(t("smc2_util.lang_label", active))
+        self.status_readonly_label.setText(t("smc2_util.readonly_note", active))
+
+        self.tabs.setTabText(0, t("smc2_util.tab_overview", active))
+        self.tabs.setTabText(1, t("smc2_util.tab_pou", active))
+        self.tabs.setTabText(2, t("smc2_util.tab_sim3d", active))
+
+        for key, lbl in self._meta_keys.items():
+            lbl.setText(f"{t(f'smc2_util.meta_{key}', active)}:")
+
+        self.axes_section_label.setText(t("smc2_util.section_axes", active))
+        self.globals_section_label.setText(t("smc2_util.section_globals", active))
+        self.axes_table.setHorizontalHeaderLabels(
+            [
+                t("smc2_util.col_name", active),
+                t("smc2_util.col_type", active),
+                t("smc2_util.col_node", active),
+                t("smc2_util.col_unit", active),
+            ]
+        )
+        self.globals_table.setHorizontalHeaderLabels(
+            [
+                t("smc2_util.col_name", active),
+                t("smc2_util.col_type", active),
+                t("smc2_util.col_scope", active),
+                t("smc2_util.col_comment", active),
+            ]
+        )
+
+        self.pou_list_label.setText(t("smc2_util.pou_list_label", active))
+        self.btn_copy_st.setText(t("smc2_util.btn_copy_st", active))
+        self.btn_save_svg.setText(t("smc2_util.btn_save_svg", active))
+        self.btn_zoom_in.setText(t("smc2_util.btn_zoom_in", active))
+        self.btn_zoom_out.setText(t("smc2_util.btn_zoom_out", active))
+        self.btn_zoom_fit.setText(t("smc2_util.btn_zoom_fit", active))
+        self.btn_zoom_reset.setText(t("smc2_util.btn_zoom_reset", active))
+
+        self.sim3d_header_label.setText(t("smc2_util.sim3d_header", active))
+        self._sim3d_keys["models"].setText(f"{t('smc2_util.sim3d_models', active)}:")
+        self._sim3d_keys["cad_entries"].setText(f"{t('smc2_util.sim3d_cad_entries', active)}:")
+        self._sim3d_keys["hulobj"].setText(f"{t('smc2_util.sim3d_hulobj', active)}:")
+
+        if self._proj is None:
+            self.overview_empty_label.setText(t("smc2_util.empty_no_file", active))
+            self.pou_fallback_label.setText(t("smc2_util.empty_no_file", active))
+            self.sim3d_empty_label.setText(t("smc2_util.empty_no_file", active))
+            self.status_file_label.setText(t("smc2_util.empty_no_file", active))
+        else:
+            if not self._pous:
+                self.pou_fallback_label.setText(t("smc2_util.empty_no_pous", active))
+            if not self._sim3d.get("has_sim3d"):
+                self.sim3d_empty_label.setText(t("smc2_util.empty_no_sim3d", active))
+            self.status_file_label.setText(
+                t("smc2_util.status_loaded", active, path=self._current_path.name if self._current_path else "")
+            )
+
+    # ------------------------------------------------------------------
+    # Drag-and-drop
+    # ------------------------------------------------------------------
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:  # noqa: N802 - Qt override
+        mime = event.mimeData()
+        if mime.hasUrls():
+            for url in mime.urls():
+                if url.isLocalFile() and url.toLocalFile().lower().endswith(".smc2"):
+                    event.acceptProposedAction()
+                    return
+        event.ignore()
+
+    def dropEvent(self, event: QDropEvent) -> None:  # noqa: N802 - Qt override
+        for url in event.mimeData().urls():
+            if url.isLocalFile() and url.toLocalFile().lower().endswith(".smc2"):
+                self.load_archive(url.toLocalFile())
+                event.acceptProposedAction()
+                return
+        event.ignore()
+
+    # ------------------------------------------------------------------
+    # Archive loading
+    # ------------------------------------------------------------------
+    def _on_open_clicked(self) -> None:
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            t("smc2_util.btn_open"),
+            str(self._current_path.parent) if self._current_path else "",
+            "Sysmac Studio Projects (*.smc2);;All Files (*)",
+        )
+        if file_path:
+            self.load_archive(file_path)
+
+    def reload_archive(self) -> bool:
+        if self._current_path is None:
+            return False
+        return self.load_archive(self._current_path)
+
+    def load_archive(self, path: str | Path) -> bool:
+        """Load a ``.smc2`` archive read-only and populate all tabs."""
+        target = Path(path)
+        try:
+            proj = Project(target)
+            metadata = proj.project_metadata()
+            axes = proj.axes()
+            try:
+                gtable = proj.global_table()
+                gvars = list(gtable.vars)
+            except Smc2Error:
+                gvars = []
+            pous = proj.pous()
+            sim3d = inspect_sim3d(proj)
+        except Exception as exc:  # noqa: BLE001 - display cleanly in GUI
+            QMessageBox.critical(
+                self,
+                t("smc2_util.title"),
+                t("smc2_util.err_open_failed", error=str(exc)),
+            )
+            return False
+
+        self._proj = proj
+        self._current_path = target
+        self._metadata = metadata
+        self._axes = axes
+        self._globals = gvars
+        self._pous = pous
+        self._sim3d = sim3d
+        self._current_pou = None
+        self._current_st_text = ""
+        self._current_svg_text = ""
+
+        self.btn_reload.setEnabled(True)
+        self.btn_export_code.setEnabled(True)
+
+        self._populate_overview()
+        self._populate_pou_list()
+        self._populate_sim3d()
+
+        ctrl = metadata.get("controller") or "—"
+        ver = metadata.get("version") or ""
+        fmts = ", ".join(metadata.get("var_formats", []) + metadata.get("ladder_formats", []))
+        summary = f"{target.name}  |  {ctrl} {ver}".strip()
+        if fmts:
+            summary = f"{summary}  [{fmts}]"
+        self.status_file_label.setText(summary)
+        return True
+
+    def _populate_overview(self) -> None:
+        self.overview_empty_label.setVisible(self._proj is None)
+        if self._proj is None or self._current_path is None:
+            return
+        self._meta_vals["project"].setText(self._current_path.name)
+        self._meta_vals["controller"].setText(str(self._metadata.get("controller") or "—"))
+        ver = str(self._metadata.get("version") or "—")
+        var_fmts = "/".join(self._metadata.get("var_formats") or [])
+        ld_fmts = "/".join(self._metadata.get("ladder_formats") or [])
+        extra = " | ".join(x for x in (var_fmts, ld_fmts) if x)
+        self._meta_vals["version"].setText(f"{ver} ({extra})" if extra else ver)
+        self._meta_vals["axes"].setText(str(len(self._axes)))
+        self._meta_vals["globals"].setText(str(len(self._globals)))
+        self._meta_vals["pous"].setText(str(len(self._pous)))
+        self._populate_axes_table()
+        self._populate_globals_table()
+
+    def _populate_axes_table(self) -> None:
+        needle = self.axes_filter_edit.text().strip().lower()
+        rows = [
+            ax
+            for ax in self._axes
+            if not needle
+            or needle in ax.name.lower()
+            or needle in ax.axis_type.lower()
+            or needle in ax.output_device.lower()
+        ]
+        self.axes_table.setRowCount(len(rows))
+        for r, ax in enumerate(rows):
+            self.axes_table.setItem(r, 0, QTableWidgetItem(ax.name))
+            self.axes_table.setItem(r, 1, QTableWidgetItem(ax.axis_type))
+            node_text = f"Axis {ax.axis_number}" if ax.axis_number >= 0 else ax.output_device
+            if ax.output_device and ax.axis_number >= 0:
+                node_text = f"{node_text} ({ax.output_device})"
+            self.axes_table.setItem(r, 2, QTableWidgetItem(node_text))
+            unit_text = ax.unit or "—"
+            if ax.pulses_per_rev:
+                unit_text = f"{unit_text} ({ax.pulses_per_rev} ppr)"
+            self.axes_table.setItem(r, 3, QTableWidgetItem(unit_text))
+
+    def _populate_globals_table(self) -> None:
+        needle = self.globals_filter_edit.text().strip().lower()
+        rows = [
+            var
+            for var in self._globals
+            if not needle
+            or needle in var.name.lower()
+            or needle in var.data_type.lower()
+            or needle in var.comment.lower()
+        ]
+        self.globals_table.setRowCount(len(rows))
+        for r, var in enumerate(rows):
+            self.globals_table.setItem(r, 0, QTableWidgetItem(var.name))
+            self.globals_table.setItem(r, 1, QTableWidgetItem(var.data_type))
+            scope = var.group or ("System" if var.is_system else "Global")
+            if var.publication:
+                scope = f"{scope} / {var.publication}"
+            self.globals_table.setItem(r, 2, QTableWidgetItem(scope))
+            self.globals_table.setItem(r, 3, QTableWidgetItem(var.comment))
+
+    # ------------------------------------------------------------------
+    # POU viewer
+    # ------------------------------------------------------------------
+    def _populate_pou_list(self) -> None:
+        self.pou_list.clear()
+        self._current_pou = None
+        self.ladder_view.clear_svg()
+        self.st_editor.clear()
+        if not self._pous:
+            self.pou_fallback_label.setText(t("smc2_util.empty_no_pous"))
+            self.pou_stack.setCurrentIndex(0)
+            return
+        for pou in self._pous:
+            badge = _pou_badge(pou)
+            kind = _pou_short_kind(pou.subtype)
+            item = QListWidgetItem(f"[{badge}] {pou.name}  ({kind})")
+            item.setData(Qt.ItemDataRole.UserRole, pou.name)
+            self.pou_list.addItem(item)
+        self.pou_list.setCurrentRow(0)
+
+    def _on_pou_selected(self, row: int) -> None:
+        if self._proj is None or row < 0 or row >= len(self._pous):
+            self.pou_stack.setCurrentIndex(0)
+            return
+        pou = self._pous[row]
+        self._current_pou = pou
+        badge = _pou_badge(pou)
+        if badge == "ST":
+            self._show_st_pou(pou)
+        elif badge == "LD":
+            self._show_ld_pou(pou)
+        else:
+            self.pou_fallback_label.setText(f"{pou.name} ({pou.subtype}) — unsupported body format.")
+            self.pou_stack.setCurrentIndex(0)
+
+    def _show_st_pou(self, pou: PouInfo) -> None:
+        assert self._proj is not None
+        try:
+            _p, body = op_export_st(self._proj, pou.name)
+        except Exception as exc:  # noqa: BLE001 - display cleanly in viewer
+            self.pou_fallback_label.setText(str(exc))
+            self.pou_stack.setCurrentIndex(0)
+            return
+        self._current_st_text = body
+        self.st_title_label.setText(f"{pou.name} [ST]")
+        self.st_editor.setPlainText(body)
+        self.pou_stack.setCurrentIndex(1)
+
+    def _show_ld_pou(self, pou: PouInfo) -> None:
+        sections = [
+            sec_name or "Section0"
+            for _ep, sub, sec_name in pou.body_entries
+            if sub.strip().lower() in ("ladder", "ld")
+        ]
+        if not sections:
+            self.pou_fallback_label.setText(f"{pou.name} — no Ladder sections found.")
+            self.pou_stack.setCurrentIndex(0)
+            return
+        self.ld_section_combo.blockSignals(True)
+        self.ld_section_combo.clear()
+        for sec in sections:
+            self.ld_section_combo.addItem(sec, sec)
+        self.ld_section_combo.blockSignals(False)
+        self.ld_section_combo.setEnabled(len(sections) > 1)
+        self._render_ld_section(pou.name, sections[0])
+
+    def _on_ld_section_changed(self) -> None:
+        if self._current_pou is None:
+            return
+        sec = str(self.ld_section_combo.currentData() or "")
+        if sec:
+            self._render_ld_section(self._current_pou.name, sec)
+
+    def _render_ld_section(self, pou_name: str, section: str) -> None:
+        assert self._proj is not None
+        try:
+            _p, _s, svg = op_export_ld_svg(self._proj, pou_name, section=section)
+        except Exception as exc:  # noqa: BLE001 - display cleanly in viewer
+            self._current_svg_text = ""
+            self.ladder_view.clear_svg()
+            self.pou_fallback_label.setText(str(exc))
+            self.pou_stack.setCurrentIndex(0)
+            return
+        self._current_svg_text = svg
+        if not self.ladder_view.load_svg(svg):
+            self.pou_fallback_label.setText(f"{pou_name} / {section} — invalid SVG output.")
+            self.pou_stack.setCurrentIndex(0)
+            return
+        self.pou_stack.setCurrentIndex(2)
+        self.ladder_view.fit_in_view()
+
+    def _on_copy_st_clicked(self) -> None:
+        if not self._current_st_text:
+            return
+        QApplication.clipboard().setText(self._current_st_text)
+        name = self._current_pou.name if self._current_pou else ""
+        self.status_file_label.setText(t("smc2_util.status_copied_st", name=name))
+
+    def _on_save_svg_clicked(self) -> None:
+        if not self._current_svg_text:
+            return
+        default_name = "ladder.svg"
+        if self._current_pou is not None:
+            sec = str(self.ld_section_combo.currentData() or "Section0")
+            default_name = f"{self._current_pou.name}__{sec}.svg"
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            t("smc2_util.btn_save_svg"),
+            default_name,
+            "SVG Images (*.svg);;All Files (*)",
+        )
+        if not path:
+            return
+        Path(path).write_text(self._current_svg_text, encoding="utf-8")
+        self.status_file_label.setText(t("smc2_util.status_saved_svg", path=Path(path).name))
+
+    # ------------------------------------------------------------------
+    # Export code bundle
+    # ------------------------------------------------------------------
+    def _on_export_code_clicked(self) -> None:
+        out_dir = QFileDialog.getExistingDirectory(self, t("smc2_util.btn_export_code"))
+        if out_dir:
+            self.export_code_bundle(out_dir)
+
+    def export_code_bundle(self, out_dir: str | Path) -> bool:
+        if self._proj is None:
+            return False
+        target = Path(out_dir)
+        try:
+            op_export_code(self._proj, target, force=True)
+        except Exception as exc:  # noqa: BLE001 - surface cleanly in GUI
+            QMessageBox.critical(
+                self,
+                t("smc2_util.title"),
+                t("smc2_util.err_export_failed", error=str(exc)),
+            )
+            return False
+        self.status_file_label.setText(t("smc2_util.status_exported_code", path=str(target)))
+        return True
+
+    # ------------------------------------------------------------------
+    # 3D Simulation (read-only metadata)
+    # ------------------------------------------------------------------
+    def _populate_sim3d(self) -> None:
+        has_sim3d = bool(self._sim3d.get("has_sim3d"))
+        models = list(self._sim3d.get("models") or [])
+        cad_count = int(self._sim3d.get("cad_entry_count") or 0)
+        cad_bytes = int(self._sim3d.get("cad_uncompressed_bytes") or 0)
+        has_hulobj = bool(self._sim3d.get("has_hulobj"))
+
+        self._sim3d_vals["models"].setText(str(len(models)))
+        self._sim3d_vals["cad_entries"].setText(f"{cad_count} ({_format_size_mb(cad_bytes)})")
+        self._sim3d_vals["hulobj"].setText("Yes" if has_hulobj else "No")
+
+        self.sim3d_empty_label.setVisible(not has_sim3d)
+        self.sim3d_table.setVisible(bool(models))
+        if not has_sim3d:
+            self.sim3d_empty_label.setText(t("smc2_util.empty_no_sim3d"))
+            self.sim3d_table.setRowCount(0)
+            return
+
+        self.sim3d_table.setRowCount(len(models))
+        for r, model in enumerate(models):
+            self.sim3d_table.setItem(r, 0, QTableWidgetItem(str(model.get("name") or "")))
+            self.sim3d_table.setItem(r, 1, QTableWidgetItem(str(model.get("mecha_type") or "")))
+            parts = ", ".join(str(p) for p in (model.get("cad_parts") or []))
+            self.sim3d_table.setItem(r, 2, QTableWidgetItem(parts or "—"))
+
+            move_dirs = model.get("move_directions") or []
+            rot_axes = model.get("rotate_axes") or []
+            props = model.get("properties") or {}
+            joint_count = props.get("JointCount")
+            motion_bits: list[str] = []
+            if move_dirs:
+                motion_bits.append(f"Linear: {len(move_dirs)}")
+            if rot_axes:
+                motion_bits.append(f"Rotary: {len(rot_axes)}")
+            if joint_count:
+                motion_bits.append(f"Joints: {joint_count}")
+            self.sim3d_table.setItem(r, 3, QTableWidgetItem(", ".join(motion_bits) or "—"))
+
+            hull_badge = "has .hulobj" if (model.get("has_multiple_hulls") or has_hulobj) else "—"
+            self.sim3d_table.setItem(r, 4, QTableWidgetItem(hull_badge))
