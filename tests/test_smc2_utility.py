@@ -13,7 +13,11 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 
 import smc2_utility_main
 from smc2_utility_window import Smc2UtilityWindow
+from tools.smc2.contract import format_contract_report
+from tools.smc2.diff import format_semantic_diff
 from tools.smc2.ld_builders import NdjsonLadderBuilder
+from tools.smc2.models import Project, Smc2Error
+from tools.smc2.sim3d import inspect_sim3d
 
 
 @pytest.fixture(scope="module")
@@ -183,12 +187,20 @@ def test_live_retranslation_and_error_handling(
         qapp.processEvents()
         assert "Utilidad SMC2" in win.windowTitle()
         assert win.tabs.tabText(0) == "Resumen"
+        assert win.tabs.tabText(1) == "Visor POU"
+        assert win.tabs.tabText(2) == "Sim 3D (Solo Lectura)"
+        assert win.tabs.tabText(3) == "Contrato de Tags"
+        assert win.tabs.tabText(4) == "Comparación Semántica"
         assert win.btn_open.text() == "Abrir .smc2..."
 
         win.retranslate("en")
         qapp.processEvents()
         assert "SMC2 Utility" in win.windowTitle()
         assert win.tabs.tabText(0) == "Overview"
+        assert win.tabs.tabText(1) == "POU Viewer"
+        assert win.tabs.tabText(2) == "3D Sim (Read-Only)"
+        assert win.tabs.tabText(3) == "Tag Contract"
+        assert win.tabs.tabText(4) == "Semantic Diff"
 
         bad_path = tmp_path / "corrupt.smc2"
         bad_path.write_bytes(b"not-a-zip")
@@ -221,3 +233,160 @@ def test_standalone_smoke_and_forbidden_modules() -> None:
     assert proc.returncode == 0, f"stderr: {proc.stderr}\nstdout: {proc.stdout}"
     assert "pyqtgraph" in smc2_utility_main.FORBIDDEN_STANDALONE_MODULES
     assert "native_cip" in smc2_utility_main.FORBIDDEN_STANDALONE_MODULES
+
+
+def _build_variant_smc2(target: Path) -> Path:
+    """Create a synthetic variant ``.smc2`` with a changed global, added axis, and changed ST."""
+    oem_xml = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        "<OemData>"
+        '  <Entity type="Device" id="dev-1" name="NJ301">'
+        '    <Entity type="AxesRootEntity" id="axes-root" name="Axes">'
+        '      <Entity type="AxisSettingEntity" id="axis-0" name="MC_Axis000" />'
+        '      <Entity type="AxisSettingEntity" id="axis-1" name="MC_Axis001" />'
+        "    </Entity>"
+        '    <Entity type="Variables" subtype="Global" id="vars-global" name="GlobalVars" />'
+        '    <Entity type="Program" subtype="StructuredText" id="prog-st" name="MainST">'
+        '      <Entity type="PouBody" subtype="StructuredText" id="body-st" name="Body" />'
+        "    </Entity>"
+        "  </Entity>"
+        "</OemData>"
+    )
+    dev_xml = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        "<data><ModelName>NJ301</ModelName><ModelDetail>1100</ModelDetail>"
+        "<MajorVersion>1</MajorVersion><MinorVersion>30</MinorVersion><Revision>0</Revision></data>"
+    )
+    axis0_xml = (
+        '<?xml version="1.0" encoding="utf-8"?><data><NexAxisGeneralSetting>'
+        "<NexAxisAxisNumber><CurrentValue>0</CurrentValue></NexAxisAxisNumber>"
+        "<NexAxisAxisType><CurrentValue>NexAxisServoType</CurrentValue></NexAxisAxisType>"
+        "<NexAxisUnit><CurrentValue>EnumElement2</CurrentValue></NexAxisUnit>"
+        "</NexAxisGeneralSetting></data>"
+    )
+    axis1_xml = (
+        '<?xml version="1.0" encoding="utf-8"?><data><NexAxisGeneralSetting>'
+        "<NexAxisAxisNumber><CurrentValue>1</CurrentValue></NexAxisAxisNumber>"
+        "<NexAxisAxisType><CurrentValue>NexAxisServoType</CurrentValue></NexAxisAxisType>"
+        "<NexAxisUnit><CurrentValue>EnumElement2</CurrentValue></NexAxisUnit>"
+        "</NexAxisGeneralSetting></data>"
+    )
+    vars_xml = (
+        '<?xml version="1.0" encoding="utf-8"?><data><VariableGroup Name="VAR_GLOBAL">'
+        '<Variable DataTypeName="BOOL" Name="HMI_Btn_Start" '
+        'NetworkPublication="NoPublication" IsControllerVariable="false" Group="VAR_GLOBAL" '
+        'Comment="Start command updated" />'
+        '<Variable DataTypeName="BOOL" Name="HMI_Sts_Run" '
+        'NetworkPublication="PublicationOnly" IsControllerVariable="false" Group="VAR_GLOBAL" '
+        'Comment="Run status" />'
+        "</VariableGroup></data>"
+    )
+    st_xml = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        "<StructuredTextModel><Text>HMI_Sts_Run := NOT HMI_Btn_Start;\n</Text></StructuredTextModel>"
+    )
+    with zipfile.ZipFile(target, "w") as zf:
+        zf.writestr("project.oem", oem_xml)
+        zf.writestr("dev-1.xml", dev_xml)
+        zf.writestr("axis-0.xml", axis0_xml)
+        zf.writestr("axis-1.xml", axis1_xml)
+        zf.writestr("vars-global.xml", vars_xml)
+        zf.writestr("body-st.xml", st_xml)
+    return target
+
+
+def test_skip_cad_payloads_bypasses_and_blocks_save(tmp_path: Path) -> None:
+    eid = "11111111-2222-3333-4444-555555555555"
+    huge_path = tmp_path / "huge_cad.smc2"
+    oem_xml = (
+        '<?xml version="1.0" encoding="utf-8"?><OemData>'
+        '  <Entity type="Device" id="dev-1" name="NJ301">'
+        f'    <Entity type="PhrEquipmentObject" id="{eid}" name="BigModel" />'
+        "  </Entity>"
+        "</OemData>"
+    )
+    big_chunk = b"v 0 0 0\n" * (13 * 1024 * 1024)  # 104 MB uncompressed, highly compressible
+    with zipfile.ZipFile(huge_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("project.oem", oem_xml)
+        zf.writestr(f"CAD/{eid}/Huge.obj", big_chunk)
+
+    with pytest.raises(Smc2Error, match="100 MB"):
+        Project(huge_path)
+
+    proj = Project(huge_path, skip_cad_payloads=True)
+    sim3d = inspect_sim3d(proj)
+    assert sim3d["has_sim3d"] is True
+    assert sim3d["cad_entry_count"] == 1
+    assert sim3d["cad_uncompressed_bytes"] == len(big_chunk)
+
+    with pytest.raises(Smc2Error, match="read-only"):
+        proj.save(tmp_path / "out.smc2", force=True)
+
+
+def test_contract_tab_audit_filter_and_profile_switch(qapp: QApplication, tmp_path: Path) -> None:
+    archive = _build_full_synthetic_smc2(tmp_path / "contract.smc2")
+    win = Smc2UtilityWindow(initial_path=archive)
+    try:
+        assert win._contract_report is not None
+        assert win.contract_table.rowCount() == win._contract_report["total"]
+        assert "Contract Check" in format_contract_report(win._contract_report)
+
+        # Status filter to "missing" should return a subset > 0
+        idx_missing = win.contract_status_filter.findData("missing")
+        assert idx_missing >= 0
+        win.contract_status_filter.setCurrentIndex(idx_missing)
+        qapp.processEvents()
+        assert win.contract_table.rowCount() == len(win._contract_report["missing"])
+
+        # Switch profile if multiple profiles exist
+        if win.contract_profile_combo.count() > 1:
+            alt_idx = (win.contract_profile_combo.currentIndex() + 1) % win.contract_profile_combo.count()
+            win.contract_profile_combo.setCurrentIndex(alt_idx)
+            qapp.processEvents()
+            assert win._contract_report["profile"] == win.contract_profile_combo.currentData()
+    finally:
+        win.close()
+
+
+def test_semantic_diff_tab_variants_identical_and_corrupt(
+    qapp: QApplication,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    arch_a = _build_full_synthetic_smc2(tmp_path / "a.smc2")
+    arch_b = _build_variant_smc2(tmp_path / "b.smc2")
+    win = Smc2UtilityWindow(initial_path=arch_a)
+    try:
+        # Compare distinct archives
+        diff = win.run_semantic_diff(arch_b)
+        qapp.processEvents()
+        assert diff is not None
+        assert diff["has_changes"] is True
+        assert win.diff_table.rowCount() >= 3
+        report_txt = format_semantic_diff(diff)
+        assert "HMI_Btn_Start" in report_txt
+        assert "MC_Axis001" in report_txt
+        assert "MainST" in report_txt
+        assert "MC_Axis001" in win.diff_details_edit.toPlainText()
+
+        # Identical archive yields clean state
+        same = win.run_semantic_diff(arch_a)
+        qapp.processEvents()
+        assert same is not None
+        assert same["has_changes"] is False
+        assert win.diff_table.rowCount() == 0
+        assert "No semantic differences" in win.diff_summary_label.text()
+
+        # Corrupt Archive B triggers clean QMessageBox.critical
+        bad_b = tmp_path / "bad_b.smc2"
+        bad_b.write_bytes(b"corrupt")
+        calls: list[str] = []
+        monkeypatch.setattr(
+            QMessageBox,
+            "critical",
+            lambda _parent, _title, text: calls.append(str(text)),
+        )
+        assert win.run_semantic_diff(bad_b) is None
+        assert len(calls) == 1
+    finally:
+        win.close()
