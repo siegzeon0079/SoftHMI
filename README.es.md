@@ -12,6 +12,15 @@ HMI de escritorio independiente con PySide6 + PyQtGraph diseñada como alternati
 
 > **Aviso de Seguridad y Garantía:** SoftHMI es una HMI de escritorio para educación y puesta en marcha en banco — **no** es un controlador de seguridad certificado (SIL/PL). Mantenga siempre circuitos de seguridad cableados (CN8 STO `SF1`/`SF2`, paro de emergencia físico E-Stop, límites por hardware) y límites seguros de torque (`60E0h`/`60E1h`) al operar hardware servo real. Consulte [SECURITY.md](SECURITY.md).
 
+## Herramientas y Puntos de Entrada
+
+| Herramienta / Punto de Entrada | Propósito | Guía |
+| :--- | :--- | :--- |
+| `main.py` (`SoftHMI.exe`) | HMI de escritorio principal (Simulación, EtherNet/IP CIP, FINS/UDP) | [Inicio Rápido](#1-inicio-rápido) |
+| `usb_bench_main.py` (`SoftHMI-USB.exe`) | Banco independiente de diagnóstico USB Directo y FINS por USB (`NSX_CUSB`) | [docs/USB_BENCH.md](docs/USB_BENCH.md) |
+| `smc2_utility_main.py` y `tools/smc2_tool.py` | GUI independiente de inspección `.smc2` (`SMC2 Utility`) y CLI offline | [tools/smc2/README.md](tools/smc2/README.md) · [docs/SMC2_TOOL.md](docs/SMC2_TOOL.md) |
+| `smc2-3d-viewer` | Visor 3D web desacoplado para mallas y cinemática `.smc2` | [GitHub](https://github.com/siegzeon0079/smc2-3d-viewer) · [Demo en Vivo](https://siegzeon0079.github.io/smc2-3d-viewer/) |
+
 ---
 
 ## Capturas de Pantalla (Modo Simulación)
@@ -67,17 +76,17 @@ Edite el diseño visualmente en Qt Designer:
 - **Control de Movimiento, Barra de Recorrido y Modos de Posicionamiento:** Alterne entre **`Relative (MC_MoveRelative)`** y **`Absolute (MC_MoveAbsolute)`**, supervise la posición contra límites de software de `±5,000,000 pls` (`N_OT`/`P_OT`) en `AxisTravelBarWidget`, o ejecute rutinas en **Sequence & Teach**.
 - **Visualización Industrial y Telemetría de Laboratorio:** `ServoMotorGaugeWidget` animado, lámparas piloto circulares, gráfica PyQtGraph de doble eje Y con **Pause Trend**, **Peak Hold** (Velocidad / RPM / Torque + Reset), **Export PNG**, reproducción sin conexión **Load CSV** con cursor interactivo, **Record CSV**, diagnósticos de Bloques de Función en la Pestaña 3, auditoría CIP **Verify PLC Tags** (`tag_audit_dialog.py`) y decodificador de `ErrorID` Omron (`error_codes.py`).
 - **Pestaña Secuencia y Enseñanza (`Sequence & Teach`):** Cree rutinas multipaso (`Home`, `MoveRelative`, `Dwell`, `WaitTag` con timeout, `JumpIf` condicional), cargue **Recetas Demo** integradas (`Indexado 1 Eje`, `Pick & Place 3 Ejes`, `Ciclo de Resistencia`), **Teach Pos** desde la posición actual, ciclo único o **Loop**, y guardar/cargar recetas JSON (`sequence_runner.py`).
-- **Auto-Importación `.smc2` y Parámetros G5 (`Load .smc2` / `Drive Params`):** Extrae IP del controlador, nodo EtherCAT, escalamiento/límites de `MC_Axis000` y parámetros `Pn*` directamente desde archivos `.smc2` (`smc2_reader.py`), y compara contra el drive en vivo mediante el buzón CoE SDO opcional `EC_CoESDORead` (`HMI_SDO_*`).
+- **Auto-Importación `.smc2` (`Load .smc2` / `Drive Params`):** Extrae IP del controlador, nodo EtherCAT, escalamiento/límites de `MC_Axis000` y parámetros `Pn*` desde archivos `.smc2` (`smc2_reader.py`) y compara contra el drive en vivo vía `EC_CoESDORead` (`HMI_SDO_*`). Para inspección offline, exportación SVG Ladder y diff semántico, consulte [tools/smc2/README.md](tools/smc2/README.md).
 - **Suite de Puesta en Marcha Accurax G5 EtherCAT (`R88D-KN02H-ECT`):** Incluye Escáner de Red EtherCAT (`drive_scanner_dialog.py`), escritura CoE SDO protegida para Ingeniero / Config (`4100h`) / Guardar en EEPROM (`1010:01`) / Restaurar Valores de Fábrica (`1011:01`), monitor CiA 402/STO e historial `10F3` (`drive_diag_dialog.py`), Modos de Operación / Límites Dinámicos de Torque / Backlash / Touch Probe, Asistente de Sintonización y Supresión de Vibración con tendencia `60F4h` de Error de Seguimiento (`tuning_dialog.py`), validación Motor-Drive + Encóder Absoluto `4102h` y Seguimiento de Mantenimiento Preventivo (`maintenance_dialog.py`). Referencia de hardware y cableado: [docs/HARDWARE_RESEARCH.md](docs/HARDWARE_RESEARCH.md).
 - **Localización Inglés / Español (EN / ES):** Cambie en vivo entre English y Español en **HMI Designer** (`i18n.py`), traduciendo pestañas, controles, widgets personalizados, códigos de falla Omron/G5 y reportes HTML/Markdown exportados.
 - **Herramientas Offline de Puesta en Marcha, Perfil y Laboratorio (Fase 9):**
   - **Asistente de Puesta en Marcha en Banco (`commissioning_dialog.py`):** Lista de 9 pasos (CN8 STO, freno 24 VDC, deshabilitación CN1 sin cable `3504=1` / `3400=0`, límites seguros de torque al 30% `60E0`/`60E1`, verificación en vivo y exportación Markdown).
   - **Vista Previa de Perfil de Movimiento (`profile_dialog.py`):** Calculadora previa de Posición / Velocidad (RPM) / Torque Inercial con 3 gráficas (Trapezoidal, Triangular, Curva-S) y alertas de `> 3,000 RPM` o sobre-torque.
   - **Prácticas de Laboratorio y Auto-Evaluador (`lab_exercises_dialog.py`):** 5 prácticas guiadas con evaluación en vivo (`PASS` / `PENDING`) y exportación EN/ES en Markdown/HTML.
-  - **Auditoría de Seguridad `.smc2` Pre-Transferencia (`smc2_dialog.py` / `tools/smc2_tool.py audit`):** Verifica integridad XML (incluyendo entradas `[SLWD` de Sysmac v1.60), variables globales publicadas, literales inseguros `100000000.0`, riesgos `Hm_D` / `HMI_Cmd_*`, pines `mv_Actv`/`mv_Bsy` intercambiados y compatibilidad motor-drive.
+  - **Auditoría de Seguridad `.smc2` Pre-Transferencia (`smc2_dialog.py`):** Verificación en la app de integridad, variables globales publicadas, riesgos en escalera y compatibilidad motor-drive (CLI/GUI offline: [tools/smc2/README.md](tools/smc2/README.md) · [docs/SMC2_TOOL.md](docs/SMC2_TOOL.md)).
 - **Soporte Multi-Eje Dinámico (`MC_Axis000..N`):** Cambie de eje mediante `cbo_active_axis`, abra **All Axes...** (`MultiAxisOverviewDialog`) para ver tarjetas simultáneas de todos los ejes + **STOP ALL** / **SERVO OFF ALL**, visualice trayectorias en **Stage View...** (`StageVisualizerDialog`, vistas `Top X-Y` / `Side X-Z` / `Isometric 3D` con trayectoria planeada) y ejecute recetas multi-eje `SequenceStep(axis_id=...)`.
-- **Diagnóstico FINS Integrado (`FinsDiagDialog`):** Consulte el modo CPU del NJ301 (`RUN`/`MONITOR`/`PROGRAM`), reloj del PLC, historial de errores y memoria `DM`/`CIO`/`WR`/`HR` por **Ethernet FINS/UDP** (`9600/UDP`) desde la Pestaña 3 (`FINS PLC`) en `SoftHMI.exe` sin bloquear la interfaz. Para diagnóstico FINS por **USB Directo (`NSX_CUSB`)**, utilice la utilidad independiente `SoftHMI-USB.exe` (`usb_bench_main.py`), manteniendo `SoftHMI.exe` 100% libre de USB.
-- **Utilidad USB Directa (`SoftHMI-USB.exe` / `usb_bench_main.py` / `tools/usb_direct_tool.py`):** Aplicación independiente con descubrimiento en Windows vía SetupAPI/CfgMgr32 (`VID_0590`), verificación de salud de drivers (`PTUDS7`, `NSX_CUSB`, `WinUSB`), refresco automático hot-plug, **Banco USB Simulado** sin hardware, editor filtrable de `Pn*` G5, estado y alarmas G5 CN7 en vivo, vista previa visual de diferencias `.smc2`/respaldo, presets de banco (deshabilitar CN1, límite de torque 30%), clonación de 3 drives, recuperación de IP del PLC + diagnóstico FINS por USB (`NSX_CUSB`) y registro de traza hex/IOCTL (`--trace`). Los drivers propietarios de Omron se instalan por separado desde Omron y nunca se incluyen en el repositorio.
+- **Diagnóstico FINS Integrado (`FinsDiagDialog`):** Consulte el modo CPU del NJ301 (`RUN`/`MONITOR`/`PROGRAM`), reloj del PLC, historial de errores y memoria `DM`/`CIO`/`WR`/`HR` por **Ethernet FINS/UDP** (`9600/UDP`) desde la Pestaña 3 (`FINS PLC`) en `SoftHMI.exe` sin bloquear la interfaz.
+- **Utilidad USB Directa (`SoftHMI-USB.exe` / `usb_bench_main.py`):** Utilidad independiente en Windows para diagnóstico USB Directo y FINS por USB (`NSX_CUSB`), de solo lectura por defecto y desacoplada de `SoftHMI.exe`; consulte [docs/USB_BENCH.md](docs/USB_BENCH.md) y [tools/README.md](tools/README.md).
 - **Historial Persistente de Alarmas y Reconocimiento:** Guarda alarmas en `logs/alarm_history.json` (`alarm_manager.py`), exporta CSV/JSON y exige **`Require Ack`** antes de `MC_Reset` cuando está habilitado.
 - **Roles de Usuario y Empaquetado:** Alterne entre **`Operator`**, **`Instructor`** y **`Engineer`** desde la barra de herramientas (`user_roles.py`, con PINs configurables en **HMI Designer**). Use **Export Setup...** / **Import Setup...** para copiar configuraciones entre PCs de laboratorio, o ejecute `.\scripts\package_release.ps1` para generar `release\SoftHMI_Release_<fecha>.zip`.
 - **Protecciones de Seguridad:**
@@ -97,26 +106,9 @@ Edite el diseño visualmente en Qt Designer:
 
 ---
 
-## 3b. Herramientas CLI sin Conexión y de Diagnóstico (`tools/`)
+## 3b. Herramientas sin Conexión y de Diagnóstico (`tools/`, `SMC2 Utility`, `USB Bench`)
 
-Consulte [tools/README.md](tools/README.md) y [docs/SMC2_TOOL.md](docs/SMC2_TOOL.md) para la referencia completa de comandos. Los proyectos `.smc2` son archivos ZIP de Sysmac Studio; los comandos de edición de `smc2_tool.py` requieren una ruta de salida separada (`-o`) y nunca modifican el archivo origen:
-
-```powershell
-.venv\Scripts\python.exe tools\smc2_tool.py info      project.smc2
-.venv\Scripts\python.exe tools\smc2_tool.py list-pous project.smc2
-.venv\Scripts\python.exe tools\smc2_tool.py list      project.smc2 --scope local
-.venv\Scripts\python.exe tools\smc2_tool.py sync      project.smc2 --tsv sysmac_plc\TestLadder_GlobalVariables.tsv -o project_synced.smc2
-.venv\Scripts\python.exe tools\smc2_tool.py export-ld project.smc2 Program0 --format svg -o Program0.svg
-.venv\Scripts\python.exe tools\smc2_tool.py export-code project.smc2 -o exported_code --st-ext .st
-.venv\Scripts\python.exe tools\smc2_tool.py verify    project.smc2 project_synced.smc2
-.venv\Scripts\python.exe tools\smc2_tool.py audit     project_synced.smc2
-.venv\Scripts\python.exe tools\smc2_tool.py gen-multiaxis --axes 3 -o sysmac_plc\MultiAxis_3Axes_GlobalVariables.tsv
-.venv\Scripts\python.exe tools\fins_diag_tool.py --ip 192.168.250.1 --status --clock --errors
-.venv\Scripts\python.exe tools\usb_direct_tool.py scan
-.venv\Scripts\python.exe tools\usb_direct_tool.py driver-check
-```
-
-`sync` publica variables del TSV como globales (`Publish Only`); `add-var`/`remove-var`/`publish`/`unpublish` gestionan variables individuales; `list-pous`/`export-st`/`sync-st`/`add-st-pou`/`set-task` inspeccionan, actualizan, crean y asignan POUs ST; `list-axes`/`set-axis`/`add-axis` inspeccionan, configuran y clonan ejes; `export-ld --format svg` y `export-code` exportan diagramas Ladder como SVG independientes (mediante `tools/smc2_svg.py`) y volcados completos ST/SVG con `index.md`; `check-contract` valida los tags publicados frente a los perfiles SoftHMI, `diff` compara archivos `.smc2` semánticamente y `sim3d` inspecciona metadatos de simulación 3D integrados en modo solo lectura sin descomprimir mallas CAD; y `add-ld-pou`/`build-ladder` crean o reemplazan secciones Ladder. Use `--dry-run` para vista previa. Abra siempre el resultado en Sysmac Studio, presione `F7` y conserve el original.
+Para inspección offline de `.smc2`, exportación SVG de diagramas Ladder, auditoría de contrato de tags y diff semántico, use la GUI independiente `SMC2 Utility` (`python smc2_utility_main.py`) o la CLI `tools/smc2_tool.py` — consulte [tools/smc2/README.md](tools/smc2/README.md) y [docs/SMC2_TOOL.md](docs/SMC2_TOOL.md) (además de [la guía ST](docs/SMC2_ST_AGENT_GUIDE.md) y [la especificación LD](docs/SMC2_LADDER_SPEC.md)). Para diagnóstico USB Directo / `NSX_CUSB` (`usb_bench_main.py` / `tools/usb_direct_tool.py`), consulte [docs/USB_BENCH.md](docs/USB_BENCH.md); para el índice completo de CLIs (`plc_tag_checker.py`, `fins_diag_tool.py`), consulte [tools/README.md](tools/README.md). Conserve siempre los archivos `.smc2` originales y valide los resultados en Sysmac Studio (`F7`).
 
 ## 4. Pruebas y Recompilación de `SoftHMI.exe`
 ```powershell
@@ -148,14 +140,15 @@ $env:QT_QPA_PLATFORM='offscreen'
 
 ## 4b. Estructura del Repositorio
 - `main.py`, `main_window.ui`, `styles.qss` — punto de entrada del HMI principal y diseño visual Qt Designer (`SoftHMI.exe`)
-- `usb_bench_main.py` — utilidad independiente USB Directa y FINS por USB (`SoftHMI-USB.exe`, sin `pyqtgraph`/`numpy`/CIP)
+- `usb_bench_main.py` — utilidad independiente USB Directa y FINS por USB (`SoftHMI-USB.exe`, sin `pyqtgraph`/`numpy`/CIP; consulte [docs/USB_BENCH.md](docs/USB_BENCH.md))
+- `smc2_utility_main.py` — GUI independiente de inspección `.smc2` (`SMC2 Utility`; consulte [tools/smc2/README.md](tools/smc2/README.md))
 - [`src/`](src/) — módulos Python del HMI principal (transportes CIP/FINS/UDP, simulador de movimiento, diálogos PySide6, i18n, roles)
 - [`src_usb/`](src_usb/) — módulos aislados USB Directo / G5 CN7 / `NSX_CUSB` (`usb_discovery.py`, `usb_transport.py`, `g5_usb_direct.py`, `plc_usb_direct.py`, `usb_direct_dialog.py`, `usb_direct_panels.py`, `winusb_installer.py`)
-- [`tools/`](tools/README.md) — utilidades CLI independientes (`plc_tag_checker.py`, shim `smc2_tool.py` + paquete `smc2/`, `gen_f7_validation_samples.py`, `fins_diag_tool.py`, `usb_direct_tool.py`) y el módulo renderizador SVG Ladder `smc2_svg.py`
+- [`tools/`](tools/README.md) — utilidades CLI independientes (`plc_tag_checker.py`, shim `smc2_tool.py` + paquete [`smc2/`](tools/smc2/README.md), `gen_f7_validation_samples.py`, `fins_diag_tool.py`, `usb_direct_tool.py`) y el módulo renderizador SVG Ladder `smc2_svg.py`
 - [`sysmac_plc/`](sysmac_plc/README.md) — guías Ladder/ST de Sysmac Studio y tablas TSV `Publish Only`
 - `SMC2 samples/` — archivos `.smc2` de referencia de Sysmac Studio
 - [`scripts/`](scripts/build_exe.ps1) — scripts de compilación PyInstaller (`SoftHMI.spec`, `SoftHMI-USB.spec`, `build_exe.ps1`), `fetch_libwdi.py` y empaquetado (`package_release.ps1`)
-- [`docs/`](docs/HARDWARE_RESEARCH.md) — `HARDWARE_RESEARCH.md`, `SMC2_TOOL.md`, `SMC2_LADDER_SPEC.md`, `SMC2_ST_AGENT_GUIDE.md`, `WINUSB_SETUP.md`, `TODO.md` y `TODO-full-history.md`
+- [`docs/`](docs/HARDWARE_RESEARCH.md) — `HARDWARE_RESEARCH.md`, `USB_BENCH.md`, `SMC2_TOOL.md`, `SMC2_LADDER_SPEC.md`, `SMC2_ST_AGENT_GUIDE.md`, `WINUSB_SETUP.md`, `TODO.md` y `TODO-full-history.md`
 - `tests/` — suite `pytest` sin conexión (Modo Simulación + servidores locales simulados CIP/FINS/USB)
 - [CHANGELOG.md](CHANGELOG.md) — historial de versiones
 - [CONTRIBUTING.md](CONTRIBUTING.md) — guía de contribución y verificación PR
