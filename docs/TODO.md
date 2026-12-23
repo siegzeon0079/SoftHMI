@@ -44,6 +44,7 @@ Heading levels: `##` major sections → `###` epics/branches → `####` individu
 - [ ] **S11b — `SMC2 Utility` Contract Audit & Semantic Diff (PR 2):** Add a **Tag Contract** tab (`tools/smc2/contract.py`) to validate `.smc2` archives against SoftHMI tag profiles and a **Semantic Diff** tab (`tools/smc2/diff.py`) to compare two `.smc2` snapshots side-by-side in the GUI, with synthetic offscreen Qt tests.
 - [ ] **T8a — Offline simulator fault injector & realism polish (PR 3):** Add a sim-mode-only Fault & Disturbance Panel for `MotionSimulator` / `MultiAxisSimulator` / `ThreeServoSequenceSimulator` (synthetic G5 drive alarms, following error, over-travel, E-stop, watchdog timeout, simulated CIP drop, load torque disturbance) so `AlarmManager`, recovery flows, `StageVisualizerDialog`, PyQtGraph traces, and `LabExercises` can be regression-tested offline.
 - [ ] **T8b — Optional local 3D telemetry bridge (PR 4, opt-in):** Add an opt-in `ws://localhost` sim-mode telemetry publisher paired with a decoupled listener in standalone `smc2-3d-viewer` (`v0.3.0`) for live local 3D visualization without adding 3D dependencies to `SoftHMI`.
+- [x] **CI cleanup:** Drop redundant `test-linux` job from `.github/workflows/ci.yml` (Windows-only target; `windows-latest` runs full lint, tests, and USB checks).
 
 ### Remediation follow-ups (remaining)
 
