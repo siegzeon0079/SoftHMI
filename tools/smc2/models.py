@@ -225,17 +225,21 @@ def _parse_vars(text: str) -> list[Var]:
 class Project:
     """In-memory view of an .smc2 archive."""
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, *, skip_cad_payloads: bool = False) -> None:
         if not path.is_file():
             raise Smc2Error(f"File not found: {path}")
         self.path = path
+        self._skip_cad_payloads = bool(skip_cad_payloads)
         try:
             with zipfile.ZipFile(path) as zf:
                 self.infos = zf.infolist()
                 self.data = {}
                 total_bytes = 0
                 for i in self.infos:
-                    if i.filename.lower().endswith(".xml"):
+                    low_name = i.filename.lower()
+                    if self._skip_cad_payloads and low_name.endswith((".obj", ".mtl", ".extobj", ".hulobj")):
+                        continue
+                    if low_name.endswith(".xml"):
                         raw = _read_zip_member_bounded(
                             zf,
                             i,
@@ -263,7 +267,10 @@ class Project:
             name = info.filename
             if name in self.removed:
                 continue
-            entries.append((name, self.edited.get(name, self.data[name])))
+            raw = self.edited.get(name, self.data.get(name))
+            if raw is None:
+                continue
+            entries.append((name, raw))
         for name, raw in self.added.items():
             if name in self.removed:
                 continue
@@ -601,6 +608,8 @@ class Project:
             self.edited[table.entry] = payload
 
     def save(self, out: Path, force: bool = False) -> None:
+        if self._skip_cad_payloads:
+            raise Smc2Error("Cannot save an archive opened with skip_cad_payloads=True (read-only mode).")
         if out.resolve() == self.path.resolve():
             raise Smc2Error("Output path must differ from the input file (the source is never modified).")
         if out.exists() and not force:

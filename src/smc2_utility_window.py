@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QByteArray, Qt
-from PySide6.QtGui import QDragEnterEvent, QDropEvent, QFont, QWheelEvent
+from PySide6.QtGui import QColor, QDragEnterEvent, QDropEvent, QFont, QWheelEvent
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtSvgWidgets import QGraphicsSvgItem
 from PySide6.QtWidgets import (
@@ -42,6 +42,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from tools.smc2.contract import _load_tag_profiles, check_contract, format_contract_report
+from tools.smc2.diff import format_semantic_diff, semantic_diff
 from tools.smc2.models import AxisInfo, PouInfo, Project, Smc2Error, Var
 from tools.smc2.pous import op_export_code, op_export_ld_svg, op_export_st
 from tools.smc2.sim3d import inspect_sim3d
@@ -181,6 +183,11 @@ class Smc2UtilityWindow(QMainWindow):
         self._current_pou: PouInfo | None = None
         self._current_st_text: str = ""
         self._current_svg_text: str = ""
+        self._contract_report: dict[str, Any] | None = None
+        self._contract_config_path: Path | None = None
+        self._diff_result: dict[str, Any] | None = None
+        self._diff_path_a: Path | None = None
+        self._diff_path_b: Path | None = None
 
         self.setAcceptDrops(True)
         self.resize(1160, 760)
@@ -262,6 +269,8 @@ class Smc2UtilityWindow(QMainWindow):
         self.tabs.addTab(self._build_overview_tab(), "")
         self.tabs.addTab(self._build_pou_tab(), "")
         self.tabs.addTab(self._build_sim3d_tab(), "")
+        self.tabs.addTab(self._build_contract_tab(), "")
+        self.tabs.addTab(self._build_diff_tab(), "")
         root_layout.addWidget(self.tabs, 1)
 
         # Status bar
@@ -484,6 +493,145 @@ class Smc2UtilityWindow(QMainWindow):
         layout.addWidget(self.sim3d_table, 1)
         return tab
 
+    def _build_contract_tab(self) -> QWidget:
+        tab = QWidget(self)
+        layout = QVBoxLayout(tab)
+        layout.setSpacing(8)
+
+        ctrl_bar = QHBoxLayout()
+        self.contract_profile_label = QLabel(tab)
+        ctrl_bar.addWidget(self.contract_profile_label)
+
+        self.contract_profile_combo = QComboBox(tab)
+        try:
+            profiles, default_profile = _load_tag_profiles()
+            for pname in sorted(profiles):
+                self.contract_profile_combo.addItem(pname, pname)
+            idx = self.contract_profile_combo.findData(default_profile)
+            if idx >= 0:
+                self.contract_profile_combo.setCurrentIndex(idx)
+        except Smc2Error:
+            pass
+        self.contract_profile_combo.currentIndexChanged.connect(self._on_contract_params_changed)
+        ctrl_bar.addWidget(self.contract_profile_combo)
+
+        self.contract_config_edit = QLineEdit(tab)
+        self.contract_config_edit.setReadOnly(True)
+        self.contract_config_edit.setPlaceholderText("Optional config.json override...")
+        ctrl_bar.addWidget(self.contract_config_edit, 1)
+
+        self.btn_contract_config = QPushButton("Config...", tab)
+        self.btn_contract_config.clicked.connect(self._on_contract_config_browse)
+        ctrl_bar.addWidget(self.btn_contract_config)
+
+        self.btn_contract_clear = QPushButton("Clear", tab)
+        self.btn_contract_clear.setEnabled(False)
+        self.btn_contract_clear.clicked.connect(self._on_contract_config_clear)
+        ctrl_bar.addWidget(self.btn_contract_clear)
+
+        self.btn_contract_run = QPushButton(tab)
+        self.btn_contract_run.setEnabled(False)
+        self.btn_contract_run.clicked.connect(self.run_contract_audit)
+        ctrl_bar.addWidget(self.btn_contract_run)
+
+        self.btn_contract_copy = QPushButton(tab)
+        self.btn_contract_copy.setEnabled(False)
+        self.btn_contract_copy.clicked.connect(self._on_copy_contract_clicked)
+        ctrl_bar.addWidget(self.btn_contract_copy)
+        layout.addLayout(ctrl_bar)
+
+        banner_row = QHBoxLayout()
+        self.contract_summary_label = QLabel("—", tab)
+        self.contract_summary_label.setStyleSheet("font-weight: bold;")
+        banner_row.addWidget(self.contract_summary_label, 1)
+
+        self.contract_filter_edit = QLineEdit(tab)
+        self.contract_filter_edit.setPlaceholderText("Filter...")
+        self.contract_filter_edit.textChanged.connect(self._populate_contract_table)
+        banner_row.addWidget(self.contract_filter_edit)
+
+        self.contract_status_filter = QComboBox(tab)
+        self.contract_status_filter.addItem("All", "")
+        self.contract_status_filter.addItem("Published", "published")
+        self.contract_status_filter.addItem("Unpublished", "unpublished")
+        self.contract_status_filter.addItem("Local Only", "local_only")
+        self.contract_status_filter.addItem("Missing", "missing")
+        self.contract_status_filter.currentIndexChanged.connect(self._populate_contract_table)
+        banner_row.addWidget(self.contract_status_filter)
+        layout.addLayout(banner_row)
+
+        self.contract_empty_label = QLabel(tab)
+        self.contract_empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self.contract_empty_label)
+
+        self.contract_table = QTableWidget(0, 6, tab)
+        self.contract_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.contract_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.contract_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.contract_table.setVisible(False)
+        layout.addWidget(self.contract_table, 1)
+        return tab
+
+    def _build_diff_tab(self) -> QWidget:
+        tab = QWidget(self)
+        layout = QVBoxLayout(tab)
+        layout.setSpacing(8)
+
+        row_a = QHBoxLayout()
+        self.diff_a_label = QLabel("Archive A:", tab)
+        row_a.addWidget(self.diff_a_label)
+        self.diff_a_edit = QLineEdit(tab)
+        self.diff_a_edit.setReadOnly(True)
+        self.diff_a_edit.setPlaceholderText("Loaded .smc2 archive...")
+        row_a.addWidget(self.diff_a_edit, 1)
+        self.btn_diff_browse_a = QPushButton("Browse A...", tab)
+        self.btn_diff_browse_a.clicked.connect(self._on_diff_browse_a)
+        row_a.addWidget(self.btn_diff_browse_a)
+        layout.addLayout(row_a)
+
+        row_b = QHBoxLayout()
+        self.diff_b_label = QLabel(tab)
+        row_b.addWidget(self.diff_b_label)
+        self.diff_b_edit = QLineEdit(tab)
+        self.diff_b_edit.setReadOnly(True)
+        self.diff_b_edit.setPlaceholderText("Select archive B (.smc2)...")
+        row_b.addWidget(self.diff_b_edit, 1)
+        self.btn_diff_browse_b = QPushButton(tab)
+        self.btn_diff_browse_b.clicked.connect(self._on_diff_browse_b)
+        row_b.addWidget(self.btn_diff_browse_b)
+        self.btn_diff_compare = QPushButton(tab)
+        self.btn_diff_compare.setEnabled(False)
+        self.btn_diff_compare.clicked.connect(lambda: self.run_semantic_diff())
+        row_b.addWidget(self.btn_diff_compare)
+        self.btn_diff_copy = QPushButton(tab)
+        self.btn_diff_copy.setEnabled(False)
+        self.btn_diff_copy.clicked.connect(self._on_copy_diff_clicked)
+        row_b.addWidget(self.btn_diff_copy)
+        layout.addLayout(row_b)
+
+        self.diff_summary_label = QLabel(tab)
+        self.diff_summary_label.setStyleSheet("font-weight: bold;")
+        layout.addWidget(self.diff_summary_label)
+
+        splitter = QSplitter(Qt.Orientation.Vertical, tab)
+        self.diff_table = QTableWidget(0, 4, splitter)
+        self.diff_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.diff_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.diff_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        splitter.addWidget(self.diff_table)
+
+        self.diff_details_edit = QPlainTextEdit(splitter)
+        self.diff_details_edit.setReadOnly(True)
+        mono = QFont("Consolas")
+        mono.setStyleHint(QFont.StyleHint.Monospace)
+        mono.setPointSize(9)
+        self.diff_details_edit.setFont(mono)
+        splitter.addWidget(self.diff_details_edit)
+        splitter.setStretchFactor(0, 1)
+        splitter.setStretchFactor(1, 2)
+        layout.addWidget(splitter, 1)
+        return tab
+
     # ------------------------------------------------------------------
     # i18n
     # ------------------------------------------------------------------
@@ -506,6 +654,8 @@ class Smc2UtilityWindow(QMainWindow):
         self.tabs.setTabText(0, t("smc2_util.tab_overview", active))
         self.tabs.setTabText(1, t("smc2_util.tab_pou", active))
         self.tabs.setTabText(2, t("smc2_util.tab_sim3d", active))
+        self.tabs.setTabText(3, t("smc2_util.tab_contract", active))
+        self.tabs.setTabText(4, t("smc2_util.tab_diff", active))
 
         for key, lbl in self._meta_keys.items():
             lbl.setText(f"{t(f'smc2_util.meta_{key}', active)}:")
@@ -541,6 +691,41 @@ class Smc2UtilityWindow(QMainWindow):
         self._sim3d_keys["models"].setText(f"{t('smc2_util.sim3d_models', active)}:")
         self._sim3d_keys["cad_entries"].setText(f"{t('smc2_util.sim3d_cad_entries', active)}:")
         self._sim3d_keys["hulobj"].setText(f"{t('smc2_util.sim3d_hulobj', active)}:")
+
+        self.contract_profile_label.setText(t("smc2_util.contract.profile_label", active))
+        self.btn_contract_run.setText(t("smc2_util.contract.btn_run", active))
+        self.btn_contract_copy.setText(t("smc2_util.contract.btn_copy", active))
+        self.contract_table.setHorizontalHeaderLabels(
+            [
+                "HMI Key",
+                t("smc2_util.contract.col_tag", active),
+                t("smc2_util.contract.col_expected", active),
+                t("smc2_util.contract.col_details", active),
+                "Publication",
+                t("smc2_util.contract.col_status", active),
+            ]
+        )
+        self.contract_empty_label.setText(t("smc2_util.contract.empty", active))
+        if self._contract_report is not None:
+            self._update_contract_summary(active)
+            self._populate_contract_table()
+
+        self.diff_b_label.setText(t("smc2_util.diff.baseline_label", active))
+        self.btn_diff_browse_b.setText(t("smc2_util.diff.btn_browse", active))
+        self.btn_diff_compare.setText(t("smc2_util.diff.btn_compare", active))
+        self.btn_diff_copy.setText(t("smc2_util.diff.btn_copy", active))
+        self.diff_table.setHorizontalHeaderLabels(
+            [
+                t("smc2_util.diff.col_category", active),
+                t("smc2_util.diff.col_item", active),
+                t("smc2_util.diff.col_change", active),
+                t("smc2_util.diff.col_details", active),
+            ]
+        )
+        if self._diff_result is None:
+            self.diff_summary_label.setText(t("smc2_util.diff.empty", active))
+        else:
+            self._populate_diff_views(active)
 
         if self._proj is None:
             self.overview_empty_label.setText(t("smc2_util.empty_no_file", active))
@@ -598,7 +783,7 @@ class Smc2UtilityWindow(QMainWindow):
         """Load a ``.smc2`` archive read-only and populate all tabs."""
         target = Path(path)
         try:
-            proj = Project(target)
+            proj = Project(target, skip_cad_payloads=True)
             metadata = proj.project_metadata()
             axes = proj.axes()
             try:
@@ -629,10 +814,15 @@ class Smc2UtilityWindow(QMainWindow):
 
         self.btn_reload.setEnabled(True)
         self.btn_export_code.setEnabled(True)
+        self.btn_contract_run.setEnabled(True)
 
         self._populate_overview()
         self._populate_pou_list()
         self._populate_sim3d()
+        self.run_contract_audit()
+        self._diff_path_a = target
+        self.diff_a_edit.setText(str(target))
+        self.btn_diff_compare.setEnabled(self._diff_path_b is not None)
 
         ctrl = metadata.get("controller") or "—"
         ver = metadata.get("version") or ""
@@ -886,3 +1076,298 @@ class Smc2UtilityWindow(QMainWindow):
 
             hull_badge = "has .hulobj" if (model.get("has_multiple_hulls") or has_hulobj) else "—"
             self.sim3d_table.setItem(r, 4, QTableWidgetItem(hull_badge))
+
+    # ------------------------------------------------------------------
+    # Tag Contract Audit (S11b)
+    # ------------------------------------------------------------------
+    def _on_contract_params_changed(self) -> None:
+        if self._proj is not None:
+            self.run_contract_audit()
+
+    def _on_contract_config_browse(self) -> None:
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select SoftHMI config.json",
+            str(self._current_path.parent) if self._current_path else "",
+            "JSON Config (*.json);;All Files (*)",
+        )
+        if not file_path:
+            return
+        self.set_contract_config(Path(file_path))
+
+    def set_contract_config(self, config_path: Path | None) -> None:
+        """Set or clear the optional ``config.json`` override path and re-run audit."""
+        self._contract_config_path = Path(config_path) if config_path is not None else None
+        self.contract_config_edit.setText(str(self._contract_config_path) if self._contract_config_path else "")
+        self.btn_contract_clear.setEnabled(self._contract_config_path is not None)
+        if self._proj is not None:
+            self.run_contract_audit()
+
+    def _on_contract_config_clear(self) -> None:
+        self.set_contract_config(None)
+
+    def run_contract_audit(self) -> dict[str, Any] | None:
+        """Run ``check_contract`` on the loaded archive and refresh the Contract tab."""
+        if self._proj is None:
+            return None
+        profile = self.contract_profile_combo.currentData()
+        profile_arg = str(profile) if profile else None
+        try:
+            report = check_contract(
+                self._proj,
+                profile=profile_arg,
+                config_path=self._contract_config_path,
+            )
+        except Exception as exc:  # noqa: BLE001 - surface cleanly in GUI
+            self._contract_report = None
+            self.btn_contract_copy.setEnabled(False)
+            self.contract_table.setRowCount(0)
+            self.contract_table.setVisible(False)
+            self.contract_empty_label.setVisible(True)
+            self.contract_summary_label.setText(t("smc2_util.contract.err_failed", error=str(exc)))
+            return None
+
+        self._contract_report = report
+        self.btn_contract_copy.setEnabled(True)
+        self.contract_empty_label.setVisible(False)
+        self.contract_table.setVisible(True)
+        self._update_contract_summary()
+        self._populate_contract_table()
+        return report
+
+    def _update_contract_summary(self, lang: str | None = None) -> None:
+        if self._contract_report is None:
+            return
+        active = normalize_language(lang if lang is not None else get_language())
+        rep = self._contract_report
+        badge = "PASS" if rep.get("ok") else "FAIL"
+        pub_s = t("smc2_util.contract.summary_published", active, count=len(rep.get("published") or []))
+        unpub_s = t("smc2_util.contract.summary_unpublished", active, count=len(rep.get("unpublished") or []))
+        loc_s = t("smc2_util.contract.summary_local", active, count=len(rep.get("local_only") or []))
+        miss_s = t("smc2_util.contract.summary_missing", active, count=len(rep.get("missing") or []))
+        self.contract_summary_label.setText(
+            f"[{badge}] {rep.get('profile', '')}  —  {pub_s} | {unpub_s} | {loc_s} | {miss_s}"
+        )
+
+    def _populate_contract_table(self) -> None:
+        if self._contract_report is None:
+            self.contract_table.setRowCount(0)
+            return
+        needle = self.contract_filter_edit.text().strip().lower()
+        status_req = str(self.contract_status_filter.currentData() or "")
+        entries = list(self._contract_report.get("entries") or [])
+        filtered = [
+            e
+            for e in entries
+            if (not status_req or e.get("status") == status_req)
+            and (
+                not needle
+                or needle in str(e.get("logical_key", "")).lower()
+                or needle in str(e.get("expected_tag", "")).lower()
+                or needle in str(e.get("actual_tag", "")).lower()
+            )
+        ]
+
+        active = normalize_language(get_language())
+        colors = {
+            "published": QColor(46, 125, 50, 70),
+            "unpublished": QColor(237, 108, 2, 70),
+            "local_only": QColor(211, 158, 0, 70),
+            "missing": QColor(198, 40, 40, 70),
+        }
+        status_labels = {
+            "published": t("smc2_util.contract.status_published", active),
+            "unpublished": t("smc2_util.contract.status_unpublished", active),
+            "local_only": t("smc2_util.contract.status_local_only", active),
+            "missing": t("smc2_util.contract.status_missing", active),
+        }
+
+        self.contract_table.setRowCount(len(filtered))
+        for r, entry in enumerate(filtered):
+            status_code = str(entry.get("status") or "")
+            vals = [
+                str(entry.get("logical_key") or ""),
+                str(entry.get("expected_tag") or ""),
+                "—",
+                str(entry.get("data_type") or "—"),
+                str(entry.get("publication") or "—"),
+                status_labels.get(status_code, status_code),
+            ]
+            bg = colors.get(status_code)
+            for c, val in enumerate(vals):
+                item = QTableWidgetItem(val)
+                if bg is not None:
+                    item.setBackground(bg)
+                self.contract_table.setItem(r, c, item)
+
+    def _on_copy_contract_clicked(self) -> None:
+        if self._contract_report is None:
+            return
+        QApplication.clipboard().setText(format_contract_report(self._contract_report))
+        self.status_file_label.setText(t("smc2_util.contract.status_copied"))
+
+    # ------------------------------------------------------------------
+    # Semantic Diff (S11b)
+    # ------------------------------------------------------------------
+    def _on_diff_browse_a(self) -> None:
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select Archive A (.smc2)",
+            str(self._diff_path_a.parent) if self._diff_path_a else "",
+            "Sysmac Studio Projects (*.smc2);;All Files (*)",
+        )
+        if not file_path:
+            return
+        self._diff_path_a = Path(file_path)
+        self.diff_a_edit.setText(str(self._diff_path_a))
+        self.btn_diff_compare.setEnabled(self._diff_path_b is not None)
+
+    def _on_diff_browse_b(self) -> None:
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            t("smc2_util.diff.btn_browse"),
+            str(self._diff_path_a.parent) if self._diff_path_a else "",
+            "Sysmac Studio Projects (*.smc2);;All Files (*)",
+        )
+        if not file_path:
+            return
+        self._diff_path_b = Path(file_path)
+        self.diff_b_edit.setText(str(self._diff_path_b))
+        self.btn_diff_compare.setEnabled(self._diff_path_a is not None)
+
+    def run_semantic_diff(
+        self,
+        path_b: str | Path | None = None,
+        *,
+        path_a: str | Path | None = None,
+    ) -> dict[str, Any] | None:
+        """Compare Archive A against Archive B using ``skip_cad_payloads=True``."""
+        target_a = Path(path_a) if path_a is not None else self._diff_path_a
+        target_b = Path(path_b) if path_b is not None else self._diff_path_b
+        if target_a is None or target_b is None:
+            return None
+        try:
+            proj_a = (
+                self._proj
+                if self._proj is not None and self._current_path == target_a
+                else Project(target_a, skip_cad_payloads=True)
+            )
+            proj_b = Project(target_b, skip_cad_payloads=True)
+            diff = semantic_diff(proj_a, proj_b)
+        except Exception as exc:  # noqa: BLE001 - surface cleanly in GUI
+            self._diff_result = None
+            self.btn_diff_copy.setEnabled(False)
+            self.diff_table.setRowCount(0)
+            self.diff_details_edit.clear()
+            err_msg = t("smc2_util.diff.err_failed", error=str(exc))
+            self.diff_summary_label.setText(err_msg)
+            QMessageBox.critical(self, t("smc2_util.title"), err_msg)
+            return None
+
+        self._diff_path_a = target_a
+        self._diff_path_b = target_b
+        self.diff_a_edit.setText(str(target_a))
+        self.diff_b_edit.setText(str(target_b))
+        self._diff_result = diff
+        self.btn_diff_copy.setEnabled(True)
+        self.btn_diff_compare.setEnabled(True)
+        self._populate_diff_views()
+        return diff
+
+    def _populate_diff_views(self, lang: str | None = None) -> None:
+        if self._diff_result is None:
+            return
+        active = normalize_language(lang if lang is not None else get_language())
+        diff = self._diff_result
+        self.diff_details_edit.setPlainText(format_semantic_diff(diff))
+
+        if not diff.get("has_changes"):
+            self.diff_summary_label.setText(t("smc2_util.diff.no_changes", active))
+            self.diff_table.setRowCount(0)
+            return
+
+        lbl_add = t("smc2_util.diff.change_added", active)
+        lbl_rem = t("smc2_util.diff.change_removed", active)
+        lbl_chg = t("smc2_util.diff.change_changed", active)
+        bg_add = QColor(46, 125, 50, 70)
+        bg_rem = QColor(198, 40, 40, 70)
+        bg_chg = QColor(237, 108, 2, 70)
+
+        rows: list[tuple[str, str, str, str, QColor]] = []
+        ctrl = diff.get("controller")
+        if ctrl:
+            rows.append(("Controller", "Model", lbl_chg, f"{ctrl['before']} -> {ctrl['after']}", bg_chg))
+
+        def _collect_var_sec(cat: str, sec: dict[str, Any]) -> None:
+            for name in sec.get("added") or []:
+                rows.append((cat, str(name), lbl_add, "", bg_add))
+            for name in sec.get("removed") or []:
+                rows.append((cat, str(name), lbl_rem, "", bg_rem))
+            for item in sec.get("changed") or []:
+                details = ", ".join(f"{k}: {v['before']} -> {v['after']}" for k, v in item["changes"].items())
+                rows.append((cat, str(item["name"]), lbl_chg, details, bg_chg))
+
+        g_sec = diff["variables"]["global"]
+        _collect_var_sec("Global", g_sec)
+        local_added = local_removed = local_changed = 0
+        for pou_name, l_sec in diff["variables"]["local"].items():
+            _collect_var_sec(f"Local ({pou_name})", l_sec)
+            local_added += len(l_sec.get("added") or [])
+            local_removed += len(l_sec.get("removed") or [])
+            local_changed += len(l_sec.get("changed") or [])
+
+        st_sec = diff["st_pous"]
+        for name in st_sec.get("added") or []:
+            rows.append(("ST POU", str(name), lbl_add, "", bg_add))
+        for name in st_sec.get("removed") or []:
+            rows.append(("ST POU", str(name), lbl_rem, "", bg_rem))
+        for item in st_sec.get("changed") or []:
+            rows.append(("ST POU", str(item["pou"]), lbl_chg, f"{len(item['unified_diff'])} diff lines", bg_chg))
+
+        ld_sec = diff["ld_sections"]
+        for name in ld_sec.get("added") or []:
+            rows.append(("LD Section", str(name), lbl_add, "", bg_add))
+        for name in ld_sec.get("removed") or []:
+            rows.append(("LD Section", str(name), lbl_rem, "", bg_rem))
+        for item in ld_sec.get("changed") or []:
+            rows.append(
+                (
+                    "LD Section",
+                    f"{item['pou']}/{item['section']}",
+                    lbl_chg,
+                    f"rungs: {item['rungs_before']} -> {item['rungs_after']}",
+                    bg_chg,
+                )
+            )
+
+        ax_sec = diff["axes"]
+        for name in ax_sec.get("added") or []:
+            rows.append(("Axis", str(name), lbl_add, "", bg_add))
+        for name in ax_sec.get("removed") or []:
+            rows.append(("Axis", str(name), lbl_rem, "", bg_rem))
+        for item in ax_sec.get("changed") or []:
+            details = ", ".join(f"{k}: {v['before']} -> {v['after']}" for k, v in item["changes"].items())
+            rows.append(("Axis", str(item["name"]), lbl_chg, details, bg_chg))
+
+        self.diff_table.setRowCount(len(rows))
+        for r, (cat, item_name, change_lbl, details, bg) in enumerate(rows):
+            for c, val in enumerate((cat, item_name, change_lbl, details)):
+                cell = QTableWidgetItem(val)
+                cell.setBackground(bg)
+                self.diff_table.setItem(r, c, cell)
+
+        g_tot = len(g_sec["added"]) + len(g_sec["removed"]) + len(g_sec["changed"])
+        l_tot = local_added + local_removed + local_changed
+        st_tot = len(st_sec["added"]) + len(st_sec["removed"]) + len(st_sec["changed"])
+        ld_tot = len(ld_sec["added"]) + len(ld_sec["removed"]) + len(ld_sec["changed"])
+        ax_tot = len(ax_sec["added"]) + len(ax_sec["removed"]) + len(ax_sec["changed"])
+        self.diff_summary_label.setText(
+            f"Changes: {len(rows)}  —  Globals: {g_tot} | Locals: {l_tot} | "
+            f"Axes: {ax_tot} | ST POUs: {st_tot} | LD Sections: {ld_tot}"
+        )
+
+    def _on_copy_diff_clicked(self) -> None:
+        if self._diff_result is None:
+            return
+        QApplication.clipboard().setText(format_semantic_diff(self._diff_result))
+        self.status_file_label.setText(t("smc2_util.diff.status_copied"))
