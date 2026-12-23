@@ -999,15 +999,29 @@ class Smc2UtilityWindow(QMainWindow):
         drives = self._hardware.drives if self._hardware is not None else []
         self.drives_table.setRowCount(len(drives))
         for r, drv in enumerate(drives):
+            node_s = f"{drv.name} [#{drv.node_address}]" if drv.node_address else drv.name
             type_s = drv.drive_type or drv.subtype or "—"
             if drv.model and drv.family:
                 model_s = f"{drv.model} ({drv.family})"
             else:
                 model_s = drv.model or drv.family or "—"
-            fw_s = drv.firmware or "—"
-            tip_bits = [b for b in (f"Subtype: {drv.subtype}" if drv.subtype else "", f"Motor: {drv.motor_model}" if drv.motor_model else "") if b]
+            if drv.firmware and drv.ip_address:
+                fw_s = f"{drv.firmware} ({drv.ip_address})"
+            else:
+                fw_s = drv.firmware or drv.ip_address or "—"
+            tip_bits = [
+                b
+                for b in (
+                    f"Subtype: {drv.subtype}" if drv.subtype else "",
+                    f"Node: {drv.node_address}" if drv.node_address else "",
+                    f"IP: {drv.ip_address}" if drv.ip_address else "",
+                    f"Params: {drv.param_count}" if drv.param_count else "",
+                    f"Motor: {drv.motor_model}" if drv.motor_model else "",
+                )
+                if b
+            ]
             tip = " | ".join(tip_bits)
-            for c, val in enumerate((drv.name, type_s, model_s, fw_s)):
+            for c, val in enumerate((node_s, type_s, model_s, fw_s)):
                 item = QTableWidgetItem(val)
                 if tip:
                     item.setToolTip(tip)

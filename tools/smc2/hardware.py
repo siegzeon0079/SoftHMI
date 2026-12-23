@@ -1,8 +1,9 @@
 """Clean-room hardware, PLC task, and axis settings inspector for ``.smc2`` archives.
 
 Relies strictly on plain UTF-8 XML inside ``.oem``, ``<guid>.drive``,
-``<guid>.xml`` (``NexTask``), and ``Project.axes()``. Never parses binary
-``.dat`` blobs or CAD mesh payloads (compatible with ``skip_cad_payloads=True``).
+``<guid>.xml`` (``NexTask``, ``Servo``, controller, and ``PC21ConfigurationSubstance``),
+and ``Project.axes()``. Never parses binary ``.dat`` blobs or CAD mesh payloads
+(compatible with ``skip_cad_payloads=True``).
 """
 
 from __future__ import annotations
@@ -33,7 +34,7 @@ class PlcTaskInfo:
 
 @dataclass
 class ServoDriveInfo:
-    """Metadata for a ``Device`` entity and optional ``<guid>.drive`` XML descriptor."""
+    """Metadata for a ``Device`` or ``Servo`` entity and optional XML descriptor."""
 
     name: str
     subtype: str
@@ -46,11 +47,25 @@ class ServoDriveInfo:
     firmware: str = ""
     motor_model: str | None = None
     has_drive_xml: bool = False
+    node_address: str = ""
+    ip_address: str = ""
+    param_count: int = 0
+
+
+@dataclass
+class RackUnitInfo:
+    """Metadata for a single slot in a ``PC21ConfigurationSubstance`` rack XML."""
+
+    unit_type: str = ""
+    model: str = ""
+    rack_index: int = 0
+    slot_index: int = 0
+    entity_id: str = ""
 
 
 @dataclass
 class HardwareSummary:
-    """Combined controller, PLC task, servo drive/device, and axis inspection summary."""
+    """Combined controller, PLC task, servo drive/device, rack unit, and axis summary."""
 
     project_name: str
     controller: str
@@ -60,6 +75,7 @@ class HardwareSummary:
     tasks: list[PlcTaskInfo]
     drives: list[ServoDriveInfo]
     axes: list[AxisInfo]
+    rack_units: list[RackUnitInfo] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize summary to a JSON-compatible dictionary."""
@@ -72,6 +88,7 @@ class HardwareSummary:
             "tasks": [asdict(task) for task in self.tasks],
             "drives": [asdict(drive) for drive in self.drives],
             "axes": [asdict(axis) for axis in self.axes],
+            "rack_units": [asdict(unit) for unit in self.rack_units],
         }
 
 
@@ -184,8 +201,159 @@ def _parse_drive_xml(drive: ServoDriveInfo, raw: bytes) -> None:
         break
 
 
+def _child_text(parent: Any, local_name: str) -> str:
+    for child in parent.iter():
+        if child is parent:
+            continue
+        if _local_tag(child.tag) == local_name:
+            return (child.text or "").strip()
+    return ""
+
+
+def _is_controller_subtype(subtype: str) -> bool:
+    return subtype.strip().upper().startswith(("NJ", "NX", "NY"))
+
+
+def _parse_servo_xml(drive: ServoDriveInfo, raw: bytes) -> bool:
+    """Parse Accurax G5 ``<Servo>`` NexECAT XML into ``drive``. Returns True if matched."""
+    try:
+        root = _safe_xml_fromstring(raw)
+    except (ParseError, UnicodeDecodeError):
+        return False
+
+    servo_el = root if _local_tag(root.tag) == "Servo" else None
+    if servo_el is None:
+        for el in root.iter():
+            if _local_tag(el.tag) == "Servo":
+                servo_el = el
+                break
+    if servo_el is None:
+        return False
+
+    drive.has_drive_xml = True
+
+    device_name = _child_text(servo_el, "DeviceName")
+    if device_name:
+        drive.name = device_name
+
+    model = _child_text(servo_el, "Model") or _child_text(servo_el, "TypeName")
+    if model:
+        drive.model = model
+
+    family = _child_text(servo_el, "Family")
+    if family:
+        drive.family = family
+
+    firmware = _child_text(servo_el, "Firmware")
+    if firmware:
+        drive.firmware = firmware
+
+    for el in servo_el.iter():
+        tag = _local_tag(el.tag)
+        if tag == "Address" and not drive.node_address:
+            drive.node_address = (el.attrib.get("Value") or el.text or "").strip()
+        elif tag == "Drive" and not drive.drive_type:
+            for sub in el.iter():
+                if _local_tag(sub.tag) == "Type":
+                    type_name = (sub.attrib.get("Name") or "").strip()
+                    if type_name:
+                        drive.drive_type = type_name
+                        break
+        elif tag == "ParameterCollection":
+            drive.param_count += sum(
+                1 for sub in el if _local_tag(sub.tag) == "Parameter"
+            )
+
+    if not drive.drive_type:
+        drive.drive_type = "Servo"
+    return True
+
+
+def _parse_controller_xml(drive: ServoDriveInfo, raw: bytes) -> bool:
+    """Parse controller ``<guid>.xml`` into ``drive``. Returns True if matched."""
+    try:
+        root = _safe_xml_fromstring(raw)
+    except (ParseError, UnicodeDecodeError):
+        return False
+
+    ctrl_el = root if _local_tag(root.tag) == "Controller" else None
+    if ctrl_el is None:
+        for el in root.iter():
+            if _local_tag(el.tag) == "Controller":
+                ctrl_el = el
+                break
+    if ctrl_el is None:
+        return False
+
+    model_name = _child_text(ctrl_el, "ModelName")
+    model_detail = _child_text(ctrl_el, "ModelDetail")
+    if model_name:
+        drive.model = f"{model_name}-{model_detail}" if model_detail else model_name
+
+    major = _child_text(ctrl_el, "MajorVersion")
+    minor = _child_text(ctrl_el, "MinorVersion")
+    revision = _child_text(ctrl_el, "Revision")
+    if major:
+        drive.firmware = f"v{major}.{minor or '0'}.{revision or '0'}"
+
+    ip_addr = _child_text(ctrl_el, "CommsRemortIPAddress")
+    if ip_addr:
+        drive.ip_address = ip_addr
+
+    drive.drive_type = "Controller"
+    drive.family = drive.family or drive.subtype or "Nex"
+    return bool(model_name or major or ip_addr)
+
+
+def _parse_rack_xml(entity_id: str, raw: bytes) -> list[RackUnitInfo]:
+    """Parse ``PC21ConfigurationSubstance`` ``<UnitList><Rack><Slot .../>`` XML."""
+    try:
+        root = _safe_xml_fromstring(raw)
+    except (ParseError, UnicodeDecodeError):
+        return []
+
+    units: list[RackUnitInfo] = []
+    rack_idx = 0
+    for el in root.iter():
+        if _local_tag(el.tag) != "Rack":
+            continue
+        r_attr = (
+            el.attrib.get("No")
+            or el.attrib.get("RackNo")
+            or el.attrib.get("Index")
+        )
+        r_num = _parse_int(r_attr)
+        cur_rack = r_num if r_num is not None else rack_idx
+        slot_idx = 0
+        for child in el.iter():
+            if _local_tag(child.tag) != "Slot":
+                continue
+            s_attr = (
+                child.attrib.get("No")
+                or child.attrib.get("SlotNo")
+                or child.attrib.get("Index")
+            )
+            s_num = _parse_int(s_attr)
+            cur_slot = s_num if s_num is not None else slot_idx
+            unit_type = (child.attrib.get("UnitType") or "").strip()
+            model = (child.attrib.get("MdlNm") or "").strip()
+            if unit_type or model:
+                units.append(
+                    RackUnitInfo(
+                        unit_type=unit_type,
+                        model=model,
+                        rack_index=cur_rack,
+                        slot_index=cur_slot,
+                        entity_id=entity_id,
+                    )
+                )
+            slot_idx += 1
+        rack_idx += 1
+    return units
+
+
 def inspect_hardware(project: Project) -> HardwareSummary:
-    """Inspect controller metadata, PLC tasks, devices/servo drives, and axes."""
+    """Inspect controller metadata, PLC tasks, devices/servo drives, rack units, and axes."""
     meta = project.project_metadata()
     all_entries = project._iter_entries()
     entry_map = dict(all_entries)
@@ -199,8 +367,10 @@ def inspect_hardware(project: Project) -> HardwareSummary:
 
     tasks: list[PlcTaskInfo] = []
     drives: list[ServoDriveInfo] = []
+    rack_units: list[RackUnitInfo] = []
     seen_task_ids: set[str] = set()
     seen_drive_ids: set[str] = set()
+    seen_rack_ids: set[str] = set()
 
     for name, raw in all_entries:
         if not name.lower().endswith(".oem"):
@@ -265,7 +435,52 @@ def inspect_hardware(project: Project) -> HardwareSummary:
                 )
                 if drive_raw is not None:
                     _parse_drive_xml(drive, drive_raw)
+                if not drive.has_drive_xml and _is_controller_subtype(subtype):
+                    ctrl_path, ctrl_raw = _resolve_entry(entry_map, by_lower_stem, oem_dir, eid, "xml")
+                    parsed_ctrl = False
+                    if ctrl_raw is not None:
+                        parsed_ctrl = _parse_controller_xml(drive, ctrl_raw)
+                        if parsed_ctrl:
+                            drive.drive_entry = ctrl_path
+                    if not parsed_ctrl:
+                        meta_ctrl = str(meta.get("controller") or "").strip()
+                        meta_ver = str(meta.get("version") or "").strip()
+                        if meta_ctrl:
+                            drive.drive_type = "Controller"
+                            drive.model = meta_ctrl
+                            drive.family = subtype or "Nex"
+                            drive.firmware = meta_ver
                 drives.append(drive)
+
+            elif etype == "Servo":
+                key = eid.lower()
+                if key in seen_drive_ids:
+                    continue
+                seen_drive_ids.add(key)
+                subtype = (ent.attrib.get("subtype") or "").strip()
+                xml_path, xml_raw = _resolve_entry(entry_map, by_lower_stem, oem_dir, eid, "xml")
+                drive = ServoDriveInfo(
+                    name=ename or eid,
+                    subtype=subtype,
+                    entity_id=eid,
+                    drive_entry=xml_path if xml_raw is not None else "",
+                    drive_type="Servo",
+                )
+                if xml_raw is not None:
+                    _parse_servo_xml(drive, xml_raw)
+                drives.append(drive)
+
+            elif (
+                etype == "NexPC21Configuration"
+                or (ent.attrib.get("subtype") or "").strip() == "PC21ConfigurationSubstance"
+            ):
+                key = eid.lower()
+                if key in seen_rack_ids:
+                    continue
+                seen_rack_ids.add(key)
+                _rack_path, rack_raw = _resolve_entry(entry_map, by_lower_stem, oem_dir, eid, "xml")
+                if rack_raw is not None:
+                    rack_units.extend(_parse_rack_xml(eid, rack_raw))
 
     axes = project.axes()
     return HardwareSummary(
@@ -277,6 +492,7 @@ def inspect_hardware(project: Project) -> HardwareSummary:
         tasks=tasks,
         drives=drives,
         axes=axes,
+        rack_units=rack_units,
     )
 
 
@@ -317,18 +533,28 @@ def format_hardware_report(summary: HardwareSummary) -> str:
         lines.append("  (none)")
     else:
         for drv in summary.drives:
-            if drv.has_drive_xml:
+            if drv.has_drive_xml or drv.model or drv.drive_type or drv.firmware or drv.ip_address:
                 parts = [
                     drv.drive_type or "Drive",
                     f"model={drv.model}" if drv.model else "",
                     f"family={drv.family}" if drv.family else "",
                     f"fw={drv.firmware}" if drv.firmware else "",
+                    f"addr={drv.node_address}" if drv.node_address else "",
+                    f"ip={drv.ip_address}" if drv.ip_address else "",
+                    f"params={drv.param_count}" if drv.param_count else "",
                     f"motor={drv.motor_model}" if drv.motor_model else "",
                 ]
                 detail = ", ".join(p for p in parts if p)
                 lines.append(f"  - {drv.name} [{drv.subtype or 'Device'}]: {detail}")
             else:
                 lines.append(f"  - {drv.name} [{drv.subtype or 'Device'}]")
+
+    if summary.rack_units:
+        lines.append(f"\nCPU / IO Rack Units ({len(summary.rack_units)}):")
+        for unit in summary.rack_units:
+            model_s = unit.model or "n/a"
+            type_s = f" ({unit.unit_type})" if unit.unit_type else ""
+            lines.append(f"  - Rack {unit.rack_index} Slot {unit.slot_index}: {model_s}{type_s}")
 
     lines.append(f"\nMotion Axes ({len(summary.axes)}):")
     if not summary.axes:

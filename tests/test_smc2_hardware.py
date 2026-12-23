@@ -237,3 +237,135 @@ def test_cli_hardware_and_list_axes_verbose(
     assert "Torque+/−: 300.0/250.0" in axes_out
     assert "Homing: OriginPreset @ 10000" in axes_out
     assert "Count: linear | Encoder: NexAxisInc" in axes_out
+
+
+def test_inspect_hardware_accurax_g5_controller_ip_and_rack(tmp_path: Path) -> None:
+    servo_id = "88888888-8888-8888-8888-888888888888"
+    rack_id = "99999999-9999-9999-9999-999999999999"
+
+    oem = f"""<?xml version="1.0" encoding="utf-8"?>
+<sysmac schemaVersion="1">
+  <Entity type="Solution" id="{_PROJ_DIR}" name="G5Bench">
+    <ChildEntities>
+      <Entity type="Device" subtype="NJ501" id="{_CTRL_ID}" name="new_Controller_0" />
+      <Entity type="Servo" subtype="NexECAT" id="{servo_id}" name="E001_fallback" />
+      <Entity type="NexPC21Configuration" subtype="PC21ConfigurationSubstance" id="{rack_id}" name="CPU_Rack" />
+    </ChildEntities>
+  </Entity>
+</sysmac>
+"""
+    ctrl_xml = """<?xml version="1.0" encoding="utf-8"?>
+<Controller>
+  <ModelName>NJ301</ModelName>
+  <ModelDetail>1100</ModelDetail>
+  <MajorVersion>1</MajorVersion>
+  <MinorVersion>9</MinorVersion>
+  <Revision>0</Revision>
+  <CommsRemortIPAddress>192.168.250.1</CommsRemortIPAddress>
+</Controller>
+"""
+    servo_xml = """<?xml version="1.0" encoding="utf-8"?>
+<Servo>
+  <DeviceName>E001</DeviceName>
+  <Model>R88D-KN02H-ECT</Model>
+  <Family>R88D-KN</Family>
+  <Firmware>2.1x</Firmware>
+  <Address Value="1" />
+  <Drive>
+    <Type Name="Servo" />
+  </Drive>
+  <ParameterCollection>
+    <Parameter Index="0x3000" Value="1" />
+    <Parameter Index="0x3001" Value="2" />
+    <Parameter Index="0x3002" Value="3" />
+  </ParameterCollection>
+</Servo>
+"""
+    rack_xml = """<?xml version="1.0" encoding="utf-8"?>
+<Configuration>
+  <UnitList>
+    <Rack No="0">
+      <Slot No="0" UnitType="PowerSupply" MdlNm="NJ-Px3001" />
+      <Slot No="1" UnitType="CPU" MdlNm="NJ301-1100" />
+      <Slot No="2" UnitType="EndCover" MdlNm="CJ1W-TER01" />
+    </Rack>
+  </UnitList>
+</Configuration>
+"""
+    archive = tmp_path / "g5_bench.smc2"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr(f"{_PROJ_DIR}/{_PROJ_DIR}.oem", oem)
+        zf.writestr(f"{_PROJ_DIR}/{_CTRL_ID}.xml", ctrl_xml)
+        zf.writestr(f"{_PROJ_DIR}/{servo_id}.xml", servo_xml)
+        zf.writestr(f"{_PROJ_DIR}/{rack_id}.xml", rack_xml)
+        zf.writestr(f"{_PROJ_DIR}/CAD/mesh.obj", "v 0 0 0\n")
+
+    summary = inspect_hardware(Project(archive, skip_cad_payloads=True))
+    assert summary.controller == "NJ301-1100"
+    assert summary.version == "v1.9.0"
+
+    by_name = {d.name: d for d in summary.drives}
+    assert "new_Controller_0" in by_name
+    ctrl = by_name["new_Controller_0"]
+    assert ctrl.drive_type == "Controller"
+    assert ctrl.model == "NJ301-1100"
+    assert ctrl.family == "NJ501"
+    assert ctrl.firmware == "v1.9.0"
+    assert ctrl.ip_address == "192.168.250.1"
+    assert ctrl.has_drive_xml is False
+
+    assert "E001" in by_name
+    drv = by_name["E001"]
+    assert drv.has_drive_xml is True
+    assert drv.drive_type == "Servo"
+    assert drv.subtype == "NexECAT"
+    assert drv.model == "R88D-KN02H-ECT"
+    assert drv.family == "R88D-KN"
+    assert drv.firmware == "2.1x"
+    assert drv.node_address == "1"
+    assert drv.param_count == 3
+
+    assert len(summary.rack_units) == 3
+    assert [(u.rack_index, u.slot_index, u.model, u.unit_type) for u in summary.rack_units] == [
+        (0, 0, "NJ-Px3001", "PowerSupply"),
+        (0, 1, "NJ301-1100", "CPU"),
+        (0, 2, "CJ1W-TER01", "EndCover"),
+    ]
+
+    data = summary.to_dict()
+    assert len(data["rack_units"]) == 3
+    assert data["drives"][0]["ip_address"] == "192.168.250.1"
+    assert data["drives"][1]["node_address"] == "1"
+    assert data["drives"][1]["param_count"] == 3
+
+    report = format_hardware_report(summary)
+    assert "R88D-KN02H-ECT" in report
+    assert "addr=1" in report
+    assert "params=3" in report
+    assert "NJ301-1100" in report
+    assert "ip=192.168.250.1" in report
+    assert "NJ-Px3001" in report
+    assert "CJ1W-TER01" in report
+
+
+def test_controller_fallback_without_xml(tmp_path: Path) -> None:
+    oem = f"""<?xml version="1.0" encoding="utf-8"?>
+<sysmac schemaVersion="1">
+  <Entity type="Solution" id="{_PROJ_DIR}" name="FallbackBench">
+    <ChildEntities>
+      <Entity type="Device" subtype="NJ501" id="{_CTRL_ID}" name="Controller_0" />
+    </ChildEntities>
+  </Entity>
+</sysmac>
+"""
+    archive = tmp_path / "no_ctrl_xml.smc2"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr(f"{_PROJ_DIR}/{_PROJ_DIR}.oem", oem)
+
+    summary = inspect_hardware(Project(archive, skip_cad_payloads=True))
+    assert len(summary.drives) == 1
+    ctrl = summary.drives[0]
+    assert ctrl.name == "Controller_0"
+    assert ctrl.subtype == "NJ501"
+    assert ctrl.has_drive_xml is False
+    assert ctrl.ip_address == ""
