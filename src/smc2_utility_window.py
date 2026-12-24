@@ -317,6 +317,7 @@ class Smc2UtilityWindow(QMainWindow):
         # Tabs
         self.tabs = QTabWidget(central)
         self.tabs.addTab(self._build_overview_tab(), "")
+        self.tabs.addTab(self._build_topology_tab(), "")
         self.tabs.addTab(self._build_pou_tab(), "")
         self.tabs.addTab(self._build_sim3d_tab(), "")
         self.tabs.addTab(self._build_contract_tab(), "")
@@ -444,6 +445,47 @@ class Smc2UtilityWindow(QMainWindow):
         splitter.setStretchFactor(1, 1)
         splitter.setStretchFactor(2, 2)
         layout.addWidget(splitter, 1)
+        return tab
+
+    def _build_topology_tab(self) -> QWidget:
+        tab = QWidget(self)
+        layout = QVBoxLayout(tab)
+        layout.setSpacing(8)
+
+        self.topology_controller_label = QLabel("—", tab)
+        self.topology_controller_label.setStyleSheet("font-weight: bold;")
+        self.topology_controller_label.setWordWrap(True)
+        layout.addWidget(self.topology_controller_label)
+
+        rack_box = QWidget(tab)
+        rack_layout = QVBoxLayout(rack_box)
+        rack_layout.setContentsMargins(0, 0, 0, 0)
+        self.topology_rack_label = QLabel(rack_box)
+        self.topology_rack_label.setStyleSheet("font-weight: bold;")
+        rack_layout.addWidget(self.topology_rack_label)
+        self.topology_rack_table = QTableWidget(0, 4, rack_box)
+        self.topology_rack_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.topology_rack_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.topology_rack_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        rack_layout.addWidget(self.topology_rack_table)
+        layout.addWidget(rack_box)
+
+        drives_box = QWidget(tab)
+        drives_layout = QVBoxLayout(drives_box)
+        drives_layout.setContentsMargins(0, 0, 0, 0)
+        self.topology_drives_label = QLabel(drives_box)
+        self.topology_drives_label.setStyleSheet("font-weight: bold;")
+        drives_layout.addWidget(self.topology_drives_label)
+        self.topology_drives_table = QTableWidget(0, 7, drives_box)
+        self.topology_drives_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.topology_drives_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.topology_drives_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        drives_layout.addWidget(self.topology_drives_table)
+        layout.addWidget(drives_box)
+
+        # Short aliases keep topology data easy to discover for integrations/tests.
+        self.rack_units_table = self.topology_rack_table
+        self.servo_drives_table = self.topology_drives_table
         return tab
 
     def _build_pou_tab(self) -> QWidget:
@@ -735,10 +777,34 @@ class Smc2UtilityWindow(QMainWindow):
         self.status_readonly_label.setText(t("smc2_util.readonly_note", active))
 
         self.tabs.setTabText(0, t("smc2_util.tab_overview", active))
-        self.tabs.setTabText(1, t("smc2_util.tab_pou", active))
-        self.tabs.setTabText(2, t("smc2_util.tab_sim3d", active))
-        self.tabs.setTabText(3, t("smc2_util.tab_contract", active))
-        self.tabs.setTabText(4, t("smc2_util.tab_diff", active))
+        self.tabs.setTabText(1, t("smc2_util.tab_topology", active))
+        self.tabs.setTabText(2, t("smc2_util.tab_pou", active))
+        self.tabs.setTabText(3, t("smc2_util.tab_sim3d", active))
+        self.tabs.setTabText(4, t("smc2_util.tab_contract", active))
+        self.tabs.setTabText(5, t("smc2_util.tab_diff", active))
+
+        self.topology_rack_label.setText(t("smc2_util.topology_rack_units", active))
+        self.topology_drives_label.setText(t("smc2_util.topology_drives", active))
+        self.topology_rack_table.setHorizontalHeaderLabels(
+            [
+                t("smc2_util.topology_col_rack", active),
+                t("smc2_util.topology_col_slot", active),
+                t("smc2_util.topology_col_unit_type", active),
+                t("smc2_util.topology_col_model", active),
+            ]
+        )
+        self.topology_drives_table.setHorizontalHeaderLabels(
+            [
+                t("smc2_util.topology_col_node", active),
+                t("smc2_util.topology_col_name", active),
+                t("smc2_util.topology_col_type", active),
+                t("smc2_util.topology_col_model_family", active),
+                t("smc2_util.topology_col_firmware_ip", active),
+                t("smc2_util.topology_col_motor", active),
+                t("smc2_util.topology_col_param_count", active),
+            ]
+        )
+        self._populate_topology()
 
         is_es = active == "es"
         for key, lbl in self._meta_keys.items():
@@ -935,6 +1001,7 @@ class Smc2UtilityWindow(QMainWindow):
         self.btn_contract_run.setEnabled(True)
 
         self._populate_overview()
+        self._populate_topology()
         self._populate_pou_list()
         self._populate_sim3d()
         self.run_contract_audit()
@@ -973,6 +1040,71 @@ class Smc2UtilityWindow(QMainWindow):
         self._populate_drives_table()
         self._populate_axes_table()
         self._populate_globals_table()
+
+    def _populate_topology(self) -> None:
+        hardware = self._hardware
+        rack_units = hardware.rack_units if hardware is not None else []
+        drives = hardware.drives if hardware is not None else []
+
+        controller = (hardware.controller if hardware is not None else "") or str(
+            self._metadata.get("controller") or ""
+        )
+        version = (hardware.version if hardware is not None else "") or str(
+            self._metadata.get("version") or ""
+        )
+        tasks = len(hardware.tasks) if hardware is not None else 0
+        axes = len(hardware.axes) if hardware is not None else len(self._axes)
+        rack_count = len(rack_units)
+        drive_count = len(drives)
+        active = normalize_language(get_language())
+        identity = t(
+            "smc2_util.topology_identity",
+            active,
+            controller=controller or "—",
+            version=version or "—",
+            rack_units=rack_count,
+            drives=drive_count,
+            tasks=tasks,
+            axes=axes,
+        )
+        self.topology_controller_label.setText(identity)
+
+        rack_units = sorted(rack_units, key=lambda unit: (unit.rack_index, unit.slot_index))
+        self.topology_rack_table.setRowCount(len(rack_units))
+        for row, unit in enumerate(rack_units):
+            values = (
+                str(unit.rack_index) if unit.rack_index is not None else "—",
+                str(unit.slot_index) if unit.slot_index is not None else "—",
+                unit.unit_type or "—",
+                unit.model or "—",
+            )
+            for column, value in enumerate(values):
+                self.topology_rack_table.setItem(row, column, QTableWidgetItem(str(value)))
+
+        self.topology_drives_table.setRowCount(len(drives))
+        for row, drive in enumerate(drives):
+            drive_type = drive.drive_type or drive.subtype or "—"
+            model_family = (
+                f"{drive.model} ({drive.family})"
+                if drive.model and drive.family
+                else drive.model or drive.family or "—"
+            )
+            firmware_ip = (
+                f"{drive.firmware} ({drive.ip_address})"
+                if drive.firmware and drive.ip_address
+                else drive.firmware or drive.ip_address or "—"
+            )
+            values = (
+                drive.node_address or "—",
+                drive.name or "—",
+                drive_type,
+                model_family,
+                firmware_ip,
+                drive.motor_model or "—",
+                str(drive.param_count) if drive.param_count is not None else "—",
+            )
+            for column, value in enumerate(values):
+                self.topology_drives_table.setItem(row, column, QTableWidgetItem(str(value)))
 
     def _populate_tasks_table(self) -> None:
         tasks = self._hardware.tasks if self._hardware is not None else []
@@ -1172,7 +1304,7 @@ class Smc2UtilityWindow(QMainWindow):
         self.ladder_view.request_initial_fit()
 
     def _on_tab_changed(self, index: int) -> None:
-        if index == 1 and self.pou_stack.currentIndex() == 2 and self.ladder_view._pending_initial_fit:
+        if index == 2 and self.pou_stack.currentIndex() == 2 and self.ladder_view._pending_initial_fit:
             QTimer.singleShot(0, self.ladder_view.fit_width)
 
     def _on_copy_st_clicked(self) -> None:

@@ -12,9 +12,11 @@ import pytest
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 import smc2_utility_main
+import smc2_utility_window as smc2_utility_module
 from smc2_utility_window import Smc2UtilityWindow
 from tools.smc2.contract import format_contract_report
 from tools.smc2.diff import format_semantic_diff
+from tools.smc2.hardware import HardwareSummary, RackUnitInfo, ServoDriveInfo
 from tools.smc2.ld_builders import NdjsonLadderBuilder
 from tools.smc2.models import Project, Smc2Error
 from tools.smc2.sim3d import inspect_sim3d
@@ -187,20 +189,22 @@ def test_live_retranslation_and_error_handling(
         qapp.processEvents()
         assert "Utilidad SMC2" in win.windowTitle()
         assert win.tabs.tabText(0) == "Resumen"
-        assert win.tabs.tabText(1) == "Visor POU"
-        assert win.tabs.tabText(2) == "Sim 3D (Solo Lectura)"
-        assert win.tabs.tabText(3) == "Contrato de Tags"
-        assert win.tabs.tabText(4) == "Comparación Semántica"
+        assert win.tabs.tabText(1) == "Hardware y Topología de Rack"
+        assert win.tabs.tabText(2) == "Visor POU"
+        assert win.tabs.tabText(3) == "Sim 3D (Solo Lectura)"
+        assert win.tabs.tabText(4) == "Contrato de Tags"
+        assert win.tabs.tabText(5) == "Comparación Semántica"
         assert win.btn_open.text() == "Abrir .smc2..."
 
         win.retranslate("en")
         qapp.processEvents()
         assert "SMC2 Utility" in win.windowTitle()
         assert win.tabs.tabText(0) == "Overview"
-        assert win.tabs.tabText(1) == "POU Viewer"
-        assert win.tabs.tabText(2) == "3D Sim (Read-Only)"
-        assert win.tabs.tabText(3) == "Tag Contract"
-        assert win.tabs.tabText(4) == "Semantic Diff"
+        assert win.tabs.tabText(1) == "Hardware & Rack Topology"
+        assert win.tabs.tabText(2) == "POU Viewer"
+        assert win.tabs.tabText(3) == "3D Sim (Read-Only)"
+        assert win.tabs.tabText(4) == "Tag Contract"
+        assert win.tabs.tabText(5) == "Semantic Diff"
 
         bad_path = tmp_path / "corrupt.smc2"
         bad_path.write_bytes(b"not-a-zip")
@@ -213,6 +217,85 @@ def test_live_retranslation_and_error_handling(
         assert win.load_archive(bad_path) is False
         assert win.load_archive(tmp_path / "missing.smc2") is False
         assert len(calls) == 2
+    finally:
+        win.close()
+
+
+def test_hardware_topology_tables(
+    qapp: QApplication,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    archive = _build_full_synthetic_smc2(tmp_path / "topology.smc2")
+    hardware = HardwareSummary(
+        project_name="topology",
+        controller="NJ301-1100",
+        version="1.63",
+        var_formats=[],
+        ladder_formats=[],
+        tasks=[],
+        drives=[
+            ServoDriveInfo(
+                name="Servo 1",
+                subtype="Servo",
+                entity_id="servo-1",
+                drive_type="NexECAT",
+                family="Accurax G5",
+                model="R88D-KN08H-ECT",
+                firmware="1.2",
+                motor_model="R88M-K75030H-S2",
+                node_address="1",
+                ip_address="192.0.2.10",
+                param_count=42,
+            )
+        ],
+        axes=[],
+        rack_units=[
+            RackUnitInfo(unit_type="Unit", model="NX701", rack_index=0, slot_index=2),
+            RackUnitInfo(unit_type="CPU", model="NJ301-1100", rack_index=0, slot_index=0),
+        ],
+    )
+    monkeypatch.setattr(smc2_utility_module, "inspect_hardware", lambda _project: hardware)
+    win = Smc2UtilityWindow(initial_path=archive)
+    try:
+        assert win.topology_rack_table.rowCount() == 2
+        assert win.topology_rack_table.item(0, 0).text() == "0"
+        assert win.topology_rack_table.item(0, 1).text() == "0"
+        assert win.topology_rack_table.item(0, 2).text() == "CPU"
+        assert win.topology_rack_table.item(0, 3).text() == "NJ301-1100"
+        assert win.topology_drives_table.rowCount() == 1
+        assert win.topology_drives_table.item(0, 0).text() == "1"
+        assert win.topology_drives_table.item(0, 1).text() == "Servo 1"
+        assert "Accurax G5" in win.topology_drives_table.item(0, 3).text()
+        assert "42" in win.topology_drives_table.item(0, 6).text()
+    finally:
+        win.close()
+
+
+def test_hardware_topology_empty(
+    qapp: QApplication,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    archive = _build_full_synthetic_smc2(tmp_path / "topology-empty.smc2")
+    hardware = HardwareSummary(
+        project_name="topology-empty",
+        controller="",
+        version="",
+        var_formats=[],
+        ladder_formats=[],
+        tasks=[],
+        drives=[],
+        axes=[],
+        rack_units=[],
+    )
+    monkeypatch.setattr(smc2_utility_module, "inspect_hardware", lambda _project: hardware)
+    win = Smc2UtilityWindow(initial_path=archive)
+    try:
+        assert win.topology_rack_table.rowCount() == 0
+        assert win.topology_drives_table.rowCount() == 0
+        assert "Rack Units: 0" in win.topology_controller_label.text()
+        assert "Drives: 0" in win.topology_controller_label.text()
     finally:
         win.close()
 
@@ -407,7 +490,7 @@ def test_ladder_svg_deferred_initial_fit_width(qapp: QApplication, tmp_path: Pat
         assert win.ladder_view._pending_initial_fit is True
 
         # Switching to Tab 2 (POU Viewer) triggers deferred fit_width()
-        win.tabs.setCurrentIndex(1)
+        win.tabs.setCurrentIndex(2)
         qapp.processEvents()
         qapp.processEvents()
         assert win.ladder_view._pending_initial_fit is False

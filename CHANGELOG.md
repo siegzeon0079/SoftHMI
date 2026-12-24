@@ -4,6 +4,8 @@ All notable changes to **SoftHMI** are documented in this file.
 
 ## [Unreleased]
 
+- **S11c.3.1 — Hardware & Rack Topology (`SMC2 Utility`)**: Added a read-only Hardware & Rack Topology tab with controller identity, sorted CPU rack units, and EtherCAT/servo drive tables.
+
 ### Offline `.smc2` Tooling Enhancements (`S1a`–`S11b`)
 - **`SMC2 Utility` Tag Contract Audit, Semantic Diff & `skip_cad_payloads` (`S11b`)** ([smc2_utility_window.py](src/smc2_utility_window.py), [models.py](tools/smc2/models.py), [i18n.py](src/i18n.py), [test_smc2_utility.py](tests/test_smc2_utility.py)): Added `Project(..., skip_cad_payloads=True)` read-only mode (skips decompressing `.obj`/`.mtl`/`.extobj`/`.hulobj` payloads while preserving `ZipInfo` metadata), Tab 4 (**Tag Contract** using `check_contract` + `format_contract_report` with profile selector, `config.json` override, and status filter), and Tab 5 (**Semantic Diff** using `semantic_diff` + `format_semantic_diff` with `skip_cad_payloads=True`).
 - **Standalone `SMC2 Utility` GUI — Overview, POU Viewer & `sim3d` (`S11a`)** ([smc2_utility_main.py](smc2_utility_main.py), [smc2_utility_window.py](src/smc2_utility_window.py), [i18n.py](src/i18n.py), [test_smc2_utility.py](tests/test_smc2_utility.py)): Added standalone read-only `.smc2` desktop inspector (`Fusion` + dark QSS, EN/ES live switching, `.smc2` drag-and-drop, `--smoke-test`, and `FORBIDDEN_STANDALONE_MODULES` isolation) with Overview metadata/searchable Axes & Globals tables, ST (`op_export_st`) + interactive `QGraphicsSvgItem` Ladder (`op_export_ld_svg`) POU viewer, `export-code` bundle export, and read-only `sim3d` metadata tab.
