@@ -1,0 +1,172 @@
+# Clean-Room `.smc2` Archive Format Reference
+
+This document records structural observations of Omron Sysmac Studio `.smc2` project archives gathered through clean-room black-box inspection across 81 archives spanning multiple controller families and Sysmac Studio generations (`NJ301 Ver. 1.09`, `NX102 Ver. 1.30–1.50`, `NJ501 Ver. 1.40–1.48`, and `NX1P2 Ver. 1.40–1.60`). It contains no proprietary source code, vendor binaries, or project-specific identifiers; all examples are synthetic.
+
+## Container Overview
+
+A `.smc2` file is a standard ZIP archive containing a solution-level UUID root directory. Inside that directory, metadata, program bodies, variable tables, hardware configurations, HMI resources, and 3D machine-model assets are stored primarily as UUID-named files indexed by a single `.oem` entity tree.
+
+| Member Pattern | Role | Handling Strategy |
+| :--- | :--- | :--- |
+| `*.manifest`, `*.manifest2` | Solution metadata, controller model, and firmware feature tags | Parse as UTF-8 XML |
+| `*.oem` | Master UUID-to-name/type entity hierarchy | Parse as UTF-8 XML to build an `id -> Entity` index |
+| `*.xml` | Multi-format entity payloads (XML, NDJSON Ladder, NA-HMI JSON, SLWD text, or 0-byte empty) | Sniff leading non-whitespace bytes before parsing |
+| `*.cxil2` | Plain-text IEC/CXIL2 interface and system-variable declarations | Read as UTF-8 text (not XML) |
+| `*.obj`, `*.mtl`, `*.extobj`, `*.hulobj` | 3D machine-model meshes, materials, and collision hulls | Detect presence for 3D viewer integration |
+| `*.xaml`, `*.png`, `*.gif`, `*.jpg`, `*.json` | NA-HMI layout definitions and visual assets | Inventory under HMI metadata |
+| Extensionless UUID files | Obfuscated/binary internal records | Skip cleanly without error |
+| `*.dat`, `*.o`, `*.log`, `*.stsdb4`, `*.bookmarkgroup`, `*.nex*`, `*.cxoneuserdata` | Build artifacts, breakpoints, logs, and IDE user state | Ignore during offline logic inspection |
+
+## Solution Metadata and Entity Tree
+
+### `.manifest`
+
+The `.manifest` XML declares the solution name, root UUID, and controller target via `<ApplicationFeature>` entries:
+
+```xml
+<Manifest manifestSchemaVersion="1" modelSchemaVersion="1">
+  <Application applicationName="sysmac" applicationVersion="Infinity" />
+  <Solution solutionName="SampleProject" id="00000000-0000-0000-0000-000000000001" solutionSchemaVersion="2">
+    <ApplicationFeatures>
+      <ApplicationFeature name="V102Project" />
+      <ApplicationFeature name="SetUnit NX1P2-1040DT1 Ver. 1.60" />
+    </ApplicationFeatures>
+  </Solution>
+</Manifest>
+```
+
+The `SetUnit <Model> Ver. <Firmware>` feature string provides a reliable controller model and firmware identifier across all observed generations.
+
+### `.oem` Master Entity Index
+
+Every `.smc2` archive contains a `.oem` XML file rooted at `<sysmac schemaVersion="1">` with nested `<Entity>` nodes:
+
+```xml
+<sysmac schemaVersion="1">
+  <Entity type="Solution" subtype="" id="00000000-0000-0000-0000-000000000001" name="SampleProject">
+    <ChildEntities>
+      <Entity type="Device" subtype="NJ501" id="..." name="Controller_0" />
+      <Entity type="Program" subtype="MultipartLadder" id="..." name="MainProgram">
+        <ChildEntities>
+          <Entity type="PouBody" subtype="Ladder" id="11111111-1111-1111-1111-111111111111" name="MainSection" />
+          <Entity type="Variables" subtype="Ladder" id="22222222-2222-2222-2222-222222222222" name="Variables" />
+        </ChildEntities>
+      </Entity>
+    </ChildEntities>
+  </Entity>
+</sysmac>
+```
+
+Each `<Entity>`'s `id` matches the filename stem of its corresponding `<id>.xml` member in the ZIP archive.
+
+| `.oem` `type\|subtype` | Domain |
+| :--- | :--- |
+| `Program\|MultipartLadder`, `PouBody\|Ladder` | Ladder programs and sections |
+| `PouBody\|StructuredText`, `FunctionBlock\|StructuredText`, `Function\|StructuredText` | Structured Text POUs, FBs, and Functions |
+| `Variables\|Ladder`, `Variables\|StructuredTextFunctionBlock`, `Variables\|StructuredTextFunction` | POU local/interface variable tables |
+| `DataType\|` | User-defined structs, enums, and unions |
+| `AxisSettingEntity\|`, `MotionSettingEntity\|`, `AxesRootEntity\|`, `CamEditor\|` | Motion axes and cam profiles |
+| `Servo\|NexECAT`, `Device\|Drive_R88D-1SN-ECT*`, `NexEcatConfiguration\|*` | EtherCAT drives and network topology |
+| `NxCpuRack\|*`, `NexNXBusConfiguration\|NXUnit`, `IOMap\|` | NX-Bus rack modules and I/O mapping |
+| `TaskConfiguration\|`, `EventTable\|`, `NexControllerSetupEipSetting\|` | Tasks, events, and EtherNet/IP setup |
+| `Simulation\|MachineModelConfiguration` | 3D machine-model configuration |
+| `HmiPage\|GraphicalPage`, `HmiPage\|VisualBasicPage`, `HmiAlarms\|`, `HmiRecipeTemplate\|`, `HmiDataLogging\|` | NA-HMI screens, VB code-behind, alarms, and recipes |
+
+## `.xml` Payload Format Sniffing
+
+Despite carrying the `.xml` extension, Sysmac Studio stores four distinct payload encodings inside `.xml` members. Across 1,791 `.xml` members inspected in modern and legacy archives, zero unclassified formats were observed once sniffed by leading content:
+
+| Sniff Rule (after UTF-8 BOM strip & `.lstrip()`) | Format | Typical `.oem` Entities |
+| :--- | :--- | :--- |
+| Empty string (0 bytes) | `empty` | Unused `IOMap`, unpopulated placeholders |
+| Starts with `<` | `xml` | Legacy `<LadderDiagram>`, `<StructuredTextModel>`, `<data>`, `<Variables>`, `<Servo>`, `<CpuRack>`, `<DeviceHmiInfo>` |
+| Starts with `{` and contains `"CLs"` | `ndjson_ladder` | Modern `PouBody\|Ladder` (Sysmac v1.30–v1.60) |
+| Starts with `{` without `"CLs"` | `hmi_json` | NA-HMI pages (`PageIndex`, `Width`, `Height`, `ChildControls`, `PageElementIdentifier`, `serialData`) |
+| Starts with `[SLWD` | `slwd` | Modern `Variables\|*` tables (`_EN=Variables`) and auxiliary SLWD records (e.g., `_EN=It`) |
+
+Disambiguating `{` payloads by `"CLs"` vs. HMI keys prevents NA-HMI JSON files from being misclassified as Ladder POUs.
+
+## Ladder Logic Representations
+
+Sysmac Studio uses two generation-dependent encodings for `PouBody|Ladder` sections. Offline parsers must support both.
+
+### Classic XML Ladder (`<LadderDiagram>`, Sysmac v1.09)
+
+Legacy archives store Ladder sections as DataContract XML rooted at `<LadderDiagram>` with `<DiagramElement i:type="...">` nodes wired through `<ConnectionPoints>` and `<ConnectionPointEdge>` (`<Source>` / `<Target>`). Observed `i:type` classes:
+
+| `i:type` | Key Child Elements |
+| :--- | :--- |
+| `Rung` | `Id`, `RungNumber`, `RungSize`, `Comment`, `Elements` |
+| `LeftPowerRail`, `RightPowerRail` | `Id`, `Name`, `ConnectionPoints` |
+| `Contact` | `Id`, `Variable`, `NormallyClosed`, `PositiveTransitionSensing`, `NegativeTransitionSensing`, `ConnectionPoints` |
+| `Coil` | `Id`, `Variable`, `Negated`, `Set`, `Reset`, `PositiveTransitionSensing`, `NegativeTransitionSensing`, `ConnectionPoints` |
+| `FunctionBlockElement` | `Id`, `Name`, `Definition`, `IsUserDefinedType`, `ConnectionPoints` |
+| `FunctionElement` | `Id`, `Name`, `IsPolynomial`, `IsUserDefinedType`, `ConnectionPoints` |
+| `VariableElement` | `Id`, `Variable`, `ConnectionPoints` |
+| `Connection` | `Id`, `Name`, `ConnectionPoints` |
+
+### Modern NDJSON Ladder (Sysmac v1.30–v1.60)
+
+Modern archives store each Ladder rung as one JSON object per line (newline-delimited JSON) with explicit grid coordinates (`X`, `Y`), making layout reconstruction direct:
+
+```json
+{"CLs":[{"__type":"LD","Var":"StartBtn"},{"__type":"ST","Var":"MotorRun","X":1}],"LRI":1,"RRI":2,"VLs":[],"CMT":"Start latch"}
+```
+
+| Key / `__type` | Meaning |
+| :--- | :--- |
+| `CLs` | List of cells in the rung |
+| `VLs` | Vertical branch/wire segments |
+| `LRI`, `RRI` | Left and right power-rail indices |
+| `CMT` | Optional rung comment string |
+| `__type: "LD"` | Contact (`Var`, optional `Not: true`, `X`, `Y`) |
+| `__type: "ST"` | Coil (`Var`, optional `Not: true`, `S: true` Set, `RS: true` Reset, `X`, `Y`) |
+| `__type: "F"` / `"FB"` | Function / Function Block (`Name`, `In` / `Out` pin lists, `PL`) |
+| `__type: "PF"` / `"PRM"` | Power-flow pin (`Arg: "EN"`) / Parameter pin (`Arg`, `Var`, `Type`, `Ix`) |
+| `__type: "HL"` | Horizontal wire cell |
+
+## Structured Text and CXIL2
+
+- **Structured Text (`<StructuredTextModel>`):** Verbatim IEC 61131-3 ST source is stored inside `<StructuredTextModel><Text>...</Text></StructuredTextModel>` with standard XML entity escaping (`&#xD;`, `&amp;`, `&lt;`).
+- **CXIL2 (`*.cxil2`):** Plain-text Omron IEC/CXIL2 interface and system-variable declarations (`INTERFACE ... VAR ... END_VAR __VAR_SYSTEM ... __END_VAR`). Because `.cxil2` is not XML, it must never be routed to an XML parser.
+
+## Variables and Data Types
+
+Variable tables appear in three forms depending on controller generation and scope:
+
+1. **Classic `<data><VariableGroup>` XML:** `<Variable>` attributes include `Name`, `DataTypeName`, `Address`, `Length`, `Retained`, `InitialValue`, `Comment`, `NetworkPublication`, `IsReadOnlyNetwork`, `Edge`, `IsControllerVariable`, `IsConstant`, and `Group` (`VAR_GLOBAL`, `VAR`, etc.).
+2. **Direct `<Variables>` Root XML:** Used in auxiliary/HMI variable definitions.
+3. **Modern `[SLWD version=1.0]` Text:** Tab-delimited line format:
+
+```text
+[SLWD version=1.0]
+_EN=Variables
++GN=VAR_INPUT	GA=InputOutput	GVT=EdgeInputOutputGroup
+++D=BOOL	N=Enable	Ord=0	RO=1	G=VAR_INPUT	Com=Enable command
+++D=INT	N=Setpoint	Ord=1	G=VAR_INPUT
+```
+
+Parsers must verify `_EN=Variables` before extracting rows, as non-variable SLWD files (such as `_EN=It`) also exist. Observed `+GN=` groups include `VAR`, `VAR_GLOBAL`, `VAR_INPUT`, `VAR_OUTPUT`, `VAR_IN_OUT`, `VAR_EXTERNAL`, and `RETURN`.
+
+**Data Types (`<data><DataType>`):** Nested `<DataType>` elements expose `Name`, `BaseType`, `ArrayType`, `Length`, `InitialValue`, `EnumValue`, `Comment`, `OffsetChannel`, `OffsetBit`, and `IsControllerDefinedType`. Filtering on `IsControllerDefinedType="false"` cleanly isolates user-defined types from built-in controller definitions.
+
+## Hardware, Motion, Tasks, and 3D Scenes
+
+- **EtherCAT Drives (`<Servo>`):** Exposes `VendorId`, `ProductCode`, `Revision`, `TypeName`, `DeviceName`, `Family`, `Model`, `Firmware`, and `<Address Value="..." />` across both Accurax G5 (`R88D-KN*`) and 1S-series (`R88D-1SN-ECT`) drives.
+- **NX-Bus & Controller Racks:** Represented via `<CpuRack>`, `<CpuRackNXBusMaster>`, `<CpuRackNetworkData>`, `<TopologyInformation>`, and `<EipConnectionSetting>`.
+- **Motion Axes:** Stored under `<data>` with `NexAxisGeneralSetting`, `NexAxisCount`, `NexAxisDynamics`, `NexAxisHoming`, and `NexAxisLimits`.
+- **Task Scheduling:** Stored under `<data>` with `GeneralSettingsData`, `Programs`, `RefreshUnitIds`, and `TaskInterfaceVariables`.
+- **3D Machine Models:** Presence of `.obj`/`.mtl`/`.extobj`/`.hulobj` assets alongside `MachineModelPersister.MachinePersistRootModel` indicates an inspectable 3D scene suitable for delegation to `smc2-3d-viewer`.
+
+## NA-HMI Projects
+
+Archives containing an Omron NA-series HMI include `DeviceHmiInfo`, `LocalisationResourcesModel`, `SecuritySettingsModel`, `ScaleTransformationModel`, `OperationLogModel`, `.xaml` layouts, embedded image assets (`.png`, `.gif`, `.jpg`), `CodeEditorModel` (VB.NET code-behind for `HmiPage|VisualBasicPage`), and JSON page definitions (`HmiPage|GraphicalPage` with `PageIndex`, `Width`, `Height`, `Background`, `ChildControls`, and `PageElementIdentifier`).
+
+## Defensive Parsing Guidelines
+
+Real-world and early/generated `.smc2` archives can contain incomplete or malformed entries. Offline parsers should enforce four safeguards:
+
+1. **Per-Member Fault Isolation:** Catch `xml.etree.ElementTree.ParseError`, `json.JSONDecodeError`, and bad-ZIP member errors individually per entry, append a structured non-fatal warning to `project.warnings`, and continue loading remaining sections.
+2. **Tolerance for Empty/Missing Sections:** Treat 0-byte `.xml` members, missing `.manifest`/`.oem` files, or absent hardware/motion sections as normal empty states rather than fatal errors.
+3. **Binary & Extensionless Skipping:** Skip extensionless UUID blobs and non-text IDE state files without attempting XML or UTF-8 decoding.
+4. **Long-Path Resilience:** Surface clear `OSError` / `FileNotFoundError` diagnostics on Windows `MAX_PATH` violations when opening deeply nested archive paths.

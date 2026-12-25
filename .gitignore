@@ -7,6 +7,7 @@ release/
 *.smc2
 !/SMC2 samples/**
 /SMC2 samples/Omron [Ss]amples/
+/SMC2 samples/3rd party/
 *.pdf
 logs/
 *.log
