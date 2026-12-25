@@ -239,6 +239,21 @@ class CustomizationMixin:
             elif isinstance(w, (QPushButton, QCheckBox)):
                 w.setText(txt)
 
+        if hasattr(self, "cbo_fault_kind"):
+            for index, kind in enumerate(
+                (
+                    "overcurrent",
+                    "following_error",
+                    "positive_limit",
+                    "negative_limit",
+                    "estop",
+                )
+            ):
+                key = "fault.kind.estop" if kind == "estop" else f"fault.{kind}"
+                self.cbo_fault_kind.setItemText(index, t(key, lang=clean_lang))
+            self.btn_inject_fault.setText(t("btn.inject_fault", lang=clean_lang))
+            self.btn_clear_faults.setText(t("btn.clear_faults", lang=clean_lang))
+
         self.btn_connect.setText(
             t("btn.disconnect", lang=clean_lang) if self.worker is not None else t("btn.connect", lang=clean_lang)
         )

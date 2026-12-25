@@ -40,8 +40,9 @@ Heading levels: `##` major sections → `###` epics/branches → `####` individu
 
 ### Offline tooling & simulator polish (hardware-free track)
 
-- [ ] **T8a — Offline simulator fault injector & realism polish (PR 3):** Add a sim-mode-only Fault & Disturbance Panel for `MotionSimulator` / `MultiAxisSimulator` / `ThreeServoSequenceSimulator` (synthetic G5 drive alarms, following error, over-travel, E-stop, watchdog timeout, simulated CIP drop, load torque disturbance) so `AlarmManager`, recovery flows, `StageVisualizerDialog`, PyQtGraph traces, and `LabExercises` can be regression-tested offline.
-- [ ] **T8b — Optional local 3D telemetry bridge (PR 4, opt-in):** T8b.1 (stdlib localhost publisher) is complete on `feat/t8b-local-ws-telemetry`; T8b.2 (SoftHMI sim-mode toggle wiring) is in progress. Pair with a decoupled listener in standalone `smc2-3d-viewer` (`v0.4.0`) for live local 3D visualization without adding 3D dependencies to `SoftHMI`.
+- [x] **T8a — Offline simulator fault injector & realism polish (PR 3):** Added a sim-mode-only named fault injection API and compact fault injector UI for `MotionSimulator` / `MultiAxisSimulator` / `ThreeServoSequenceSimulator`, including synthetic overcurrent, following error, travel limits, and E-stop faults with reset/alarm-clear integration.
+  - [x] **T8a.2 — Fault injector UI:** Compact sim-mode-only named-fault selector, inject, and clear controls gated by simulator connection state.
+- [x] **T8b — Optional local 3D telemetry bridge (PR 4, opt-in):** Added the stdlib localhost telemetry publisher and SoftHMI sim-mode toggle wiring. Pair with a decoupled listener in standalone `smc2-3d-viewer` (`v0.4.0`) for live local 3D visualization without adding 3D dependencies to `SoftHMI`.
 ### Remediation follow-ups (remaining)
 
 - [ ] **T0 follow-up (non-blocking):** No periodic background `io` SDO poll feeds the `60FDh` cache, so live `sto_active` from `60FDh` only updates when a Drive I/O read is requested; revisit with the Gate C soak, and keep `HMI_Sts_EStop` as the primary live STO indicator until then.
