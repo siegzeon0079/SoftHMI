@@ -4,6 +4,8 @@ All notable changes to **SoftHMI** are documented in this file.
 
 ## [Unreleased]
 
+- **S11d — Clean-Room 3D Mechanics Metadata Backports:** Added bilingual stroke/length parsing, English-first rotate sign extraction, token-safe single-letter part matching, and `ParentChild` joint metadata support to `tools/smc2/sim3d.py` without 3D mesh parsing or write paths.
+
 ## v1.8.0 — 2026-12-24
 
 - **S11c.1 — Hardware, Task & Full Axis Inspector:** Added hardware/task/full-axis clean-room inspection and CI watchdog support for the SMC2 tooling track.
