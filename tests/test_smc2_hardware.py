@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -16,6 +17,11 @@ from tools.smc2 import (
     inspect_hardware,
 )
 from tools.smc2.cli import main as smc2_main
+from tools.smc2.hardware import (
+    RackUnitInfo,
+    hardware_summary_to_json,
+    hardware_summary_to_markdown,
+)
 from tools.smc2.models import Project
 
 _PROJ_DIR = "11111111-1111-1111-1111-111111111111"
@@ -346,6 +352,84 @@ def test_inspect_hardware_accurax_g5_controller_ip_and_rack(tmp_path: Path) -> N
     assert "ip=192.168.250.1" in report
     assert "NJ-Px3001" in report
     assert "CJ1W-TER01" in report
+
+
+def test_deterministic_topology_exports() -> None:
+    axis = SimpleNamespace(
+        name="Axis 1",
+        axis_number=1,
+        axis_type="Servo",
+        output_device="Servo 1",
+        unit="pulse",
+        max_velocity="100",
+        max_jog_velocity="50",
+        max_accel="10",
+        max_decel="10",
+        soft_limit_neg="-100",
+        soft_limit_pos="100",
+        homing_mode="Limit",
+        count_mode="Linear",
+        encoder_type="Incremental",
+    )
+    summary = HardwareSummary(
+        project_name=r"C:\private\demo.smc2",
+        controller="NJ301-1100",
+        version="1.63",
+        var_formats=[],
+        ladder_formats=[],
+        tasks=[],
+        drives=[
+            ServoDriveInfo(
+                name="Servo 1",
+                subtype="NexECAT",
+                entity_id="private-id",
+                drive_type="Servo",
+                family="Accurax G5",
+                model="R88D-KN08H-ECT",
+                firmware="1.2",
+                motor_model="R88M-K75030H-S2",
+                node_address="1",
+                param_count=42,
+            )
+        ],
+        axes=[axis],
+        rack_units=[
+            RackUnitInfo(unit_type="End Cover", model="CJ1W-TER01", rack_index=0, slot_index=2),
+            RackUnitInfo(unit_type="CPU", model="NJ301-1100", rack_index=0, slot_index=0),
+        ],
+    )
+
+    json_text = hardware_summary_to_json(summary)
+    data = json.loads(json_text)
+    assert data["schema_version"] == "1.0"
+    assert [unit["slot_index"] for unit in data["rack_units"]] == [0, 2]
+    assert data["project_name"] == "demo"
+    assert r"C:\private" not in json_text
+    assert "private-id" not in json_text
+
+    markdown = hardware_summary_to_markdown(summary)
+    assert "# Hardware & Rack Topology" in markdown
+    assert "## CPU Rack Units" in markdown
+    assert "NJ301-1100" in markdown
+    assert "R88D-KN08H-ECT" in markdown
+    assert "## Axes" in markdown
+
+
+def test_empty_topology_markdown() -> None:
+    summary = HardwareSummary(
+        project_name="empty",
+        controller="",
+        version="",
+        var_formats=[],
+        ladder_formats=[],
+        tasks=[],
+        drives=[],
+        axes=[],
+        rack_units=[],
+    )
+    markdown = hardware_summary_to_markdown(summary)
+    assert "None" in markdown
+    assert "| —" in markdown
 
 
 def test_controller_fallback_without_xml(tmp_path: Path) -> None:
