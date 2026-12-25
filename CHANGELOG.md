@@ -4,6 +4,7 @@ All notable changes to **SoftHMI** are documented in this file.
 
 ## [Unreleased]
 
+- **T8a.2 — Simulator Fault Injector UI:** Added a compact sim-mode-only fault injector strip for named faults and clearing injected faults, with bilingual labels and connection-state gating.
 - **T8a.1 — Sim-Mode Fault Injector:** Added a simulator-only named fault injection API for overcurrent, following error, travel limits, and E-Stop, with reset/alarm-clear integration and focused unit coverage.
 - **S11d — Clean-Room 3D Mechanics Metadata Backports:** Added bilingual stroke/length parsing, English-first rotate sign extraction, token-safe single-letter part matching, and `ParentChild` joint metadata support to `tools/smc2/sim3d.py` without 3D mesh parsing or write paths.
 

@@ -41,6 +41,7 @@ Heading levels: `##` major sections → `###` epics/branches → `####` individu
 ### Offline tooling & simulator polish (hardware-free track)
 
 - [ ] **T8a — Offline simulator fault injector & realism polish (PR 3):** Add a sim-mode-only Fault & Disturbance Panel for `MotionSimulator` / `MultiAxisSimulator` / `ThreeServoSequenceSimulator` (synthetic G5 drive alarms, following error, over-travel, E-stop, watchdog timeout, simulated CIP drop, load torque disturbance) so `AlarmManager`, recovery flows, `StageVisualizerDialog`, PyQtGraph traces, and `LabExercises` can be regression-tested offline.
+  - [ ] **T8a.2 — Fault injector UI:** Compact sim-mode-only named-fault selector, inject, and clear controls gated by simulator connection state.
 - [ ] **T8b — Optional local 3D telemetry bridge (PR 4, opt-in):** Add an opt-in `ws://localhost` sim-mode telemetry publisher paired with a decoupled listener in standalone `smc2-3d-viewer` (`v0.3.0`) for live local 3D visualization without adding 3D dependencies to `SoftHMI`.
 ### Remediation follow-ups (remaining)
 

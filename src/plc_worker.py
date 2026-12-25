@@ -587,6 +587,16 @@ class PlcWorker(SdoMailboxMixin, QThread):
         if self.sim_mode:
             self._put_write("__SIM_INJECT_FAULT__", (int(error_id), bool(drive_fault)))
 
+    def inject_sim_named_fault(self, fault_kind: str, axis: int = 1) -> None:
+        """Thread-safe request to inject a named fault in Simulation Mode."""
+        if self.sim_mode:
+            self._put_write("__SIM_INJECT_NAMED_FAULT__", (str(fault_kind), int(axis)))
+
+    def clear_sim_injected_faults(self, axis: int | None = None) -> None:
+        """Thread-safe request to clear injected faults in Simulation Mode."""
+        if self.sim_mode:
+            self._put_write("__SIM_CLEAR_INJECTED_FAULTS__", axis)
+
     def toggle_sim_drv_ready(self) -> None:
         """Thread-safe request to toggle simulated DrvStatus.Ready."""
         if self.sim_mode:
@@ -1027,6 +1037,13 @@ class PlcWorker(SdoMailboxMixin, QThread):
         if tag_name == "__SIM_INJECT_FAULT__":
             with self._sim_lock:
                 self._simulator.inject_fault(*payload)
+        elif tag_name == "__SIM_INJECT_NAMED_FAULT__":
+            fault_kind, axis = payload
+            with self._sim_lock:
+                self._simulator.inject_fault(fault_kind, axis=int(axis))
+        elif tag_name == "__SIM_CLEAR_INJECTED_FAULTS__":
+            with self._sim_lock:
+                self._simulator.clear_injected_faults(axis=payload)
         elif tag_name == "__SIM_INJECT_WARNING__":
             with self._sim_lock:
                 self._simulator.inject_warning(int(payload))

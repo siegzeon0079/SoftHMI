@@ -26,6 +26,8 @@ from PySide6.QtGui import QIcon, QKeySequence, QShortcut
 from PySide6.QtUiTools import QUiLoader
 from PySide6.QtWidgets import (
     QApplication,
+    QComboBox,
+    QHBoxLayout,
     QHeaderView,
     QLabel,
     QMainWindow,
@@ -212,6 +214,7 @@ class SoftHMIController(
                 )
             else:
                 raise
+        self._setup_fault_injector_strip()
 
         self._apply_stylesheet()
         self._capture_default_labels()
@@ -278,6 +281,82 @@ class SoftHMIController(
 
     def _bind_widgets(self) -> None:
         bind_controller_widgets(self)
+
+    def _setup_fault_injector_strip(self) -> None:
+        frame_header = self.window.findChild(QWidget, "frame_header")
+        if frame_header is None:
+            return
+        strip = QWidget(frame_header)
+        self.fault_injector_strip = strip
+        strip.setObjectName("fault_injector_strip")
+        strip_layout = QHBoxLayout(strip)
+        strip_layout.setContentsMargins(0, 0, 0, 0)
+        strip_layout.setSpacing(4)
+
+        self.cbo_fault_kind = QComboBox(strip)
+        self.cbo_fault_kind.setObjectName("cbo_fault_kind")
+        for kind in (
+            "overcurrent",
+            "following_error",
+            "positive_limit",
+            "negative_limit",
+            "estop",
+        ):
+            self.cbo_fault_kind.addItem("", kind)
+
+        self.btn_inject_fault = QPushButton(strip)
+        self.btn_inject_fault.setObjectName("btn_inject_fault")
+        self.btn_clear_faults = QPushButton(strip)
+        self.btn_clear_faults.setObjectName("btn_clear_faults")
+
+        strip_layout.addWidget(self.cbo_fault_kind)
+        strip_layout.addWidget(self.btn_inject_fault)
+        strip_layout.addWidget(self.btn_clear_faults)
+        frame_layout = frame_header.layout()
+        if frame_layout is not None:
+            frame_layout.addWidget(strip)
+        self.btn_inject_fault.clicked.connect(self._on_inject_fault_clicked)
+        self.btn_clear_faults.clicked.connect(self._on_clear_faults_clicked)
+        self._sync_fault_injector_ui()
+
+    @Slot()
+    def _on_inject_fault_clicked(self) -> None:
+        if not self._fault_injector_available():
+            return
+        kind = str(self.cbo_fault_kind.currentData() or "").strip()
+        if not kind:
+            return
+        assert self.worker is not None
+        self.worker.inject_sim_named_fault(kind, axis=self._active_axis_number())
+
+    @Slot()
+    def _on_clear_faults_clicked(self) -> None:
+        if not self._fault_injector_available():
+            return
+        assert self.worker is not None
+        self.worker.clear_sim_injected_faults(axis=self._active_axis_number())
+
+    def _active_axis_number(self) -> int:
+        try:
+            return max(1, int(self.cbo_active_axis.currentIndex()) + 1)
+        except (AttributeError, TypeError, ValueError):
+            return 1
+
+    def _fault_injector_available(self) -> bool:
+        if not self.chk_sim_mode.isChecked() or self._conn_state != "sim":
+            return False
+        return (
+            self.worker is not None
+            and self.worker.sim_mode
+            and self.worker.isRunning()
+        )
+
+    def _sync_fault_injector_ui(self) -> None:
+        available = self._fault_injector_available()
+        strip = getattr(self, "fault_injector_strip", None)
+        if strip is not None:
+            strip.setVisible(available)
+            strip.setEnabled(available)
 
     def _apply_icons(self) -> None:
         ico_path = resource_path("assets/softhmi.ico")
@@ -608,6 +687,7 @@ class SoftHMIController(
             else f"Live PLC ({self.line_plc_ip.text().strip()}, {backend})"
         )
         self.statusbar.showMessage(f"Mode selected: {mode_label}")
+        self._sync_fault_injector_ui()
 
     @Slot()
     def _on_connect_clicked(self) -> None:
@@ -799,6 +879,7 @@ class SoftHMIController(
         self._sync_tuning_permissions()
         self._sync_maintenance_permissions()
         self._sync_commissioning_permissions()
+        self._sync_fault_injector_ui()
         if is_online and self._tag_watch_dialog is not None and shiboken6.isValid(self._tag_watch_dialog):
             if self.worker is not None:
                 self.worker.request_symbol_list()
