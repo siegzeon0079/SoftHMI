@@ -4,8 +4,14 @@ All notable changes to **SoftHMI** are documented in this file.
 
 ## [Unreleased]
 
-- **S11c.3.2 — Deterministic Topology Export (`SMC2 Utility`)**: Added deterministic JSON and Markdown hardware topology exports.
+## v1.8.0 — 2026-12-24
+
+- **S11c.1 — Hardware, Task & Full Axis Inspector:** Added hardware/task/full-axis clean-room inspection and CI watchdog support for the SMC2 tooling track.
+- **S11c.2 — Accurax G5 & Rack Unit Parsing:** Added Accurax G5 NexECAT servo XML, controller XML, CPU rack unit, and rack topology parsing into `HardwareSummary`.
 - **S11c.3.1 — Hardware & Rack Topology (`SMC2 Utility`)**: Added a read-only Hardware & Rack Topology tab with controller identity, sorted CPU rack units, and EtherCAT/servo drive tables.
+- **S11c.3.2 — Deterministic Topology Export (`SMC2 Utility`)**: Added deterministic JSON and Markdown hardware topology exports.
+- **DOC2 — README Documentation Sync:** Synced the bilingual and per-tool documentation for SMC2 and USB tooling.
+- **DOC3 — Clean-Room Screenshot Documentation:** Added and referenced clean-room SMC2 Utility and USB Bench screenshots, including the Hardware & Rack Topology capture.
 
 ### Offline `.smc2` Tooling Enhancements (`S1a`–`S11b`)
 - **`SMC2 Utility` Tag Contract Audit, Semantic Diff & `skip_cad_payloads` (`S11b`)** ([smc2_utility_window.py](src/smc2_utility_window.py), [models.py](tools/smc2/models.py), [i18n.py](src/i18n.py), [test_smc2_utility.py](tests/test_smc2_utility.py)): Added `Project(..., skip_cad_payloads=True)` read-only mode (skips decompressing `.obj`/`.mtl`/`.extobj`/`.hulobj` payloads while preserving `ZipInfo` metadata), Tab 4 (**Tag Contract** using `check_contract` + `format_contract_report` with profile selector, `config.json` override, and status filter), and Tab 5 (**Semantic Diff** using `semantic_diff` + `format_semantic_diff` with `skip_cad_payloads=True`).

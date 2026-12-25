@@ -110,6 +110,8 @@ Edite el diseño visualmente en Qt Designer:
 
 Para inspección offline de `.smc2`, exportación SVG de diagramas Ladder, auditoría de contrato de tags y diff semántico, use la GUI independiente `SMC2 Utility` (`python smc2_utility_main.py`) o la CLI `tools/smc2_tool.py` — consulte [tools/smc2/README.md](tools/smc2/README.md) y [docs/SMC2_TOOL.md](docs/SMC2_TOOL.md) (además de [la guía ST](docs/SMC2_ST_AGENT_GUIDE.md) y [la especificación LD](docs/SMC2_LADDER_SPEC.md)). Para diagnóstico USB Directo / `NSX_CUSB` (`usb_bench_main.py` / `tools/usb_direct_tool.py`), consulte [docs/USB_BENCH.md](docs/USB_BENCH.md); para el índice completo de CLIs (`plc_tag_checker.py`, `fins_diag_tool.py`), consulte [tools/README.md](tools/README.md). Conserve siempre los archivos `.smc2` originales y valide los resultados en Sysmac Studio (`F7`).
 
+SoftHMI v1.8.0 agrega el inspector de solo lectura **Hardware y Topología de Rack**, con identidad del controlador, unidades del rack CPU, servos EtherCAT y ejes, además de exportaciones deterministas JSON y Markdown desde `SMC2 Utility`.
+
 ## 4. Pruebas y Recompilación de `SoftHMI.exe`
 ```powershell
 # Linter y suite completa pytest (watchdogs de 30s por prueba / 180s total en tests/conftest.py + --durations=5)
