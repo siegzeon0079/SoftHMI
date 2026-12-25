@@ -218,7 +218,6 @@ class SoftHMIController(
                 )
             else:
                 raise
-        self._setup_3d_telemetry_checkbox()
         self._setup_fault_injector_strip()
         self._setup_3d_telemetry_checkbox()
 
