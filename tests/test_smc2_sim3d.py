@@ -9,7 +9,90 @@ from pathlib import Path
 from tools import smc2_tool
 from tools.smc2.cli import main
 from tools.smc2.models import Project
-from tools.smc2.sim3d import format_sim3d_report, inspect_sim3d
+from tools.smc2.sim3d import (
+    format_sim3d_report,
+    get_rotate_sign,
+    inspect_sim3d,
+    matches_part_name,
+    parse_stroke_property,
+)
+
+
+def test_bilingual_mechanics_property_helpers() -> None:
+    assert parse_stroke_property({"Stroke": "200 mm"}) == 200
+    assert parse_stroke_property({"開閉ストローク幅": "125.5 mm"}) == 125.5
+    assert parse_stroke_property({"時間": "300"}) is None
+    assert parse_stroke_property({"Stroke Time": "300"}) is None
+    assert parse_stroke_property({"Cylinder Length": "-20"}) is None
+
+    assert get_rotate_sign({"Rotate Direction": "Cw", "回転方向": "ccw"}) == -1
+    assert get_rotate_sign({"Rotate Direction": "Ccw", "回転方向": "cw"}) == 1
+    assert get_rotate_sign({"回転方向": "Cw"}) == -1
+    assert matches_part_name("finger1", "r") is False
+    assert matches_part_name("arm_r", "r") is True
+    assert matches_part_name("r", "r") is True
+
+
+def test_parent_child_and_bilingual_stroke_report() -> None:
+    summary = {
+        "has_sim3d": True,
+        "project": "synthetic",
+        "cad_entry_count": 0,
+        "cad_uncompressed_bytes": 0,
+        "models": [
+            {
+                "name": "Cylinder",
+                "entity_type": "PhrEquipmentObject",
+                "mecha_type": "AirCylinder",
+                "stroke_mm": 200,
+                "joints": [
+                    {"joint_type": "ParentChild", "target1": "CylinderBody", "target2": "CylinderRod"}
+                ],
+            },
+            {
+                "name": "Tool",
+                "entity_type": "PhrEquipmentObject",
+                "mecha_type": "RobotTool",
+                "stroke_mm": 75,
+            },
+        ],
+    }
+    report = format_sim3d_report(summary)
+    assert "ParentChild: CylinderBody <-> CylinderRod" in report
+    assert "Stroke: 200 mm" in report
+    assert "Stroke: 75 mm" in report
+
+
+def test_custom_mechanics_parent_child_joint(tmp_path: Path) -> None:
+    oem = (
+        b'<?xml version="1.0" encoding="utf-8"?>'
+        b"<Project><Entity type=\"CustomMechanics\" name=\"Synthetic\" id=\"cm-1\" /></Project>"
+    )
+    cm = (
+        b"<?xml version=\"1.0\" encoding=\"utf-8\"?>"
+        b"<Envelope><CustomMechanics>"
+        b"<MechanicsJointItem0>"
+        b"<Target1_SelectedParts>ParentArm</Target1_SelectedParts>"
+        b"<Target2_SelectedParts>ChildTool</Target2_SelectedParts>"
+        b"<JointSettingModel><JointType>ParentChild</JointType></JointSettingModel>"
+        b"</MechanicsJointItem0>"
+        b"</CustomMechanics></Envelope>"
+    )
+    archive = _write_synthetic_smc2(
+        tmp_path / "parent-child.smc2",
+        {"project.oem": oem, "model/cm-1.xml": cm},
+    )
+    summary = inspect_sim3d(Project(archive, skip_cad_payloads=True))
+    assert summary["has_sim3d"] is True
+    joints = summary["models"][0]["joints"]
+    assert joints == [
+        {
+            "joint_type": "ParentChild",
+            "target1": "ParentArm",
+            "target2": "ChildTool",
+        }
+    ]
+    assert "ParentChild: ParentArm <-> ChildTool" in format_sim3d_report(summary)
 
 
 def _write_synthetic_smc2(path: Path, entries: dict[str, bytes]) -> Path:

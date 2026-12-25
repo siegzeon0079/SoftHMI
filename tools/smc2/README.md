@@ -39,6 +39,16 @@ For interactive 3D mesh & kinematics visualization, use the decoupled **[smc2-3d
 
 ---
 
+## Companion Clean-Room Projects
+
+- **[smc2-3d-viewer](https://github.com/siegzeon0079/smc2-3d-viewer)** — decoupled browser 3D viewer for `.smc2`/CAD visualization and mechanics metadata.
+- **[open-zap](https://github.com/siegzeon0079/open-zap)** — TIA Portal to Sysmac ST/CSV conversion tooling.
+- **[open-awl](https://github.com/siegzeon0079/open-awl)** — STEP 7 V5.x to Sysmac ST/CSV conversion tooling.
+
+These companion projects are optional and external to SoftHMI; SoftHMI's SMC2 tooling remains 3D-mesh-free and read-only.
+
+---
+
 ## 2. `tools/smc2_tool.py` CLI
 
 `tools/smc2_tool.py` delegates to the modular `tools/smc2/` package and `tools/smc2_svg.py` (pure-stdlib XML/NDJSON Ladder SVG renderer, QtSvg 1.1 compatible). Archive-editing commands require `-o <output.smc2>` and never overwrite the source archive.

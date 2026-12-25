@@ -20,6 +20,66 @@ _POSE_KEYS = ("X", "Y", "Z", "Yaw", "Pitch", "Roll")
 _VEC_KEYS = ("X", "Y", "Z")
 
 
+def parse_stroke_property(properties: dict[str, Any]) -> float | None:
+    """Return a positive stroke/length value from bilingual mechanic properties."""
+    for raw_key, raw_value in properties.items():
+        key = str(raw_key).strip().lower()
+        compact_key = re.sub(r"\s+", "", key)
+        if "time" in key or "時間" in key:
+            continue
+        matches = (
+            key in {"stroke", "travel", "cylinder length"}
+            or "stroke" in key
+            or "travel" in key
+            or "cylinder length" in key
+            or "開閉ストローク幅" in compact_key
+            or "ストローク長" in compact_key
+            or "シリンダ長" in compact_key
+        )
+        if not matches:
+            continue
+        match = re.search(r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)", str(raw_value).replace(",", ""))
+        if match:
+            value = float(match.group(0))
+            if value > 0:
+                return value
+    return None
+
+
+def get_rotate_sign(properties: dict[str, Any]) -> int:
+    """Return the model's configured rotation sign (English keys take precedence)."""
+    english_value: str | None = None
+    japanese_value: str | None = None
+    english_present = False
+    for raw_key, raw_value in properties.items():
+        key = str(raw_key).strip().lower()
+        if key == "rotate direction":
+            english_present = True
+            english_value = str(raw_value)
+        elif str(raw_key).strip() == "回転方向" and japanese_value is None:
+            japanese_value = str(raw_value)
+    value = english_value if english_present else japanese_value
+    if value is None:
+        return 1
+    normalized = re.sub(r"\s+", "", value).lower()
+    if normalized in {"ccw", "counterclockwise"}:
+        return 1
+    if normalized in {"cw", "clockwise"}:
+        return -1
+    return 1
+
+
+def matches_part_name(part_key: str, candidate: str) -> bool:
+    """Match part names safely, requiring delimited single-letter axis hints."""
+    part = part_key.strip().lower()
+    hint = candidate.strip().lower()
+    if not hint:
+        return False
+    if len(hint) == 1:
+        return re.search(rf"(?:^|[_\s-]){re.escape(hint)}(?:$|[_\s-])", part) is not None
+    return hint in part
+
+
 def _parse_xml_bytes(raw: bytes) -> ET.Element | None:
     """Decode UTF-8 (with optional BOM) and parse XML safely; return ``None`` on error."""
     try:
@@ -184,8 +244,27 @@ def _parse_model_data(raw: bytes) -> dict[str, Any] | None:
             val = _find_text(prop_el, "Value")
             if desc and val:
                 properties[desc] = val
+    joints: list[dict[str, Any]] = []
+    for elem in mech.iter():
+        tag = _local_tag(elem)
+        if not (tag.startswith("Joint") or tag.startswith("MechanicsJointItem")):
+            continue
+        target1 = _find_text(elem, "Target1_SelectedParts") or _find_text(elem, "Parent")
+        target2 = _find_text(elem, "Target2_SelectedParts") or _find_text(elem, "Child")
+        joint_setting = _find_child(elem, "JointSettingModel")
+        setting = joint_setting if joint_setting is not None else elem
+        joint_type = _find_text(setting, "JointType") or _find_text(elem, "JointType")
+        if not (joint_type or target1 or target2):
+            continue
+        joints.append(
+            {
+                "joint_type": joint_type,
+                "target1": target1,
+                "target2": target2,
+            }
+        )
 
-    return {
+    result: dict[str, Any] = {
         "mecha_type": _find_text(mech, "MechaType"),
         "file_version": _find_text(mech, "FileVersion"),
         "local_position": _parse_pose_element(_find_child(dep, "LocalPosition")),
@@ -197,6 +276,14 @@ def _parse_model_data(raw: bytes) -> dict[str, Any] | None:
         "rotate_axes": rotate_axes,
         "properties": properties,
     }
+    stroke_mm = parse_stroke_property(properties)
+    if stroke_mm is not None:
+        result["stroke_mm"] = stroke_mm
+    if any(str(key).strip().lower() in {"rotate direction", "回転方向"} for key in properties):
+        result["rotate_sign"] = get_rotate_sign(properties)
+    if joints:
+        result["joints"] = joints
+    return result
 
 
 def _find_model_xml_bytes(
@@ -314,6 +401,14 @@ def _parse_custom_mechanics(raw: bytes) -> dict[str, Any] | None:
     properties: dict[str, str] = {}
     seen_vars: set[str] = set()
 
+    for elem in cm_root.iter():
+        if _local_tag(elem) != "Property":
+            continue
+        desc = _find_text(elem, "Description") or elem.attrib.get("Description", "")
+        val = _find_text(elem, "Value") or elem.attrib.get("Value", "")
+        if desc and val:
+            properties[desc.strip()] = val.strip()
+
     joint_count_txt = _find_text(cm_root, "MechanicsJointItemCount")
     if joint_count_txt:
         try:
@@ -371,8 +466,16 @@ def _parse_custom_mechanics(raw: bytes) -> dict[str, Any] | None:
             joint_item = _resolve(child)
             if joint_item is None:
                 continue
-            target1 = _strip_cad_ext(_resolve_text(joint_item, "Target1_SelectedParts"))
-            target2 = _strip_cad_ext(_resolve_text(joint_item, "Target2_SelectedParts"))
+            target1 = _strip_cad_ext(
+                _resolve_text(joint_item, "Target1_SelectedParts")
+                or _resolve_text(joint_item, "Parent")
+                or _resolve_text(joint_item, "ParentPart")
+            )
+            target2 = _strip_cad_ext(
+                _resolve_text(joint_item, "Target2_SelectedParts")
+                or _resolve_text(joint_item, "Child")
+                or _resolve_text(joint_item, "ChildPart")
+            )
             joint_setting = _resolve(_find_child(joint_item, "JointSettingModel"))
             if joint_setting is None:
                 joint_setting = joint_item
@@ -435,6 +538,11 @@ def _parse_custom_mechanics(raw: bytes) -> dict[str, Any] | None:
         "rotate_axes": rotate_axes,
         "properties": properties,
     }
+    stroke_mm = parse_stroke_property(properties)
+    if stroke_mm is not None:
+        result["stroke_mm"] = stroke_mm
+    if any(str(key).strip().lower() in {"rotate direction", "回転方向"} for key in properties):
+        result["rotate_sign"] = get_rotate_sign(properties)
     if joints:
         result["joints"] = joints
     if cad_parts:
@@ -608,6 +716,10 @@ def format_sim3d_report(summary: dict[str, Any]) -> str:
         lines.append(header)
         if m.get("comment"):
             lines.append(f"      Comment: {m['comment']}")
+        if m.get("stroke_mm") is not None:
+            lines.append(f"      Stroke: {m['stroke_mm']:g} mm")
+        if m.get("rotate_sign") is not None:
+            lines.append(f"      Rotate sign: {m['rotate_sign']:+d}")
         cad_parts = m.get("cad_parts") or []
         if cad_parts:
             lines.append(f"      CAD parts ({len(cad_parts)}): {', '.join(cad_parts)}")
