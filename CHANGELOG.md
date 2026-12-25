@@ -4,6 +4,7 @@ All notable changes to **SoftHMI** are documented in this file.
 
 ## [Unreleased]
 
+- **S11c.3.2 — Deterministic Topology Export (`SMC2 Utility`)**: Added deterministic JSON and Markdown hardware topology exports.
 - **S11c.3.1 — Hardware & Rack Topology (`SMC2 Utility`)**: Added a read-only Hardware & Rack Topology tab with controller identity, sorted CPU rack units, and EtherCAT/servo drive tables.
 
 ### Offline `.smc2` Tooling Enhancements (`S1a`–`S11b`)

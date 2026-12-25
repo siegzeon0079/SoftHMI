@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import os
+import json
 import subprocess
 import sys
 import zipfile
 from pathlib import Path
 
 import pytest
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 
 import smc2_utility_main
 import smc2_utility_window as smc2_utility_module
@@ -296,6 +297,52 @@ def test_hardware_topology_empty(
         assert win.topology_drives_table.rowCount() == 0
         assert "Rack Units: 0" in win.topology_controller_label.text()
         assert "Drives: 0" in win.topology_controller_label.text()
+    finally:
+        win.close()
+
+
+def test_hardware_topology_export_buttons(
+    qapp: QApplication,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    empty_window = Smc2UtilityWindow()
+    try:
+        assert empty_window.btn_topology_export_json.isEnabled() is False
+        assert empty_window.btn_topology_export_markdown.isEnabled() is False
+    finally:
+        empty_window.close()
+
+    archive = _build_full_synthetic_smc2(tmp_path / "topology-export.smc2")
+    hardware = HardwareSummary(
+        project_name="topology-export",
+        controller="NJ301-1100",
+        version="1.63",
+        var_formats=[],
+        ladder_formats=[],
+        tasks=[],
+        drives=[],
+        axes=[],
+        rack_units=[],
+    )
+    monkeypatch.setattr(smc2_utility_module, "inspect_hardware", lambda _project: hardware)
+    win = Smc2UtilityWindow(initial_path=archive)
+    try:
+        assert win.btn_topology_export_json.isEnabled()
+        assert win.btn_topology_export_markdown.isEnabled()
+
+        json_path = tmp_path / "topology.json"
+        md_path = tmp_path / "topology.md"
+        save_paths = iter((str(json_path), str(md_path)))
+        monkeypatch.setattr(
+            QFileDialog,
+            "getSaveFileName",
+            lambda *_args, **_kwargs: (next(save_paths), ""),
+        )
+        win._export_topology_json()
+        win._export_topology_markdown()
+        assert json.loads(json_path.read_text(encoding="utf-8"))["schema_version"] == "1.0"
+        assert "# Hardware & Rack Topology" in md_path.read_text(encoding="utf-8")
     finally:
         win.close()
 

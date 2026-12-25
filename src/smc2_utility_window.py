@@ -44,7 +44,12 @@ from PySide6.QtWidgets import (
 
 from tools.smc2.contract import _load_tag_profiles, check_contract, format_contract_report
 from tools.smc2.diff import format_semantic_diff, semantic_diff
-from tools.smc2.hardware import HardwareSummary, inspect_hardware
+from tools.smc2.hardware import (
+    HardwareSummary,
+    hardware_summary_to_json,
+    hardware_summary_to_markdown,
+    inspect_hardware,
+)
 from tools.smc2.models import AxisInfo, PouInfo, Project, Smc2Error, Var
 from tools.smc2.pous import op_export_code, op_export_ld_svg, op_export_st
 from tools.smc2.sim3d import inspect_sim3d
@@ -457,6 +462,18 @@ class Smc2UtilityWindow(QMainWindow):
         self.topology_controller_label.setWordWrap(True)
         layout.addWidget(self.topology_controller_label)
 
+        export_row = QHBoxLayout()
+        export_row.addStretch(1)
+        self.btn_topology_export_json = QPushButton(tab)
+        self.btn_topology_export_json.setEnabled(False)
+        self.btn_topology_export_json.clicked.connect(self._export_topology_json)
+        export_row.addWidget(self.btn_topology_export_json)
+        self.btn_topology_export_markdown = QPushButton(tab)
+        self.btn_topology_export_markdown.setEnabled(False)
+        self.btn_topology_export_markdown.clicked.connect(self._export_topology_markdown)
+        export_row.addWidget(self.btn_topology_export_markdown)
+        layout.addLayout(export_row)
+
         rack_box = QWidget(tab)
         rack_layout = QVBoxLayout(rack_box)
         rack_layout.setContentsMargins(0, 0, 0, 0)
@@ -785,6 +802,8 @@ class Smc2UtilityWindow(QMainWindow):
 
         self.topology_rack_label.setText(t("smc2_util.topology_rack_units", active))
         self.topology_drives_label.setText(t("smc2_util.topology_drives", active))
+        self.btn_topology_export_json.setText(t("smc2_util.topology_export_json", active))
+        self.btn_topology_export_markdown.setText(t("smc2_util.topology_export_markdown", active))
         self.topology_rack_table.setHorizontalHeaderLabels(
             [
                 t("smc2_util.topology_col_rack", active),
@@ -1045,6 +1064,8 @@ class Smc2UtilityWindow(QMainWindow):
         hardware = self._hardware
         rack_units = hardware.rack_units if hardware is not None else []
         drives = hardware.drives if hardware is not None else []
+        self.btn_topology_export_json.setEnabled(hardware is not None)
+        self.btn_topology_export_markdown.setEnabled(hardware is not None)
 
         controller = (hardware.controller if hardware is not None else "") or str(
             self._metadata.get("controller") or ""
@@ -1331,6 +1352,40 @@ class Smc2UtilityWindow(QMainWindow):
             return
         Path(path).write_text(self._current_svg_text, encoding="utf-8")
         self.status_file_label.setText(t("smc2_util.status_saved_svg", path=Path(path).name))
+
+    def _export_topology_json(self) -> None:
+        if self._hardware is None:
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            t("smc2_util.topology_export_json"),
+            "hardware-topology.json",
+            "JSON Files (*.json);;All Files (*)",
+        )
+        if not path:
+            return
+        try:
+            Path(path).write_text(hardware_summary_to_json(self._hardware), encoding="utf-8")
+            self.status_file_label.setText(t("smc2_util.topology_exported", path=Path(path).name))
+        except Exception as exc:  # noqa: BLE001 - surface cleanly in GUI
+            self.status_file_label.setText(t("smc2_util.topology_export_error", error=str(exc)))
+
+    def _export_topology_markdown(self) -> None:
+        if self._hardware is None:
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            t("smc2_util.topology_export_markdown"),
+            "hardware-topology.md",
+            "Markdown Files (*.md);;All Files (*)",
+        )
+        if not path:
+            return
+        try:
+            Path(path).write_text(hardware_summary_to_markdown(self._hardware), encoding="utf-8")
+            self.status_file_label.setText(t("smc2_util.topology_exported", path=Path(path).name))
+        except Exception as exc:  # noqa: BLE001 - surface cleanly in GUI
+            self.status_file_label.setText(t("smc2_util.topology_export_error", error=str(exc)))
 
     # ------------------------------------------------------------------
     # Export code bundle
