@@ -4,6 +4,7 @@ All notable changes to **SoftHMI** are documented in this file.
 
 ## [Unreleased]
 
+- **T8b.2 — SoftHMI Sim-Mode 3D Telemetry Toggle:** Wired the opt-in localhost WebSocket telemetry publisher into Simulation Mode and tightened the WebSocket handshake/client-registration ordering.
 - **T8b.1 — Localhost WebSocket Telemetry Publisher:** Added a zero-dependency, opt-in Python stdlib RFC 6455 telemetry bridge for localhost WebSocket publishing.
 - **S11d — Clean-Room 3D Mechanics Metadata Backports:** Added bilingual stroke/length parsing, English-first rotate sign extraction, token-safe single-letter part matching, and `ParentChild` joint metadata support to `tools/smc2/sim3d.py` without 3D mesh parsing or write paths.
 

@@ -210,8 +210,6 @@ class LocalTelemetryServer:
                 return
 
             accept = compute_ws_accept(key)
-            with self._clients_lock:
-                self._clients.add(client)
             response = (
                 "HTTP/1.1 101 Switching Protocols\r\n"
                 "Upgrade: websocket\r\n"
@@ -219,6 +217,8 @@ class LocalTelemetryServer:
                 f"Sec-WebSocket-Accept: {accept}\r\n\r\n"
             ).encode("ascii")
             client.sendall(response)
+            with self._clients_lock:
+                self._clients.add(client)
 
             while not self._stopping.is_set():
                 try:

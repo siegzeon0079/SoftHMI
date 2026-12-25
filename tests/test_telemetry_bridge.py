@@ -1,9 +1,11 @@
 import json
 import socket
 import struct
+import time
 
 import pytest
 
+from main import SoftHMIController
 from telemetry_bridge import (
     LocalTelemetryServer,
     build_telemetry_frame,
@@ -84,6 +86,9 @@ def test_loopback_server_end_to_end():
 
         assert b"101 Switching Protocols" in response
         assert f"Sec-WebSocket-Accept: {compute_ws_accept(key)}".encode("ascii") in response
+        deadline = time.monotonic() + 1
+        while server.client_count == 0 and time.monotonic() < deadline:
+            time.sleep(0.01)
         assert server.client_count == 1
 
         assert server.broadcast({"Axis1": 42.5, "Axis2": -10.0}, time_ms=1250) == 1
@@ -93,4 +98,58 @@ def test_loopback_server_end_to_end():
         client.close()
         server.stop()
 
+    assert server.client_count == 0
+
+
+def test_extract_telemetry_values():
+    snap = type("Snapshot", (), {"actual_pos": 11.25})()
+    assert SoftHMIController.extract_telemetry_values(snap) == {"Axis1": 11.25}
+    assert SoftHMIController.extract_telemetry_values(
+        snap,
+        {"Axis1": 12.5, "Axis2": -3.0, "Axis3": 7.0},
+    ) == {"Axis1": 12.5, "Axis2": -3.0, "Axis3": 7.0}
+
+
+def test_handshake_completes_before_client_registration():
+    server = LocalTelemetryServer(port=0)
+    request = (
+        b"GET / HTTP/1.1\r\n"
+        b"Host: 127.0.0.1\r\n"
+        b"Upgrade: websocket\r\n"
+        b"Connection: Upgrade\r\n"
+        b"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+        b"Sec-WebSocket-Version: 13\r\n\r\n"
+    )
+
+    class FakeSocket:
+        def __init__(self):
+            self.request = request
+            self.sent = bytearray()
+            self.registration_was_empty_during_send = None
+
+        def settimeout(self, _timeout):
+            pass
+
+        def recv(self, _size):
+            if self.request:
+                chunk = self.request
+                self.request = b""
+                return chunk
+            return b""
+
+        def sendall(self, data):
+            self.registration_was_empty_during_send = server.client_count == 0
+            self.sent.extend(data)
+
+        def shutdown(self, _mode):
+            pass
+
+        def close(self):
+            pass
+
+    client = FakeSocket()
+    server._handle_client(client)
+
+    assert client.registration_was_empty_during_send is True
+    assert b"101 Switching Protocols" in client.sent
     assert server.client_count == 0
