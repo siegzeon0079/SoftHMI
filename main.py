@@ -26,6 +26,7 @@ from PySide6.QtGui import QIcon, QKeySequence, QShortcut
 from PySide6.QtUiTools import QUiLoader
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QHeaderView,
     QLabel,
     QMainWindow,
@@ -52,6 +53,7 @@ from sequence_runner import (
     SequenceRunner,
     SequenceStep,
 )
+from telemetry_bridge import LocalTelemetryServer
 from ui_admin import AdminMixin
 from ui_axis import AxisControlMixin
 from ui_constants import MAX_ALARM_ROWS, TREND_HISTORY_POINTS
@@ -167,6 +169,8 @@ class SoftHMIController(
         self._csv_writer: Any = None
         self._csv_path: Path | None = None
         self._csv_rows = 0
+        self._telemetry_server: LocalTelemetryServer | None = None
+        self.chk_3d_telemetry: QCheckBox
 
         self._time_buf: deque[float] = deque(maxlen=TREND_HISTORY_POINTS)
         self._vel_buf: deque[float] = deque(maxlen=TREND_HISTORY_POINTS)
@@ -212,6 +216,7 @@ class SoftHMIController(
                 )
             else:
                 raise
+        self._setup_3d_telemetry_checkbox()
 
         self._apply_stylesheet()
         self._capture_default_labels()
@@ -243,6 +248,28 @@ class SoftHMIController(
             self._append_alarm("WARN", "UI", ui_fallback_warning)
         self._append_alarm("INFO", "HMI", "SoftHMI initialized. Press ESC anytime for instant MC_Stop.")
         self.statusbar.showMessage("Ready. Enable Simulation Mode or enter NJ301 IP and click Connect.")
+
+    def _setup_3d_telemetry_checkbox(self) -> None:
+        checkbox = QCheckBox(t("chk.3d_telemetry"), self.chk_sim_mode.parentWidget())
+        checkbox.setObjectName("chk_3d_telemetry")
+        checkbox.setChecked(False)
+        layout = self.chk_sim_mode.parentWidget().layout()
+        if layout is not None:
+            layout.addWidget(checkbox)
+        self.chk_3d_telemetry = checkbox
+
+    @staticmethod
+    def extract_telemetry_values(
+        snap: TelemetrySnapshot,
+        multi_axis_positions: dict[str, float] | None = None,
+    ) -> dict[str, float]:
+        actual_position = getattr(snap, "actual_position", getattr(snap, "actual_pos", 0.0))
+        values = {"Axis1": float(actual_position)}
+        if multi_axis_positions:
+            for channel in ("Axis1", "Axis2", "Axis3"):
+                if channel in multi_axis_positions:
+                    values[channel] = float(multi_axis_positions[channel])
+        return values
 
     def _load_ui(self, ui_path: Path | None = None) -> QMainWindow:
         resolved_path = ui_path or resource_path("main_window.ui")
@@ -495,6 +522,7 @@ class SoftHMIController(
         self.btn_stop_all_axes.clicked.connect(self._on_stop_all_axes_clicked)
         self.btn_manage_axes.clicked.connect(self._on_manage_axes_clicked)
         self.chk_sim_mode.toggled.connect(self._on_sim_mode_toggled)
+        self.chk_3d_telemetry.toggled.connect(self._on_3d_telemetry_toggled)
         self.cbo_conn_mode.currentIndexChanged.connect(self._on_conn_mode_changed)
         self.btn_connect.clicked.connect(self._on_connect_clicked)
 
@@ -591,12 +619,17 @@ class SoftHMIController(
 
     @Slot(bool)
     def _on_sim_mode_toggled(self, checked: bool) -> None:
+        if not checked:
+            self._stop_3d_telemetry_server()
         if self.worker is not None:
             self._disconnect()
         self._sync_conn_mode_combo()
         self._sync_sim_mode_ui(checked)
 
     def _sync_sim_mode_ui(self, sim_enabled: bool) -> None:
+        if not sim_enabled:
+            self._stop_3d_telemetry_server()
+        self.chk_3d_telemetry.setEnabled(sim_enabled)
         perms = get_permissions(self._active_role)
         self.line_plc_ip.setEnabled(
             perms.can_edit_connection and self.worker is None and (not sim_enabled)
@@ -608,6 +641,39 @@ class SoftHMIController(
             else f"Live PLC ({self.line_plc_ip.text().strip()}, {backend})"
         )
         self.statusbar.showMessage(f"Mode selected: {mode_label}")
+
+    @Slot(bool)
+    def _on_3d_telemetry_toggled(self, checked: bool) -> None:
+        if checked and not self.chk_sim_mode.isChecked():
+            self.chk_3d_telemetry.blockSignals(True)
+            self.chk_3d_telemetry.setChecked(False)
+            self.chk_3d_telemetry.blockSignals(False)
+            return
+        if checked:
+            server = LocalTelemetryServer(host="127.0.0.1", port=8765)
+            try:
+                server.start()
+            except OSError as exc:
+                self.chk_3d_telemetry.blockSignals(True)
+                self.chk_3d_telemetry.setChecked(False)
+                self.chk_3d_telemetry.blockSignals(False)
+                message = f"3D telemetry could not start (port 8765 may be in use): {exc}"
+                logging.getLogger("softhmi.ui").warning(message)
+                self.statusbar.showMessage(message)
+                return
+            self._telemetry_server = server
+            self.statusbar.showMessage(f"3D telemetry publishing on {server.url}")
+        else:
+            self._stop_3d_telemetry_server()
+
+    def _stop_3d_telemetry_server(self) -> None:
+        if self._telemetry_server is not None:
+            self._telemetry_server.stop()
+            self._telemetry_server = None
+        if hasattr(self, "chk_3d_telemetry") and self.chk_3d_telemetry.isChecked():
+            self.chk_3d_telemetry.blockSignals(True)
+            self.chk_3d_telemetry.setChecked(False)
+            self.chk_3d_telemetry.blockSignals(False)
 
     @Slot()
     def _on_connect_clicked(self) -> None:
@@ -684,6 +750,8 @@ class SoftHMIController(
     def _disconnect(self) -> None:
         self._abort_sequence("Disconnected")
         self._stop_csv_recording()
+        self._stop_3d_telemetry_server()
+        self.chk_3d_telemetry.setEnabled(self.chk_sim_mode.isChecked())
         if self.worker is not None:
             worker = self.worker
             self.worker = None
@@ -886,6 +954,16 @@ class SoftHMIController(
         if self._seq_runner.is_running:
             self._tick_sequence_runner(snap)
 
+        if self._telemetry_server is not None and self._telemetry_server.client_count > 0:
+            multi_axis_positions: dict[str, float] = {}
+            for index, status in enumerate((snap.all_axes_status or {}).values(), start=1):
+                if index > 3:
+                    break
+                if "pos" in status:
+                    multi_axis_positions[f"Axis{index}"] = float(status["pos"])
+            values = self.extract_telemetry_values(snap, multi_axis_positions)
+            self._telemetry_server.broadcast(values)
+
         self._record_telemetry_csv_row(snap, t_rel, disp_pos, disp_vel, pos_dec, vel_dec)
 
         self.statusbar.showMessage(
@@ -1055,6 +1133,7 @@ class SoftHMIController(
         if self._shutting_down:
             return
         self._shutting_down = True
+        self._stop_3d_telemetry_server()
         self._close_modeless_dialogs()
         if shiboken6.isValid(self.window):
             self.window.removeEventFilter(self)
