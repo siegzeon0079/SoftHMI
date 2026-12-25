@@ -108,6 +108,7 @@ class MotionSimulator:
         self._home_aborted = False
         self._stopping = False
         self._prev_vel = 0.0
+        self._active_injected_faults: set[str] = set()
         self._wd_last_hb: Any = 0
         self._wd_age = 0.0
         self._wd_armed = False
@@ -338,6 +339,7 @@ class MotionSimulator:
             self.tags[self.t["sts_drive_fault"]] = False
             self.tags[self.t["sts_error_id"]] = 0
             self._active_warning = 0
+            self._clear_resettable_injected_faults()
             return (True, val, "Drive errors and warnings reset")
         if (idx, sub) == (0x6060, 0):
             if servo_on:
@@ -376,8 +378,45 @@ class MotionSimulator:
         self._active_warning = code
         self._push_diag_history(code)
 
-    def inject_fault(self, error_id: int, drive_fault: bool = False) -> None:
-        """Inject a simulated axis or G5 drive fault for offline training."""
+    @property
+    def active_injected_faults(self) -> frozenset[str]:
+        return frozenset(self._active_injected_faults)
+
+    def inject_fault(self, error_id: int | str, drive_fault: bool = False, axis: int = 1) -> None:
+        """Inject a numeric G5 fault or a named offline training fault."""
+        if axis != 1:
+            raise ValueError("single-axis simulator only supports axis 1")
+        if isinstance(error_id, str):
+            fault_kind = error_id
+            supported = {"overcurrent", "following_error", "positive_limit", "negative_limit", "estop"}
+            if fault_kind not in supported:
+                raise ValueError(f"unknown fault kind: {fault_kind}")
+            if fault_kind == "estop":
+                self.set_estop(True)
+            elif fault_kind == "overcurrent":
+                self._halt_motion()
+                self.tags[self.t["sts_axis_error"]] = True
+                self.tags[self.t["sts_drive_fault"]] = True
+                self.tags[self.t["sts_error_id"]] = 0x2310
+            elif fault_kind == "following_error":
+                self._halt_motion()
+                self.tags[self.t["sts_axis_error"]] = True
+                self.tags[self.t["sts_drive_fault"]] = False
+                self.tags[self.t["sts_error_id"]] = 0x4310
+                self._follow_err = float(self._sdo_store.get((0x3739, 0), 2097152)) + 1.0
+            else:
+                self._halt_motion()
+                self.tags[self.t["sts_axis_error"]] = True
+                self.tags[self.t["sts_drive_fault"]] = False
+                positive = fault_kind == "positive_limit"
+                self.tags[self.t["sts_error_id"]] = 0x5431 if positive else 0x5432
+                self.tags[self.t["sts_drv_pot"]] = positive
+                self.tags[self.t["sts_drv_not"]] = not positive
+            self._active_injected_faults.add(fault_kind)
+            if fault_kind != "estop":
+                self._push_diag_history(int(self.tags[self.t["sts_error_id"]]))
+            return
+
         eid = int(error_id)
         self.tags[self.t["sts_axis_error"]] = True
         self.tags[self.t["sts_drive_fault"]] = drive_fault
@@ -387,6 +426,38 @@ class MotionSimulator:
         if eid:
             hist_code = eid if 0xF000 <= eid <= 0xF999 else (0xF000 | ((eid >> 8) & 0xFF) if eid >= 0x100 else (0xF000 | (eid & 0xFF)))
             self._push_diag_history(hist_code)
+
+    def _halt_motion(self) -> None:
+        self._move_active = False
+        self._homing_active = False
+        self._move_remaining = 0.0
+        self.tags[self.t["act_vel"]] = 0.0
+        self.tags[self.t["sts_busy"]] = False
+        self.tags[self.t["sts_servo_on"]] = False
+
+    def clear_injected_faults(self, axis: int | None = None) -> None:
+        if axis is not None and axis != 1:
+            raise ValueError("single-axis simulator only supports axis 1")
+        if "estop" in self._active_injected_faults:
+            self.set_estop(False)
+        self._active_injected_faults.clear()
+        self.tags[self.t["sts_axis_error"]] = False
+        self.tags[self.t["sts_drive_fault"]] = False
+        self.tags[self.t["sts_error_id"]] = 0
+        self.tags[self.t["sts_drv_pot"]] = False
+        self.tags[self.t["sts_drv_not"]] = False
+        self._follow_err = 0.0
+
+    def _clear_resettable_injected_faults(self) -> None:
+        resettable = self._active_injected_faults - {"estop"}
+        self._active_injected_faults.difference_update(resettable)
+        if resettable:
+            self.tags[self.t["sts_axis_error"]] = False
+            self.tags[self.t["sts_drive_fault"]] = False
+            self.tags[self.t["sts_error_id"]] = 0
+            self.tags[self.t["sts_drv_pot"]] = False
+            self.tags[self.t["sts_drv_not"]] = False
+            self._follow_err = 0.0
 
     def set_drv_ready(self, ready: bool) -> None:
         """Simulate G5 EtherCAT drive ready status changing."""
@@ -410,12 +481,15 @@ class MotionSimulator:
         flag = bool(active)
         self.tags[ESTOP_STATUS_TAG] = flag
         if flag:
+            self._active_injected_faults.add("estop")
             self._move_active = False
             self._homing_active = False
             self._move_remaining = 0.0
             for key in ("cmd_jog_fwd", "cmd_jog_rev", "cmd_move_rel", "cmd_move_abs", "cmd_home"):
                 self.tags[self.t[key]] = False
             self._push_diag_history(0xF030)
+        else:
+            self._active_injected_faults.discard("estop")
 
     def read_all(self) -> dict[str, Any]:
         """Return a shallow copy of current simulated PLC tags."""
@@ -477,6 +551,7 @@ class MotionSimulator:
             drive_fault = False
             error_id = 0
             self._active_warning = 0
+            self._clear_resettable_injected_faults()
             if abs(pos) > self.soft_limit_units:
                 pos = math.copysign(self.soft_limit_units - 50.0, pos)
 
@@ -657,7 +732,7 @@ class MotionSimulator:
             if int(self._sdo_store.get((0x3002, 0), 0) or 0) > 0:
                 kp_hz *= 1.0 + 0.04 * float(self._sdo_store.get((0x3003, 0), 12) or 0)
             self._follow_err = round((vel / (kp_hz * 2.0 * math.pi)) + (accel / (kp_hz * 100.0)), 2)
-        else:
+        elif "following_error" not in self._active_injected_faults:
             self._follow_err = 0.0
 
         self.tags[self.t["act_pos"]] = round(pos, 2)
@@ -873,8 +948,33 @@ class MultiAxisSimulator:
             }
         return summary
 
-    def inject_fault(self, error_id: int, drive_fault: bool = False) -> None:
-        self.active_sim.inject_fault(error_id, drive_fault=drive_fault)
+    @property
+    def active_injected_faults(self) -> frozenset[str]:
+        faults = set()
+        for sim in self._sims.values():
+            faults.update(sim.active_injected_faults)
+        return frozenset(faults)
+
+    def inject_fault(self, error_id: int | str, drive_fault: bool = False, axis: int | None = None) -> None:
+        if axis is None:
+            target = self.active_sim
+        else:
+            if axis < 1 or axis > len(self._sims):
+                raise ValueError(f"axis must be between 1 and {len(self._sims)}")
+            target = list(self._sims.values())[axis - 1]
+        if isinstance(error_id, str) and error_id == "estop":
+            self.set_estop(True)
+            return
+        target.inject_fault(error_id, drive_fault=drive_fault, axis=1)
+
+    def clear_injected_faults(self, axis: int | None = None) -> None:
+        if axis is None:
+            for sim in self._sims.values():
+                sim.clear_injected_faults(axis=1)
+            return
+        if axis < 1 or axis > len(self._sims):
+            raise ValueError(f"axis must be between 1 and {len(self._sims)}")
+        list(self._sims.values())[axis - 1].clear_injected_faults(axis=1)
 
     def inject_warning(self, warning_code: int) -> None:
         self.active_sim.inject_warning(warning_code)
