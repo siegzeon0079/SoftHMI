@@ -196,6 +196,7 @@ class CustomizationMixin:
             (self.btn_axis_overview, "btn.axis_overview", ""),
             (self.btn_stop_all_axes, "btn.stop_all_axes", ""),
             (self.btn_save_preset, "btn.save_preset", ""),
+            (self.chk_3d_telemetry, "chk.3d_telemetry", ""),
             (self.chk_show_follow_err, "chk.follow_err", ""),
             (self.chk_show_all_axes_trend, "chk.all_axes_trend", ""),
             (self.btn_fins_diag, "btn.fins_diag", ""),
@@ -237,6 +238,21 @@ class CustomizationMixin:
                 w.setTitle(_escape_groupbox_title(txt))
             elif isinstance(w, (QPushButton, QCheckBox)):
                 w.setText(txt)
+
+        if hasattr(self, "cbo_fault_kind"):
+            for index, kind in enumerate(
+                (
+                    "overcurrent",
+                    "following_error",
+                    "positive_limit",
+                    "negative_limit",
+                    "estop",
+                )
+            ):
+                key = "fault.kind.estop" if kind == "estop" else f"fault.{kind}"
+                self.cbo_fault_kind.setItemText(index, t(key, lang=clean_lang))
+            self.btn_inject_fault.setText(t("btn.inject_fault", lang=clean_lang))
+            self.btn_clear_faults.setText(t("btn.clear_faults", lang=clean_lang))
 
         self.btn_connect.setText(
             t("btn.disconnect", lang=clean_lang) if self.worker is not None else t("btn.connect", lang=clean_lang)

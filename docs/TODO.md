@@ -40,13 +40,9 @@ Heading levels: `##` major sections → `###` epics/branches → `####` individu
 
 ### Offline tooling & simulator polish (hardware-free track)
 
-- [ ] **T8a — Offline simulator fault injector & realism polish (PR 3):** Add a sim-mode-only Fault & Disturbance Panel for `MotionSimulator` / `MultiAxisSimulator` / `ThreeServoSequenceSimulator` (synthetic G5 drive alarms, following error, over-travel, E-stop, watchdog timeout, simulated CIP drop, load torque disturbance) so `AlarmManager`, recovery flows, `StageVisualizerDialog`, PyQtGraph traces, and `LabExercises` can be regression-tested offline.
-- [ ] **T8b — Optional local 3D telemetry bridge (PR 4, opt-in):** Add an opt-in `ws://localhost` sim-mode telemetry publisher paired with a decoupled listener in standalone `smc2-3d-viewer` (`v0.3.0`) for live local 3D visualization without adding 3D dependencies to `SoftHMI`.
-- [ ] **DOC1 — Slim root `README.md` and add per-tool guides:**
-  - Create `tools/smc2/README.md` covering `SMC2 Utility` (`smc2_utility_main.py`, 5 tabs, live EN/ES, `--smoke-test`, `skip_cad_payloads=True`) and `tools/smc2_tool.py` CLI, linking to `docs/SMC2_TOOL.md`, `docs/SMC2_LADDER_SPEC.md`, and standalone `smc2-3d-viewer`.
-  - Create `docs/USB_BENCH.md` documenting `usb_bench_main.py` / `SoftHMI-USB.exe` (`allow_hardware_writes=False` default, `--smoke-test`, `tools/cip_soak_tool.py`, and `WINUSB_SETUP.md`).
-  - Slim root `README.md` (add **Tools & Entry Points** table, condense Section `3b`, update `## 4b. Repository Layout`, preserve safety disclaimers, screenshots, build/test basics, and Section 5), and verify all relative Markdown links.
-
+- [x] **T8a — Offline simulator fault injector & realism polish (PR 3):** Added a sim-mode-only named fault injection API and compact fault injector UI for `MotionSimulator` / `MultiAxisSimulator` / `ThreeServoSequenceSimulator`, including synthetic overcurrent, following error, travel limits, and E-stop faults with reset/alarm-clear integration.
+  - [x] **T8a.2 — Fault injector UI:** Compact sim-mode-only named-fault selector, inject, and clear controls gated by simulator connection state.
+- [x] **T8b — Optional local 3D telemetry bridge (PR 4, opt-in):** Added the stdlib localhost telemetry publisher and SoftHMI sim-mode toggle wiring. Pair with a decoupled listener in standalone `smc2-3d-viewer` (`v0.4.0`) for live local 3D visualization without adding 3D dependencies to `SoftHMI`.
 ### Remediation follow-ups (remaining)
 
 - [ ] **T0 follow-up (non-blocking):** No periodic background `io` SDO poll feeds the `60FDh` cache, so live `sto_active` from `60FDh` only updates when a Drive I/O read is requested; revisit with the Gate C soak, and keep `HMI_Sts_EStop` as the primary live STO indicator until then.
@@ -136,6 +132,8 @@ Commissioning procedures: [hardware checklist](../sysmac_plc/Commissioning_Check
 
 Details for all completed items are archived in [TODO-full-history.md](TODO-full-history.md) and [CHANGELOG.md](../CHANGELOG.md):
 
+- **Documentation cleanup (`DOC1`, completed):** Slimmed the root README, added per-tool guides (including `tools/smc2/README.md` and `docs/USB_BENCH.md`), synchronized repository layout and entry-point documentation, and verified relative Markdown links.
+- **SoftHMI v1.8.0 / S11c (shipped):** Released the Hardware & Rack Topology inspector and deterministic JSON/Markdown exports.
 - **Wave 1 (`T0`, `T1`, `T2a`/`T2b` offline, `T3`, `T4a`):** Verified (`ruff check .` clean, `302 passed, 6 skipped`, CI `#111` green); `WDI_SIMPLE_SHA256` pinned and verified in `scripts/fetch_libwdi.py` for `pbatard/libwdi` `v1.5.1` (`Release|x64`, WinUSB-only, MSVC `v145`).
 - **Wave 2 (`T4b`, `T5`, `T6`):** Ruff `I`/`B`/`UP`, `log.debug(...)` breadcrumbs, and `usb_direct_dialog.py` / `plc_worker.py` / `main.py` decompositions.
 - **`smc2_tool.py` (`S1a`–`S6b`, merged `b6ab66f`):** Variable CRUD, POU/ST/LD sync & generation, axis management, `[SLWD]` support, and 4/4 Sysmac `F7` (`0 Errors`) validation samples.

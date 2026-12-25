@@ -8,6 +8,8 @@ and ``Project.axes()``. Never parses binary ``.dat`` blobs or CAD mesh payloads
 
 from __future__ import annotations
 
+import json
+import re
 from dataclasses import asdict, dataclass, field
 from typing import Any
 from xml.etree.ElementTree import ParseError
@@ -90,6 +92,168 @@ class HardwareSummary:
             "axes": [asdict(axis) for axis in self.axes],
             "rack_units": [asdict(unit) for unit in self.rack_units],
         }
+
+
+def _safe_export_project_name(project_name: str) -> str:
+    """Remove filesystem/archive path components from exported project names."""
+    text = str(project_name or "").strip()
+    text = text.replace("\\", "/")
+    text = text.rsplit("/", 1)[-1]
+    text = re.sub(r"\.(smc2|zip)$", "", text, flags=re.IGNORECASE)
+    return text or "—"
+
+
+def _axis_export(axis: AxisInfo) -> dict[str, Any]:
+    return {
+        "name": axis.name or "—",
+        "axis_number": axis.axis_number,
+        "axis_type": axis.axis_type or "—",
+        "output_device": axis.output_device or "—",
+        "unit": axis.unit or "—",
+        "max_velocity": axis.max_velocity or "—",
+        "max_jog_velocity": axis.max_jog_velocity or "—",
+        "max_accel": axis.max_accel or "—",
+        "max_decel": axis.max_decel or "—",
+        "soft_limit_neg": axis.soft_limit_neg or "—",
+        "soft_limit_pos": axis.soft_limit_pos or "—",
+        "homing_mode": axis.homing_mode or "—",
+        "count_mode": axis.count_mode or "—",
+        "encoder_type": axis.encoder_type or "—",
+    }
+
+
+def hardware_summary_to_json(summary: HardwareSummary) -> str:
+    """Return a deterministic, path-free JSON topology export."""
+    rack_units = sorted(summary.rack_units, key=lambda unit: (unit.rack_index, unit.slot_index))
+    data: dict[str, Any] = {
+        "schema_version": "1.0",
+        "project_name": _safe_export_project_name(summary.project_name),
+        "controller": summary.controller or "—",
+        "version": summary.version or "—",
+        "rack_units": [
+            {
+                "rack_index": unit.rack_index,
+                "slot_index": unit.slot_index,
+                "unit_type": unit.unit_type or "—",
+                "model": unit.model or "—",
+            }
+            for unit in rack_units
+        ],
+        "drives": [
+            {
+                "node_address": drive.node_address or "—",
+                "name": drive.name or "—",
+                "subtype": drive.subtype or "—",
+                "drive_type": drive.drive_type or "—",
+                "family": drive.family or "—",
+                "model": drive.model or "—",
+                "firmware": drive.firmware or "—",
+                "ip_address": drive.ip_address or "—",
+                "motor_model": drive.motor_model or "—",
+                "param_count": drive.param_count,
+            }
+            for drive in summary.drives
+        ],
+        "tasks": [
+            {
+                "name": task.name or "—",
+                "period_us": task.period_us,
+                "period_ms": task.period_ms,
+                "priority": task.priority,
+                "timeout_ms": task.timeout_ms,
+                "programs": [dict(program) for program in task.programs],
+            }
+            for task in summary.tasks
+        ],
+        "axes": [_axis_export(axis) for axis in summary.axes],
+    }
+    return json.dumps(data, indent=2, ensure_ascii=False)
+
+
+def _markdown_value(value: Any) -> str:
+    return str(value if value not in (None, "") else "—").replace("|", "\\|").replace("\n", " ")
+
+
+def hardware_summary_to_markdown(summary: HardwareSummary) -> str:
+    """Return a clean, self-contained Markdown topology report."""
+    lines = [
+        "# Hardware & Rack Topology",
+        "",
+        "## Controller Identity",
+        "",
+        f"- Project: {_markdown_value(_safe_export_project_name(summary.project_name))}",
+        f"- Controller: {_markdown_value(summary.controller)}",
+        f"- Version: {_markdown_value(summary.version)}",
+        f"- Rack Units: {len(summary.rack_units)}",
+        f"- EtherCAT / Servo Drives: {len(summary.drives)}",
+        f"- PLC Tasks: {len(summary.tasks)}",
+        f"- Axes: {len(summary.axes)}",
+        "",
+        "## CPU Rack Units",
+        "",
+        "| Rack | Slot | Unit Type | Model |",
+        "| --- | --- | --- | --- |",
+    ]
+    rack_units = sorted(summary.rack_units, key=lambda unit: (unit.rack_index, unit.slot_index))
+    if rack_units:
+        for unit in rack_units:
+            lines.append(
+                f"| {_markdown_value(unit.rack_index)} | {_markdown_value(unit.slot_index)} "
+                f"| {_markdown_value(unit.unit_type)} | {_markdown_value(unit.model)} |"
+            )
+    else:
+        lines.append("| — | — | None | — |")
+
+    lines.extend(
+        [
+            "",
+            "## EtherCAT / Servo Drives",
+            "",
+            "| Node Address | Name | Type / Subtype | Model / Family | Firmware / IP | Motor | Param Count |",
+            "| --- | --- | --- | --- | --- | --- | --- |",
+        ]
+    )
+    if summary.drives:
+        for drive in summary.drives:
+            model_family = (
+                f"{drive.model} ({drive.family})"
+                if drive.model and drive.family
+                else drive.model or drive.family or "—"
+            )
+            firmware_ip = (
+                f"{drive.firmware} ({drive.ip_address})"
+                if drive.firmware and drive.ip_address
+                else drive.firmware or drive.ip_address or "—"
+            )
+            lines.append(
+                f"| {_markdown_value(drive.node_address)} | {_markdown_value(drive.name)} "
+                f"| {_markdown_value(drive.drive_type or drive.subtype)} "
+                f"| {_markdown_value(model_family)} | {_markdown_value(firmware_ip)} "
+                f"| {_markdown_value(drive.motor_model)} | {_markdown_value(drive.param_count)} |"
+            )
+    else:
+        lines.append("| — | — | None | — | — | — | — |")
+
+    lines.extend(
+        [
+            "",
+            "## Axes",
+            "",
+            "| Name | Number | Type | Output Device | Unit | Soft Limit Neg | Soft Limit Pos |",
+            "| --- | --- | --- | --- | --- | --- | --- |",
+        ]
+    )
+    if summary.axes:
+        for axis in summary.axes:
+            lines.append(
+                f"| {_markdown_value(axis.name)} | {_markdown_value(axis.axis_number)} "
+                f"| {_markdown_value(axis.axis_type)} | {_markdown_value(axis.output_device)} "
+                f"| {_markdown_value(axis.unit)} | {_markdown_value(axis.soft_limit_neg)} "
+                f"| {_markdown_value(axis.soft_limit_pos)} |"
+            )
+    else:
+        lines.append("| — | — | None | — | — | — | — |")
+    return "\n".join(lines) + "\n"
 
 
 def _parse_int(value: str | None) -> int | None:
