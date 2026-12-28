@@ -22,6 +22,23 @@ from plc_worker import TelemetrySnapshot
 from sequence_runner import SequenceRunner, SequenceStep
 
 
+def _wait_until(
+    app: QApplication,
+    predicate,
+    timeout_s: float,
+    description: str,
+) -> None:
+    """Process Qt events until predicate() is truthy or raise AssertionError."""
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        app.processEvents()
+        if predicate():
+            return
+        time.sleep(0.01)
+    app.processEvents()
+    assert predicate(), f"Timed out after {timeout_s:.1f}s waiting for: {description}"
+
+
 def test_estop_halts_motion_and_displays_banner(tmp_path: Path) -> None:
     app = QApplication.instance() or QApplication(sys.argv)
     ctrl = SoftHMIController(
@@ -32,31 +49,42 @@ def test_estop_halts_motion_and_displays_banner(tmp_path: Path) -> None:
     try:
         ctrl.chk_sim_mode.setChecked(True)
         ctrl.btn_connect.click()
-        deadline = time.monotonic() + 3.0
-        while time.monotonic() < deadline and ctrl._conn_state != "sim":
-            app.processEvents()
-            time.sleep(0.02)
-        assert ctrl._conn_state == "sim"
+        _wait_until(
+            app,
+            lambda: ctrl._conn_state == "sim" and ctrl._last_snapshot is not None,
+            timeout_s=5.0,
+            description="sim connection and initial telemetry snapshot",
+        )
 
         # Enable servo and start jogging
         ctrl.btn_servo_on.setChecked(True)
         ctrl._on_servo_clicked()
-        deadline = time.monotonic() + 2.0
-        while time.monotonic() < deadline and ctrl.lbl_sts_servo.text() != "ENABLED":
-            app.processEvents()
-            time.sleep(0.02)
+        _wait_until(
+            app,
+            lambda: ctrl.lbl_sts_servo.text() == "ENABLED",
+            timeout_s=4.0,
+            description="servo enabled telemetry",
+        )
         ctrl._on_jog_fwd_pressed()
-        deadline = time.monotonic() + 1.5
-        while time.monotonic() < deadline and abs(float(ctrl.lcd_actual_vel.value())) < 10.0:
-            app.processEvents()
-            time.sleep(0.02)
+        _wait_until(
+            app,
+            lambda: abs(float(ctrl.lcd_actual_vel.value())) >= 10.0,
+            timeout_s=4.0,
+            description="jog velocity >= 10.0",
+        )
 
         # Trip simulated hardwired E-Stop
         ctrl.btn_sim_toggle_estop.click()
-        deadline = time.monotonic() + 2.5
-        while time.monotonic() < deadline and "E-STOP" not in ctrl.lbl_fault_banner.text():
-            app.processEvents()
-            time.sleep(0.02)
+        _wait_until(
+            app,
+            lambda: (
+                "E-STOP" in ctrl.lbl_fault_banner.text()
+                and ctrl.lbl_fault_banner.property("fault") == "true"
+                and ctrl.hw_topology._estop_active is True
+            ),
+            timeout_s=5.0,
+            description="E-Stop active banner and topology update",
+        )
 
         assert ctrl.lbl_fault_banner.property("fault") == "true"
         assert "E-STOP" in ctrl.lbl_fault_banner.text()
@@ -70,10 +98,15 @@ def test_estop_halts_motion_and_displays_banner(tmp_path: Path) -> None:
 
         # Release E-Stop
         ctrl.btn_sim_toggle_estop.click()
-        deadline = time.monotonic() + 2.5
-        while time.monotonic() < deadline and ctrl.hw_topology._estop_active:
-            app.processEvents()
-            time.sleep(0.02)
+        _wait_until(
+            app,
+            lambda: (
+                ctrl.hw_topology._estop_active is False
+                and ctrl.lbl_fault_banner.property("fault") == "false"
+            ),
+            timeout_s=5.0,
+            description="E-Stop released and fault banner cleared",
+        )
         assert ctrl.lbl_fault_banner.property("fault") == "false"
     finally:
         ctrl.shutdown()

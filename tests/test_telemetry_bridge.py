@@ -165,38 +165,72 @@ def test_concurrent_stop_during_accept_and_active_clients():
         b"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
         b"Sec-WebSocket-Version: 13\r\n\r\n"
     )
-    def _connect_spam(port: int, stop_ev: threading.Event, socks: list[socket.socket]) -> None:
-        while not stop_ev.is_set():
+    max_burst_connections = 12
+
+    def _connect_burst(
+        port: int,
+        stop_ev: threading.Event,
+        started_ev: threading.Event,
+        socks: list[socket.socket],
+        socks_lock: threading.Lock,
+    ) -> None:
+        started_ev.set()
+        for _ in range(max_burst_connections):
+            if stop_ev.is_set():
+                break
             try:
-                sock = socket.create_connection(("127.0.0.1", port), timeout=0.1)
+                sock = socket.create_connection(("127.0.0.1", port), timeout=0.5)
                 sock.sendall(request)
-                socks.append(sock)
+                with socks_lock:
+                    socks.append(sock)
             except OSError:
                 break
+            stop_ev.wait(0.005)
 
     for _ in range(6):
         with LocalTelemetryServer(port=0) as server:
             opened: list[socket.socket] = []
+            socks_lock = threading.Lock()
             stop_clients = threading.Event()
+            burst_started = threading.Event()
+
+            # Establish one active upgraded WebSocket client blocked in recv() before stop()
+            active = socket.create_connection(("127.0.0.1", server.port), timeout=2.0)
+            active.settimeout(2.0)
+            active.sendall(request)
+            response = _receive_http_response(active)
+            assert b"101 Switching Protocols" in response
+            opened.append(active)
+            deadline = time.monotonic() + 2.0
+            while server.client_count < 1 and time.monotonic() < deadline:
+                time.sleep(0.005)
+            assert server.client_count >= 1
+
+            # Hold a half-open pre-handshake socket before starting the burst so it never starves
+            partial = socket.create_connection(("127.0.0.1", server.port), timeout=2.0)
+            partial.sendall(b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n")
+            opened.append(partial)
+
+            # Bounded, paced connector burst exercises concurrent stop() during accept()
             connector = threading.Thread(
-                target=_connect_spam,
-                args=(server.port, stop_clients, opened),
+                target=_connect_burst,
+                args=(server.port, stop_clients, burst_started, opened, socks_lock),
                 daemon=True,
             )
             connector.start()
-            # Also hold a half-open pre-handshake socket to verify pre-upgrade sockets unblock cleanly on stop()
-            partial = socket.create_connection(("127.0.0.1", server.port), timeout=1.0)
-            partial.sendall(b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n")
-            opened.append(partial)
-            time.sleep(0.02)
+            assert burst_started.wait(timeout=1.0)
+            time.sleep(0.01)
 
             t0 = time.monotonic()
             server.stop()
             stop_elapsed = time.monotonic() - t0
 
             stop_clients.set()
-            connector.join(timeout=1.0)
-            for sock in opened:
+            connector.join(timeout=2.0)
+            with socks_lock:
+                to_close = list(opened)
+                opened.clear()
+            for sock in to_close:
                 try:
                     sock.close()
                 except OSError:
