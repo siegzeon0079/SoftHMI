@@ -327,6 +327,8 @@ class Smc2UtilityWindow(QMainWindow):
         self.tabs.addTab(self._build_sim3d_tab(), "")
         self.tabs.addTab(self._build_contract_tab(), "")
         self.tabs.addTab(self._build_diff_tab(), "")
+        self._nahmi_tab_index = self.tabs.addTab(self._build_nahmi_tab(), "")
+        self.tabs.setTabEnabled(self._nahmi_tab_index, False)
         self.tabs.currentChanged.connect(self._on_tab_changed)
         root_layout.addWidget(self.tabs, 1)
 
@@ -463,13 +465,17 @@ class Smc2UtilityWindow(QMainWindow):
         layout.addWidget(self.topology_controller_label)
 
         export_row = QHBoxLayout()
+        export_row.setContentsMargins(0, 0, 6, 0)
+        export_row.setSpacing(8)
         export_row.addStretch(1)
         self.btn_topology_export_json = QPushButton(tab)
         self.btn_topology_export_json.setEnabled(False)
+        self.btn_topology_export_json.setMinimumWidth(110)
         self.btn_topology_export_json.clicked.connect(self._export_topology_json)
         export_row.addWidget(self.btn_topology_export_json)
         self.btn_topology_export_markdown = QPushButton(tab)
         self.btn_topology_export_markdown.setEnabled(False)
+        self.btn_topology_export_markdown.setMinimumWidth(140)
         self.btn_topology_export_markdown.clicked.connect(self._export_topology_markdown)
         export_row.addWidget(self.btn_topology_export_markdown)
         layout.addLayout(export_row)
@@ -774,6 +780,42 @@ class Smc2UtilityWindow(QMainWindow):
         layout.addWidget(splitter, 1)
         return tab
 
+    def _build_nahmi_tab(self) -> QWidget:
+        tab = QWidget(self)
+        layout = QVBoxLayout(tab)
+        layout.setContentsMargins(6, 6, 6, 6)
+        self._nahmi_container_layout = layout
+        self._nahmi_widget: QWidget | None = None
+        self.nahmi_empty_label = QLabel(t("smc2_util.nahmi_empty"), tab)
+        self.nahmi_empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.nahmi_empty_label.setStyleSheet("color: #94a3b8; font-size: 13px; padding: 24px;")
+        layout.addWidget(self.nahmi_empty_label, 1)
+        return tab
+
+    def _populate_nahmi_tab(self, path: Path) -> None:
+        from nahmi_canvas import NahmiLayoutWidget
+        from nahmi_loader import load_nahmi_layout
+
+        if self._nahmi_widget is not None:
+            self._nahmi_container_layout.removeWidget(self._nahmi_widget)
+            self._nahmi_widget.deleteLater()
+            self._nahmi_widget = None
+
+        try:
+            nahmi_layout = load_nahmi_layout(path)
+        except Exception:  # noqa: BLE001 - non-fatal in utility viewer
+            nahmi_layout = None
+
+        if nahmi_layout is not None and nahmi_layout.screens:
+            self.nahmi_empty_label.setVisible(False)
+            widget = NahmiLayoutWidget(nahmi_layout, parent=self.tabs)
+            self._nahmi_container_layout.addWidget(widget, 1)
+            self._nahmi_widget = widget
+            self.tabs.setTabEnabled(self._nahmi_tab_index, True)
+        else:
+            self.nahmi_empty_label.setVisible(True)
+            self.tabs.setTabEnabled(self._nahmi_tab_index, False)
+
     # ------------------------------------------------------------------
     # i18n
     # ------------------------------------------------------------------
@@ -799,6 +841,8 @@ class Smc2UtilityWindow(QMainWindow):
         self.tabs.setTabText(3, t("smc2_util.tab_sim3d", active))
         self.tabs.setTabText(4, t("smc2_util.tab_contract", active))
         self.tabs.setTabText(5, t("smc2_util.tab_diff", active))
+        self.tabs.setTabText(self._nahmi_tab_index, t("smc2_util.tab_nahmi", active))
+        self.nahmi_empty_label.setText(t("smc2_util.nahmi_empty", active))
 
         self.topology_rack_label.setText(t("smc2_util.topology_rack_units", active))
         self.topology_drives_label.setText(t("smc2_util.topology_drives", active))
@@ -1023,6 +1067,7 @@ class Smc2UtilityWindow(QMainWindow):
         self._populate_topology()
         self._populate_pou_list()
         self._populate_sim3d()
+        self._populate_nahmi_tab(target)
         self.run_contract_audit()
         self._diff_path_a = target
         self.diff_a_edit.setText(str(target))
@@ -1105,6 +1150,8 @@ class Smc2UtilityWindow(QMainWindow):
         self.topology_drives_table.setRowCount(len(drives))
         for row, drive in enumerate(drives):
             drive_type = drive.drive_type or drive.subtype or "—"
+            if (drive.subtype or "").upper() == "NA" or "hmi_na" in (drive.name or "").lower():
+                drive_type = f"{drive_type} [HMI]"
             model_family = (
                 f"{drive.model} ({drive.family})"
                 if drive.model and drive.family
@@ -1154,6 +1201,8 @@ class Smc2UtilityWindow(QMainWindow):
         for r, drv in enumerate(drives):
             node_s = f"{drv.name} [#{drv.node_address}]" if drv.node_address else drv.name
             type_s = drv.drive_type or drv.subtype or "—"
+            if (drv.subtype or "").upper() == "NA" or "hmi_na" in (drv.name or "").lower():
+                type_s = f"{type_s} [HMI]"
             if drv.model and drv.family:
                 model_s = f"{drv.model} ({drv.family})"
             else:

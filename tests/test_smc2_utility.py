@@ -201,7 +201,7 @@ def test_live_retranslation_and_error_handling(
         qapp.processEvents()
         assert "SMC2 Utility" in win.windowTitle()
         assert win.tabs.tabText(0) == "Overview"
-        assert win.tabs.tabText(1) == "Hardware & Rack Topology"
+        assert win.tabs.tabText(1) == "Hardware && Rack Topology"
         assert win.tabs.tabText(2) == "POU Viewer"
         assert win.tabs.tabText(3) == "3D Sim (Read-Only)"
         assert win.tabs.tabText(4) == "Tag Contract"
