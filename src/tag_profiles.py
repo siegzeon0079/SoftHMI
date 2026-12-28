@@ -283,6 +283,9 @@ def _param_values_match(written: Any, actual: Any, tol: float = 1e-3) -> bool:
         return str(written).strip() == str(actual).strip()
 
 
+STO_FRESHNESS_THRESHOLD_S: float = 30.0
+
+
 @dataclass(slots=True)
 class TelemetrySnapshot:
     """Immutable-style snapshot emitted every 100 ms to the Qt UI thread."""
@@ -327,6 +330,8 @@ class TelemetrySnapshot:
     travel_blocked: bool = False
     estop_active: bool = False
     sto_active: bool = False
+    sto_known: bool = False
+    sto_age_s: float | None = None
     active_warning: int = 0
     cia402_mode: int = 8
     torque_limit_active: bool = False

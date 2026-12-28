@@ -1937,7 +1937,9 @@ class PlcWorker(SdoMailboxMixin, QThread):
                 ok_din, val_din, _ = self._simulator.read_sdo(0x60FD, 0)
                 if ok_din:
                     din_60fd = val_din
-                sto_from_60fd = self._sto_from_digital_inputs(din_60fd)
+                sto_known = din_60fd is not None
+                sto_age_s: float | None = 0.0 if sto_known else None
+                sto_from_60fd = self._sto_from_digital_inputs(din_60fd) if sto_known else False
         else:
             all_axes_status = {
                 self._active_axis_id: {
@@ -1980,7 +1982,11 @@ class PlcWorker(SdoMailboxMixin, QThread):
             cia402_mode = _cip_to_int(raw.get(mode_tag, sdo_cached.get("cia402_mode", 8))) or 8
             torque_limit_active = bool(raw.get(tlim_tag, sdo_cached.get("torque_limit_active", False)))
             follow_err = float(raw.get(follow_tag, raw.get(FOLLOW_ERR_TAG, 0.0)) or 0.0)
-            sto_from_60fd = self._sto_from_digital_inputs(sdo_cached.get("digital_inputs"))
+            din_raw = sdo_cached.get("digital_inputs")
+            din_ts = sdo_cached.get("digital_inputs_ts")
+            sto_known = din_raw is not None and din_ts is not None
+            sto_age_s = max(0.0, time.monotonic() - float(din_ts)) if sto_known else None
+            sto_from_60fd = self._sto_from_digital_inputs(din_raw) if sto_known else False
 
         servo_on = bool(raw.get(t_map["sts_servo_on"], False))
         self._last_servo_on = servo_on
@@ -2024,6 +2030,8 @@ class PlcWorker(SdoMailboxMixin, QThread):
             travel_blocked=bool(raw.get(t_map["sts_travel_blocked"], False)),
             estop_active=estop_active,
             sto_active=estop_active or sto_from_60fd,
+            sto_known=sto_known,
+            sto_age_s=sto_age_s,
             active_warning=active_warning,
             cia402_mode=cia402_mode,
             torque_limit_active=torque_limit_active,

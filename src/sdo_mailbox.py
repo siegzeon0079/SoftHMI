@@ -749,55 +749,77 @@ class SdoMailboxMixin:
         if not act["waiting"]:
             if act["step_idx"] >= len(probes):
                 d = act["data"]
+                errors = dict(act.get("errors", {}))
                 if act["kind"] == "io":
-                    sw1_int = self._parse_int_sdo(d.get("statusword1", 0))
-                    din_int = self._parse_int_sdo(d.get("digital_inputs", 0))
+                    sw_raw = d.get("statusword")
+                    sw1_raw = d.get("statusword1")
+                    din_raw = d.get("digital_inputs")
+                    sysmac_raw = d.get("sysmac_error")
+                    sw_val = None if sw_raw is None else self._parse_int_sdo(sw_raw)
+                    sw1_val = None if sw1_raw is None else self._parse_int_sdo(sw1_raw)
+                    din_val = None if din_raw is None else self._parse_int_sdo(din_raw)
+                    sysmac_val = None if sysmac_raw is None else self._parse_int_sdo(sysmac_raw)
                     if hasattr(self, "_live_sdo_status_by_node"):
                         node_cache = self._live_sdo_status_by_node.setdefault(int(act["node_adr"]), {})
-                        node_cache["torque_limit_active"] = bool(sw1_int & (1 << 11))
-                        node_cache["digital_inputs"] = din_int
-                        node_cache["digital_inputs_ts"] = time.monotonic()
+                        if sw1_val is not None:
+                            node_cache["torque_limit_active"] = bool(sw1_val & (1 << 11))
+                        if din_val is not None:
+                            node_cache["digital_inputs"] = din_val
+                            node_cache["digital_inputs_ts"] = time.monotonic()
+                            node_cache["digital_inputs_error"] = None
+                        else:
+                            node_cache["digital_inputs_error"] = errors.get("digital_inputs", "unavailable")
                     self.drive_io_updated.emit(
                         {
                             "node_adr": act["node_adr"],
-                            "statusword": self._parse_int_sdo(d.get("statusword", 0)),
-                            "statusword1": sw1_int,
-                            "digital_inputs": din_int,
-                            "sysmac_error": self._parse_int_sdo(d.get("sysmac_error", 0)),
+                            "statusword": sw_val,
+                            "statusword1": sw1_val,
+                            "digital_inputs": din_val,
+                            "sysmac_error": sysmac_val,
+                            "errors": errors,
                         }
                     )
                 elif act["kind"] == "probe":
                     self.touch_probe_updated.emit(
                         {
                             "node_adr": act["node_adr"],
-                            "func": self._parse_int_sdo(d.get("func", 0)),
-                            "status": self._parse_int_sdo(d.get("status", 0)),
-                            "tp1_pos": self._parse_int_sdo(d.get("tp1_pos", 0)),
-                            "tp1_neg": self._parse_int_sdo(d.get("tp1_neg", 0)),
-                            "tp2_pos": self._parse_int_sdo(d.get("tp2_pos", 0)),
-                            "tp2_neg": self._parse_int_sdo(d.get("tp2_neg", 0)),
+                            "func": None if d.get("func") is None else self._parse_int_sdo(d.get("func")),
+                            "status": None if d.get("status") is None else self._parse_int_sdo(d.get("status")),
+                            "tp1_pos": None if d.get("tp1_pos") is None else self._parse_int_sdo(d.get("tp1_pos")),
+                            "tp1_neg": None if d.get("tp1_neg") is None else self._parse_int_sdo(d.get("tp1_neg")),
+                            "tp2_pos": None if d.get("tp2_pos") is None else self._parse_int_sdo(d.get("tp2_pos")),
+                            "tp2_neg": None if d.get("tp2_neg") is None else self._parse_int_sdo(d.get("tp2_neg")),
+                            "errors": errors,
                         }
                     )
                 else:
                     entries = []
                     for slot in range(1, 15):
-                        raw_e = self._parse_int_sdo(d.get(f"slot_{slot}", 0))
+                        slot_raw = d.get(f"slot_{slot}")
+                        if slot_raw is None:
+                            continue
+                        raw_e = self._parse_int_sdo(slot_raw)
                         if raw_e:
                             entries.append(decode_diag_history_entry(slot, raw_e))
-                    err_603f_int = self._parse_int_sdo(d.get("error_603f", 0))
-                    if hasattr(self, "_live_sdo_status_by_node"):
-                        low_w = err_603f_int & 0xFF
+                    err_603f_raw = d.get("error_603f")
+                    err_603f_val = None if err_603f_raw is None else self._parse_int_sdo(err_603f_raw)
+                    sub_4001_raw = d.get("sub_error_4001")
+                    sysmac_raw = d.get("sysmac_error")
+                    newest_raw = d.get("newest_sub")
+                    if err_603f_val is not None and hasattr(self, "_live_sdo_status_by_node"):
+                        low_w = err_603f_val & 0xFF
                         self._live_sdo_status_by_node.setdefault(int(act["node_adr"]), {})["active_warning"] = (
                             low_w if 0xA0 <= low_w <= 0xB2 else 0
                         )
                     self.diag_history_loaded.emit(
                         {
                             "node_adr": act["node_adr"],
-                            "error_603f": err_603f_int,
-                            "sub_error_4001": self._parse_int_sdo(d.get("sub_error_4001", 0)),
-                            "sysmac_error": self._parse_int_sdo(d.get("sysmac_error", 0)),
-                            "newest_sub": self._parse_int_sdo(d.get("newest_sub", 0)),
+                            "error_603f": err_603f_val,
+                            "sub_error_4001": None if sub_4001_raw is None else self._parse_int_sdo(sub_4001_raw),
+                            "sysmac_error": None if sysmac_raw is None else self._parse_int_sdo(sysmac_raw),
+                            "newest_sub": None if newest_raw is None else self._parse_int_sdo(newest_raw),
                             "entries": entries,
+                            "errors": errors,
                         }
                     )
                 self._diag_req_active = None
@@ -831,11 +853,15 @@ class SdoMailboxMixin:
                 act["data"][key] = self._transport.read_tag(self._resolve_live_tag(SDO_MAILBOX_TAGS["data"]))
             except Exception as exc:
                 log.debug("Drive diagnostics SDO data read failed for %s: %s", key, exc)
-                act["data"][key] = 0
+                act["data"][key] = None
+                act.setdefault("errors", {})[key] = str(exc)
             self._reset_sdo_req("read_req")
             act["waiting"] = False
             act["step_idx"] += 1
         elif err or now > act["deadline"]:
+            _idx, _sub, key = probes[act["step_idx"]]
+            act["data"][key] = None
+            act.setdefault("errors", {})[key] = "sdo_error" if err else "timeout"
             self._reset_sdo_req("read_req")
             act["waiting"] = False
             act["step_idx"] += 1

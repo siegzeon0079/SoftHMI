@@ -117,6 +117,8 @@ CATALOGS: dict[str, dict[str, str]] = {
         "g5.warn_none": "G5 Warnings: None",
         "g5.sto_safe": "STO: SAFE",
         "g5.sto_active": "STO: ACTIVE",
+        "g5.sto_unknown": "STO: UNKNOWN",
+        "g5.sto_stale": "STO: STALE ({age}s)",
         # Sequence Tab
         "btn.seq_add": "Add Step",
         "btn.seq_teach": "Teach Pos",
@@ -594,6 +596,8 @@ CATALOGS: dict[str, dict[str, str]] = {
         "g5.warn_none": "Avisos G5: Ninguno",
         "g5.sto_safe": "STO: SEGURO",
         "g5.sto_active": "STO: ACTIVO",
+        "g5.sto_unknown": "STO: DESCONOCIDO",
+        "g5.sto_stale": "STO: ANTIGUO ({age}s)",
         # Sequence Tab
         "btn.seq_add": "Agregar Paso",
         "btn.seq_teach": "Enseñar Pos",

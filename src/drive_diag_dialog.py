@@ -53,6 +53,7 @@ class DriveDiagDialog(QDialog):
         self.setWindowTitle(t("dlg.drive_diag.title"))
         self.resize(900, 620)
         self._node_adr = int(node_adr)
+        self._last_sto_active = False
         self._on_refresh = on_refresh
         self._on_error_reset = on_error_reset
         self._on_clear_history = on_clear_history
@@ -174,6 +175,7 @@ class DriveDiagDialog(QDialog):
 
     def set_node_adr(self, node_adr: int) -> None:
         self._node_adr = int(node_adr)
+        self._last_sto_active = False
         self.lbl_node.setText(f"EtherCAT Node {self._node_adr}")
 
     def set_permissions(self, can_write: bool, is_online: bool) -> None:
@@ -237,22 +239,58 @@ class DriveDiagDialog(QDialog):
             "border-radius: 4px; font-weight: 600;"
         )
 
-    def update_drive_io(self, payload: dict[str, Any]) -> None:
-        sw = decode_cia402_statusword(int(payload.get("statusword", 0)))
-        sw1 = decode_g5_statusword1(int(payload.get("statusword1", 0)))
-        din = decode_g5_digital_inputs(int(payload.get("digital_inputs", 0)))
-        sysmac = decode_sysmac_error_status(int(payload.get("sysmac_error", 0)))
+    def reset_indicators(self) -> None:
+        """Reset drive diagnostics labels and I/O badges to neutral unknown state."""
+        self._last_sto_active = False
+        self.lbl_state_machine.setText("6041h: --")
+        self.lbl_sw1_flags.setText("4000h: --")
+        self.lbl_sysmac_status.setText("2002:01h: --")
+        off_gray = "#64748b"
+        for name in ("POT", "NOT", "DEC", "STOP", "BKIR", "SF1", "SF2", "EDM", "PCL", "NCL", "EXT1", "EXT2", "EXT3"):
+            self._set_sig_badge(name, f"{name}: --", off_gray)
+        self._set_sig_badge("STO", t("g5.sto_unknown"), off_gray)
 
-        self.lbl_state_machine.setText(f"6041h: {sw.state_name} (0x{sw.raw:04X})")
-        flags = ", ".join(sw1.active_flags()) or "None"
-        self.lbl_sw1_flags.setText(f"4000h: {flags}")
-        self.lbl_sysmac_status.setText(f"2002:01h: {sysmac['summary']}")
+    def update_drive_io(self, payload: dict[str, Any]) -> None:
+        sw_raw = payload.get("statusword")
+        sw1_raw = payload.get("statusword1")
+        din_raw = payload.get("digital_inputs")
+        sysmac_raw = payload.get("sysmac_error")
+
+        if sw_raw is None:
+            self.lbl_state_machine.setText("6041h: --")
+        else:
+            sw = decode_cia402_statusword(int(sw_raw))
+            self.lbl_state_machine.setText(f"6041h: {sw.state_name} (0x{sw.raw:04X})")
+
+        if sw1_raw is None:
+            self.lbl_sw1_flags.setText("4000h: --")
+        else:
+            sw1 = decode_g5_statusword1(int(sw1_raw))
+            flags = ", ".join(sw1.active_flags()) or "None"
+            self.lbl_sw1_flags.setText(f"4000h: {flags}")
+
+        if sysmac_raw is None:
+            self.lbl_sysmac_status.setText("2002:01h: --")
+        else:
+            sysmac = decode_sysmac_error_status(int(sysmac_raw))
+            self.lbl_sysmac_status.setText(f"2002:01h: {sysmac['summary']}")
 
         on_amber = "#f59e0b"
         on_green = "#10b981"
         off_gray = "#64748b"
         red = "#ef4444"
 
+        if din_raw is None:
+            for name in ("POT", "NOT", "DEC", "STOP", "BKIR", "SF1", "SF2", "EDM", "PCL", "NCL", "EXT1", "EXT2", "EXT3"):
+                self._set_sig_badge(name, f"{name}: --", off_gray)
+            if self._last_sto_active:
+                self._set_sig_badge("STO", t("g5.sto_active"), red)
+            else:
+                self._set_sig_badge("STO", t("g5.sto_unknown"), off_gray)
+            return
+
+        din = decode_g5_digital_inputs(int(din_raw))
+        self._last_sto_active = din.sto_active
         self._set_sig_badge("POT", f"POT: {'ON' if din.pot_in else 'OFF'}", on_amber if din.pot_in else off_gray)
         self._set_sig_badge("NOT", f"NOT: {'ON' if din.not_in else 'OFF'}", on_amber if din.not_in else off_gray)
         self._set_sig_badge("DEC", f"DEC: {'ON' if din.home_dec else 'OFF'}", on_green if din.home_dec else off_gray)

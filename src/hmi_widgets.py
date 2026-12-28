@@ -9,6 +9,7 @@ from PySide6.QtGui import QColor, QFont, QPainter, QPaintEvent, QPen
 from PySide6.QtWidgets import QWidget
 
 from i18n import t
+from tag_profiles import STO_FRESHNESS_THRESHOLD_S
 
 
 class ServoMotorGaugeWidget(QWidget):
@@ -205,6 +206,8 @@ class HardwareTopologyWidget(QWidget):
         self._torque = 0.0
         self._estop_active = False
         self._sto_active = False
+        self._sto_known = False
+        self._sto_age_s: float | None = None
         self._plc_label = "OMRON NJ301-1100 PLC"
         self._drive_label = "ACCURAX G5 (R88D-KN02H)"
         self._motor_label = "SERVO MOTOR (R88M-K20030H)"
@@ -248,6 +251,8 @@ class HardwareTopologyWidget(QWidget):
         torque: float,
         estop_active: bool = False,
         sto_active: bool = False,
+        sto_known: bool = False,
+        sto_age_s: float | None = None,
     ) -> None:
         """Update PLC, EtherCAT, and Accurax G5 drive mimic state."""
         self._conn_state = conn_state
@@ -268,6 +273,8 @@ class HardwareTopologyWidget(QWidget):
         self._torque = torque
         self._estop_active = bool(estop_active)
         self._sto_active = bool(sto_active)
+        self._sto_known = bool(sto_known)
+        self._sto_age_s = None if sto_age_s is None else float(sto_age_s)
         self.update()
 
     def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802
@@ -381,6 +388,16 @@ class HardwareTopologyWidget(QWidget):
             drv_status_txt,
         )
 
+        if not online:
+            sto_color = QColor("#334155")
+        elif self._sto_active or self._estop_active:
+            sto_color = QColor("#ef4444")
+        elif not self._sto_known:
+            sto_color = QColor("#64748b")
+        elif self._sto_age_s is not None and self._sto_age_s > STO_FRESHNESS_THRESHOLD_S:
+            sto_color = QColor("#f59e0b")
+        else:
+            sto_color = QColor("#10b981")
         self._draw_led_row(
             p,
             drv_rect,
@@ -391,7 +408,7 @@ class HardwareTopologyWidget(QWidget):
                 ("ALM", QColor("#ef4444") if (online and (self._drive_fault or self._error_id)) else QColor("#334155")),
                 ("POT", QColor("#f59e0b") if (online and self._drv_pot) else QColor("#334155")),
                 ("NOT", QColor("#f59e0b") if (online and self._drv_not) else QColor("#334155")),
-                ("STO", QColor("#ef4444") if (online and (self._sto_active or self._estop_active)) else (QColor("#10b981") if online else QColor("#334155"))),
+                ("STO", sto_color),
             ],
         )
 

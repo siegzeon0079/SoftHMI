@@ -23,6 +23,7 @@ from maintenance_tracker import DriveMaintenanceRecord, summarize_maintenance_re
 from plc_transport import DEFAULT_BACKEND
 from plc_worker import DEFAULT_TAG_PROFILE
 from tag_audit_dialog import TagAuditDialog
+from tag_profiles import STO_FRESHNESS_THRESHOLD_S
 from ui_constants import TREND_HISTORY_POINTS
 
 MULTI_AXIS_CURVE_COLORS: tuple[str, ...] = ("#34d399", "#a78bfa", "#fb7185", "#22d3ee", "#facc15")
@@ -381,6 +382,29 @@ class TelemetryToolsMixin:
             self.lbl_sts_cia_mode.setText(mode_abbr)
             self.lbl_sts_cia_mode.setStyleSheet("color: #38bdf8; font-weight: 600;")
 
+    def _update_sto_pill(
+        self,
+        *,
+        sto_active: bool,
+        sto_known: bool,
+        sto_age_s: float | None = None,
+        lang: str | None = None,
+    ) -> None:
+        if not hasattr(self, "lbl_g5_sto_pill"):
+            return
+        if sto_active:
+            self.lbl_g5_sto_pill.setText(t("g5.sto_active", lang=lang))
+            self.lbl_g5_sto_pill.setStyleSheet("color: #ef4444; font-weight: 700;")
+        elif not sto_known:
+            self.lbl_g5_sto_pill.setText(t("g5.sto_unknown", lang=lang))
+            self.lbl_g5_sto_pill.setStyleSheet("color: #94a3b8; font-weight: 600;")
+        elif sto_age_s is not None and sto_age_s > STO_FRESHNESS_THRESHOLD_S:
+            self.lbl_g5_sto_pill.setText(t("g5.sto_stale", lang=lang).format(age=int(sto_age_s)))
+            self.lbl_g5_sto_pill.setStyleSheet("color: #f59e0b; font-weight: 600;")
+        else:
+            self.lbl_g5_sto_pill.setText(t("g5.sto_safe", lang=lang))
+            self.lbl_g5_sto_pill.setStyleSheet("color: #10b981; font-weight: 600;")
+
     def _handle_telemetry_fault_edges(self, snap: Any, estop_active: bool) -> bool:
         self._sync_toggle_button(
             "mc_en",
@@ -474,6 +498,8 @@ class TelemetryToolsMixin:
             torque=snap.actual_torque,
             estop_active=estop_active,
             sto_active=snap.sto_active,
+            sto_known=snap.sto_known,
+            sto_age_s=snap.sto_age_s,
         )
         if snap.active_warning:
             warn_info = decode_g5_warning(snap.active_warning)
@@ -485,12 +511,11 @@ class TelemetryToolsMixin:
         else:
             self.lbl_g5_warn_banner.setText(t("g5.warn_none"))
             self.lbl_g5_warn_banner.setStyleSheet("color: #94a3b8;")
-        if snap.sto_active:
-            self.lbl_g5_sto_pill.setText(t("g5.sto_active"))
-            self.lbl_g5_sto_pill.setStyleSheet("color: #ef4444; font-weight: 700;")
-        else:
-            self.lbl_g5_sto_pill.setText(t("g5.sto_safe"))
-            self.lbl_g5_sto_pill.setStyleSheet("color: #10b981; font-weight: 600;")
+        self._update_sto_pill(
+            sto_active=snap.sto_active,
+            sto_known=snap.sto_known,
+            sto_age_s=snap.sto_age_s,
+        )
         self.motor_gauge.update_state(
             pos=disp_pos if self._scaler.unit == "rev" else snap.actual_pos,
             vel=disp_vel,
