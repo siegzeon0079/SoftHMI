@@ -4,6 +4,15 @@ All notable changes to **SoftHMI** are documented in this file.
 
 ## [Unreleased]
 
+## v1.9.0 — 2026-12-28
+
+- **T9.5 — NA-HMI Documentation & Hygiene:** Documented the `T9`–`T9.4` NA-HMI viewer and scrubbed model tags.
+- **T9.4 — NA-HMI `RotationAngle` Support:** Parsed `RotationAngle` and laid out orthogonal rotated controls.
+- **T9.3 — NA-HMI Visual Filtering & UUID Fallback:** Filtered non-visual pages, suppressed raw UUIDs, and softened lamp fallback styling.
+- **T9.2 — `SMC2 Utility` NA-HMI Tab:** Embedded the NA-HMI Screens tab and fixed topology UI glitches.
+- **T9.1 — NA-HMI Visual Polish:** Added hairline rectangles, clipping, and unsized page bounds.
+- **T9 — NA-HMI Layout Loader:** Added opt-in `.smc2` NA-HMI layout loader and PySide6 canvas renderer.
+- **T8c–T8e — `.smc2` Format Docs Sync:** Synced `docs/smc2_format.md` byte-for-byte with `open-smc2`.
 - **T8b.2 — SoftHMI Sim-Mode 3D Telemetry Toggle:** Wired the opt-in localhost WebSocket telemetry publisher into Simulation Mode and tightened the WebSocket handshake/client-registration ordering.
 - **T8b.1 — Localhost WebSocket Telemetry Publisher:** Added a zero-dependency, opt-in Python stdlib RFC 6455 telemetry bridge for localhost WebSocket publishing.
 - **T8a.2 — Simulator Fault Injector UI:** Added a compact sim-mode-only fault injector strip for named faults and clearing injected faults, with bilingual labels and connection-state gating.
