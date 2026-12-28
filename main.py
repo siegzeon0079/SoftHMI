@@ -1253,7 +1253,8 @@ class SoftHMIController(
             self.window.close()
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
-        if not shiboken6.isValid(watched) or not shiboken6.isValid(self.window):
+        win = getattr(self, "window", None)
+        if win is None or not shiboken6.isValid(watched) or not shiboken6.isValid(win):
             return False
         etype = event.type()
         if watched is self.window:

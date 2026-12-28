@@ -133,6 +133,7 @@ class PlcWorker(SdoMailboxMixin, QThread):
         self._active_axis_id: str = (
             active_axis_id if active_axis_id in self._axis_tags else next(iter(self._axis_tags))
         )
+        self._requested_axis_id: str = self._active_axis_id
         self.tags = self._axis_tags[self._active_axis_id]
         self._running = True
         self._sim_lock = threading.RLock()
@@ -461,13 +462,42 @@ class PlcWorker(SdoMailboxMixin, QThread):
             seq = next(self._write_seq)
             self._write_queue.put((priority, seq, tag_name, payload))
 
+    def _put_write_for_requested_axis(
+        self,
+        cmd_name: str,
+        tag_key_or_name: str,
+        payload_tail: Any,
+        *,
+        priority: int,
+        flush_motion: bool = False,
+        flush_jog_dir: str | None = None,
+    ) -> None:
+        """Atomically bind a write/pulse to ``_requested_axis_id``, flush, and enqueue."""
+        with self._write_queue_lock:
+            target_aid = self._requested_axis_id
+            if flush_motion and target_aid in self._axis_tags:
+                self._flush_queued_motion_locked(axis_id=target_aid)
+            if flush_jog_dir is not None and target_aid in self._axis_tags:
+                self._flush_queued_jog_locked(flush_jog_dir, axis_id=target_aid)
+            seq = next(self._write_seq)
+            self._write_queue.put((priority, seq, cmd_name, (target_aid, tag_key_or_name, payload_tail)))
+
     def select_axis(self, axis_id: str) -> None:
         """Thread-safe switch of the active PLC axis."""
-        self._put_write("__SELECT_AXIS__", str(axis_id))
+        aid = str(axis_id)
+        with self._write_queue_lock:
+            self._requested_axis_id = aid
+            seq = next(self._write_seq)
+            self._write_queue.put((self._PRIORITY_NORMAL, seq, "__SELECT_AXIS__", aid))
 
     def update_axes(self, axes: list[dict[str, Any]], active_axis_id: str) -> None:
         """Thread-safe update of configured axes and active axis selection."""
-        self._put_write("__UPDATE_AXES__", (list(axes), str(active_axis_id)))
+        axes_copy = list(axes)
+        aid = str(active_axis_id)
+        with self._write_queue_lock:
+            self._requested_axis_id = aid
+            seq = next(self._write_seq)
+            self._write_queue.put((self._PRIORITY_NORMAL, seq, "__UPDATE_AXES__", (axes_copy, aid)))
 
     def set_extra_read_tags(self, tags: list[str]) -> None:
         """Thread-safe update of custom PLC tags to poll every 100 ms."""
@@ -481,21 +511,21 @@ class PlcWorker(SdoMailboxMixin, QThread):
     def enqueue_write(self, tag_key_or_name: str, value: Any) -> None:
         """Thread-safe enqueue of a tag write (accepts profile key or raw PLC tag)."""
         if self._is_stop_tag(tag_key_or_name) and bool(value):
-            self._put_write(
-                "__WRITE_KEY__",
-                (tag_key_or_name, value),
+            self._put_write_for_requested_axis(
+                "__WRITE_AXIS_KEY__",
+                tag_key_or_name,
+                value,
                 priority=self._PRIORITY_SAFETY,
                 flush_motion=True,
-                flush_axis_id=self._active_axis_id,
             )
             return
         jog_dir = self._jog_direction_for_tag(tag_key_or_name)
         if jog_dir is not None and not bool(value):
-            self._put_write(
-                "__WRITE_KEY__",
-                (tag_key_or_name, value),
+            self._put_write_for_requested_axis(
+                "__WRITE_AXIS_KEY__",
+                tag_key_or_name,
+                value,
                 priority=self._PRIORITY_SAFETY,
-                flush_axis_id=self._active_axis_id,
                 flush_jog_dir=jog_dir,
             )
             return
@@ -504,13 +534,19 @@ class PlcWorker(SdoMailboxMixin, QThread):
     def enqueue_pulse(self, tag_key_or_name: str, duration_s: float = 0.30) -> None:
         """Set a BOOL tag True immediately and schedule False after ``duration_s``."""
         if self._is_stop_tag(tag_key_or_name):
-            self._put_write(
-                "__PULSE_KEY__",
-                (tag_key_or_name, float(duration_s)),
-                priority=self._PRIORITY_SAFETY,
-                flush_motion=True,
-                flush_axis_id=self._active_axis_id,
-            )
+            with self._write_queue_lock:
+                target_aid = self._requested_axis_id
+                if target_aid in self._axis_tags:
+                    self._flush_queued_motion_locked(axis_id=target_aid)
+                seq = next(self._write_seq)
+                self._write_queue.put(
+                    (
+                        self._PRIORITY_SAFETY,
+                        seq,
+                        "__PULSE_AXIS_KEY__",
+                        (target_aid, tag_key_or_name, float(duration_s), False),
+                    )
+                )
             return
         self._put_write("__PULSE_KEY__", (tag_key_or_name, float(duration_s)))
 
@@ -851,7 +887,7 @@ class PlcWorker(SdoMailboxMixin, QThread):
                     if self._is_stop_tag(key_or_raw, axis_id=str(axis_id)) and bool(val):
                         pending_stops.append((tag_name, payload))
                 elif tag_name == "__PULSE_AXIS_KEY__":
-                    axis_id, key_or_raw, _duration_s = payload
+                    axis_id, key_or_raw, _duration_s = payload[:3]
                     if self._is_stop_tag(key_or_raw, axis_id=str(axis_id)):
                         pending_stops.append((tag_name, payload))
                 elif not tag_name.startswith("__") and self._is_stop_tag(tag_name) and bool(payload):
@@ -1324,7 +1360,8 @@ class PlcWorker(SdoMailboxMixin, QThread):
                 self._schedule_dedup_reset(time.monotonic() + 0.05, resolved_tag, False, retries=1)
 
     def _handle_pulse_axis_key(self, payload: Any) -> None:
-        axis_id, key_or_raw, duration_s = payload
+        axis_id, key_or_raw, duration_s = payload[:3]
+        clear_jogs_first = bool(payload[3]) if len(payload) > 3 else True
         tmap = self._resolve_axis_tmap(axis_id, "__PULSE_AXIS_KEY__")
         if tmap is None:
             return
@@ -1350,7 +1387,7 @@ class PlcWorker(SdoMailboxMixin, QThread):
                     retries=0,
                 )
         else:
-            if is_stop:
+            if is_stop and clear_jogs_first:
                 for j_key in ("cmd_jog_fwd", "cmd_jog_rev"):
                     j_tag = tmap.get(j_key)
                     if j_tag and (not self._canonical_tags or j_tag.lower() in self._canonical_tags):
