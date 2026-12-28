@@ -220,6 +220,7 @@ class SoftHMIController(
                 raise
         self._setup_fault_injector_strip()
         self._setup_3d_telemetry_checkbox()
+        self._setup_nahmi_layout_button()
 
         self._apply_stylesheet()
         self._capture_default_labels()
@@ -260,6 +261,19 @@ class SoftHMIController(
         if layout is not None:
             layout.addWidget(checkbox)
         self.chk_3d_telemetry = checkbox
+
+    def _setup_nahmi_layout_button(self) -> None:
+        parent = self.btn_load_smc2.parentWidget()
+        btn = QPushButton("Load .smc2 Layout…", parent)
+        btn.setObjectName("btn_load_nahmi_layout")
+        btn.setToolTip("Open an NA-HMI graphical layout from a .smc2 archive in a secondary viewer dialog.")
+        btn.clicked.connect(self._on_load_nahmi_layout_clicked)
+        bar = parent.findChild(QHBoxLayout, "layout_plc_tools_bar") if parent is not None else None
+        if bar is not None:
+            idx = bar.indexOf(self.btn_load_smc2)
+            bar.insertWidget(idx + 1 if idx >= 0 else bar.count(), btn)
+        self.btn_load_nahmi_layout = btn
+        self._nahmi_layout_dialog: Any = None
 
     @staticmethod
     def extract_telemetry_values(
