@@ -11,7 +11,7 @@ from collections.abc import Callable
 from typing import Any
 
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPaintEvent, QPen, QResizeEvent
+from PySide6.QtGui import QCloseEvent, QColor, QFontMetrics, QPainter, QPaintEvent, QPen, QResizeEvent
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -645,6 +645,10 @@ class NahmiLayoutWidget(QWidget):
         if canvas is not None:
             canvas.update_from_tags(self._read_tag)
 
+    def closeEvent(self, event: QCloseEvent) -> None:
+        self._poll_timer.stop()
+        super().closeEvent(event)
+
 
 class NahmiLayoutDialog(QDialog):
     """Secondary dialog hosting a :class:`NahmiLayoutWidget`."""
@@ -670,3 +674,11 @@ class NahmiLayoutDialog(QDialog):
             parent=self,
         )
         lay.addWidget(self.viewer)
+
+    def reject(self) -> None:
+        self.viewer._poll_timer.stop()
+        super().reject()
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        self.viewer._poll_timer.stop()
+        super().closeEvent(event)

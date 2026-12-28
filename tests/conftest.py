@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import faulthandler
+import gc
 import os
 import sys
 import threading
@@ -12,6 +13,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 _ROOT_DIR = Path(__file__).resolve().parent.parent
 for _p in (_ROOT_DIR / "src_usb", _ROOT_DIR / "src", _ROOT_DIR):
@@ -99,7 +102,7 @@ def pytest_runtest_teardown(item: Any, nextitem: Any) -> None:
 
 
 def pytest_sessionfinish(session: Any, exitstatus: int) -> None:
-    """Cancel active timers and cleanly close any remaining Qt top-level widgets."""
+    """Cancel active timers and deterministically stop servers, threads, timers, and Qt widgets before Py_FinalizeEx."""
     global _SUITE_TIMER, _TEST_TIMER
     if _TEST_TIMER is not None:
         _TEST_TIMER.cancel()
@@ -108,16 +111,54 @@ def pytest_sessionfinish(session: Any, exitstatus: int) -> None:
         _SUITE_TIMER.cancel()
         _SUITE_TIMER = None
 
+    for obj in list(gc.get_objects()):
+        cls_name = type(obj).__name__
+        if cls_name == "LocalTelemetryServer":
+            try:
+                obj.stop()
+            except Exception:
+                pass
+        elif cls_name == "SoftHMIController":
+            try:
+                obj.shutdown()
+            except Exception:
+                pass
+
     try:
+        import shiboken6
+        from PySide6.QtCore import QThread, QTimer
         from PySide6.QtWidgets import QApplication
 
         app = QApplication.instance()
-        if app is not None:
+        if app is not None and shiboken6.isValid(app):
             for widget in list(app.topLevelWidgets()):
-                try:
-                    widget.close()
-                except Exception:
-                    pass
+                if shiboken6.isValid(widget):
+                    try:
+                        widget.close()
+                    except Exception:
+                        pass
+
+            for obj in list(gc.get_objects()):
+                if isinstance(obj, QTimer) and shiboken6.isValid(obj):
+                    try:
+                        if obj.isActive():
+                            obj.stop()
+                    except Exception:
+                        pass
+                elif isinstance(obj, QThread) and shiboken6.isValid(obj):
+                    try:
+                        if obj.isRunning():
+                            if hasattr(obj, "stop_worker"):
+                                obj.stop_worker()
+                            elif hasattr(obj, "request_cancel"):
+                                obj.request_cancel()
+                            obj.quit()
+                            obj.wait(2500)
+                    except Exception:
+                        pass
+
+            app.processEvents()
+            gc.collect()
             app.processEvents()
     except Exception:
         pass

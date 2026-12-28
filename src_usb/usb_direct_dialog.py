@@ -145,6 +145,7 @@ class UsbDirectDialog(QDialog):
         self._devices: list[OmronUsbDevice] = []
         self._last_device_sig: list[tuple[Any, ...]] | None = None
         self._worker: _UsbOperationThread | None = None
+        self._finishing_workers: list[_UsbOperationThread] = []
         self._detached_workers: list[_UsbOperationThread] = []
         self._closing: bool = False
         self._op_use_mock: bool = bool(mock_bench)
@@ -375,9 +376,18 @@ class UsbDirectDialog(QDialog):
         worker = _UsbOperationThread(op_name, work_fn, parent=self)
         worker.progress.connect(self._on_worker_progress)
         worker.finished_result.connect(self._on_worker_finished)
+        worker.finished.connect(lambda w=worker: self._on_worker_qthread_finished(w))
         self._worker = worker
         worker.start()
         return True
+
+    def _on_worker_qthread_finished(self, worker: _UsbOperationThread) -> None:
+        if worker in self._finishing_workers:
+            self._finishing_workers.remove(worker)
+        if worker in self._detached_workers:
+            self._detached_workers.remove(worker)
+        if shiboken6.isValid(worker):
+            worker.deleteLater()
 
     @Slot(int, int, str)
     def _on_worker_progress(self, current: int, total: int, label: str) -> None:
@@ -394,7 +404,15 @@ class UsbDirectDialog(QDialog):
     def _on_worker_finished(self, res: dict[str, Any]) -> None:
         on_success = self._on_op_success
         self._on_op_success = None
+        prev_worker = self._worker
         self._worker = None
+        if (
+            prev_worker is not None
+            and shiboken6.isValid(prev_worker)
+            and prev_worker.isRunning()
+            and prev_worker not in self._finishing_workers
+        ):
+            self._finishing_workers.append(prev_worker)
         if self._closing or not shiboken6.isValid(self):
             return
         self._set_busy(False)
@@ -1668,8 +1686,18 @@ class UsbDirectDialog(QDialog):
     def _shutdown_dialog(self) -> None:
         self._closing = True
         self._hotplug_timer.stop()
-        worker = self._worker
-        if worker is not None:
+        candidates: list[_UsbOperationThread] = []
+        if self._worker is not None:
+            candidates.append(self._worker)
+        for w_fin in self._finishing_workers:
+            if w_fin not in candidates:
+                candidates.append(w_fin)
+        self._worker = None
+        self._finishing_workers.clear()
+
+        for worker in candidates:
+            if not shiboken6.isValid(worker):
+                continue
             try:
                 worker.progress.disconnect(self._on_worker_progress)
             except Exception as exc:
@@ -1682,14 +1710,12 @@ class UsbDirectDialog(QDialog):
                 worker.request_cancel()
                 if not worker.wait(2500):
                     worker.setParent(None)
-                    self._detached_workers.append(worker)
-                    worker.finished.connect(
-                        lambda w=worker: (
-                            self._detached_workers.remove(w) if w in self._detached_workers else None,
-                            w.deleteLater(),
-                        )
-                    )
-            self._worker = None
+                    if worker not in self._detached_workers:
+                        self._detached_workers.append(worker)
+                elif shiboken6.isValid(worker):
+                    worker.deleteLater()
+            else:
+                worker.deleteLater()
         self._on_op_success = None
         if self._jog_active or self._pending_jog_stop:
             self._send_sync_jog_stop()
