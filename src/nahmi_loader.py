@@ -36,6 +36,25 @@ MAX_NAHMI_ZIP_MEMBERS: int = 10_000
 
 _SIMPLE_TAG_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]*$")
 _HEX_COLOR_RE = re.compile(r"^#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$")
+UUID_RE = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
+_NON_VISUAL_NAME_RE = re.compile(r"^(global\s*events|group\d*)$", re.IGNORECASE)
+
+
+def is_uuid(text: str) -> bool:
+    """Return True if ``text`` is a canonical 8-4-4-4-12 UUID/GUID string."""
+    return bool(text and UUID_RE.match(text.strip()))
+
+
+def _is_visual_screen(screen: HmiScreen) -> bool:
+    """Return True if ``screen`` represents a renderable graphical NA-HMI page."""
+    if not screen.controls:
+        if not screen.page_type:
+            return False
+        if _NON_VISUAL_NAME_RE.match((screen.name or "").strip()):
+            return False
+    return True
 
 
 @dataclass
@@ -150,18 +169,27 @@ def _extract_named_ref(value: Any) -> str:
     return ""
 
 
+def _lookup_loc(key: str, loc_map: dict[str, str]) -> str:
+    if key in loc_map:
+        return loc_map[key]
+    lower = key.lower()
+    if lower in loc_map:
+        return loc_map[lower]
+    return key
+
+
 def _resolve_hmi_text(value: Any, loc_map: dict[str, str]) -> str:
     if value is None:
         return ""
     if isinstance(value, str):
         key = value.strip()
-        return loc_map.get(key, key) if key else ""
+        return _lookup_loc(key, loc_map) if key else ""
     if isinstance(value, dict):
         for k in ("Text", "Value", "DefaultText", "ResourceKey"):
             raw = value.get(k)
             if isinstance(raw, str) and raw.strip():
                 key = raw.strip()
-                return loc_map.get(key, key)
+                return _lookup_loc(key, loc_map)
     return ""
 
 
@@ -430,20 +458,26 @@ def _extract_localisation_strings(root: XmlElement, loc_map: dict[str, str]) -> 
     for elem in root.iter():
         key = elem.attrib.get("Key") or elem.attrib.get("Id") or elem.attrib.get("Name")
         val = elem.attrib.get("Value") or elem.attrib.get("Text")
-        if key and val and key not in loc_map:
-            loc_map[key.strip()] = val
+        if key and val is not None:
+            k = key.strip()
+            if k and k not in loc_map:
+                loc_map[k] = val
+                loc_map.setdefault(k.lower(), val)
             continue
-        if _strip_ns(elem.tag).lower().endswith("keyvalueofstringstring"):
-            k_text = ""
-            v_text = ""
-            for child in elem:
-                cname = _strip_ns(child.tag)
-                if cname == "Key" and child.text:
-                    k_text = child.text.strip()
-                elif cname == "Value" and child.text:
-                    v_text = child.text
-            if k_text and k_text not in loc_map:
-                loc_map[k_text] = v_text
+        k_text = ""
+        v_text = ""
+        has_kv_children = False
+        for child in elem:
+            cname = _strip_ns(child.tag)
+            if cname == "Key" and child.text:
+                k_text = child.text.strip()
+                has_kv_children = True
+            elif cname == "Value" and child.text is not None:
+                v_text = child.text
+                has_kv_children = True
+        if has_kv_children and k_text and k_text not in loc_map:
+            loc_map[k_text] = v_text
+            loc_map.setdefault(k_text.lower(), v_text)
 
 
 def _has_code_editor_text(root: XmlElement) -> bool:
@@ -526,10 +560,16 @@ def load_nahmi_layout(path: str | Path) -> NahmiLayout:
                     except json.JSONDecodeError as exc:
                         layout.warnings.append(f"Skipped malformed HMI JSON '{info.filename}': {exc}")
                         continue
-                    if isinstance(data, dict) and (
-                        ent_type == "HmiPage"
-                        and ent_subtype == "GraphicalPage"
-                        or any(k in data for k in ("ChildControls", "IagControls", "PageElementIdentifier"))
+                    is_graphical_entity = ent_type == "HmiPage" and ent_subtype == "GraphicalPage"
+                    is_non_visual_entity = ent_type.lower() in (
+                        "alarmgroup",
+                        "subalarmgroup",
+                        "globalevents",
+                    ) or "alarm" in ent_subtype.lower()
+                    if (
+                        isinstance(data, dict)
+                        and not is_non_visual_entity
+                        and (is_graphical_entity or any(k in data for k in ("ChildControls", "IagControls")))
                     ):
                         pending_screens.append((ent_name, data))
                     continue
@@ -562,7 +602,9 @@ def load_nahmi_layout(path: str | Path) -> NahmiLayout:
         raise Smc2ReadError(f"Failed to read .smc2 archive '{archive_path}': {exc}") from exc
 
     for fallback_name, data in pending_screens:
-        layout.screens.append(_parse_hmi_screen(data, fallback_name, loc_map))
+        screen = _parse_hmi_screen(data, fallback_name, loc_map)
+        if _is_visual_screen(screen):
+            layout.screens.append(screen)
 
     layout.screens.sort(key=lambda s: (s.page_index, s.name.lower()))
     return layout

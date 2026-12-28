@@ -31,6 +31,7 @@ from nahmi_loader import (
     NahmiLayout,
     classify_widget_kind,
     extract_simple_tag_name,
+    is_uuid,
 )
 
 ReadTagFn = Callable[[str], Any]
@@ -44,9 +45,18 @@ _FALLBACK_TEXT = "#E2E8F0"
 _FALLBACK_MUTED = "#94A3B8"
 _FALLBACK_BTN_BG = "#3B4A5E"
 _FALLBACK_LAMP_OFF = "#475569"
-_FALLBACK_LAMP_ON = "#10B981"
+_FALLBACK_LAMP_ON = "#B59E6B"
 _FALLBACK_DISPLAY_BG = "#0F172A"
 _FALLBACK_DISPLAY_FG = "#38BDF8"
+
+
+def _sanitize_display_text(text: str, fallback: str = "") -> str:
+    """Never render unresolved raw UUIDs on widget faces."""
+    if not text:
+        return fallback
+    if is_uuid(text):
+        return fallback
+    return text
 
 
 def _contrast_text_color(bg_hex: str) -> str:
@@ -112,6 +122,10 @@ def _build_control_tooltip(control: HmiControl, bound_tag: str, actions: list[Hm
         parts.append(f"Tag: {bound_tag}")
     elif control.expression:
         parts.append(f"Expr (read-only): {control.expression}")
+    if is_uuid(control.text):
+        parts.append(f"Unresolved Text GUID: {control.text}")
+    if is_uuid(control.text_on):
+        parts.append(f"Unresolved TextOn GUID: {control.text_on}")
 
     has_stub = False
     for act in actions:
@@ -224,15 +238,22 @@ class NahmiScreenCanvas(QWidget):
         parent = self._page_frame
 
         if kind == "Button":
-            display_text = ctrl.text or ctrl.name or ""
+            clean_text = _sanitize_display_text(ctrl.text, fallback="")
+            is_fallback_text = not bool(clean_text)
+            display_text = clean_text or ctrl.name or ""
             btn = QPushButton(display_text, parent)
             bg = ctrl.fill or _FALLBACK_BTN_BG
-            fg = _contrast_text_color(bg) if ctrl.text else _FALLBACK_MUTED
+            fg = _contrast_text_color(bg) if not is_fallback_text else _FALLBACK_MUTED
             has_stub = any(_action_kind(a) == "CallSubroutine" for a in actions)
             if has_stub and not any(_action_kind(a) in ("ShowPage", "ClosePage", "ResetVariable") for a in actions):
                 btn.setProperty("vbStub", True)
                 stroke = "#F59E0B"
-            font_css = "font-size: 10px; padding: 1px 2px;" if ctrl.width < 90 else "padding: 2px 4px;"
+            font_px = 11
+            if display_text and ctrl.width > 0:
+                fm = QFontMetrics(btn.font())
+                if ctrl.width < 90 or fm.horizontalAdvance(display_text) > ctrl.width - 8:
+                    font_px = 9 if ctrl.width >= 60 else 8
+            font_css = f"font-size: {font_px}px; padding: 1px 2px;" if font_px < 11 else "padding: 2px 4px;"
             btn.setStyleSheet(
                 f"QPushButton {{ background-color: {bg}; color: {fg}; "
                 f"border: 1px solid {stroke}; border-radius: 4px; {font_css} }}"
@@ -243,7 +264,7 @@ class NahmiScreenCanvas(QWidget):
 
         if kind == "Indicator":
             lamp = LampIndicatorWidget(
-                ctrl.text or "",
+                _sanitize_display_text(ctrl.text, fallback=""),
                 off_color=ctrl.fill or _FALLBACK_LAMP_OFF,
                 on_color=_resolve_on_color(ctrl),
                 stroke_color=stroke,
@@ -252,7 +273,7 @@ class NahmiScreenCanvas(QWidget):
             return lamp
 
         if kind == "DataDisplay":
-            lbl = QLabel(ctrl.text or "", parent)
+            lbl = QLabel(_sanitize_display_text(ctrl.text, fallback=""), parent)
             bg = ctrl.fill or _FALLBACK_DISPLAY_BG
             fg = _FALLBACK_DISPLAY_FG if not ctrl.fill else _contrast_text_color(bg)
             lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
@@ -264,8 +285,9 @@ class NahmiScreenCanvas(QWidget):
             return lbl
 
         if kind == "Label":
-            is_fallback_text = not bool(ctrl.text)
-            lbl = QLabel(ctrl.text or "", parent)
+            clean_text = _sanitize_display_text(ctrl.text, fallback="")
+            is_fallback_text = not bool(clean_text)
+            lbl = QLabel(clean_text or "", parent)
             lbl.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
             lbl.setWordWrap(True)
             if ctrl.fill:
@@ -383,8 +405,8 @@ class NahmiScreenCanvas(QWidget):
                 continue
             if kind == "Indicator" and isinstance(widget, LampIndicatorWidget):
                 active = bool(value)
-                text = (ctrl.text_on if active and ctrl.text_on else ctrl.text)
-                widget.set_state(active, text=text)
+                raw_text = ctrl.text_on if active and ctrl.text_on else ctrl.text
+                widget.set_state(active, text=_sanitize_display_text(raw_text, fallback=""))
             elif kind == "DataDisplay" and isinstance(widget, QLabel):
                 widget.setText(f"{value:.2f}" if isinstance(value, float) else str(value))
 
