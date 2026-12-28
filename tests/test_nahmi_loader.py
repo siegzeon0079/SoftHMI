@@ -546,3 +546,79 @@ def test_t93_filter_non_visual_and_uuid_fallback(tmp_path: Path) -> None:
     assert lamp.current_color_hex() != "#10B981"
 
     viewer.close()
+
+
+def test_t94_rotation_angle_orthogonal_layout(tmp_path: Path) -> None:
+    _get_qapp()
+    from nahmi_canvas import RotatedLabelWidget
+
+    oem_xml = """<?xml version="1.0" encoding="utf-8"?>
+<sysmac schemaVersion="1">
+  <Entity type="Solution" subtype="" id="00000000-0000-0000-0000-000000000001" name="RotTest">
+    <ChildEntities>
+      <Entity type="HmiPage" subtype="GraphicalPage" id="11111111-1111-1111-1111-111111111111" name="GraphPage" />
+    </ChildEntities>
+  </Entity>
+</sysmac>
+"""
+    graph_page = {
+        "Name": "GraphPage",
+        "PageIndex": 0,
+        "Width": 800,
+        "Height": 700,
+        "ChildControls": [
+            {
+                "Name": "XY_Graph",
+                "ResourceKey": "Omron.StandardControls.Container",
+                "Left": 130,
+                "Top": 30,
+                "Width": 500,
+                "Height": 640,
+                "IagControls": [
+                    {
+                        "Name": "Y_Axis_Label",
+                        "ResourceKey": "Omron.StandardControls.DataDisplay",
+                        "Left": -285,
+                        "Top": 305,
+                        "Width": 600,
+                        "Height": 30,
+                        "RotationAngle": -90,
+                        "Text": "Y Axis",
+                        "Variable": {"Id": "y1", "Name": "YLabelTag"},
+                    }
+                ],
+            }
+        ],
+    }
+
+    smc2 = tmp_path / "t94_rotation.smc2"
+    with zipfile.ZipFile(smc2, "w") as zf:
+        zf.writestr("proj/root.oem", oem_xml)
+        zf.writestr("proj/11111111-1111-1111-1111-111111111111.xml", json.dumps(graph_page))
+
+    layout = load_nahmi_layout(smc2)
+    by_name = {c.name: c for c in layout.screens[0].controls}
+    y_ctrl = by_name["Y_Axis_Label"]
+    assert y_ctrl.rotation_angle == -90.0
+
+    viewer = NahmiLayoutWidget(layout, read_tag=lambda n: "Pressure (kPa)" if n == "YLabelTag" else None, poll_interval_ms=60_000)
+    viewer.resize(800, 740)
+    canvas = viewer.current_canvas()
+    assert canvas is not None
+    canvas.setGeometry(0, 0, 800, 700)
+    canvas._relayout()
+
+    y_widget = canvas.widgets_for_control("Y_Axis_Label")[0]
+    assert isinstance(y_widget, RotatedLabelWidget)
+    assert y_widget.isHidden() is False
+    assert y_widget.x() == 130
+    assert y_widget.y() == 50
+    assert y_widget.width() == 30
+    assert y_widget.height() == 600
+    assert y_widget.width() < y_widget.height()
+    assert "RotationAngle: -90°" in y_widget.toolTip()
+
+    viewer.poll_tags()
+    assert y_widget.text() == "Pressure (kPa)"
+
+    viewer.close()

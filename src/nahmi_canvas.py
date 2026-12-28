@@ -30,7 +30,9 @@ from nahmi_loader import (
     HmiScreen,
     NahmiLayout,
     classify_widget_kind,
+    control_bounding_box,
     extract_simple_tag_name,
+    is_orthogonal_rotation,
     is_uuid,
 )
 
@@ -126,6 +128,8 @@ def _build_control_tooltip(control: HmiControl, bound_tag: str, actions: list[Hm
         parts.append(f"Unresolved Text GUID: {control.text}")
     if is_uuid(control.text_on):
         parts.append(f"Unresolved TextOn GUID: {control.text_on}")
+    if abs(control.rotation_angle) > 1e-3:
+        parts.append(f"RotationAngle: {control.rotation_angle:g}°")
 
     has_stub = False
     for act in actions:
@@ -148,6 +152,58 @@ def _build_control_tooltip(control: HmiControl, bound_tag: str, actions: list[Hm
     if has_stub:
         parts.append("Note: VB.NET scripts are never executed.")
     return "\n".join(parts)
+
+
+class RotatedLabelWidget(QWidget):
+    """Lightweight widget that paints text rotated orthogonally (±90° / 270°)."""
+
+    def __init__(
+        self,
+        text: str = "",
+        *,
+        angle: float = -90.0,
+        fg_color: str = _FALLBACK_TEXT,
+        bg_color: str = "",
+        stroke_color: str = "",
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._text = text
+        self._angle = angle
+        self._fg_color = fg_color
+        self._bg_color = bg_color
+        self._stroke_color = stroke_color
+
+    def text(self) -> str:
+        return self._text
+
+    def setText(self, text: str) -> None:  # noqa: N802
+        if text != self._text:
+            self._text = text
+            self.update()
+
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802
+        del event
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        w = float(self.width())
+        h = float(self.height())
+        if w <= 0 or h <= 0:
+            return
+        if self._bg_color or self._stroke_color:
+            pen = QPen(QColor(self._stroke_color), 1.0) if self._stroke_color else Qt.PenStyle.NoPen
+            painter.setPen(pen)
+            painter.setBrush(QColor(self._bg_color) if self._bg_color else Qt.BrushStyle.NoBrush)
+            painter.drawRect(self.rect().adjusted(0, 0, -1, -1))
+        if not self._text:
+            return
+        painter.translate(w / 2.0, h / 2.0)
+        painter.rotate(self._angle)
+        painter.setPen(QColor(self._fg_color))
+        from PySide6.QtCore import QRectF
+
+        # After ±90° rotation, draw into the swapped (h x w) rectangle centered at origin
+        painter.drawText(QRectF(-h / 2.0, -w / 2.0, h, w), Qt.AlignmentFlag.AlignCenter, self._text)
 
 
 class LampIndicatorWidget(QWidget):
@@ -273,9 +329,19 @@ class NahmiScreenCanvas(QWidget):
             return lamp
 
         if kind == "DataDisplay":
-            lbl = QLabel(_sanitize_display_text(ctrl.text, fallback=""), parent)
+            clean_text = _sanitize_display_text(ctrl.text, fallback="")
             bg = ctrl.fill or _FALLBACK_DISPLAY_BG
             fg = _FALLBACK_DISPLAY_FG if not ctrl.fill else _contrast_text_color(bg)
+            if is_orthogonal_rotation(ctrl.rotation_angle):
+                return RotatedLabelWidget(
+                    clean_text,
+                    angle=ctrl.rotation_angle,
+                    fg_color=fg,
+                    bg_color=bg,
+                    stroke_color=stroke,
+                    parent=parent,
+                )
+            lbl = QLabel(clean_text, parent)
             lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             lbl.setStyleSheet(
                 f"QLabel {{ background-color: {bg}; color: {fg}; "
@@ -287,6 +353,16 @@ class NahmiScreenCanvas(QWidget):
         if kind == "Label":
             clean_text = _sanitize_display_text(ctrl.text, fallback="")
             is_fallback_text = not bool(clean_text)
+            if is_orthogonal_rotation(ctrl.rotation_angle):
+                fg = (_contrast_text_color(ctrl.fill) if ctrl.fill else _FALLBACK_TEXT) if not is_fallback_text else _FALLBACK_MUTED
+                return RotatedLabelWidget(
+                    clean_text,
+                    angle=ctrl.rotation_angle,
+                    fg_color=fg,
+                    bg_color=ctrl.fill,
+                    stroke_color=ctrl.stroke,
+                    parent=parent,
+                )
             lbl = QLabel(clean_text or "", parent)
             lbl.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
             lbl.setWordWrap(True)
@@ -356,12 +432,6 @@ class NahmiScreenCanvas(QWidget):
         self._page_frame.setGeometry(int(round(self._offset_x)), int(round(self._offset_y)), draw_w, draw_h)
 
         for widget, ctrl, kind, _tag in self._items:
-            # Hide controls completely outside [0, sw] x [0, sh]
-            if ctrl.left + ctrl.width <= 0 or ctrl.top + ctrl.height <= 0 or ctrl.left >= sw or ctrl.top >= sh:
-                widget.setVisible(False)
-                continue
-            widget.setVisible(True)
-
             logical_w = ctrl.width
             logical_h = ctrl.height
             if kind == "Label" and (not ctrl.has_explicit_width or not ctrl.has_explicit_height):
@@ -372,11 +442,18 @@ class NahmiScreenCanvas(QWidget):
                 if not ctrl.has_explicit_height:
                     logical_h = max(12.0, float(rect.height() + 4))
 
-            x = int(round(ctrl.left * self._scale))
-            y = int(round(ctrl.top * self._scale))
+            bx, by, bw, bh = control_bounding_box(ctrl, width_override=logical_w, height_override=logical_h)
+            # Hide controls completely outside [0, sw] x [0, sh]
+            if bx + bw <= 0 or by + bh <= 0 or bx >= sw or by >= sh:
+                widget.setVisible(False)
+                continue
+            widget.setVisible(True)
+
+            x = int(round(bx * self._scale))
+            y = int(round(by * self._scale))
             min_px = 1 if kind in ("Rectangle", "Line") else 8
-            w = max(min_px, int(round(logical_w * self._scale)))
-            h = max(min_px, int(round(logical_h * self._scale)))
+            w = max(min_px, int(round(bw * self._scale)))
+            h = max(min_px, int(round(bh * self._scale)))
             widget.setGeometry(x, y, w, h)
 
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802
@@ -407,7 +484,7 @@ class NahmiScreenCanvas(QWidget):
                 active = bool(value)
                 raw_text = ctrl.text_on if active and ctrl.text_on else ctrl.text
                 widget.set_state(active, text=_sanitize_display_text(raw_text, fallback=""))
-            elif kind == "DataDisplay" and isinstance(widget, QLabel):
+            elif kind == "DataDisplay" and isinstance(widget, (QLabel, RotatedLabelWidget)):
                 widget.setText(f"{value:.2f}" if isinstance(value, float) else str(value))
 
 
