@@ -1,5 +1,7 @@
 # SoftHMI Planning & Commissioning TODO
 
+> **Archived historical log — do NOT use legacy Phase numbering for new tasks; see root [TODO.md](../TODO.md) for the active `T*` roadmap.**
+
 **Target System:** Omron NJ301-1100 (Sysmac Studio v1.30) + Accurax G5 EtherCAT Servo Drive (`R88D-KN02H-ECT`) + `R88M-K20030H-BS2` Motor  
 **Protocol:** EtherNet/IP CIP Symbolic Tag Read/Write (zero-dependency `NativeCipTransport` `0x0A` batch default, or optional `aphyt` via `requirements-aphyt.txt`) + optional read-only FINS/UDP (`9600/UDP`) & USB Direct diagnostics  
 **HMI Stack:** PySide6 + Qt Designer (`main_window.ui`) + PyQtGraph + QThread (100 ms poll)  
@@ -332,7 +334,7 @@ See **Phase 11** below for the atomic, dependency-ordered tasks, target files, a
 ---
 
 ## Phase 11: v1.5.0 — Native Pure-Python Sync CIP Transport (`NativeCipTransport`)
-*Zero-dependency synchronous EtherNet/IP CIP transport (`socket`/`struct`) for Omron NJ301-1100 (`44818/TCP`), engineered to drop in seamlessly behind a shared `PlcTransport` interface alongside the existing `aphyt` backend. Model tags follow the Phase 7/8/10 convention (`` = protocol framing/codecs/concurrency; `` = config/UI/CLI/packaging/tests; `` = design with Neon, implement/test with Hydrogen; `` = live NJ301 bench).*
+*Zero-dependency synchronous EtherNet/IP CIP transport (`socket`/`struct`) for Omron NJ301-1100 (`44818/TCP`), engineered to drop in seamlessly behind a shared `PlcTransport` interface alongside the existing `aphyt` backend.*
 
 ### 11.1 Transport Abstraction & `AphytCipTransport` Seam (Completed)
 - [x] **Define `PlcTransport` Protocol & Factory (`plc_transport.py`) ``:**

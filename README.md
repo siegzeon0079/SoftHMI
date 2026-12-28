@@ -151,8 +151,9 @@ $env:QT_QPA_PLATFORM='offscreen'
 - [`sysmac_plc/`](sysmac_plc/README.md) — Sysmac Studio Ladder/ST guides and `Publish Only` Global Variable TSVs
 - `SMC2 samples/` — reference Sysmac Studio `.smc2` archives
 - [`scripts/`](scripts/build_exe.ps1) — Windows PyInstaller build (`SoftHMI.spec`, `SoftHMI-USB.spec`, `build_exe.ps1`), `fetch_libwdi.py`, and release packager (`package_release.ps1`)
-- [`docs/`](docs/HARDWARE_RESEARCH.md) — `HARDWARE_RESEARCH.md`, `USB_BENCH.md`, `SMC2_TOOL.md`, `SMC2_LADDER_SPEC.md`, `SMC2_ST_AGENT_GUIDE.md`, `WINUSB_SETUP.md`, `TODO.md`, and `TODO-full-history.md`
+- [`docs/`](docs/HARDWARE_RESEARCH.md) — `HARDWARE_RESEARCH.md`, `USB_BENCH.md`, `SMC2_TOOL.md`, `SMC2_LADDER_SPEC.md`, `SMC2_ST_AGENT_GUIDE.md`, `WINUSB_SETUP.md`, and `TODO-full-history.md`
 - `tests/` — offline `pytest` suite (Simulation Mode + loopback CIP/FINS/USB mocks)
+- [TODO.md](TODO.md) — active roadmap (`T*` IDs only; never legacy `Phase N` numbering)
 - [CHANGELOG.md](CHANGELOG.md) — versioned release history
 - [CONTRIBUTING.md](CONTRIBUTING.md) — contributor setup and PR checklist
 
