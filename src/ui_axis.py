@@ -206,6 +206,8 @@ class AxisControlMixin:
         self._refresh_peak_stats_label()
         self._last_fault_active = False
         self._last_snapshot = None
+        if hasattr(self, "_reset_drive_diag_indicators"):
+            self._reset_drive_diag_indicators()
 
         if self.worker is not None:
             self.worker.select_axis(axis_id)

@@ -290,8 +290,7 @@ class CustomizationMixin:
             self.lbl_sts_busy.setText(t("sts.idle", lang=clean_lang))
             if hasattr(self, "lbl_g5_warn_banner"):
                 self.lbl_g5_warn_banner.setText(t("g5.warn_none", lang=clean_lang))
-            if hasattr(self, "lbl_g5_sto_pill"):
-                self.lbl_g5_sto_pill.setText(t("g5.sto_safe", lang=clean_lang))
+            self._update_sto_pill(sto_active=False, sto_known=False, sto_age_s=None, lang=clean_lang)
         else:
             snap = self._last_snapshot
             self.lbl_sts_servo.setText(t("sts.enabled", lang=clean_lang) if snap.servo_on else t("sts.disabled", lang=clean_lang))
@@ -299,8 +298,12 @@ class CustomizationMixin:
             self.lbl_sts_busy.setText(t("sts.busy", lang=clean_lang) if snap.busy else t("sts.idle", lang=clean_lang))
             if hasattr(self, "lbl_g5_warn_banner") and not snap.active_warning:
                 self.lbl_g5_warn_banner.setText(t("g5.warn_none", lang=clean_lang))
-            if hasattr(self, "lbl_g5_sto_pill"):
-                self.lbl_g5_sto_pill.setText(t("g5.sto_active", lang=clean_lang) if snap.sto_active else t("g5.sto_safe", lang=clean_lang))
+            self._update_sto_pill(
+                sto_active=snap.sto_active,
+                sto_known=snap.sto_known,
+                sto_age_s=snap.sto_age_s,
+                lang=clean_lang,
+            )
 
         if hasattr(self, "_rebuild_demo_recipe_menu"):
             self._rebuild_demo_recipe_menu(lang=clean_lang)

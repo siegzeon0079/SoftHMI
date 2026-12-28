@@ -397,14 +397,24 @@ def test_snapshot_failsafe_false_defaults_and_60fd_sto() -> None:
     assert snap.drv_main_pwr is False
     assert snap.sto_active is False
 
-    worker._live_sdo_status_by_node[1] = {"digital_inputs": (1 << 28)}  # SF1=0, SF2=1
-    assert worker._build_snapshot({}, poll_ms=10.0).sto_active is True
+    worker._live_sdo_status_by_node[1] = {
+        "digital_inputs": (1 << 28),  # SF1=0, SF2=1
+        "digital_inputs_ts": 1.0,
+    }
+    snap_tripped = worker._build_snapshot({}, poll_ms=10.0)
+    assert snap_tripped.sto_known is True
+    assert snap_tripped.sto_active is True
     # A tripped STO reading is not expired by time; only a fresh 60FDh read clears it
     worker._live_sdo_status_by_node[1]["digital_inputs_ts"] = 0.0
     assert worker._build_snapshot({}, poll_ms=10.0).sto_active is True
 
-    worker._live_sdo_status_by_node[1] = {"digital_inputs": (1 << 27) | (1 << 28)}
-    assert worker._build_snapshot({}, poll_ms=10.0).sto_active is False
+    worker._live_sdo_status_by_node[1] = {
+        "digital_inputs": (1 << 27) | (1 << 28),
+        "digital_inputs_ts": 1.0,
+    }
+    snap_safe = worker._build_snapshot({}, poll_ms=10.0)
+    assert snap_safe.sto_known is True
+    assert snap_safe.sto_active is False
 
 
 def test_sto_from_digital_inputs_helper_uses_decoder() -> None:
@@ -428,11 +438,15 @@ def test_sim_path_sto_active_follows_simulated_60fd() -> None:
 def test_disconnect_live_clears_cached_sto_state() -> None:
     worker = _make_two_axis_worker()
     worker._transport = MagicMock()
-    worker._live_sdo_status_by_node[1] = {"digital_inputs": 0}
-    assert worker._build_snapshot({}, poll_ms=10.0).sto_active is True
+    worker._live_sdo_status_by_node[1] = {"digital_inputs": 0, "digital_inputs_ts": 1.0}
+    snap_active = worker._build_snapshot({}, poll_ms=10.0)
+    assert snap_active.sto_known is True
+    assert snap_active.sto_active is True
     worker._disconnect_live()
     assert worker._live_sdo_status_by_node == {}
-    assert worker._build_snapshot({}, poll_ms=10.0).sto_active is False
+    snap_after = worker._build_snapshot({}, poll_ms=10.0)
+    assert snap_after.sto_known is False
+    assert snap_after.sto_active is False
 
     # Also cleared when the transport is already gone
     worker._live_sdo_status_by_node[1] = {"digital_inputs": 0}

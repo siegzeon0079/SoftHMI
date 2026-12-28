@@ -18,7 +18,6 @@ from drive_scanner import DriveScanResult
 from drive_scanner_dialog import DriveScannerDialog
 from g5_catalog import G5_MAGIC_CLEAR_HISTORY, G5_MAGIC_ERROR_RESET
 from g5_decoders import DiagHistoryEntry, decode_cia402_statusword, decode_g5_digital_inputs
-from i18n import t
 from lab_exercises_dialog import LabExercisesDialog
 from maintenance_dialog import MaintenanceDialog
 from maintenance_tracker import DriveMaintenanceRecord, is_absolute_motor
@@ -777,17 +776,35 @@ class Smc2DrivesMixin:
         self.worker.refresh_drive_io_status(node_adr)
         self.worker.enqueue_diag_history_read(node_adr)
 
+    def _reset_drive_diag_indicators(self) -> None:
+        self._last_drive_sto_active = False
+        if hasattr(self, "lbl_g5_state_pill"):
+            self.lbl_g5_state_pill.setText("CiA 402: --")
+        self._update_sto_pill(sto_active=False, sto_known=False, sto_age_s=None)
+        if self._drive_diag_dialog is not None and shiboken6.isValid(self._drive_diag_dialog):
+            self._drive_diag_dialog.reset_indicators()
+
     @Slot(dict)
     def _on_drive_io_updated(self, payload: dict[str, Any]) -> None:
-        sw = decode_cia402_statusword(int(payload.get("statusword", 0)))
-        din = decode_g5_digital_inputs(int(payload.get("digital_inputs", 0)))
-        self.lbl_g5_state_pill.setText(f"CiA 402: {sw.state_name}")
-        if din.sto_active:
-            self.lbl_g5_sto_pill.setText(t("g5.sto_active"))
-            self.lbl_g5_sto_pill.setStyleSheet("color: #ef4444; font-weight: 700;")
+        payload_node = payload.get("node_adr")
+        active_node = int(self._get_active_axis_dict().get("ecat_node", 1) or 1)
+        if payload_node is not None and int(payload_node) != active_node:
+            return
+        sw_raw = payload.get("statusword")
+        din_raw = payload.get("digital_inputs")
+        if sw_raw is None:
+            self.lbl_g5_state_pill.setText("CiA 402: --")
         else:
-            self.lbl_g5_sto_pill.setText(t("g5.sto_safe"))
-            self.lbl_g5_sto_pill.setStyleSheet("color: #10b981; font-weight: 600;")
+            sw = decode_cia402_statusword(int(sw_raw))
+            self.lbl_g5_state_pill.setText(f"CiA 402: {sw.state_name}")
+        if din_raw is not None:
+            din = decode_g5_digital_inputs(int(din_raw))
+            self._last_drive_sto_active = din.sto_active
+            self._update_sto_pill(sto_active=din.sto_active, sto_known=True, sto_age_s=0.0)
+        elif getattr(self, "_last_drive_sto_active", False):
+            self._update_sto_pill(sto_active=True, sto_known=True, sto_age_s=None)
+        else:
+            self._update_sto_pill(sto_active=False, sto_known=False, sto_age_s=None)
         if self._drive_diag_dialog is not None and shiboken6.isValid(self._drive_diag_dialog):
             self._drive_diag_dialog.update_drive_io(payload)
 

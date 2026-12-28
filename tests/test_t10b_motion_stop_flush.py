@@ -282,6 +282,7 @@ def test_disconnect_during_active_sequence_dispatches_stop_all_axes() -> None:
         "_sync_sim_mode_ui",
         "_set_status_pill",
         "_reset_lamps",
+        "_reset_drive_diag_indicators",
         "_sync_tag_watch_permissions",
         "_sync_drive_scanner_permissions",
         "_sync_drive_params_permissions",

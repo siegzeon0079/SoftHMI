@@ -893,6 +893,7 @@ class SoftHMIController(
         self._set_status_pill("disconnected", t("conn.disconnected"))
         self._conn_state = "disconnected"
         self._reset_lamps()
+        self._reset_drive_diag_indicators()
         self._refresh_hw_topology_offline()
         self._sync_tag_watch_permissions()
         self._sync_drive_scanner_permissions()
