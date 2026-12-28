@@ -150,8 +150,9 @@ $env:QT_QPA_PLATFORM='offscreen'
 - [`sysmac_plc/`](sysmac_plc/README.md) — guías Ladder/ST de Sysmac Studio y tablas TSV `Publish Only`
 - `SMC2 samples/` — archivos `.smc2` de referencia de Sysmac Studio
 - [`scripts/`](scripts/build_exe.ps1) — scripts de compilación PyInstaller (`SoftHMI.spec`, `SoftHMI-USB.spec`, `build_exe.ps1`), `fetch_libwdi.py` y empaquetado (`package_release.ps1`)
-- [`docs/`](docs/HARDWARE_RESEARCH.md) — `HARDWARE_RESEARCH.md`, `USB_BENCH.md`, `SMC2_TOOL.md`, `SMC2_LADDER_SPEC.md`, `SMC2_ST_AGENT_GUIDE.md`, `WINUSB_SETUP.md`, `TODO.md` y `TODO-full-history.md`
+- [`docs/`](docs/HARDWARE_RESEARCH.md) — `HARDWARE_RESEARCH.md`, `USB_BENCH.md`, `SMC2_TOOL.md`, `SMC2_LADDER_SPEC.md`, `SMC2_ST_AGENT_GUIDE.md`, `WINUSB_SETUP.md` y `TODO-full-history.md`
 - `tests/` — suite `pytest` sin conexión (Modo Simulación + servidores locales simulados CIP/FINS/USB)
+- [TODO.md](TODO.md) — hoja de ruta activa (solo IDs `T*`; nunca numeración heredada `Phase N`)
 - [CHANGELOG.md](CHANGELOG.md) — historial de versiones
 - [CONTRIBUTING.md](CONTRIBUTING.md) — guía de contribución y verificación PR
 
