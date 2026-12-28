@@ -19,8 +19,9 @@
 
 - [x] **T10a** — Read-only runtime safety & security verification audit (`43f385e`).
 - [x] **T10b (P0)** — Sequence fault-to-stop (`stop_all_axes()`) & complete stop/jog queue flush (`f18bf7b`; `src/plc_worker.py`, `src/ui_sequence.py`, `src/ui_motion.py`, `src/ui_axis.py`, `main.py`).
+- [x] **T10b.1 (P0)** — Drain pending `MC_Stop` during `PlcWorker` shutdown before `_safe_shutdown_outputs()` + stop all axes on `_disconnect()` (`3d86ab4`; `src/plc_worker.py`, `main.py`, `tests/test_t10b_motion_stop_flush.py`).
 - [x] **T10c (P1)** — Tri-state `60FDh`/STO & drive-diag freshness (`4f72faf`; `src/tag_profiles.py`, `src/plc_worker.py`, `src/sdo_mailbox.py`, telemetry/diag UI).
-- [ ] **T10d (P1)** — Fail-closed role merge, Operator fresh-install default & default-PIN warning (`src/config_manager.py`, `src/user_roles.py`).
+- [-] **T10d (P1)** — Role security: fail-closed role merge, Operator fresh-install default & default-PIN warning *(intentionally skipped/deferred per project scope)*.
 - [ ] **T10e (P2)** — CIP disconnect/busy-retry edge cases & bounded single-writer preemption latency (`src/native_cip.py`, `src/plc_worker.py`).
 - [ ] **T10f (P3)** — Resolve full-suite `pytest` interpreter exit hang.
 
