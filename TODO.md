@@ -12,7 +12,7 @@
 - **`T7`–`T8e` (Offline Tooling & Simulator Polish):** Sim-mode-only named fault injector & UI (`T8a`/`T8a.2`), opt-in local 3D telemetry bridge for `smc2-3d-viewer` (`T8b`), and offline simulator/UI polish through `T8e`.
 - **`T9`–`T9.6` (`v1.9.0` @ `7aacd00`, `main` @ `43f385e`):** Completed `T9`–`T9.6` runtime, diagnostics, and release-readiness deliverables.
 - **`S1a`–`S11c` & `DOC1` (`.smc2` Tooling, Utility GUI & Docs):** `tools/smc2/` modularization (`S8`), Ladder SVG renderer & `export-code` (`S7`), tag-contract checker & semantic diff (`S9`), read-only `sim3d` metadata inspector (`S10`), standalone `SMC2 Utility` GUI (`S11a`/`S11b`), Hardware & Rack Topology inspector (`v1.8.0` / `S11c`), and README/tool-guide cleanup (`DOC1`).
-- **`T10` (Runtime Safety & Security Hardening — Complete, `T10d` deferred):** Completed `T10a`–`T10c`, `T10e`, and `T10f` (`0d2392c`).
+- **`T10` (Runtime Safety & Security Hardening — Complete, `T10d` deferred):** Completed `T10a`–`T10c`, `T10e`, `T10f` (`0d2392c`), and `T10g` (`76fe0cd`).
 
 ---
 
@@ -25,6 +25,7 @@
 - [-] **T10d (P1)** — Role security: fail-closed role merge, Operator fresh-install default & default-PIN warning *(intentionally skipped/deferred per project scope)*.
 - [x] **T10e (P2)** — CIP disconnect/busy-retry edge cases & bounded single-writer preemption latency (`d63e6b1`; `src/native_cip.py`, `src/plc_worker.py`, `main.py`).
 - [x] **T10f (P3)** — Resolve full-suite `pytest` interpreter exit hang (`0d2392c`).
+- [x] **T10g (P3)** — Stabilize telemetry concurrent-stop burst and E-stop waits (`76fe0cd`).
 
 ---
 
