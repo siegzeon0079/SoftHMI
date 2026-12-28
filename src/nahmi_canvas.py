@@ -1,0 +1,539 @@
+"""PySide6 canvas renderer for NA-HMI layouts loaded via :mod:`nahmi_loader`.
+
+Renders :class:`~nahmi_loader.HmiScreen` pages into a :class:`QStackedWidget`
+of aspect-preserving scaled native widgets with pluggable ``read_tag`` /
+``write_tag`` callbacks. Never executes VB.NET code or evaluates expressions.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QPainter, QPaintEvent, QPen, QResizeEvent
+from PySide6.QtWidgets import (
+    QComboBox,
+    QDialog,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from nahmi_loader import (
+    HmiAction,
+    HmiControl,
+    HmiScreen,
+    NahmiLayout,
+    classify_widget_kind,
+    extract_simple_tag_name,
+)
+
+ReadTagFn = Callable[[str], Any]
+WriteTagFn = Callable[[str, Any], None]
+
+# ISA-101 inspired dark-neutral fallback tokens
+_FALLBACK_BG = "#1E293B"
+_FALLBACK_SURFACE = "#334155"
+_FALLBACK_BORDER = "#64748B"
+_FALLBACK_TEXT = "#E2E8F0"
+_FALLBACK_MUTED = "#94A3B8"
+_FALLBACK_BTN_BG = "#3B4A5E"
+_FALLBACK_LAMP_OFF = "#475569"
+_FALLBACK_LAMP_ON = "#10B981"
+_FALLBACK_DISPLAY_BG = "#0F172A"
+_FALLBACK_DISPLAY_FG = "#38BDF8"
+
+
+def _contrast_text_color(bg_hex: str) -> str:
+    """Choose light or dark foreground text based on background luminance."""
+    color = QColor(bg_hex)
+    if not color.isValid():
+        return _FALLBACK_TEXT
+    lum = 0.299 * color.red() + 0.587 * color.green() + 0.114 * color.blue()
+    return "#0F172A" if lum > 155 else "#F8FAFC"
+
+
+def _resolve_bound_tag(control: HmiControl) -> str:
+    """Return a single PLC/HMI tag name for ``control``, or ``""`` if unbound/complex."""
+    if control.variable_name:
+        return control.variable_name.strip()
+    if control.expression:
+        return extract_simple_tag_name(control.expression)
+    for anim in control.animations:
+        tag = extract_simple_tag_name(anim.expression)
+        if tag:
+            return tag
+    return ""
+
+
+def _resolve_on_color(control: HmiControl) -> str:
+    for anim in control.animations:
+        if anim.on_color:
+            return anim.on_color
+    return _FALLBACK_LAMP_ON
+
+
+def _action_kind(action: HmiAction) -> str:
+    key = (action.resource_key or action.name or "").lower()
+    if "showpage" in key:
+        return "ShowPage"
+    if "closepage" in key:
+        return "ClosePage"
+    if "resetvariable" in key:
+        return "ResetVariable"
+    if "callsubroutine" in key:
+        return "CallSubroutine"
+    if "logout" in key:
+        return "Logout"
+    if "login" in key:
+        return "Login"
+    return action.resource_key or action.name or "Unknown"
+
+
+def _collect_actions(control: HmiControl) -> list[HmiAction]:
+    actions: list[HmiAction] = []
+    for ev in control.events:
+        actions.extend(ev.actions)
+    return actions
+
+
+def _build_control_tooltip(control: HmiControl, bound_tag: str, actions: list[HmiAction]) -> str:
+    parts: list[str] = []
+    if control.name:
+        parts.append(control.name)
+    kind = classify_widget_kind(control.resource_key, control.name)
+    parts.append(f"Type: {kind}")
+    if bound_tag:
+        parts.append(f"Tag: {bound_tag}")
+    elif control.expression:
+        parts.append(f"Expr (read-only): {control.expression}")
+
+    has_stub = False
+    for act in actions:
+        ak = _action_kind(act)
+        if ak == "ShowPage":
+            parts.append(f"Action: ShowPage({act.page_name})")
+        elif ak == "ClosePage":
+            parts.append("Action: ClosePage")
+        elif ak == "ResetVariable":
+            parts.append(f"Action: ResetVariable({act.variable_name})")
+        elif ak == "CallSubroutine":
+            has_stub = True
+            parts.append(f"VB Stub (read-only): CallSubroutine({act.subroutine_name})")
+        else:
+            has_stub = True
+            parts.append(f"Action (read-only): {ak}")
+
+    if not bound_tag and not actions and kind == "Button":
+        parts.append("Unbound control (no declarative action)")
+    if has_stub:
+        parts.append("Note: VB.NET scripts are never executed.")
+    return "\n".join(parts)
+
+
+class LampIndicatorWidget(QWidget):
+    """ISA-101 lamp / pilot indicator widget with on/off color state."""
+
+    def __init__(
+        self,
+        text: str = "",
+        *,
+        off_color: str = _FALLBACK_LAMP_OFF,
+        on_color: str = _FALLBACK_LAMP_ON,
+        stroke_color: str = _FALLBACK_BORDER,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._text = text
+        self._off_color = off_color or _FALLBACK_LAMP_OFF
+        self._on_color = on_color or _FALLBACK_LAMP_ON
+        self._stroke_color = stroke_color or _FALLBACK_BORDER
+        self._is_on = False
+
+    @property
+    def is_on(self) -> bool:
+        return self._is_on
+
+    def current_color_hex(self) -> str:
+        return (self._on_color if self._is_on else self._off_color).upper()
+
+    def set_state(self, active: bool, text: str | None = None) -> None:
+        changed = active != self._is_on or (text is not None and text != self._text)
+        self._is_on = bool(active)
+        if text is not None:
+            self._text = text
+        if changed:
+            self.update()
+
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802
+        del event
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        rect = self.rect().adjusted(2, 2, -2, -2)
+        bg_hex = self._on_color if self._is_on else self._off_color
+        painter.setPen(QPen(QColor(self._stroke_color), 1.5))
+        painter.setBrush(QColor(bg_hex))
+        if rect.width() > 0 and rect.height() > 0:
+            radius = min(rect.width(), rect.height()) / 2.0
+            painter.drawRoundedRect(rect, radius, radius)
+            if self._text:
+                painter.setPen(QColor(_contrast_text_color(bg_hex)))
+                painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, self._text)
+
+
+class NahmiScreenCanvas(QWidget):
+    """Aspect-preserving scaled canvas for a single :class:`HmiScreen`."""
+
+    action_triggered = Signal(object, object)  # (HmiControl, HmiAction)
+    status_message = Signal(str)
+
+    def __init__(self, screen: HmiScreen, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.screen = screen
+        self._items: list[tuple[QWidget, HmiControl, str, str]] = []
+        self._scale = 1.0
+        self._offset_x = 0.0
+        self._offset_y = 0.0
+        self._bg_color = screen.background or _FALLBACK_BG
+        self.setMinimumSize(320, 200)
+        self._build_controls()
+
+    def _build_controls(self) -> None:
+        for ctrl in self.screen.controls:
+            kind = classify_widget_kind(ctrl.resource_key, ctrl.name)
+            bound_tag = _resolve_bound_tag(ctrl)
+            actions = _collect_actions(ctrl)
+            tooltip = _build_control_tooltip(ctrl, bound_tag, actions)
+            widget = self._create_widget(ctrl, kind, actions)
+            widget.setToolTip(tooltip)
+            widget.setObjectName(f"nahmi_{ctrl.name}" if ctrl.name else f"nahmi_{kind.lower()}")
+            self._items.append((widget, ctrl, kind, bound_tag))
+        self._relayout()
+
+    def _create_widget(self, ctrl: HmiControl, kind: str, actions: list[HmiAction]) -> QWidget:
+        stroke = ctrl.stroke or _FALLBACK_BORDER
+
+        if kind == "Button":
+            btn = QPushButton(ctrl.text or ctrl.name or "Button", self)
+            bg = ctrl.fill or _FALLBACK_BTN_BG
+            fg = _contrast_text_color(bg)
+            has_stub = any(_action_kind(a) == "CallSubroutine" for a in actions)
+            if has_stub and not any(_action_kind(a) in ("ShowPage", "ClosePage", "ResetVariable") for a in actions):
+                btn.setProperty("vbStub", True)
+                stroke = "#F59E0B"
+            btn.setStyleSheet(
+                f"QPushButton {{ background-color: {bg}; color: {fg}; "
+                f"border: 1px solid {stroke}; border-radius: 4px; padding: 2px; }}"
+                f"QPushButton:pressed {{ border-width: 2px; }}"
+            )
+            btn.clicked.connect(lambda _checked=False, c=ctrl, acts=actions: self._on_button_clicked(c, acts))
+            return btn
+
+        if kind == "Indicator":
+            lamp = LampIndicatorWidget(
+                ctrl.text or "",
+                off_color=ctrl.fill or _FALLBACK_LAMP_OFF,
+                on_color=_resolve_on_color(ctrl),
+                stroke_color=stroke,
+                parent=self,
+            )
+            return lamp
+
+        if kind == "DataDisplay":
+            lbl = QLabel(ctrl.text or "---", self)
+            bg = ctrl.fill or _FALLBACK_DISPLAY_BG
+            fg = _FALLBACK_DISPLAY_FG if not ctrl.fill else _contrast_text_color(bg)
+            lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            lbl.setStyleSheet(
+                f"QLabel {{ background-color: {bg}; color: {fg}; "
+                f"border: 1px solid {stroke}; border-radius: 3px; padding: 2px 6px; "
+                f"font-family: Consolas, monospace; }}"
+            )
+            return lbl
+
+        if kind == "Label":
+            lbl = QLabel(ctrl.text or ctrl.name, self)
+            lbl.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+            lbl.setWordWrap(True)
+            if ctrl.fill:
+                fg = _contrast_text_color(ctrl.fill)
+                lbl.setStyleSheet(f"QLabel {{ background-color: {ctrl.fill}; color: {fg}; }}")
+            else:
+                lbl.setStyleSheet(f"QLabel {{ color: {_FALLBACK_TEXT}; background: transparent; }}")
+            return lbl
+
+        if kind in ("AlarmViewer", "RecipeViewer", "Trend", "Container", "Rectangle", "Ellipse", "Triangle", "Line"):
+            frame = QFrame(self)
+            bg = ctrl.fill or (_FALLBACK_SURFACE if kind in ("AlarmViewer", "RecipeViewer", "Trend") else "transparent")
+            radius = "20px" if kind == "Ellipse" else "3px"
+            frame.setStyleSheet(
+                f"QFrame {{ background-color: {bg}; border: 1px solid {stroke}; border-radius: {radius}; }}"
+            )
+            if kind in ("AlarmViewer", "RecipeViewer", "Trend"):
+                inner = QLabel(ctrl.text or f"[{kind}]", frame)
+                inner.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                inner.setStyleSheet(f"QLabel {{ color: {_FALLBACK_MUTED}; border: none; background: transparent; }}")
+                lay = QVBoxLayout(frame)
+                lay.setContentsMargins(4, 4, 4, 4)
+                lay.addWidget(inner)
+            return frame
+
+        # Default fallback control
+        lbl = QLabel(ctrl.text or ctrl.name or kind, self)
+        bg = ctrl.fill or _FALLBACK_SURFACE
+        fg = _contrast_text_color(bg)
+        lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lbl.setStyleSheet(
+            f"QLabel {{ background-color: {bg}; color: {fg}; border: 1px solid {stroke}; border-radius: 3px; }}"
+        )
+        return lbl
+
+    def _on_button_clicked(self, ctrl: HmiControl, actions: list[HmiAction]) -> None:
+        if not actions:
+            self.status_message.emit(f"Unbound button '{ctrl.name or ctrl.text}' (no action).")
+            return
+        for act in actions:
+            self.action_triggered.emit(ctrl, act)
+
+    def _relayout(self) -> None:
+        sw = max(1.0, float(self.screen.width))
+        sh = max(1.0, float(self.screen.height))
+        ww = max(1.0, float(self.width()))
+        wh = max(1.0, float(self.height()))
+        self._scale = min(ww / sw, wh / sh)
+        draw_w = sw * self._scale
+        draw_h = sh * self._scale
+        self._offset_x = (ww - draw_w) / 2.0
+        self._offset_y = (wh - draw_h) / 2.0
+
+        for widget, ctrl, _kind, _tag in self._items:
+            x = int(round(self._offset_x + ctrl.left * self._scale))
+            y = int(round(self._offset_y + ctrl.top * self._scale))
+            w = max(8, int(round(ctrl.width * self._scale)))
+            h = max(8, int(round(ctrl.height * self._scale)))
+            widget.setGeometry(x, y, w, h)
+
+    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._relayout()
+
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802
+        del event
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor("#0F172A"))
+        draw_w = max(1.0, float(self.screen.width) * self._scale)
+        draw_h = max(1.0, float(self.screen.height) * self._scale)
+        painter.setPen(QPen(QColor(_FALLBACK_BORDER), 1.0))
+        painter.setBrush(QColor(self._bg_color))
+        painter.drawRect(int(round(self._offset_x)), int(round(self._offset_y)), int(round(draw_w)), int(round(draw_h)))
+
+    def widgets_for_control(self, name: str) -> list[QWidget]:
+        """Return native child widgets matching ``HmiControl.name`` (test/inspection helper)."""
+        return [w for w, c, _k, _t in self._items if c.name == name]
+
+    def update_from_tags(self, read_tag: ReadTagFn) -> None:
+        """Poll bound tag values and update lamps/indicators and data displays."""
+        for widget, ctrl, kind, bound_tag in self._items:
+            if not bound_tag:
+                continue
+            try:
+                value = read_tag(bound_tag)
+            except Exception:  # noqa: BLE001
+                continue
+            if value is None:
+                continue
+            if kind == "Indicator" and isinstance(widget, LampIndicatorWidget):
+                active = bool(value)
+                text = (ctrl.text_on if active and ctrl.text_on else ctrl.text)
+                widget.set_state(active, text=text)
+            elif kind == "DataDisplay" and isinstance(widget, QLabel):
+                widget.setText(f"{value:.2f}" if isinstance(value, float) else str(value))
+
+
+class NahmiLayoutWidget(QWidget):
+    """Multi-page NA-HMI viewer backed by a :class:`QStackedWidget`."""
+
+    status_changed = Signal(str)
+
+    def __init__(
+        self,
+        layout: NahmiLayout,
+        *,
+        read_tag: ReadTagFn | None = None,
+        write_tag: WriteTagFn | None = None,
+        poll_interval_ms: int = 250,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.layout_model = layout
+        self._read_tag: ReadTagFn = read_tag or (lambda _name: None)
+        self._write_tag: WriteTagFn = write_tag or (lambda _name, _val: None)
+        self._page_index_by_name: dict[str, int] = {}
+        self._page_history: list[int] = []
+        self._canvases: list[NahmiScreenCanvas] = []
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(6, 6, 6, 6)
+        root.setSpacing(6)
+
+        # Toolbar row
+        bar = QHBoxLayout()
+        lbl_page = QLabel("Page:", self)
+        bar.addWidget(lbl_page)
+
+        self.cbo_page = QComboBox(self)
+        bar.addWidget(self.cbo_page, 1)
+
+        self.btn_back = QPushButton("Back", self)
+        self.btn_back.setEnabled(False)
+        self.btn_back.clicked.connect(self.close_current_page)
+        bar.addWidget(self.btn_back)
+
+        if layout.has_vb or layout.vb_page_count > 0:
+            vb_badge = QLabel(f"VB.NET: {layout.vb_page_count} page(s) — read-only (not executed)", self)
+            vb_badge.setStyleSheet(
+                "QLabel { background-color: #78350F; color: #FDE68A; "
+                "border: 1px solid #F59E0B; border-radius: 3px; padding: 2px 6px; font-size: 11px; }"
+            )
+            bar.addWidget(vb_badge)
+
+        root.addLayout(bar)
+
+        self.stack = QStackedWidget(self)
+        root.addWidget(self.stack, 1)
+
+        self.lbl_status = QLabel("Ready.", self)
+        self.lbl_status.setStyleSheet(f"QLabel {{ color: {_FALLBACK_MUTED}; font-size: 11px; }}")
+        root.addWidget(self.lbl_status)
+
+        for idx, screen in enumerate(layout.screens):
+            canvas = NahmiScreenCanvas(screen, self.stack)
+            canvas.action_triggered.connect(self._handle_action)
+            canvas.status_message.connect(self._set_status)
+            self.stack.addWidget(canvas)
+            self._canvases.append(canvas)
+            self._page_index_by_name[screen.name.lower()] = idx
+            self.cbo_page.addItem(f"{screen.name} ({int(screen.width)}x{int(screen.height)})", idx)
+
+        if not layout.screens:
+            empty = QLabel("No NA-HMI graphical pages found in this .smc2 archive.", self.stack)
+            empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            empty.setStyleSheet(f"QLabel {{ color: {_FALLBACK_MUTED}; }}")
+            self.stack.addWidget(empty)
+
+        self.cbo_page.currentIndexChanged.connect(self._on_combo_changed)
+
+        self._poll_timer = QTimer(self)
+        self._poll_timer.setInterval(max(50, int(poll_interval_ms)))
+        self._poll_timer.timeout.connect(self.poll_tags)
+        if layout.screens:
+            self._poll_timer.start()
+
+    def _set_status(self, msg: str) -> None:
+        self.lbl_status.setText(msg)
+        self.status_changed.emit(msg)
+
+    def _on_combo_changed(self, combo_idx: int) -> None:
+        if 0 <= combo_idx < len(self._canvases):
+            self.stack.setCurrentIndex(combo_idx)
+            self.poll_tags()
+
+    def show_page(self, page_name: str) -> bool:
+        """Navigate to ``page_name``, pushing the current page onto the back stack."""
+        target = self._page_index_by_name.get(page_name.strip().lower())
+        if target is None:
+            self._set_status(f"Page not found: '{page_name}'")
+            return False
+        current = self.stack.currentIndex()
+        if current != target:
+            self._page_history.append(current)
+            self.btn_back.setEnabled(True)
+        self.cbo_page.blockSignals(True)
+        self.cbo_page.setCurrentIndex(target)
+        self.cbo_page.blockSignals(False)
+        self.stack.setCurrentIndex(target)
+        self._set_status(f"Opened page '{self._canvases[target].screen.name}'.")
+        self.poll_tags()
+        return True
+
+    def close_current_page(self) -> bool:
+        """Pop the previous page from the navigation history stack."""
+        if not self._page_history:
+            self._set_status("No previous page to return to.")
+            return False
+        prev = self._page_history.pop()
+        self.btn_back.setEnabled(bool(self._page_history))
+        self.cbo_page.blockSignals(True)
+        self.cbo_page.setCurrentIndex(prev)
+        self.cbo_page.blockSignals(False)
+        self.stack.setCurrentIndex(prev)
+        self._set_status(f"Returned to page '{self._canvases[prev].screen.name}'.")
+        self.poll_tags()
+        return True
+
+    def _handle_action(self, ctrl: HmiControl, action: HmiAction) -> None:
+        ak = _action_kind(action)
+        if ak == "ShowPage":
+            self.show_page(action.page_name)
+        elif ak == "ClosePage":
+            self.close_current_page()
+        elif ak == "ResetVariable":
+            var_name = action.variable_name or ctrl.variable_name
+            if not var_name:
+                self._set_status(f"ResetVariable on '{ctrl.name}' has no variable bound.")
+                return
+            try:
+                self._write_tag(var_name, False)
+                self._set_status(f"ResetVariable: {var_name} := False")
+            except Exception as exc:  # noqa: BLE001
+                self._set_status(f"Failed to reset '{var_name}': {exc}")
+            self.poll_tags()
+        elif ak == "CallSubroutine":
+            self._set_status(
+                f"Stub (read-only): CallSubroutine('{action.subroutine_name}') — VB.NET is never executed."
+            )
+        else:
+            self._set_status(f"Read-only action '{ak}' on '{ctrl.name}'.")
+
+    def current_canvas(self) -> NahmiScreenCanvas | None:
+        idx = self.stack.currentIndex()
+        if 0 <= idx < len(self._canvases):
+            return self._canvases[idx]
+        return None
+
+    def poll_tags(self) -> None:
+        """Refresh the currently visible page's controls from ``read_tag``."""
+        canvas = self.current_canvas()
+        if canvas is not None:
+            canvas.update_from_tags(self._read_tag)
+
+
+class NahmiLayoutDialog(QDialog):
+    """Secondary dialog hosting a :class:`NahmiLayoutWidget`."""
+
+    def __init__(
+        self,
+        layout: NahmiLayout,
+        *,
+        read_tag: ReadTagFn | None = None,
+        write_tag: WriteTagFn | None = None,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        title = layout.project_name or "NA-HMI Layout"
+        self.setWindowTitle(f"NA-HMI Layout — {title}")
+        self.resize(980, 680)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        self.viewer = NahmiLayoutWidget(
+            layout,
+            read_tag=read_tag,
+            write_tag=write_tag,
+            parent=self,
+        )
+        lay.addWidget(self.viewer)

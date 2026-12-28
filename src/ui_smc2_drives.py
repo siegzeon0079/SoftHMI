@@ -244,6 +244,60 @@ class Smc2DrivesMixin:
         )
         dlg.exec()
 
+    @Slot()
+    def _on_load_nahmi_layout_clicked(self) -> None:
+        """Open a single-file ``.smc2`` NA-HMI layout in a non-invasive secondary dialog."""
+        from PySide6.QtWidgets import QFileDialog
+
+        from nahmi_canvas import NahmiLayoutDialog
+        from nahmi_loader import load_nahmi_layout
+        from smc2_reader import Smc2ReadError
+
+        selected, _ = QFileDialog.getOpenFileName(
+            self.window,
+            "Open .smc2 NA-HMI Layout",
+            "",
+            "Sysmac Studio Projects (*.smc2);;All Files (*)",
+        )
+        if not selected:
+            return
+        try:
+            layout = load_nahmi_layout(selected)
+        except Smc2ReadError as exc:
+            QMessageBox.warning(self.window, "Load .smc2 Layout", str(exc))
+            return
+
+        local_cache: dict[str, Any] = {}
+
+        def _read_tag(name: str) -> Any:
+            if name in local_cache:
+                return local_cache[name]
+            snap = getattr(self, "_last_snapshot", None)
+            if snap is not None:
+                extras = getattr(snap, "extra_tags", None)
+                if isinstance(extras, dict) and name in extras:
+                    return extras[name]
+                if hasattr(snap, name):
+                    return getattr(snap, name)
+            return None
+
+        def _write_tag(name: str, value: Any) -> None:
+            local_cache[name] = value
+            worker = getattr(self, "worker", None)
+            if worker is not None:
+                worker.enqueue_write(name, value)
+
+        if self._nahmi_layout_dialog is not None and shiboken6.isValid(self._nahmi_layout_dialog):
+            self._nahmi_layout_dialog.close()
+        dlg = NahmiLayoutDialog(
+            layout,
+            read_tag=_read_tag,
+            write_tag=_write_tag,
+            parent=self.window,
+        )
+        self._nahmi_layout_dialog = dlg
+        dlg.show()
+
     def _current_drive_info(self) -> tuple[ServoDriveInfo | None, str]:
         active_ax = self._get_active_axis_dict()
         active_node = int(active_ax.get("ecat_node", 1) or 1)
