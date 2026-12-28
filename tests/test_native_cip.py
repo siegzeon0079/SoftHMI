@@ -594,3 +594,102 @@ def test_plc_tag_checker_read_error_returns_one_and_batch_fallback_warns(
     assert "[WARN]" in out
     assert "<read error:" in out
     assert "All SoftHMI tags verified on PLC!" not in out
+
+
+def test_transact_eip_closes_socket_on_nonzero_reply_status() -> None:
+    from native_cip import EIP_SEND_RR_DATA, pack_eip_header
+
+    tr = NativeCipTransport()
+    tr._session_handle = 0x12345678
+    expected_ctx = tr._next_context_val = 1  # will be incremented to 2
+    _ = expected_ctx
+
+    class _ContextEchoSocket:
+        def __init__(self) -> None:
+            self.closed = False
+            self._reply = b""
+            self._pos = 0
+
+        def sendall(self, data: bytes) -> None:
+            cmd, _length, sess, status, ctx, _opts = struct.unpack_from("<HHIIQI", data, 0)
+            _ = status
+            self._reply = pack_eip_header(cmd, 0, session_handle=sess, status=0x0064, sender_context=ctx)
+            self._pos = 0
+
+        def recv(self, n: int) -> bytes:
+            chunk = self._reply[self._pos : self._pos + n]
+            self._pos += len(chunk)
+            return chunk
+
+        def close(self) -> None:
+            self.closed = True
+
+    sock = _ContextEchoSocket()
+    tr._sock = sock  # type: ignore[assignment]
+
+    with pytest.raises(TransportError, match="status=0x00000064"):
+        tr._transact_eip(EIP_SEND_RR_DATA, b"")
+
+    assert sock.closed is True
+    assert tr._sock is None
+    assert tr._session_handle == 0
+
+
+def test_execute_cip_does_not_retry_busy_on_write_tag(monkeypatch: pytest.MonkeyPatch) -> None:
+    from native_cip import CIP_STATUS_RESOURCE_UNAVAILABLE, SVC_READ_TAG, SVC_WRITE_TAG, pack_send_rr_data
+
+    tr = NativeCipTransport()
+    tr._sock = object()  # type: ignore[assignment]
+    tr._session_handle = 1
+    calls = 0
+
+    def fake_transact(cmd: int, payload: bytes) -> tuple[int, int, bytes]:
+        nonlocal calls
+        calls += 1
+        # Reply with general_status = 0x02 (CIP_STATUS_RESOURCE_UNAVAILABLE)
+        svc = SVC_WRITE_TAG if calls == 1 and b"\x4d" in payload else SVC_READ_TAG
+        cip_reply = bytes([(svc | 0x80) & 0xFF, 0x00, CIP_STATUS_RESOURCE_UNAVAILABLE, 0x00])
+        return cmd, 1, pack_send_rr_data(cip_reply)
+
+    monkeypatch.setattr(tr, "_transact_eip", fake_transact)
+    monkeypatch.setattr("native_cip.time.sleep", lambda _s: None)
+
+    with pytest.raises(TransportError, match="status 0x02"):
+        tr._execute_cip(bytes([SVC_WRITE_TAG, 0x00]))
+    assert calls == 1
+
+    # Read tag (idempotent) still retries up to MAX_BUSY_RETRIES + 1 attempts
+    calls = 0
+    with pytest.raises(TransportError, match="status 0x02"):
+        tr._execute_cip(bytes([SVC_READ_TAG, 0x00]))
+    assert calls > 1
+
+
+def test_refresh_variables_aborts_when_should_abort_true(monkeypatch: pytest.MonkeyPatch) -> None:
+    from native_cip import CipReply
+
+    tr = NativeCipTransport()
+    tr._sock = _ScriptedSocket(b"")  # type: ignore[assignment]
+    tr._session_handle = 1
+    calls = 0
+
+    entry_name = b"TagA"
+    body = b"\x00\x00" + b"\x00\x00" + bytes([len(entry_name)]) + entry_name
+    raw_entry = b"\x00\x00\x00\x00" + struct.pack("<H", len(body)) + body
+    tns_payload = struct.pack("<HBB", 1, 1, 0) + raw_entry
+
+    def fake_exec(req: bytes, allow_embedded_error: bool = False) -> CipReply:
+        nonlocal calls
+        calls += 1
+        return CipReply(
+            reply_service=(SVC_GET_INSTANCE_LIST_EX2 | 0x80),
+            general_status=CIP_STATUS_OK,
+            ext_status=b"",
+            data=tns_payload,
+        )
+
+    monkeypatch.setattr(tr, "_execute_cip", fake_exec)
+
+    with pytest.raises(TransportError, match="aborted"):
+        tr.refresh_variables(should_abort=lambda: calls >= 2)
+    assert calls == 2

@@ -854,9 +854,9 @@ class SoftHMIController(
             if not had_active_seq:
                 worker.stop_all_axes()
             worker.stop_worker()
-            if not worker.wait(6500):
+            if not worker.wait(7000):
                 logging.getLogger("softhmi.ui").warning(
-                    "PLC worker did not stop within 6.5 s; detaching signals."
+                    "PLC worker did not stop within 7.0 s; detaching signals."
                 )
                 for sig in (
                     worker.telemetry_updated,
