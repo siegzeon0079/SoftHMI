@@ -88,6 +88,7 @@ class PlcWorker(SdoMailboxMixin, QThread):
     POLL_INTERVAL_S = 0.10
     RECONNECT_INITIAL_S = 1.0
     RECONNECT_MAX_S = 10.0
+    SHUTDOWN_STOP_HOLD_S = 0.30
 
     _PRIORITY_SAFETY = 0
     _PRIORITY_NORMAL = 1
@@ -806,10 +807,79 @@ class PlcWorker(SdoMailboxMixin, QThread):
             self.connection_changed.emit("error", f"● WORKER ERROR: {exc}")
             self.log_message.emit(f"PlcWorker error: {exc}")
         finally:
+            if not self._running:
+                self._drain_pending_shutdown_stops()
             self._safe_shutdown_outputs()
             self._disconnect_live()
             if not self._running:
                 self.connection_changed.emit("disconnected", "● DISCONNECTED")
+
+    def _drain_pending_shutdown_stops(self) -> None:
+        """Execute queued safety stop commands before clearing momentary outputs on exit."""
+        pending_stops: list[tuple[str, Any]] = []
+        stop_all_seen = False
+        with self._write_queue_lock:
+            while True:
+                try:
+                    _priority, _seq, tag_name, payload = self._write_queue.get_nowait()
+                except queue.Empty:
+                    break
+                if tag_name == "__STOP_ALL_AXES__":
+                    if not stop_all_seen:
+                        stop_all_seen = True
+                        pending_stops.append((tag_name, payload))
+                elif tag_name == "__WRITE_KEY__":
+                    key_or_raw, val = payload
+                    if self._is_stop_tag(key_or_raw) and bool(val):
+                        pending_stops.append((tag_name, payload))
+                elif tag_name == "__PULSE_KEY__":
+                    key_or_raw, _duration_s = payload
+                    if self._is_stop_tag(key_or_raw):
+                        pending_stops.append((tag_name, payload))
+                elif tag_name == "__WRITE_AXIS_KEY__":
+                    axis_id, key_or_raw, val = payload
+                    if self._is_stop_tag(key_or_raw, axis_id=str(axis_id)) and bool(val):
+                        pending_stops.append((tag_name, payload))
+                elif tag_name == "__PULSE_AXIS_KEY__":
+                    axis_id, key_or_raw, _duration_s = payload
+                    if self._is_stop_tag(key_or_raw, axis_id=str(axis_id)):
+                        pending_stops.append((tag_name, payload))
+                elif not tag_name.startswith("__") and self._is_stop_tag(tag_name) and bool(payload):
+                    pending_stops.append((tag_name, payload))
+
+        if not pending_stops:
+            return
+        if not self.sim_mode and self._transport is None:
+            return
+        if self.sim_mode and self._simulator is None:
+            return
+
+        hold_s = 0.0
+        if stop_all_seen:
+            self._handle_stop_all_axes()
+            hold_s = max(hold_s, self.SHUTDOWN_STOP_HOLD_S)
+        else:
+            for tag_name, payload in pending_stops:
+                if not self.sim_mode and (self._transport is None or self._force_reconnect):
+                    break
+                if tag_name == "__WRITE_KEY__":
+                    self._handle_write_key(payload)
+                    hold_s = max(hold_s, self.SHUTDOWN_STOP_HOLD_S)
+                elif tag_name == "__PULSE_KEY__":
+                    self._handle_pulse_key(payload)
+                    hold_s = max(hold_s, max(0.0, float(payload[1])))
+                elif tag_name == "__WRITE_AXIS_KEY__":
+                    self._handle_write_axis_key(payload)
+                    hold_s = max(hold_s, self.SHUTDOWN_STOP_HOLD_S)
+                elif tag_name == "__PULSE_AXIS_KEY__":
+                    self._handle_pulse_axis_key(payload)
+                    hold_s = max(hold_s, max(0.0, float(payload[2])))
+                else:
+                    self._write_single(tag_name, True)
+                    hold_s = max(hold_s, self.SHUTDOWN_STOP_HOLD_S)
+
+        if hold_s > 0.0 and (self.sim_mode or (self._transport is not None and not self._force_reconnect)):
+            time.sleep(hold_s)
 
     def _clear_transient_queues(self) -> None:
         """Discard all queued writes, scheduled resets, and pending SDO/diag requests."""

@@ -842,6 +842,7 @@ class SoftHMIController(
         self.worker.start()
 
     def _disconnect(self) -> None:
+        had_active_seq = self._seq_runner.is_running
         self._abort_sequence("Disconnected")
         self._stop_csv_recording()
         self._stop_3d_telemetry_server()
@@ -850,6 +851,8 @@ class SoftHMIController(
             worker = self.worker
             self.worker = None
             self.statusbar.showMessage("Disconnecting...")
+            if not had_active_seq:
+                worker.stop_all_axes()
             worker.stop_worker()
             if not worker.wait(6500):
                 logging.getLogger("softhmi.ui").warning(
