@@ -4,6 +4,9 @@ All notable changes to **SoftHMI** are documented in this file.
 
 ## [Unreleased]
 
+### Fixed / Safety
+- **T10b — Sequence Fault-to-Stop & Complete Stop/Jog Queue Flush (`f18bf7b`):** Dispatched `stop_all_axes()` on `SequenceRunner` `RUNNING -> FAULTED` transitions and active-sequence aborts (manual stop, ESC, axis switch, disconnect); extended `PlcWorker` motion/jog queue flushes across generic/per-axis write and pulse commands while scoping single-axis stops to their target axis and clearing per-axis jog commands on stop.
+
 ## v1.9.0 — 2026-12-28
 
 - **T9.5 — NA-HMI Documentation & Hygiene:** Documented the `T9`–`T9.4` NA-HMI viewer and scrubbed model tags.
