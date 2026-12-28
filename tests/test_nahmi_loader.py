@@ -333,3 +333,106 @@ def test_nahmi_canvas_navigation_actions_and_tag_poll(tmp_path: Path) -> None:
     assert viewer.btn_back.isEnabled() is False
 
     viewer.close()
+
+
+def test_t91_visual_polish_fixes(tmp_path: Path) -> None:
+    _get_qapp()
+    oem_xml = """<?xml version="1.0" encoding="utf-8"?>
+<sysmac schemaVersion="1">
+  <Entity type="Solution" subtype="" id="00000000-0000-0000-0000-000000000001" name="PolishTest">
+    <ChildEntities>
+      <Entity type="HmiPage" subtype="GraphicalPage" id="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa" name="PopupKeypad" />
+    </ChildEntities>
+  </Entity>
+</sysmac>
+"""
+    popup_page = {
+        "Name": "PopupKeypad",
+        "PageIndex": 0,
+        "Width": None,
+        "Height": None,
+        "ChildControls": [
+            {
+                "Name": "LabelPlain",
+                "ResourceKey": "Omron.StandardControls.Label",
+                "Left": None,
+                "Top": None,
+                "Width": None,
+                "Height": None,
+                "Text": "Status:",
+            },
+            {
+                "Name": "HairlineV",
+                "ResourceKey": "Omron.StandardControls.Rectangle",
+                "Left": 100,
+                "Top": 0,
+                "Width": 1,
+                "Height": 300,
+                "Fill": {"A": 255, "R": 148, "G": 163, "B": 184},
+            },
+            {
+                "Name": "IagWrap",
+                "ResourceKey": "Omron.StandardControls.Container",
+                "Left": 0,
+                "Top": 0,
+                "Width": 200,
+                "Height": 200,
+                "IagControls": [
+                    {
+                        "Name": "NegPartial",
+                        "ResourceKey": "Omron.StandardControls.DataDisplay",
+                        "Left": -100,
+                        "Top": 10,
+                        "Width": 160,
+                        "Height": 30,
+                    },
+                    {
+                        "Name": "NegHidden",
+                        "ResourceKey": "Omron.StandardControls.Label",
+                        "Left": -250,
+                        "Top": 10,
+                        "Width": 50,
+                        "Height": 20,
+                        "Text": "Off",
+                    },
+                ],
+            },
+        ],
+    }
+
+    smc2 = tmp_path / "t91_polish.smc2"
+    with zipfile.ZipFile(smc2, "w") as zf:
+        zf.writestr("proj/root.oem", oem_xml)
+        zf.writestr("proj/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.xml", json.dumps(popup_page))
+
+    layout = load_nahmi_layout(smc2)
+    screen = layout.screens[0]
+
+    # Unsized page derives logical dimensions from positive child bounding boxes + margin
+    assert 200 <= screen.width < 1280
+    assert 300 <= screen.height < 800
+
+    viewer = NahmiLayoutWidget(layout, poll_interval_ms=60_000)
+    viewer.resize(int(screen.width), int(screen.height))
+    canvas = viewer.current_canvas()
+    assert canvas is not None
+
+    # Label with no fill/stroke renders transparently with no border
+    lbl = canvas.widgets_for_control("LabelPlain")[0]
+    assert isinstance(lbl, QLabel)
+    assert "background: transparent" in lbl.styleSheet()
+    assert "border: none" in lbl.styleSheet()
+    assert lbl.parent() is canvas._page_frame
+
+    # 1x300 hairline Rectangle keeps 1px width and no border
+    hairline = canvas.widgets_for_control("HairlineV")[0]
+    assert hairline.width() == 1
+    assert "border: none" in hairline.styleSheet()
+
+    # Negative-coordinate child wholly outside canvas is hidden; partial is clipped by _page_frame
+    neg_hidden = canvas.widgets_for_control("NegHidden")[0]
+    neg_partial = canvas.widgets_for_control("NegPartial")[0]
+    assert neg_hidden.isHidden() is True
+    assert neg_partial.parent() is canvas._page_frame
+
+    viewer.close()
