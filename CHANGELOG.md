@@ -8,6 +8,7 @@ All notable changes to **SoftHMI** are documented in this file.
 - **T10g — Test Stability (`76fe0cd`):** Stabilized telemetry concurrent-stop burst and E-stop waits.
 
 ### Fixed
+- **T10i — Simulator Homing Deceleration Ramp (`2ceec88`):** Added a discrete-time deceleration ramp on simulator homing approach in `src/motion_simulator.py`.
 - **T10f — Full-Suite `pytest` Exit Hang (`0d2392c`):** Fixed `TelemetryBridge` Win32 socket/thread teardown, Qt/Python shutdown cycle cleanup, and dialog `QThread`/timer teardown so `pytest` exits cleanly.
 
 ### Fixed / Safety

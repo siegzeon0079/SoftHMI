@@ -26,6 +26,8 @@
 - [x] **T10e (P2)** — CIP disconnect/busy-retry edge cases & bounded single-writer preemption latency (`d63e6b1`; `src/native_cip.py`, `src/plc_worker.py`, `main.py`).
 - [x] **T10f (P3)** — Resolve full-suite `pytest` interpreter exit hang (`0d2392c`).
 - [x] **T10g (P3)** — Stabilize telemetry concurrent-stop burst and E-stop waits (`76fe0cd`).
+- [x] **T10i (P3)** — Discrete-time deceleration ramp on simulator homing approach (`2ceec88`).
+- [ ] **T10j (P3)** — Apply the same discrete-time arrival ramp to standard moves in `src/motion_simulator.py`.
 
 ---
 
