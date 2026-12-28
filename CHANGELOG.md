@@ -4,6 +4,9 @@ All notable changes to **SoftHMI** are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- **T10f — Full-Suite `pytest` Exit Hang (`0d2392c`):** Fixed `TelemetryBridge` Win32 socket/thread teardown, Qt/Python shutdown cycle cleanup, and dialog `QThread`/timer teardown so `pytest` exits cleanly.
+
 ### Fixed / Safety
 - **T10e — CIP Disconnect/Busy-Retry & Bounded Preemption Latency (`d63e6b1`):** Hardened CIP disconnect and busy-retry edge cases in `src/native_cip.py` and bounded single-writer preemption latency in `src/plc_worker.py` and `main.py`.
 - **T10b.1 — Drain Pending `MC_Stop` on Shutdown & Disconnect (`3d86ab4`):** Added `_drain_pending_shutdown_stops()` in `PlcWorker.run()` so queued priority-0 stop commands execute and hold `cmd_stop=True` for `SHUTDOWN_STOP_HOLD_S` (`0.30 s`) before `_safe_shutdown_outputs()` clears momentary outputs (skipped cleanly when offline), and queued `stop_all_axes()` on idle/manual-move disconnects in `main.py` without duplicating active-sequence aborts.

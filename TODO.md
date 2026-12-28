@@ -6,16 +6,17 @@
 
 ---
 
-## Completed Milestones (`T0`–`T9.6`)
+## Completed Milestones (`T0`–`T10`)
 
 - **`T0`–`T6` (Wave 1 & Wave 2 Hardening):** Worker safety, SDO mutex, fail-safe snapshot defaults, sequence guards (`T0`/`T0b`), calibration retargeting & unit-aware drift (`T1`), Sysmac `F7` `0 Errors` offline verification (`T2a`/`T2b`), CIP frame validation & `1.5 s` poll timeout (`T3`), `libwdi` `v1.5.1` SHA-256 pinning (`T4a`), Ruff `I`/`B`/`UP` + logging breadcrumbs (`T4b`/`T5`), and `usb_direct_dialog.py` / `plc_worker.py` / `main.py` decompositions (`T6`).
 - **`T7`–`T8e` (Offline Tooling & Simulator Polish):** Sim-mode-only named fault injector & UI (`T8a`/`T8a.2`), opt-in local 3D telemetry bridge for `smc2-3d-viewer` (`T8b`), and offline simulator/UI polish through `T8e`.
 - **`T9`–`T9.6` (`v1.9.0` @ `7aacd00`, `main` @ `43f385e`):** Completed `T9`–`T9.6` runtime, diagnostics, and release-readiness deliverables.
 - **`S1a`–`S11c` & `DOC1` (`.smc2` Tooling, Utility GUI & Docs):** `tools/smc2/` modularization (`S8`), Ladder SVG renderer & `export-code` (`S7`), tag-contract checker & semantic diff (`S9`), read-only `sim3d` metadata inspector (`S10`), standalone `SMC2 Utility` GUI (`S11a`/`S11b`), Hardware & Rack Topology inspector (`v1.8.0` / `S11c`), and README/tool-guide cleanup (`DOC1`).
+- **`T10` (Runtime Safety & Security Hardening — Complete, `T10d` deferred):** Completed `T10a`–`T10c`, `T10e`, and `T10f` (`0d2392c`).
 
 ---
 
-## Active Milestone — `T10` (Runtime Safety & Security Hardening)
+## Completed Milestone — `T10` (Runtime Safety & Security Hardening)
 
 - [x] **T10a** — Read-only runtime safety & security verification audit (`43f385e`).
 - [x] **T10b (P0)** — Sequence fault-to-stop (`stop_all_axes()`) & complete stop/jog queue flush (`f18bf7b`; `src/plc_worker.py`, `src/ui_sequence.py`, `src/ui_motion.py`, `src/ui_axis.py`, `main.py`).
@@ -23,7 +24,7 @@
 - [x] **T10c (P1)** — Tri-state `60FDh`/STO & drive-diag freshness (`4f72faf`; `src/tag_profiles.py`, `src/plc_worker.py`, `src/sdo_mailbox.py`, telemetry/diag UI).
 - [-] **T10d (P1)** — Role security: fail-closed role merge, Operator fresh-install default & default-PIN warning *(intentionally skipped/deferred per project scope)*.
 - [x] **T10e (P2)** — CIP disconnect/busy-retry edge cases & bounded single-writer preemption latency (`d63e6b1`; `src/native_cip.py`, `src/plc_worker.py`, `main.py`).
-- [ ] **T10f (P3)** — Resolve full-suite `pytest` interpreter exit hang.
+- [x] **T10f (P3)** — Resolve full-suite `pytest` interpreter exit hang (`0d2392c`).
 
 ---
 
