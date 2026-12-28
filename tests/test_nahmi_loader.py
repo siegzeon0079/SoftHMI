@@ -436,3 +436,113 @@ def test_t91_visual_polish_fixes(tmp_path: Path) -> None:
     assert neg_partial.parent() is canvas._page_frame
 
     viewer.close()
+
+
+def test_t93_filter_non_visual_and_uuid_fallback(tmp_path: Path) -> None:
+    _get_qapp()
+    known_guid = "12345678-1234-1234-1234-1234567890ab"
+    unknown_guid = "abcdef01-2345-6789-abcd-ef0123456789"
+    oem_xml = """<?xml version="1.0" encoding="utf-8"?>
+<sysmac schemaVersion="1">
+  <Entity type="Solution" subtype="" id="00000000-0000-0000-0000-000000000001" name="FilterTest">
+    <ChildEntities>
+      <Entity type="HmiPage" subtype="GraphicalPage" id="11111111-1111-1111-1111-111111111111" name="RealPage" />
+      <Entity type="HmiPage" subtype="GraphicalPage" id="22222222-2222-2222-2222-222222222222" name="Global Events" />
+      <Entity type="AlarmGroup" subtype="SubAlarmGroup" id="33333333-3333-3333-3333-333333333333" name="Group0" />
+    </ChildEntities>
+  </Entity>
+</sysmac>
+"""
+    loc_xml = f"""<?xml version="1.0" encoding="utf-8"?>
+<LocalisationResourcesModel>
+  <Strings>
+    <Entry>
+      <Key>{known_guid}</Key>
+      <Value>Export USB</Value>
+    </Entry>
+  </Strings>
+</LocalisationResourcesModel>
+"""
+    real_page = {
+        "Name": "RealPage",
+        "PageIndex": 0,
+        "Width": 640,
+        "Height": 480,
+        "ChildControls": [
+            {
+                "Name": "Button_USB",
+                "ResourceKey": "Omron.StandardControls.Button",
+                "Left": 10,
+                "Top": 10,
+                "Width": 72,
+                "Height": 32,
+                "Text": known_guid.upper(),
+            },
+            {
+                "Name": "Button_FTP",
+                "ResourceKey": "Omron.StandardControls.Button",
+                "Left": 100,
+                "Top": 10,
+                "Width": 72,
+                "Height": 32,
+                "Text": unknown_guid,
+            },
+            {
+                "Name": "FallbackLamp",
+                "ResourceKey": "Omron.StandardControls.Indicator",
+                "Left": 200,
+                "Top": 10,
+                "Width": 40,
+                "Height": 40,
+                "Variable": {"Id": "l1", "Name": "LampTag"},
+            },
+        ],
+    }
+    empty_global_events = {
+        "Name": "Global Events",
+        "PageIndex": 1,
+        "Width": None,
+        "Height": None,
+        "ChildControls": [],
+    }
+    alarm_group = {
+        "Name": "Group0",
+        "PageElementIdentifier": "ag-0",
+        "Alarms": [],
+    }
+
+    smc2 = tmp_path / "t93_filter.smc2"
+    with zipfile.ZipFile(smc2, "w") as zf:
+        zf.writestr("proj/root.oem", oem_xml)
+        zf.writestr("proj/loc.xml", loc_xml)
+        zf.writestr("proj/11111111-1111-1111-1111-111111111111.xml", json.dumps(real_page))
+        zf.writestr("proj/22222222-2222-2222-2222-222222222222.xml", json.dumps(empty_global_events))
+        zf.writestr("proj/33333333-3333-3333-3333-333333333333.xml", json.dumps(alarm_group))
+
+    layout = load_nahmi_layout(smc2)
+    assert [s.name for s in layout.screens] == ["RealPage"]
+
+    viewer = NahmiLayoutWidget(layout, read_tag=lambda n: True if n == "LampTag" else None, poll_interval_ms=60_000)
+    canvas = viewer.current_canvas()
+    assert canvas is not None
+
+    # Known GUID resolves case-insensitively to localized text
+    btn_usb = canvas.widgets_for_control("Button_USB")[0]
+    assert isinstance(btn_usb, QPushButton)
+    assert btn_usb.text() == "Export USB"
+
+    # Unresolved GUID never displays raw UUID on widget face; falls back to control.name
+    btn_ftp = canvas.widgets_for_control("Button_FTP")[0]
+    assert isinstance(btn_ftp, QPushButton)
+    assert btn_ftp.text() == "Button_FTP"
+    assert unknown_guid not in btn_ftp.text()
+    assert unknown_guid in btn_ftp.toolTip()
+
+    # Fallback indicator color is softened (not harsh neon #10B981)
+    viewer.poll_tags()
+    lamp = canvas.widgets_for_control("FallbackLamp")[0]
+    assert isinstance(lamp, LampIndicatorWidget)
+    assert lamp.is_on is True
+    assert lamp.current_color_hex() != "#10B981"
+
+    viewer.close()
