@@ -636,7 +636,7 @@ class MotionSimulator:
             desired_vel = -target_vel
         elif self._homing_active:
             dist_to_zero = -pos
-            if abs(dist_to_zero) <= 0.5:
+            if abs(dist_to_zero) <= 0.5 and abs(vel) <= param_decel * dt:
                 pos = 0.0
                 vel = 0.0
                 self._homing_active = False
@@ -644,7 +644,11 @@ class MotionSimulator:
                 self.tags[self.t["sts_homed"]] = True
                 desired_vel = 0.0
             else:
-                home_speed = min(target_vel, max(50.0, abs(dist_to_zero) * 2.5))
+                half_dv = 0.5 * param_decel * dt
+                home_speed = min(
+                    target_vel,
+                    -half_dv + math.sqrt(half_dv * half_dv + 2.0 * param_decel * abs(dist_to_zero)),
+                )
                 desired_vel = math.copysign(home_speed, dist_to_zero)
         elif self._move_active:
             if abs(self._move_remaining) <= 0.5:
@@ -666,6 +670,7 @@ class MotionSimulator:
             accel_limit = param_decel
 
         dv_max = accel_limit * dt
+        vel_before = vel
         dv = desired_vel - vel
         if abs(dv) <= dv_max:
             vel = desired_vel
@@ -675,7 +680,12 @@ class MotionSimulator:
         # Integrate position
         delta_pos = vel * dt
         if self._homing_active:
-            if abs(delta_pos) >= abs(pos):
+            crosses_zero = (
+                pos == 0.0
+                or (pos > 0.0 and pos + delta_pos <= 0.0)
+                or (pos < 0.0 and pos + delta_pos >= 0.0)
+            )
+            if (abs(pos) <= 0.5 or crosses_zero) and abs(vel_before) <= param_decel * dt:
                 pos = 0.0
                 vel = 0.0
                 delta_pos = 0.0
