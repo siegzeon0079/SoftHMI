@@ -79,6 +79,7 @@ Despite carrying the `.xml` extension, Sysmac Studio stores four distinct payloa
 | Sniff Rule (after UTF-8 BOM strip & `.lstrip()`) | Format | Typical `.oem` Entities |
 | :--- | :--- | :--- |
 | Empty string (0 bytes) | `empty` | Unused `IOMap`, unpopulated placeholders |
+| Raw bytes start with `PK\x03\x04` (checked **before** UTF-8 decode) | `nested_zip` | Nested ZIP containers inside `.xml` (used by `Safety_SL5x00` archives); skipped cleanly |
 | Starts with `<` | `xml` | Legacy `<LadderDiagram>`, `<StructuredTextModel>`, `<data>`, `<Variables>`, `<Servo>`, `<CpuRack>`, `<DeviceHmiInfo>` |
 | Starts with `{` and contains `"CLs"` | `ndjson_ladder` | Modern `PouBody\|Ladder` (Sysmac v1.30–v1.60) |
 | Starts with `{` without `"CLs"` | `hmi_json` | NA-HMI pages (`PageIndex`, `Width`, `Height`, `ChildControls`, `PageElementIdentifier`, `serialData`) |
@@ -164,17 +165,45 @@ Archives containing an Omron NA-series HMI include `DeviceHmiInfo`, `Localisatio
 
 ### Currently Decoded (`project.py`, `hmi_svg.py`)
 
-- **Inventory (`HmiInventory`):** Tracks `present`, `devices`, `graphical_pages`, `vb_pages`, `alarms_count`, `recipes_count`, `data_logs_count`, `xaml_count`, `asset_count`, and parsed `screens`.
-- **Screen Parsing (`_parse_hmi_screen` → `HmiScreen`):** Extracts `Name`, `PageIndex`, `Width`, `Height` (falling back to control extents or `1280×800`), and `Background` (or `Fill`) converted to hex via `_color_to_hex()`.
-- **Recursive Controls (`_walk_hmi_controls` → `HmiControl`):** Walks nested `ChildControls` accumulating parent `(Left, Top)` offsets, normalizing positive `(Width, Height)` (default `120×36`), reading `Name`, `ResourceKey` (or `$type`), `Fill`/`Background`, `Stroke`/`BorderBrush`, and resolving `Text` via `_resolve_hmi_text()` against the `LocalisationResourcesModel` string lookup table (`loc_map`).
+- **Inventory (`HmiInventory`):** Tracks `present`, `devices`, `graphical_pages`, `vb_pages`, `vb_sources`, `alarms_count`, `recipes_count`, `data_logs_count`, `xaml_count`, `asset_count`, and parsed `screens`.
+- **Screen Parsing (`_parse_hmi_screen` → `HmiScreen`):** Extracts `Name`, `PageIndex`, `Width`, `Height` (falling back to control extents or `1280×800`), `PageType` (`page_type`), `BackgroundPage` (`background_page`), page-level `Events[]` (`events`), and `Background` (or `Fill`) converted to hex via `_color_to_hex()`.
+- **Recursive Controls (`_walk_hmi_controls` → `HmiControl`):** Walks nested `ChildControls[]` and `IagControls[]` accumulating parent `(Left, Top)` offsets, normalizing positive `(Width, Height)` (default `120×36`), reading `Name`, `ResourceKey` (or `$type`), `Fill`/`Background`, `Stroke`/`BorderBrush`, `Expression`, `Variable.Name`, `TextOn`, `VisibilityLevel`, `AccessLevel`, `Events[]` (`HmiEvent` / `HmiAction`), `Animations[]` (`HmiAnimation`), and resolving `Text` / `TextOn` via `_resolve_hmi_text()` against the `LocalisationResourcesModel` string lookup table (`loc_map`).
+- **Dual Color Decoding (`_color_to_hex`):** Handles hex strings (`#RGB` / `#RRGGBB`), legacy integer dicts (`{"c": int32}`), and WPF ARGB dicts (`{"A", "R", "G", "B", "ScA", "ScR", "ScG", "ScB", "ColorContext"}`).
+- **VB.NET Code-Behind (`<CodeEditorModel>`):** For `HmiPage|VisualBasicPage` entities, extracts `<Text>` into `HmiInventory.vb_sources[page_name]` without logging raw source text.
 - **SVG Wireframes (`hmi_svg.py`):** `_widget_kind()` classifies `resource_key` (or `name`) into `Triangle`, `Ellipse`, `Line`, `Button`, `Label`, `AlarmViewer`, `RecipeViewer`, `Trend`, `Indicator`, `DataDisplay`, `Container`, `Rectangle`, or `Control`, with ISA-101 fallback palettes (`_fallback_palette()`).
+
+### Verified Anonymized NA-HMI Schemas
+
+| Area | Format | Observed Keys / XML Elements |
+| :--- | :--- | :--- |
+| **Control bindings** | JSON (`ChildControls[]`, `IagControls[]`) | `Expression` (`str \| null`), `Variable` (`{Id, Name}`), `DataSet` (`{Id, Name}`), `Data` (`{pg}`), `DataType` (`{v}`), `Text`, `TextOn`, `VisibilityLevel`, `AccessLevel`, `ItemsSource`, `Animations[]` (`Expression`, `HorizontalExpression`, `VerticalExpression`, `Direction`, `DirectionOfFill`, `MaxFill`, `MinFill`, `MaxSize`, `MaxValue`, `OnColor`). |
+| **Events & Actions** | JSON (`Events[]`) | Event keys: `Name`, `ResourceKey`, `ResourceVersion`, `PageElementIdentifier`, `Expression`, `isDefaultProperty`, `Actions[]`. Observed event `ResourceKey`s: `Omron.StandardEvents.Release`, `Click`, `SelectionChanged`, `Press`, `PageDisplayed`, `Omron.GlobalEvents.Condition`. Action keys: `Name`, `ResourceKey`, `ResourceVersion`, `PageElementIdentifier`, `isDefaultProperty`, `PageName`, `SubroutineName`, `VariableName` (`{Id, Name}`). Observed action `ResourceKey`s: `Omron.StandardActions.CallSubroutine`, `ShowPage`, `ClosePage`, `ResetVariable`, `Login`, `Logout`. |
+| **HMI variable tables** | XML (`Variables\|MemoryVariables`, `Variables\|IagVariables`) | `<Variables><VariableGroup Attribute Name ViewType><Variable .../></VariableGroup></Variables>` with attributes `Address`, `Comment`, `DataTypeName`, `Edge`, `Group`, `Id`, `InitialValue`, `InitialValueArrayLength`, `IsConstant`, `IsControllerVariable`, `IsReadOnly`, `IsReadOnlyNetwork`, `Length`, `Name`, `NetworkPublication`, `Order`, `Retained`, `UpdateRate`. |
+| **Device references** | XML (`DeviceReference\|InternalDevice`) | `<DeviceReferenceModel Id>` with `CommunicationDriverType`, `DeviceSeries`, `DeviceVendor`, `InternalDeviceId`, `NetworkNumber`, `NodeNumber`, `RoutePath`, `VariablesImported`, `userEventMappings`, and `<Device><Ports><HmiIOPort>` (`AccessPath`, `DataName`, `Group`, `IOPortID`, `SubIOPorts`, `VisibleAccessPath`, `VisibleName`, `address`, `comment`). |
+| **VB.NET code-behind** | XML (`HmiPage\|VisualBasicPage`) | `<CodeEditorModel>` children: `CodingLanguageName` (`VBNET`), `HiddenHeader`, `HiddenFooter`, `Text`, `SerialData`, `SerialDeviceHmiId`, `SerialScaleData`. |
+| **Alarms** | JSON (`AlarmGroup\|SubAlarmGroup`) | Top-level `Name`, `PageElementIdentifier`, `ResourceKey`, `ResourceVersion`, `isDefaultProperty`, `Alarms[]` (`Name`, `EventCode`, `Expression`, `Message`, `Details`, `DisplayPopupMessage`, `PageElementIdentifier`, `ResourceKey`, `ResourceVersion`). |
+| **Recipes** | XML (`HmiRecipeTemplate\|`, `HmiRecipeInstances\|`) | `<RecipeTemplateModel><ingredients><IngredientTemplateModel>` (`DataTypeName`, `DefaultValue`, `Editable`, `IsEditable`, `IsVisible`, `MaxValue`, `MinValue`, `Name`, `SequenceNumber`, `UniqueId`, `Variable`, `VariableId`) and `<RecipeInstancesModel><recipeInstances><RecipeInstanceModel>` (`Name`, `SequenceNumber`, `UniqueId`, `ingredientInstances/KeyValueOfstringstring/{Key,Value}`). |
+| **Data logging** | XML (`HmiDataSet\|`) | `<DataSetModel>` (`DatabasePeriod`, `DatabaseStartType`, `Expression`, `MaxNumberOfRecords`, `StartLoggingOnRuntime`, `StorageType`, `Target`, `TargetDevice`, `TimingType`, `UpdateRate`, `UpdateType`, `dataLoggingItems/DataLoggingItemModel/{VariableGuid,VariableName}`). |
 
 ### Not Yet Decoded
 
-- Control-to-PLC tag bindings and NA-to-NJ/NX variable maps
-- Declarative actions (`ShowPage`, `SetVariable`, etc.)
-- `CodeEditorModel` VB.NET source text
 - Structured alarm, recipe, and data-log row tables (only counts are inventoried)
+- NA-to-controller `DeviceReferenceModel` port mapping graphs
+
+## NX-SL5x00 Safety Projects (`DeviceNes`)
+
+Archives containing an Omron NX-SL5x00 Safety CPU (`DeviceNes`) bundle a mix of cleartext metadata XML, nested-ZIP `.xml` containers, and signed/binary companion blobs:
+
+- **Manifest Feature Flags (`<ApplicationFeature>`):** Entries containing `"Safety"`, e.g. `Safety_SL5x00_V1_3` and `Safety_SL5x00_V1_4`.
+- **`.oem` Entity Types:**
+  - CIP Safety: `EipSafetyConnectionSettings`, `CipSafetyDevice`, `CipSafetyTarget` (`SafetyInfo.cip_safety_count`).
+  - FSoE / Motion Safety: `SafetySlave`, `MotionSafetyMonitoring` (`SafetyInfo.fsoe_slave_count`).
+- **Cleartext Config XML Roots:** `ConnectionSettingsModel`, `LogicalExchangeAdditionalModels`, `SimulationInitialValueSettingsModel`.
+- **Nested-ZIP `.xml` Members:** Raw bytes starting with `PK\x03\x04` (`nested_zip`) — detected before UTF-8 decoding or XML parsing and counted in `SafetyInfo.nested_zip_xml_count`.
+- **Binary Companion Blobs (`.bin`, `.meta`, `.model`):**
+  - `.model` — `.NET BinaryFormatter` serialized payload (never deserialized).
+  - `.meta` / `.bin` — custom binary header starting with `21 1D 30 85 6A FC 6F 07`.
+- **Metadata-Only Handling Policy:** `open-smc2` inventories these items in `Smc2Project.safety` (`SafetyInfo`) and emits a non-fatal warning on `project.warnings`. Signed/binary safety logic is never decoded, deserialized, or modified.
 
 ## Defensive Parsing Guidelines
 
