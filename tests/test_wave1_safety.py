@@ -222,15 +222,11 @@ def test_sequence_stop_sends_mc_stop_and_long_dwell_waittag_safe(tmp_path: Path)
         config_path=tmp_path / "cfg.json",
         alarm_history_path=tmp_path / "alarms.json",
     )
-    pulses: list[str] = []
-    writes: list[tuple[str, Any]] = []
+    stop_all_called: list[bool] = []
 
     class _RecWorker:
-        def enqueue_write(self, k: str, v: Any) -> None:
-            writes.append((k, v))
-
-        def enqueue_pulse(self, k: str, duration_s: float = 0.3) -> None:
-            pulses.append(k)
+        def stop_all_axes(self) -> None:
+            stop_all_called.append(True)
 
         def set_extra_read_tags(self, _tags: list[str]) -> None:
             pass
@@ -245,8 +241,7 @@ def test_sequence_stop_sends_mc_stop_and_long_dwell_waittag_safe(tmp_path: Path)
         ctrl.worker = _RecWorker()  # type: ignore[assignment]
         ctrl._seq_runner.start([SequenceStep("Dwell", dwell_s=200.0)], now=0.0)
         ctrl._on_seq_stop_clicked()
-        assert "cmd_stop" in pulses
-        assert ("cmd_jog_fwd", False) in writes and ("cmd_jog_rev", False) in writes
+        assert stop_all_called == [True]
     finally:
         ctrl.worker = None
         ctrl.shutdown()
