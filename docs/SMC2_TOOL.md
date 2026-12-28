@@ -33,6 +33,7 @@ For pure-Ladder XML/NDJSON schemas and rung specifications, see [`SMC2_LADDER_SP
 | **Virtual / cloned axis creation** | **Yes (offline)** | `add-axis` clones an existing axis XML (`virtual-servo` by default) and updates `.oem`, `VariablesData`, and `VAR_GLOBAL` (`_sAXIS_REF`) in both v1.30 XML and v1.33–v1.64 `[SLWD]` archives. Physical EtherCAT slave/PDO mapping must still be bound in Sysmac Studio. |
 | **Multi-axis TSV generation** | **Yes** | `gen-multiaxis` generates paste-ready multi-axis Sysmac Global Variables TSV tables (`Standard (HMI_*)` or `Test Ladder (Section0)`). |
 | **Cataloging, auditing & verification** | **Yes** | `info` (entry count, controller model/version, and var/Ladder format summary via `Project.project_metadata()`), `list`, `catalog`, `verify` (1-arg structural check vs. 2-arg archive diff), and `audit` (pre-transfer safety/readiness report). `info`, `list`, `audit`, `add-var`, `remove-var`, `unpublish`, `set-axis`, and `add-axis` all support both v1.30 XML and v1.33–v1.64 (`v1.40+`) `[SLWD]` archives. |
+| **NA-HMI screen layout preview (GUI)** | **Yes (read-only)** | `smc2_utility_main.py` embeds an **HMI Screens / Pantallas HMI** tab powered by `nahmi_loader.py` and `nahmi_canvas.py` (opt-in `Load .smc2 Layout…` also available in `main.py`). Filters non-visual entities, resolves `LocalisationResourcesModel` strings, lays out orthogonal `RotationAngle` controls, and never executes VB.NET (`CallSubroutine` safely stubbed). |
 
 ---
 
