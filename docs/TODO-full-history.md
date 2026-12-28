@@ -5,7 +5,6 @@
 **HMI Stack:** PySide6 + Qt Designer (`main_window.ui`) + PyQtGraph + QThread (100 ms poll)  
 **HMI-First Focus:** SoftHMI is primarily a desktop HMI application that connects to any Omron NJ301-1100 exposing published global CIP variables (`Publish Only`). PLC-side ladder/ST additions are kept minimal and optional depending on which bench functions you drive from the HMI.  
 **Background Tests & Tasks Rule:** Always set a reasonable timer/timeout (`NotificationTimeoutSeconds`, e.g., `120`–`180` s for full `pytest` runs, `60` s for targeted test files or builds) when launching background tests or long-running tasks. If a test runner prints its final summary (`passed`/`skipped`) and stalls on teardown, inspect its task log and terminate the hung process rather than waiting indefinitely.  
-**Task Decomposition & Model Rule:** Always break tasks into smaller, atomic subtasks that can be completed by Gemini Hydrogen (`[Model: Gemini Hydrogen]`); only use Gemini Neon for high-level planning, complex debugging, or cross-cutting architecture when a task cannot be decomposed further.
 
 ---
 
@@ -143,16 +142,15 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](../sysmac_p
 ---
 
 ## Phase 7: v1.3.0 — Spanish Translation (EN / ES i18n)
-*Model tags: `[Model: Gemini Hydrogen]` = self-contained implementation / UI / tests; `[Model: Gemini Neon]` = PLC ST / safety-critical protocol work; `[Model: Gemini Neon → Gemini Hydrogen]` = plan/design with Neon, execute with Hydrogen; `[Model: Manual / Hardware]` = physical bench / Sysmac Studio verification.*
 
-- [x] **i18n Core & Persistence (`i18n.py`, `config_manager.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:** Create a lightweight zero-dependency dictionary translator (`t(key, **kwargs)`, `en`/`es` catalogs with English fallback, PyInstaller-safe without `.qm` compilation) and persist `"language": "en"` in `softhmi_config.json` & setup bundles (keeping 2-key `operator_lock` compatibility)
-- [x] **Language Switcher & Live Retranslation (`hmi_designer.py`, `main.py`, `ui_admin.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:** Add `English / Español` selector in HMI Designer Studio (and/or compact switcher that preserves `1024×720` header/toolbar clearance) plus `apply_language()` live UI updates respecting custom `label_overrides`
-- [x] **Main Window & Tab Mixins (`main_window.ui`, `main.py`, `ui_motion.py`, `ui_axis.py`, `ui_telemetry.py`, `ui_sequence.py`, `ui_diagnostics.py`, `ui_admin.py`) `[Model: Gemini Hydrogen]`:** Translate tabs, group headers, buttons, status pills, fault/E-Stop banners, pilot lamp captions, tooltips, and status bar messages while preserving IEC/PLCopen identifiers (`MC_Power`, `MC_Home`, `MC_Stop`, `MC_Axis000`)
-- [x] **Custom Widgets & Hardware Mimics (`hmi_widgets.py`) `[Model: Gemini Hydrogen]`:** Translate `HardwareTopologyWidget`, `ServoMotorGaugeWidget`, and `AxisTravelBarWidget` painted labels/tooltips with concise Spanish text fitting fixed heights
-- [x] **Dialogs & Engineering Tools (`hmi_designer.py`, `axis_dialog.py`, `smc2_dialog.py`, `tag_audit_dialog.py`, `tag_watch_dialog.py`, `drive_scanner_dialog.py`, `user_roles.py`) `[Model: Gemini Hydrogen]`:** Translate all modal/non-modal dialogs and role labels (`Operador` / `Instructor` / `Ingeniero`, keeping compact `btn_operator_lock` width at `1024×720`)
-- [x] **Omron Fault Codes & Accurax G5 Catalog (`error_codes.py`, `smc2_reader.py`, `g5_catalog.py`) `[Model: Gemini Hydrogen]`:** Add Spanish translations for decoded NJ301/G5 error descriptions & corrective actions and G5 `Pn*` parameter descriptions/categories
-- [x] **Localized Reports & Diff Exports (`lab_report.py`, `drive_snapshots.py`) `[Model: Gemini Hydrogen]`:** Localize HTML/Markdown Lab Report (`Informe de Laboratorio SoftHMI`) and Drive Parameter Diff Report headings/columns when `language == "es"`
-- [x] **i18n Test Suite & 1024×720 Layout Verification (`tests/test_i18n.py`) `[Model: Gemini Hydrogen]`:** Verify 100% `en`/`es` key & placeholder parity, live switching, config round-trip, localized reports, and zero overlap/clipping at `1024×720` (normal & `touch_mode=True`) with Spanish strings
+- [x] **i18n Core & Persistence (`i18n.py`, `config_manager.py`) ``:** Create a lightweight zero-dependency dictionary translator (`t(key, **kwargs)`, `en`/`es` catalogs with English fallback, PyInstaller-safe without `.qm` compilation) and persist `"language": "en"` in `softhmi_config.json` & setup bundles (keeping 2-key `operator_lock` compatibility)
+- [x] **Language Switcher & Live Retranslation (`hmi_designer.py`, `main.py`, `ui_admin.py`) ``:** Add `English / Español` selector in HMI Designer Studio (and/or compact switcher that preserves `1024×720` header/toolbar clearance) plus `apply_language()` live UI updates respecting custom `label_overrides`
+- [x] **Main Window & Tab Mixins (`main_window.ui`, `main.py`, `ui_motion.py`, `ui_axis.py`, `ui_telemetry.py`, `ui_sequence.py`, `ui_diagnostics.py`, `ui_admin.py`) ``:** Translate tabs, group headers, buttons, status pills, fault/E-Stop banners, pilot lamp captions, tooltips, and status bar messages while preserving IEC/PLCopen identifiers (`MC_Power`, `MC_Home`, `MC_Stop`, `MC_Axis000`)
+- [x] **Custom Widgets & Hardware Mimics (`hmi_widgets.py`) ``:** Translate `HardwareTopologyWidget`, `ServoMotorGaugeWidget`, and `AxisTravelBarWidget` painted labels/tooltips with concise Spanish text fitting fixed heights
+- [x] **Dialogs & Engineering Tools (`hmi_designer.py`, `axis_dialog.py`, `smc2_dialog.py`, `tag_audit_dialog.py`, `tag_watch_dialog.py`, `drive_scanner_dialog.py`, `user_roles.py`) ``:** Translate all modal/non-modal dialogs and role labels (`Operador` / `Instructor` / `Ingeniero`, keeping compact `btn_operator_lock` width at `1024×720`)
+- [x] **Omron Fault Codes & Accurax G5 Catalog (`error_codes.py`, `smc2_reader.py`, `g5_catalog.py`) ``:** Add Spanish translations for decoded NJ301/G5 error descriptions & corrective actions and G5 `Pn*` parameter descriptions/categories
+- [x] **Localized Reports & Diff Exports (`lab_report.py`, `drive_snapshots.py`) ``:** Localize HTML/Markdown Lab Report (`Informe de Laboratorio SoftHMI`) and Drive Parameter Diff Report headings/columns when `language == "es"`
+- [x] **i18n Test Suite & 1024×720 Layout Verification (`tests/test_i18n.py`) ``:** Verify 100% `en`/`es` key & placeholder parity, live switching, config round-trip, localized reports, and zero overlap/clipping at `1024×720` (normal & `touch_mode=True`) with Spanish strings
 
 ---
 
@@ -160,135 +158,135 @@ Follow the full step-by-step [sysmac_plc/Commissioning_Checklist.md](../sysmac_p
 *Derived from the Omron i576 Accurax G5 EtherCAT User's Manual (local PDF, excluded via `.gitignore`) for initial target `R88D-KN02H-ECT` (200 VAC, 200 W, `R88M-K20030H`/`T`, CiA 402 / CoE). Broken into atomic, single-PR tasks ordered by dependency:*
 
 ### 8.1 G5 Object Dictionary, Product Catalog & Unit-Version Decoder (Foundation)
-- [x] **Create `g5_catalog.py` (pure Python, no Qt) `[Model: Gemini Hydrogen]`:** Add `G5_VENDOR_ID = 0x00000083`, `G5_PRODUCT_CODES` table from i576 p. 589 (`0x00000006` -> `R88D-KN02H-ECT`, plus all 100V/200V/400V models, rated watts, voltage, and valid `R88M-K*` motor pairings from Section 2-3-3)
-- [x] **Add CoE Object Metadata (`g5_catalog.py`) `[Model: Gemini Hydrogen]`:** Define `G5ObjectSpec` (`index`, `subindex`, `name`, `data_type`, `access`, `attribute` in `A`/`B`/`C`/`D`/`R`, `unit`, `min_val`, `max_val`, `category`) covering Communication (`1000`, `1008`, `100A`, `1010`, `1011`, `1018`, `10F0`, `10F3`), Manufacturer (`2002`, `2100`, `4000`, `4001`, `4100`, `4102`, `4107`), CiA 402 (`603F`–`60FF`), and key `3xxx` (`Pn*`) objects
-- [x] **Add Unit-Version & Capability Decoder (`g5_catalog.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:** Implement `decode_unit_version(revision_u32, serial_u32, sw_version="") -> G5VersionInfo` (`1018:03` bits `16–31` major / `0–15` minor, `100A` `"V*.**"` string, `1018:04 == 0` -> Ver. 2.0 or earlier vs. non-zero -> Ver. 2.1+) and `G5Capabilities` flags (`csv`/`cst`/`hm`, `pp`, Variable PDO `1600`/`1A00`, Sysmac Device `2002-01`) per Section 1-6 & Appendix A-5
-- [x] **Add Unit Tests (`tests/test_g5_catalog.py`) `[Model: Gemini Hydrogen]`:** Verify product-code lookup, motor-drive pairing checks, attribute metadata, and Ver. `1.0`/`2.0`/`2.1+` capability matrices (`ruff check .` + `pytest`)
+- [x] **Create `g5_catalog.py` (pure Python, no Qt) ``:** Add `G5_VENDOR_ID = 0x00000083`, `G5_PRODUCT_CODES` table from i576 p. 589 (`0x00000006` -> `R88D-KN02H-ECT`, plus all 100V/200V/400V models, rated watts, voltage, and valid `R88M-K*` motor pairings from Section 2-3-3)
+- [x] **Add CoE Object Metadata (`g5_catalog.py`) ``:** Define `G5ObjectSpec` (`index`, `subindex`, `name`, `data_type`, `access`, `attribute` in `A`/`B`/`C`/`D`/`R`, `unit`, `min_val`, `max_val`, `category`) covering Communication (`1000`, `1008`, `100A`, `1010`, `1011`, `1018`, `10F0`, `10F3`), Manufacturer (`2002`, `2100`, `4000`, `4001`, `4100`, `4102`, `4107`), CiA 402 (`603F`–`60FF`), and key `3xxx` (`Pn*`) objects
+- [x] **Add Unit-Version & Capability Decoder (`g5_catalog.py`) ``:** Implement `decode_unit_version(revision_u32, serial_u32, sw_version="") -> G5VersionInfo` (`1018:03` bits `16–31` major / `0–15` minor, `100A` `"V*.**"` string, `1018:04 == 0` -> Ver. 2.0 or earlier vs. non-zero -> Ver. 2.1+) and `G5Capabilities` flags (`csv`/`cst`/`hm`, `pp`, Variable PDO `1600`/`1A00`, Sysmac Device `2002-01`) per Section 1-6 & Appendix A-5
+- [x] **Add Unit Tests (`tests/test_g5_catalog.py`) ``:** Verify product-code lookup, motor-drive pairing checks, attribute metadata, and Ver. `1.0`/`2.0`/`2.1+` capability matrices (`ruff check .` + `pytest`)
 
 ### 8.2 EtherCAT Servo Drive Network Scanner / Find / List
-- [x] **Add Per-Node Simulated Drives (`plc_worker.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:** Extend `MotionSimulator` / `MultiAxisSimulator` with a `node_adr -> SimDriveNode` map (default Node 1 = `R88D-KN02H-ECT`, `1018:01=0x83`, `1018:02=0x06`, `1018:03=0x00020001`, `1018:04=0x20260001`, `1008="R88D-KN02H-ECT"`, `100A="V2.10"`, ESM=`OP`, plus optional Node 2) and route `read_sdo(index, subindex, node_adr=...)` by `node_adr` (keeping `node_adr=None` backwards-compatible)
-- [x] **Optional String SDO Mailbox Extension (`sysmac_plc/SDO_Mailbox_GlobalVariables.tsv`, `sysmac_plc/HMI_Interface.st`) `[Model: Gemini Hydrogen]`:** Document/add optional `HMI_SDO_StrData` (`STRING[32]`) read path for `1008` / `100A` Visible Strings, while ensuring scanner still succeeds with existing `DINT`-only `HMI_SDO_Data` by decoding model name from `1018:02` via `g5_catalog.py`
-- [x] **Implement Scanner Logic (`drive_scanner.py`, `plc_worker.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:** Add `DriveScanResult` dataclass and `PlcWorker.enqueue_drive_scan(node_addresses)` probing `1018:01..04` (and `1008`/`100A` if supported) across `1–99` or `.smc2`-known nodes, emitting `drive_scan_progress` and `drive_scan_finished`, computing `G5VersionInfo`, and flagging `serial_mismatch` against `.smc2` expected serial
-- [x] **Build Drive Scanner Dialog (`drive_scanner_dialog.py`, `main_window.ui`, `main.py`, `ui_admin.py`) `[Model: Gemini Hydrogen]`:** Add `"Scan Drives"` (`btn_scan_drives`) in the Tab 3 Diagnostics toolbar (preserving `1024×720` layout), results table (Node, Model, Product Code, Unit Ver, SW Ver, Serial, ESM State, Status), **Bind to Active Axis** action (updates active axis `ecat_node` & `drive_model`), and CSV export
-- [x] **Add Scanner Tests (`tests/test_drive_scanner.py`) `[Model: Gemini Hydrogen]`:** Test range scan, `DINT`-only product-code fallback, Ver. 2.0 (`serial=0`) vs. Ver. 2.1 detection, serial-mismatch flagging, and bind-to-axis persistence
-- [ ] **Hardware Verification `[Model: Manual / Hardware]`:** Verify live scan on NJ301 + `R88D-KN02H-ECT` with rotary switches (`01–99`) and software-assigned mode (`00`)
+- [x] **Add Per-Node Simulated Drives (`plc_worker.py`) ``:** Extend `MotionSimulator` / `MultiAxisSimulator` with a `node_adr -> SimDriveNode` map (default Node 1 = `R88D-KN02H-ECT`, `1018:01=0x83`, `1018:02=0x06`, `1018:03=0x00020001`, `1018:04=0x20260001`, `1008="R88D-KN02H-ECT"`, `100A="V2.10"`, ESM=`OP`, plus optional Node 2) and route `read_sdo(index, subindex, node_adr=...)` by `node_adr` (keeping `node_adr=None` backwards-compatible)
+- [x] **Optional String SDO Mailbox Extension (`sysmac_plc/SDO_Mailbox_GlobalVariables.tsv`, `sysmac_plc/HMI_Interface.st`) ``:** Document/add optional `HMI_SDO_StrData` (`STRING[32]`) read path for `1008` / `100A` Visible Strings, while ensuring scanner still succeeds with existing `DINT`-only `HMI_SDO_Data` by decoding model name from `1018:02` via `g5_catalog.py`
+- [x] **Implement Scanner Logic (`drive_scanner.py`, `plc_worker.py`) ``:** Add `DriveScanResult` dataclass and `PlcWorker.enqueue_drive_scan(node_addresses)` probing `1018:01..04` (and `1008`/`100A` if supported) across `1–99` or `.smc2`-known nodes, emitting `drive_scan_progress` and `drive_scan_finished`, computing `G5VersionInfo`, and flagging `serial_mismatch` against `.smc2` expected serial
+- [x] **Build Drive Scanner Dialog (`drive_scanner_dialog.py`, `main_window.ui`, `main.py`, `ui_admin.py`) ``:** Add `"Scan Drives"` (`btn_scan_drives`) in the Tab 3 Diagnostics toolbar (preserving `1024×720` layout), results table (Node, Model, Product Code, Unit Ver, SW Ver, Serial, ESM State, Status), **Bind to Active Axis** action (updates active axis `ecat_node` & `drive_model`), and CSV export
+- [x] **Add Scanner Tests (`tests/test_drive_scanner.py`) ``:** Test range scan, `DINT`-only product-code fallback, Ver. 2.0 (`serial=0`) vs. Ver. 2.1 detection, serial-mismatch flagging, and bind-to-axis persistence
+- [ ] **Hardware Verification ``:** Verify live scan on NJ301 + `R88D-KN02H-ECT` with rotary switches (`01–99`) and software-assigned mode (`00`)
 
 ### 8.3 Live CoE SDO Parameter Write, EEPROM Save & Factory Restore
-- [x] **Add PLC SDO Write Mailbox (`sysmac_plc/SDO_Mailbox_GlobalVariables.tsv`, `sysmac_plc/HMI_Interface.st`) `[Model: Gemini Neon]`:** Add `HMI_SDO_WriteData` (`DINT`), `HMI_SDO_WriteSize` (`USINT`), `HMI_SDO_WriteReq` (`BOOL`), `HMI_SDO_WriteDone` (`BOOL`), `HMI_SDO_WriteErr` (`BOOL`) and Section 9b `EC_CoESDOWrite` block (verify exact W508 pins & ST syntax)
-- [x] **Add Worker & Simulator SDO Write (`plc_worker.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:** Add `SDO_WRITE_MAILBOX_TAGS`, `PlcWorker.enqueue_sdo_writes(node_adr, items)`, `sdo_write_result` signal, and `MotionSimulator.write_sdo()` enforcing G5 update attributes (`A` always, `B`/`C`/`D` blocked while Servo ON, EEPROM ops blocked on UV error `11.0`, `4100 hex` triggers simulated `27.7` Config fault)
-- [x] **Wire Engineer-Gated Write UI (`smc2_dialog.py`, `user_roles.py`) `[Model: Gemini Hydrogen]`:** Add `can_write_drive_sdo` Engineer permission, editable target values + attribute badges (`A`/`B`/`C`/`D`/`R`) + **"Write Selected"** (with readback verification), **"Apply Config (`4100`)"** (`0x666E6F63`), **"Save to EEPROM (`1010:01`)"** (`0x65766173`, 10 s notice), and double-confirmed **"Restore Defaults (`1011:01`)"** (`0x64616F6C`)
-- [x] **Add SDO Write Tests (`tests/test_sdo_write.py`) `[Model: Gemini Hydrogen]`:** Test attribute gating, Servo-ON / UV `11.0` interlocks, role gating, magic-word commands, and write-then-readback verification
-- [ ] **Hardware Verification `[Model: Manual / Hardware]`:** Verify `EC_CoESDOWrite` and `1010:01` EEPROM save on live NJ301 + `R88D-KN02H-ECT`
+- [x] **Add PLC SDO Write Mailbox (`sysmac_plc/SDO_Mailbox_GlobalVariables.tsv`, `sysmac_plc/HMI_Interface.st`) ``:** Add `HMI_SDO_WriteData` (`DINT`), `HMI_SDO_WriteSize` (`USINT`), `HMI_SDO_WriteReq` (`BOOL`), `HMI_SDO_WriteDone` (`BOOL`), `HMI_SDO_WriteErr` (`BOOL`) and Section 9b `EC_CoESDOWrite` block (verify exact W508 pins & ST syntax)
+- [x] **Add Worker & Simulator SDO Write (`plc_worker.py`) ``:** Add `SDO_WRITE_MAILBOX_TAGS`, `PlcWorker.enqueue_sdo_writes(node_adr, items)`, `sdo_write_result` signal, and `MotionSimulator.write_sdo()` enforcing G5 update attributes (`A` always, `B`/`C`/`D` blocked while Servo ON, EEPROM ops blocked on UV error `11.0`, `4100 hex` triggers simulated `27.7` Config fault)
+- [x] **Wire Engineer-Gated Write UI (`smc2_dialog.py`, `user_roles.py`) ``:** Add `can_write_drive_sdo` Engineer permission, editable target values + attribute badges (`A`/`B`/`C`/`D`/`R`) + **"Write Selected"** (with readback verification), **"Apply Config (`4100`)"** (`0x666E6F63`), **"Save to EEPROM (`1010:01`)"** (`0x65766173`, 10 s notice), and double-confirmed **"Restore Defaults (`1011:01`)"** (`0x64616F6C`)
+- [x] **Add SDO Write Tests (`tests/test_sdo_write.py`) ``:** Test attribute gating, Servo-ON / UV `11.0` interlocks, role gating, magic-word commands, and write-then-readback verification
+- [ ] **Hardware Verification ``:** Verify `EC_CoESDOWrite` and `1010:01` EEPROM save on live NJ301 + `R88D-KN02H-ECT`
 
 ### 8.4 CiA 402 / G5 Statusword, Digital I/O & STO Safety Monitor
-- [x] **Add Bit-Field Decoders (`g5_decoders.py`) `[Model: Gemini Hydrogen]`:** Implement pure-Python decoders for `6041 hex` CiA 402 Statusword (state machine name + bits `0–15`), `4000 hex` Manufacturer Statusword 1 (`ZPOINT`, `DEN`, `ZSP`, `TLIMT`, `VLIMT`, `PSOT`/`NSOT`, `VCMP`, `INP2`, `CMDRDY`), and `60FD hex` Digital Inputs (`NOT`, `POT`, `HOME`, `EXT1–3`, `MON0–2`, `PCL`/`NCL`, `STOP`, `BKIR`, `SF1`/`SF2` CN8 STO, `EDM`)
-- [x] **Synthesize Simulated Statuswords & Poll Hook (`plc_worker.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:** Compute live `6041`, `4000`, and `60FD` values in `MotionSimulator` (mapping `estop` -> `SF1`/`SF2` OFF, `p_ot`/`n_ot`, `servo_on`, torque limit) and add on-demand/periodic `refresh_drive_io_status(node_adr)` read helper
-- [x] **Display Drive Status & STO Indicators (`ui_diagnostics.py`, `hmi_widgets.py`, `main_window.ui`) `[Model: Gemini Hydrogen]`:** Add compact **Drive Status & CN1/CN8 I/O** monitor panel in Tab 3 showing state-machine pill, `4000 hex` flags, and `60FD` LEDs; add `STO` (`SF1`/`SF2`/`EDM`) badge to `HardwareTopologyWidget` alongside `ES`
-- [x] **Add Decoder & Widget Tests (`tests/test_g5_decoders.py`) `[Model: Gemini Hydrogen]`:** Test all CiA 402 states, `4000`/`60FD` bitmasks, STO active/clear states, and `1024×720` layout clearance
+- [x] **Add Bit-Field Decoders (`g5_decoders.py`) ``:** Implement pure-Python decoders for `6041 hex` CiA 402 Statusword (state machine name + bits `0–15`), `4000 hex` Manufacturer Statusword 1 (`ZPOINT`, `DEN`, `ZSP`, `TLIMT`, `VLIMT`, `PSOT`/`NSOT`, `VCMP`, `INP2`, `CMDRDY`), and `60FD hex` Digital Inputs (`NOT`, `POT`, `HOME`, `EXT1–3`, `MON0–2`, `PCL`/`NCL`, `STOP`, `BKIR`, `SF1`/`SF2` CN8 STO, `EDM`)
+- [x] **Synthesize Simulated Statuswords & Poll Hook (`plc_worker.py`) ``:** Compute live `6041`, `4000`, and `60FD` values in `MotionSimulator` (mapping `estop` -> `SF1`/`SF2` OFF, `p_ot`/`n_ot`, `servo_on`, torque limit) and add on-demand/periodic `refresh_drive_io_status(node_adr)` read helper
+- [x] **Display Drive Status & STO Indicators (`ui_diagnostics.py`, `hmi_widgets.py`, `main_window.ui`) ``:** Add compact **Drive Status & CN1/CN8 I/O** monitor panel in Tab 3 showing state-machine pill, `4000 hex` flags, and `60FD` LEDs; add `STO` (`SF1`/`SF2`/`EDM`) badge to `HardwareTopologyWidget` alongside `ES`
+- [x] **Add Decoder & Widget Tests (`tests/test_g5_decoders.py`) ``:** Test all CiA 402 states, `4000`/`60FD` bitmasks, STO active/clear states, and `1024×720` layout clearance
 
 ### 8.5 Drive Fault/Warning History (`10F3`), Sub-Error (`4001`) & Sysmac Error Status
-- [x] **Expand G5 Fault/Warning Catalog (`error_codes.py`) `[Model: Gemini Hydrogen]`:** Add `decode_g5_sub_error(code_4001)` (`Main.Sub` per Section 12-3: `11.0`, `12.0`, `14.0`, `16.0`, `21.0`, `24.0`, `27.7`, `40.0`, `83.3`, `88.0`, `88.2`, `91.1`, `93.4`, etc.), `decode_g5_warning(code_603f)` (`A0`–`A9`, `B0`–`B2`), `decode_al_status(code)` (Section 12-4-2), and `decode_sysmac_error_status(val)` (`2002-01`)
-- [x] **Add Diagnosis History Reader (`plc_worker.py`, `g5_decoders.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:** Implement `enqueue_diag_history_read(node_adr)` reading `603F`, `4001`, `2002:01`, `10F3:01..02`, and `10F3:06..13` (14 entries, unit-version-aware format per i576 p. 591), backed by a simulated 14-entry ring buffer in `MotionSimulator`
-- [x] **Wire Drive History & Reset UI (`ui_diagnostics.py`, `alarm_manager.py`) `[Model: Gemini Hydrogen]`:** Add **"Read Drive History"** table/dialog, distinct amber G5 Warning banner (vs. red Fault), Engineer-gated **"Drive Error Reset (`4107`)"** (`0x74737274`) and **"Clear Drive History (`2100`)"** (`0x6C636861`), and include decoded `Main.Sub` codes in alarm exports
-- [x] **Add Diagnostics Tests (`tests/test_g5_diagnostics.py`) `[Model: Gemini Hydrogen]`:** Verify `4001`/`603F`/AL-status decoding, 14-entry history ring read/clear, and warning vs. fault UI display
+- [x] **Expand G5 Fault/Warning Catalog (`error_codes.py`) ``:** Add `decode_g5_sub_error(code_4001)` (`Main.Sub` per Section 12-3: `11.0`, `12.0`, `14.0`, `16.0`, `21.0`, `24.0`, `27.7`, `40.0`, `83.3`, `88.0`, `88.2`, `91.1`, `93.4`, etc.), `decode_g5_warning(code_603f)` (`A0`–`A9`, `B0`–`B2`), `decode_al_status(code)` (Section 12-4-2), and `decode_sysmac_error_status(val)` (`2002-01`)
+- [x] **Add Diagnosis History Reader (`plc_worker.py`, `g5_decoders.py`) ``:** Implement `enqueue_diag_history_read(node_adr)` reading `603F`, `4001`, `2002:01`, `10F3:01..02`, and `10F3:06..13` (14 entries, unit-version-aware format per i576 p. 591), backed by a simulated 14-entry ring buffer in `MotionSimulator`
+- [x] **Wire Drive History & Reset UI (`ui_diagnostics.py`, `alarm_manager.py`) ``:** Add **"Read Drive History"** table/dialog, distinct amber G5 Warning banner (vs. red Fault), Engineer-gated **"Drive Error Reset (`4107`)"** (`0x74737274`) and **"Clear Drive History (`2100`)"** (`0x6C636861`), and include decoded `Main.Sub` codes in alarm exports
+- [x] **Add Diagnostics Tests (`tests/test_g5_diagnostics.py`) ``:** Verify `4001`/`603F`/AL-status decoding, 14-entry history ring read/clear, and warning vs. fault UI display
 
 ### 8.6 Operating Mode (`6060`), Homing Method (`6098`) & Dynamic Torque Limit Controls
-- [x] **Add Mode, Homing & Torque Limit Helpers (`g5_catalog.py`, `plc_worker.py`) `[Model: Gemini Hydrogen]`:** Define SDO read/write helpers for `6060`/`6061` Modes of Operation (`8=csp`, `9=csv`, `10=cst`, `1=pp`, `6=hm`, gated by `G5Capabilities`), `6098` Homing Method (`8, 12, 19, 20, 33, 34, 35`) + `6099:01/02` Homing Speeds, and `60E0`/`60E1` + `3521`/`3013`/`3522`/`3525`/`3526` Forward/Reverse Torque Limits (`0.1%` units)
-- [x] **Simulate Torque Clamping & Mode Gating (`plc_worker.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:** Clamp simulated motor torque to `60E0`/`60E1` (setting `4000` `TLIMT` bit when active), reject unsupported modes for simulated Unit Version, and simulate Error `91.1` on invalid `6098` homing method
-- [x] **Add Mode & Torque Limit UI (`ui_motion.py`, `smc2_dialog.py`) `[Model: Gemini Hydrogen]`:** Display active CiA 402 mode badge (`CSP`/`CSV`/`CST`/`PP`/`HM`) + `TLIMT` active pill on Motion tab, add Engineer-gated Mode/Homing config controls (Servo OFF only), and add Forward/Reverse Torque Limit presets for safe lab collision protection
-- [x] **Add Mode & Torque Tests (`tests/test_g5_motion_modes.py`) `[Model: Gemini Hydrogen]`:** Verify version-gated mode checks (e.g. `pp` blocked on Ver. 2.0), homing method validation, and simulated torque-limit clamping
+- [x] **Add Mode, Homing & Torque Limit Helpers (`g5_catalog.py`, `plc_worker.py`) ``:** Define SDO read/write helpers for `6060`/`6061` Modes of Operation (`8=csp`, `9=csv`, `10=cst`, `1=pp`, `6=hm`, gated by `G5Capabilities`), `6098` Homing Method (`8, 12, 19, 20, 33, 34, 35`) + `6099:01/02` Homing Speeds, and `60E0`/`60E1` + `3521`/`3013`/`3522`/`3525`/`3526` Forward/Reverse Torque Limits (`0.1%` units)
+- [x] **Simulate Torque Clamping & Mode Gating (`plc_worker.py`) ``:** Clamp simulated motor torque to `60E0`/`60E1` (setting `4000` `TLIMT` bit when active), reject unsupported modes for simulated Unit Version, and simulate Error `91.1` on invalid `6098` homing method
+- [x] **Add Mode & Torque Limit UI (`ui_motion.py`, `smc2_dialog.py`) ``:** Display active CiA 402 mode badge (`CSP`/`CSV`/`CST`/`PP`/`HM`) + `TLIMT` active pill on Motion tab, add Engineer-gated Mode/Homing config controls (Servo OFF only), and add Forward/Reverse Torque Limit presets for safe lab collision protection
+- [x] **Add Mode & Torque Tests (`tests/test_g5_motion_modes.py`) ``:** Verify version-gated mode checks (e.g. `pp` blocked on Ver. 2.0), homing method validation, and simulated torque-limit clamping
 
 ### 8.7 Software Position Limits, Backlash Compensation & Touch Probe (Latch)
-- [x] **Add Drive Limits & Backlash Form (`smc2_dialog.py`, `g5_catalog.py`) `[Model: Gemini Hydrogen]`:** Add a structured sub-tab in `DriveParamsDialog` to read/write `607D:01`/`02` (Min/Max Software Position Limit), `3801` (Software Limit Function), and `3704`–`3706` (Backlash Compensation Selection, Amount, Time Constant), comparing drive limits against SoftHMI/PLC `TRAVEL_LIMIT` and flagging mismatches
-- [x] **Add Touch Probe / Latch Helpers (`plc_worker.py`, `ui_diagnostics.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:** Support reading/arming `60B8` (Touch Probe Function), `60B9` (Status), `60BA`–`60BD` (Captured Latch Positions 1/2 rising & falling), and `3758` (Trigger Selection), with a **"Sim: Trigger Latch"** button in Simulation Mode and captured-position readout in Tab 3
-- [x] **Add Applied Functions Tests (`tests/test_g5_applied_functions.py`) `[Model: Gemini Hydrogen]`:** Test software-limit mismatch warnings, backlash bounds/writes, and simulated Touch Probe 1/2 capture flow
+- [x] **Add Drive Limits & Backlash Form (`smc2_dialog.py`, `g5_catalog.py`) ``:** Add a structured sub-tab in `DriveParamsDialog` to read/write `607D:01`/`02` (Min/Max Software Position Limit), `3801` (Software Limit Function), and `3704`–`3706` (Backlash Compensation Selection, Amount, Time Constant), comparing drive limits against SoftHMI/PLC `TRAVEL_LIMIT` and flagging mismatches
+- [x] **Add Touch Probe / Latch Helpers (`plc_worker.py`, `ui_diagnostics.py`) ``:** Support reading/arming `60B8` (Touch Probe Function), `60B9` (Status), `60BA`–`60BD` (Captured Latch Positions 1/2 rising & falling), and `3758` (Trigger Selection), with a **"Sim: Trigger Latch"** button in Simulation Mode and captured-position readout in Tab 3
+- [x] **Add Applied Functions Tests (`tests/test_g5_applied_functions.py`) ``:** Test software-limit mismatch warnings, backlash bounds/writes, and simulated Touch Probe 1/2 capture flow
 
 ### 8.8 Servo Tuning & Vibration Suppression Assistant
-- [x] **Create Tuning Parameter Model (`g5_tuning.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:** Encapsulate Realtime Autotuning (`Pn002`/`3002`, `Pn003`/`3003` machine rigidity `0–31`, `Pn004`/`3004` inertia ratio `%`), Manual Gains (`Pn100`–`Pn102`), Notch Filters (freq/width/depth), Adaptive Filter, Damping Control, Disturbance Observer (`3623`/`3624`), and Friction Torque Compensation (`3607`–`3609`) with safe validation and automatic pre-tuning backup via `drive_snapshots.py`
-- [x] **Add Following Error Telemetry (`plc_worker.py`, `ui_telemetry.py`) `[Model: Gemini Hydrogen]`:** Add optional `follow_err` (`60F4 hex` / `HMI_Act_FollowErr`) to `TelemetrySnapshot` & `MotionSimulator`, add Tab 2 trend overlay checkbox (`chk_show_follow_err`), and display Peak Following Error for tuning feedback
-- [x] **Build Tuning Assistant Dialog (`tuning_dialog.py`, `smc2_dialog.py`) `[Model: Gemini Hydrogen]`:** Add Engineer-gated **"Tuning Assistant"** launcher inside `DriveParamsDialog` with Realtime Autotuning rigidity slider, vibration filter controls, automatic pre-tuning snapshot capture, and before/after Following Error comparison
-- [x] **Add Tuning Tests (`tests/test_g5_tuning.py`) `[Model: Gemini Hydrogen]`:** Verify rigidity/inertia bounds, pre-tuning snapshot creation, following-error overlay data, and role gating
+- [x] **Create Tuning Parameter Model (`g5_tuning.py`) ``:** Encapsulate Realtime Autotuning (`Pn002`/`3002`, `Pn003`/`3003` machine rigidity `0–31`, `Pn004`/`3004` inertia ratio `%`), Manual Gains (`Pn100`–`Pn102`), Notch Filters (freq/width/depth), Adaptive Filter, Damping Control, Disturbance Observer (`3623`/`3624`), and Friction Torque Compensation (`3607`–`3609`) with safe validation and automatic pre-tuning backup via `drive_snapshots.py`
+- [x] **Add Following Error Telemetry (`plc_worker.py`, `ui_telemetry.py`) ``:** Add optional `follow_err` (`60F4 hex` / `HMI_Act_FollowErr`) to `TelemetrySnapshot` & `MotionSimulator`, add Tab 2 trend overlay checkbox (`chk_show_follow_err`), and display Peak Following Error for tuning feedback
+- [x] **Build Tuning Assistant Dialog (`tuning_dialog.py`, `smc2_dialog.py`) ``:** Add Engineer-gated **"Tuning Assistant"** launcher inside `DriveParamsDialog` with Realtime Autotuning rigidity slider, vibration filter controls, automatic pre-tuning snapshot capture, and before/after Following Error comparison
+- [x] **Add Tuning Tests (`tests/test_g5_tuning.py`) ``:** Verify rigidity/inertia bounds, pre-tuning snapshot creation, following-error overlay data, and role gating
 
 ### 8.9 Absolute Encoder Setup & Preventive Maintenance Tracker
-- [x] **Wire Motor-Drive Pairing Validator (`g5_catalog.py`, `smc2_dialog.py`, `drive_scanner_dialog.py`) `[Model: Gemini Hydrogen]`:** Wire existing `validate_motor_drive_pairing()` into `.smc2` import and drive scan flows to check `R88D-KN02H-ECT` + `R88M-K20030H`/`T` rules from i576 Section 2-3-3 and warn on mismatched voltage/capacity
-- [x] **Add Absolute Encoder & Battery Wizard (`maintenance_dialog.py`, `plc_worker.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:** Add Engineer-gated wizard for **Absolute Encoder Multi-Turn Reset (`4102 hex` = `0x6A646165`)** (interlocked to Servo OFF + post-clear `27.7` power-cycle checklist) and **R88A-BAT01G Battery Replacement Guide** (explicit "keep control power ON" warning + `4107 hex` warning reset)
-- [x] **Add Preventive Maintenance Tracker (`maintenance_tracker.py`, `config_manager.py`, `lab_report.py`) `[Model: Gemini Hydrogen]`:** Persist per-drive install date, battery install date, operating hours, and servo-ON cycles in `softhmi_config.json`; evaluate against i576 Section 12-5 limits (capacitors `28,000 h @ 55 °C`, fan `10,000–30,000 h`, inrush relay `20,000 ops`, `3-yr` battery, `5-yr` inspection) and include a Maintenance Summary section in exported Lab Reports
-- [x] **Add Maintenance Tests (`tests/test_g5_maintenance.py`) `[Model: Gemini Hydrogen]`:** Verify motor-drive pairing warnings, Servo-ON block on `4102 hex`, threshold warning calculations, and config/report round-trip
+- [x] **Wire Motor-Drive Pairing Validator (`g5_catalog.py`, `smc2_dialog.py`, `drive_scanner_dialog.py`) ``:** Wire existing `validate_motor_drive_pairing()` into `.smc2` import and drive scan flows to check `R88D-KN02H-ECT` + `R88M-K20030H`/`T` rules from i576 Section 2-3-3 and warn on mismatched voltage/capacity
+- [x] **Add Absolute Encoder & Battery Wizard (`maintenance_dialog.py`, `plc_worker.py`) ``:** Add Engineer-gated wizard for **Absolute Encoder Multi-Turn Reset (`4102 hex` = `0x6A646165`)** (interlocked to Servo OFF + post-clear `27.7` power-cycle checklist) and **R88A-BAT01G Battery Replacement Guide** (explicit "keep control power ON" warning + `4107 hex` warning reset)
+- [x] **Add Preventive Maintenance Tracker (`maintenance_tracker.py`, `config_manager.py`, `lab_report.py`) ``:** Persist per-drive install date, battery install date, operating hours, and servo-ON cycles in `softhmi_config.json`; evaluate against i576 Section 12-5 limits (capacitors `28,000 h @ 55 °C`, fan `10,000–30,000 h`, inrush relay `20,000 ops`, `3-yr` battery, `5-yr` inspection) and include a Maintenance Summary section in exported Lab Reports
+- [x] **Add Maintenance Tests (`tests/test_g5_maintenance.py`) ``:** Verify motor-drive pairing warnings, Servo-ON block on `4102 hex`, threshold warning calculations, and config/report round-trip
 
 ---
 
 ## Phase 9: v1.4.0 — Offline Commissioning, Profile Preview, Classroom Labs & Safety Audit
-- [x] **First-Power-Up Bench Commissioning Wizard (`commissioning_wizard.py`, `commissioning_dialog.py`, `g5_catalog.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:** Guided 9-step bench checklist (CN8 STO, 24 VDC brake, one-click no-CN1 `3504=1` / `3400=0` disable, pairing check, 30% safe torque limits `60E0`/`60E1`, live telemetry auto-verification, and Markdown sign-off export)
-- [x] **Motion Profile Calculator & Preview (`motion_profile.py`, `profile_dialog.py`) `[Model: Gemini Hydrogen]`:** Pre-move Position / Velocity (RPM) / Inertial Torque calculator & 3-plot PyQtGraph preview (Trapezoidal, Triangular, and jerk-limited S-Curve) with `> 3,000 RPM` / `> 100%` rated torque warnings and Tab 1 parameter sync (`btn_profile_preview`)
-- [x] **Classroom Lab Exercises & Auto-Grader (`lab_exercises.py`, `lab_exercises_dialog.py`) `[Model: Gemini Hydrogen]`:** 5 structured labs with live telemetry/event objective auto-grading (`PASS` / `PENDING`), EN/ES localization, and Markdown/HTML submission export (`btn_lab_exercises`)
-- [x] **Offline `.smc2` Pre-Transfer Safety Audit (`tools/smc2_tool.py`, `smc2_dialog.py`) `[Model: Gemini Hydrogen]`:** Added `audit` CLI subcommand and **Pre-Transfer Audit** button in `Smc2ImportDialog` checking archive XML integrity (including Sysmac v1.60 `[SLWD` entries), published globals, unsafe `100000000.0`/`Hm_D`/`HMI_Cmd_*` rung patterns, swapped `mv_Actv`/`mv_Bsy` pins, and motor-drive pairing (`tests/test_lab_exercises_and_audit.py`)
-- [x] **Live NJ301 CIP Compatibility Fixes (`plc_worker.py`, `tools/plc_tag_checker.py`, `tag_audit_dialog.py`, `main.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:** Decode `aphyt` 2-byte little-endian `bytes` for IEC `WORD` tags, resolve published CIP tag casing case-insensitively (`48/48` verified live on `192.168.250.1`), and reset status pill/mimic cleanly on worker exit
-- [x] **Test & Build Watchdog Timers (`tests/conftest.py`, `pyproject.toml`, `build_exe.ps1`, `package_release.ps1`) `[Model: Gemini Hydrogen]`:** Added 30 s per-test / 180 s suite watchdogs with clean Qt teardown, `--durations=5`, 300 s PyInstaller build / 45 s smoke-test timers, and instant locked-`.exe` pre-check
-- [x] **Diagnostic Logging, Toggle Holdoff & Program Wiring Audit (`app_logging.py`, `aphyt_patch.py`, `plc_worker.py`, `ui_motion.py`, `ui_diagnostics.py`, `tools/smc2_tool.py`) `[Model: Gemini Neon]`:** Patched `aphyt` per-loop lock + timeouts, prevented toggle button snap-back on slow polls, added crash hooks / startup banner / timed CIP write & state-edge logging + UI alarm mirroring, and added `Program Tag Wiring Coverage` + `fix-section0` to `smc2_tool.py`
+- [x] **First-Power-Up Bench Commissioning Wizard (`commissioning_wizard.py`, `commissioning_dialog.py`, `g5_catalog.py`) ``:** Guided 9-step bench checklist (CN8 STO, 24 VDC brake, one-click no-CN1 `3504=1` / `3400=0` disable, pairing check, 30% safe torque limits `60E0`/`60E1`, live telemetry auto-verification, and Markdown sign-off export)
+- [x] **Motion Profile Calculator & Preview (`motion_profile.py`, `profile_dialog.py`) ``:** Pre-move Position / Velocity (RPM) / Inertial Torque calculator & 3-plot PyQtGraph preview (Trapezoidal, Triangular, and jerk-limited S-Curve) with `> 3,000 RPM` / `> 100%` rated torque warnings and Tab 1 parameter sync (`btn_profile_preview`)
+- [x] **Classroom Lab Exercises & Auto-Grader (`lab_exercises.py`, `lab_exercises_dialog.py`) ``:** 5 structured labs with live telemetry/event objective auto-grading (`PASS` / `PENDING`), EN/ES localization, and Markdown/HTML submission export (`btn_lab_exercises`)
+- [x] **Offline `.smc2` Pre-Transfer Safety Audit (`tools/smc2_tool.py`, `smc2_dialog.py`) ``:** Added `audit` CLI subcommand and **Pre-Transfer Audit** button in `Smc2ImportDialog` checking archive XML integrity (including Sysmac v1.60 `[SLWD` entries), published globals, unsafe `100000000.0`/`Hm_D`/`HMI_Cmd_*` rung patterns, swapped `mv_Actv`/`mv_Bsy` pins, and motor-drive pairing (`tests/test_lab_exercises_and_audit.py`)
+- [x] **Live NJ301 CIP Compatibility Fixes (`plc_worker.py`, `tools/plc_tag_checker.py`, `tag_audit_dialog.py`, `main.py`) ``:** Decode `aphyt` 2-byte little-endian `bytes` for IEC `WORD` tags, resolve published CIP tag casing case-insensitively (`48/48` verified live on `192.168.250.1`), and reset status pill/mimic cleanly on worker exit
+- [x] **Test & Build Watchdog Timers (`tests/conftest.py`, `pyproject.toml`, `build_exe.ps1`, `package_release.ps1`) ``:** Added 30 s per-test / 180 s suite watchdogs with clean Qt teardown, `--durations=5`, 300 s PyInstaller build / 45 s smoke-test timers, and instant locked-`.exe` pre-check
+- [x] **Diagnostic Logging, Toggle Holdoff & Program Wiring Audit (`app_logging.py`, `aphyt_patch.py`, `plc_worker.py`, `ui_motion.py`, `ui_diagnostics.py`, `tools/smc2_tool.py`) ``:** Patched `aphyt` per-loop lock + timeouts, prevented toggle button snap-back on slow polls, added crash hooks / startup banner / timed CIP write & state-edge logging + UI alarm mirroring, and added `Program Tag Wiring Coverage` + `fix-section0` to `smc2_tool.py`
 
 ---
 
 ## Phase 10: v1.4.0+ — Project Audit Remediation Waves & Suggestions
 
-*Derived from the 2026-12-14 full-project audit (`project_audit_report.md`). Every task and subtask is tagged with its recommended model (`[Model: Gemini Hydrogen]`, `[Model: Gemini Neon]`, `[Model: Gemini Neon → Gemini Hydrogen]`, or `[Model: Manual / Hardware]`).*
+*Derived from the 2026-12-14 full-project audit (`project_audit_report.md`). Every task and subtask is tagged with its recommended model (``, ``, ``, or ``).*
 
 ### Wave 1 — Machine Safety & Critical Crashes (Completed: `5c27636`, `48899e0`, `874f7f0`)
-- [x] **Atomic Move/Jog Parameter Writes & Retry Failed Resets (`plc_worker.py`, `ui_motion.py`, `unit_scaler.py`) `[Model: Gemini Neon]`:** Make move/jog parameter + command writes atomic with readback verification (`C1`), retry failed Jog/pulse `False` resets (`C2`), clamp `param_target_vel` + `math.isfinite()` + scale `jerk` + fix `rev` scaling (`H4`), and add Jog release event filter on disable/hide/focus-out (`H5`)
-- [x] **Safe Reconnect, Safety Tag Availability & Heartbeat Resilience (`plc_worker.py`) `[Model: Gemini Neon]`:** Replace `_interruptible_sleep` backoff loop with `_sleep_stoppable()` and drain all motion/SDO/scan/diag queues before and after reconnect (`C3`), resolve optional safety tags once at connect (`C4`), complete `_safe_shutdown_outputs()`/`_clear_motion_commands()` (`H1`), and keep `HMI_Heartbeat` alive across transient errors (`H2`)
-- [x] **Async Tag Audit & `aphyt_patch` Timeout Recovery (`tag_audit_dialog.py`, `tools/plc_tag_checker.py`, `aphyt_patch.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:** Move `run_tag_audit()` to a `QThread` so GUI/Esc stays responsive (`H3`), close `stream_writer` on `TimeoutError`, and replace unbounded CIP `0x02` recursion with a bounded 3-attempt loop (`H6`)
-- [x] **Drive Scanner Bind Crash, `.smc2` Role Bypass & Sequence `MC_Stop` (`main.py`, `smc2_dialog.py`, `ui_sequence.py`, `sequence_runner.py`, `tests/test_wave1_safety.py`) `[Model: Gemini Hydrogen]`:** Fix `_save_config()` → `_save_ui_to_config()` + role guard in `_on_bind_scanned_drive()` (`C5`), gate `DriveParamsDialog.btn_load_smc2` and `_on_load_smc2_clicked()` with `can_load_smc2` (`C6`), and send `MC_Stop` when aborting a running sequence (`H10`)
-- [x] **Hardened `HMI_Interface.st` Safety & SDO Zeroing (`sysmac_plc/HMI_Interface.st`, `sysmac_plc/HMI_Interface_Internals.tsv`, `sysmac_plc/Section0_Ladder_Guide.md`) `[Model: Gemini Neon]`:** Clear `HMI_Cmd_ServoOn` and motion commands on `wd_trip OR HMI_Sts_EStop` (`H14`), gate Home/MoveRel/MoveAbs with `R_TRIG` edges (`H15`), and zero `sdoBuf := 0` before `EC_CoESDORead` (`H16`)
+- [x] **Atomic Move/Jog Parameter Writes & Retry Failed Resets (`plc_worker.py`, `ui_motion.py`, `unit_scaler.py`) ``:** Make move/jog parameter + command writes atomic with readback verification (`C1`), retry failed Jog/pulse `False` resets (`C2`), clamp `param_target_vel` + `math.isfinite()` + scale `jerk` + fix `rev` scaling (`H4`), and add Jog release event filter on disable/hide/focus-out (`H5`)
+- [x] **Safe Reconnect, Safety Tag Availability & Heartbeat Resilience (`plc_worker.py`) ``:** Replace `_interruptible_sleep` backoff loop with `_sleep_stoppable()` and drain all motion/SDO/scan/diag queues before and after reconnect (`C3`), resolve optional safety tags once at connect (`C4`), complete `_safe_shutdown_outputs()`/`_clear_motion_commands()` (`H1`), and keep `HMI_Heartbeat` alive across transient errors (`H2`)
+- [x] **Async Tag Audit & `aphyt_patch` Timeout Recovery (`tag_audit_dialog.py`, `tools/plc_tag_checker.py`, `aphyt_patch.py`) ``:** Move `run_tag_audit()` to a `QThread` so GUI/Esc stays responsive (`H3`), close `stream_writer` on `TimeoutError`, and replace unbounded CIP `0x02` recursion with a bounded 3-attempt loop (`H6`)
+- [x] **Drive Scanner Bind Crash, `.smc2` Role Bypass & Sequence `MC_Stop` (`main.py`, `smc2_dialog.py`, `ui_sequence.py`, `sequence_runner.py`, `tests/test_wave1_safety.py`) ``:** Fix `_save_config()` → `_save_ui_to_config()` + role guard in `_on_bind_scanned_drive()` (`C5`), gate `DriveParamsDialog.btn_load_smc2` and `_on_load_smc2_clicked()` with `can_load_smc2` (`C6`), and send `MC_Stop` when aborting a running sequence (`H10`)
+- [x] **Hardened `HMI_Interface.st` Safety & SDO Zeroing (`sysmac_plc/HMI_Interface.st`, `sysmac_plc/HMI_Interface_Internals.tsv`, `sysmac_plc/Section0_Ladder_Guide.md`) ``:** Clear `HMI_Cmd_ServoOn` and motion commands on `wd_trip OR HMI_Sts_EStop` (`H14`), gate Home/MoveRel/MoveAbs with `R_TRIG` edges (`H15`), and zero `sdoBuf := 0` before `EC_CoESDORead` (`H16`)
 
 ### Wave 2 — Role Security, Lifecycle, Concurrency & Diagnostics (Completed)
-- [x] **Role Security & PIN Protection (`config_manager.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
-  - [x] Hash `instructor_pin` and `engineer_pin` with `hashlib.pbkdf2_hmac` + per-config salt and constant-time comparison (`H7`) `[Model: Gemini Neon]`
-  - [x] Strip PIN fields from `export_bundle()` by default (opt-in flag only) and migrate legacy plain-text PINs on config load (`H7`) `[Model: Gemini Hydrogen]`
-- [x] **Close Operator UI Permission Leaks & Stale Control States (`main.py`, `ui_axis.py`, `smc2_dialog.py`, `drive_scanner_dialog.py`) `[Model: Gemini Hydrogen]`:**
-  - [x] Enforce `user_roles` permissions in `_sync_sim_mode_ui()`, `_switch_scaler()`, `_load_active_axis_into_ui()`, and `_set_motion_controls_enabled()` so `line_plc_ip`, `spin_pulses_per_unit`, and `btn_seq_teach` stay locked for Operators (`H8`) `[Model: Gemini Hydrogen]`
-  - [x] Fix disconnected/stale button states (`btn_sim_toggle_estop`, `DriveParamsDialog.btn_read_live`, `DriveScannerDialog._scanning`) (`M7`) `[Model: Gemini Hydrogen]`
-  - [x] Pass the active axis EtherCAT node address into `DriveParamsDialog` instead of hardcoding Node 1 when no `.smc2` is loaded (`M6`) `[Model: Gemini Hydrogen]`
-- [x] **Following Error Plot, Sequence Runner & Unit-Switch Stability (`ui_axis.py`, `ui_telemetry.py`, `main.py`, `maintenance_dialog.py`, `sequence_runner.py`, `error_codes.py`) `[Model: Gemini Hydrogen]`:**
-  - [x] Clear/resize `_follow_err_buf` in `ui_axis.py`, `ui_telemetry.py`, and `_switch_scaler()` to prevent `pyqtgraph` shape-mismatch crashes on axis switch, CSV replay, or unit change (`H9`, `M8`) `[Model: Gemini Hydrogen]`
-  - [x] Clear `MaintenanceDialog` red `BLOCKED:` label whenever Servo turns OFF (`M8`) `[Model: Gemini Hydrogen]`
-  - [x] Fix `SequenceRunner` >120 s `WaitTag`/`Dwell` spurious fault and sticky `homed`/`move_done` flags (`H10`), plus verify `format_fault_banner()` `0xFxxx` G5 sub-error fallback (`L3`) `[Model: Gemini Hydrogen]`
-- [x] **Lifecycle, Shutdown, Atomic Config & Worker Exit Cleanup (`main.py`, `config_manager.py`) `[Model: Gemini Hydrogen]`:**
-  - [x] Guard `self._designer_dialog` with `shiboken6.isValid(...)` after `reload_ui()`, prevent duplicate `shutdown()` execution on close, and close all modeless dialogs cleanly (`H11`) `[Model: Gemini Hydrogen]`
-  - [x] In `_on_worker_finished()`, call `_stop_csv_recording()`, `_abort_sequence()`, `_reset_lamps()`, and all 7 `_sync_*_permissions()` (`H12`) `[Model: Gemini Hydrogen]`
-  - [x] Increase `worker.wait(...)` beyond the `5.0s` CIP timeout so disconnect never leaves an overlapping `QThread` (`M4`) `[Model: Gemini Hydrogen]`
-  - [x] Make `config_manager.py` writes atomic (temp-file + `os.replace()`) and wrap numeric conversions in `_merge_config_dict()` with `try/except ValueError` (`H13`) `[Model: Gemini Hydrogen]`
-- [x] **PLC Worker Thread-Safety, SDO Robustness & Live Diagnostics (`plc_worker.py`, `ui_telemetry.py`, `main.py`, `tag_audit_dialog.py`, `app_logging.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
-  - [x] Synchronize GUI-thread reads/writes to `worker._simulator` via snapshot/lock instead of direct unsynchronized attribute access (`M1`) `[Model: Gemini Neon → Gemini Hydrogen]`
-  - [x] Guard `_step_drive_scan` and `_step_sdo_write_queue` (`int(rb_data)` on `bytes`) against unhandled exceptions so `PlcWorker` cannot crash (`M2`) `[Model: Gemini Hydrogen]`
-  - [x] Route SDO mailbox tags through `_resolve_live_tag()`, call `unregister_session()` in audit tools (`M5`), and deduplicate rapid double-click pulse commands (`L1`) `[Model: Gemini Hydrogen]`
-  - [x] Log Servo/Jog/Move/Custom-tag UI actions to `softhmi.ui`; in `app_logging.py`, set `propagate=False`, close stale file handlers on directory change, and validate `SOFTHMI_LOG_LEVEL` against named levels (`M9`) `[Model: Gemini Hydrogen]`
+- [x] **Role Security & PIN Protection (`config_manager.py`) ``:**
+  - [x] Hash `instructor_pin` and `engineer_pin` with `hashlib.pbkdf2_hmac` + per-config salt and constant-time comparison (`H7`) ``
+  - [x] Strip PIN fields from `export_bundle()` by default (opt-in flag only) and migrate legacy plain-text PINs on config load (`H7`) ``
+- [x] **Close Operator UI Permission Leaks & Stale Control States (`main.py`, `ui_axis.py`, `smc2_dialog.py`, `drive_scanner_dialog.py`) ``:**
+  - [x] Enforce `user_roles` permissions in `_sync_sim_mode_ui()`, `_switch_scaler()`, `_load_active_axis_into_ui()`, and `_set_motion_controls_enabled()` so `line_plc_ip`, `spin_pulses_per_unit`, and `btn_seq_teach` stay locked for Operators (`H8`) ``
+  - [x] Fix disconnected/stale button states (`btn_sim_toggle_estop`, `DriveParamsDialog.btn_read_live`, `DriveScannerDialog._scanning`) (`M7`) ``
+  - [x] Pass the active axis EtherCAT node address into `DriveParamsDialog` instead of hardcoding Node 1 when no `.smc2` is loaded (`M6`) ``
+- [x] **Following Error Plot, Sequence Runner & Unit-Switch Stability (`ui_axis.py`, `ui_telemetry.py`, `main.py`, `maintenance_dialog.py`, `sequence_runner.py`, `error_codes.py`) ``:**
+  - [x] Clear/resize `_follow_err_buf` in `ui_axis.py`, `ui_telemetry.py`, and `_switch_scaler()` to prevent `pyqtgraph` shape-mismatch crashes on axis switch, CSV replay, or unit change (`H9`, `M8`) ``
+  - [x] Clear `MaintenanceDialog` red `BLOCKED:` label whenever Servo turns OFF (`M8`) ``
+  - [x] Fix `SequenceRunner` >120 s `WaitTag`/`Dwell` spurious fault and sticky `homed`/`move_done` flags (`H10`), plus verify `format_fault_banner()` `0xFxxx` G5 sub-error fallback (`L3`) ``
+- [x] **Lifecycle, Shutdown, Atomic Config & Worker Exit Cleanup (`main.py`, `config_manager.py`) ``:**
+  - [x] Guard `self._designer_dialog` with `shiboken6.isValid(...)` after `reload_ui()`, prevent duplicate `shutdown()` execution on close, and close all modeless dialogs cleanly (`H11`) ``
+  - [x] In `_on_worker_finished()`, call `_stop_csv_recording()`, `_abort_sequence()`, `_reset_lamps()`, and all 7 `_sync_*_permissions()` (`H12`) ``
+  - [x] Increase `worker.wait(...)` beyond the `5.0s` CIP timeout so disconnect never leaves an overlapping `QThread` (`M4`) ``
+  - [x] Make `config_manager.py` writes atomic (temp-file + `os.replace()`) and wrap numeric conversions in `_merge_config_dict()` with `try/except ValueError` (`H13`) ``
+- [x] **PLC Worker Thread-Safety, SDO Robustness & Live Diagnostics (`plc_worker.py`, `ui_telemetry.py`, `main.py`, `tag_audit_dialog.py`, `app_logging.py`) ``:**
+  - [x] Synchronize GUI-thread reads/writes to `worker._simulator` via snapshot/lock instead of direct unsynchronized attribute access (`M1`) ``
+  - [x] Guard `_step_drive_scan` and `_step_sdo_write_queue` (`int(rb_data)` on `bytes`) against unhandled exceptions so `PlcWorker` cannot crash (`M2`) ``
+  - [x] Route SDO mailbox tags through `_resolve_live_tag()`, call `unregister_session()` in audit tools (`M5`), and deduplicate rapid double-click pulse commands (`L1`) ``
+  - [x] Log Servo/Jog/Move/Custom-tag UI actions to `softhmi.ui`; in `app_logging.py`, set `propagate=False`, close stale file handlers on directory change, and validate `SOFTHMI_LOG_LEVEL` against named levels (`M9`) ``
 
 ### Wave 3 — CI, Packaging, i18n, PLC Tooling & Refactoring (Completed)
-- [x] **CI & Dependency Hygiene (`.github/workflows/ci.yml`, `requirements-dev.txt`) `[Model: Gemini Hydrogen]`:**
-  - [x] Change CI pip `cache-dependency-path` from `requirements-dev.txt` to `requirements*.txt` and add `timeout-minutes: 15` (`H18`) `[Model: Gemini Hydrogen]`
-  - [x] Pin versions in `requirements-dev.txt` and add `pyinstaller` (`M12`) `[Model: Gemini Hydrogen]`
-- [x] **PyInstaller Spec & Release Packaging (`SoftHMI.spec`, `package_release.ps1`) `[Model: Gemini Hydrogen]`:**
-  - [x] Add the 8 missing root modules (`aphyt_patch`, `axis_dialog`, `axis_manager`, `drive_snapshots`, `lab_report`, `plc_worker`, `tag_watch_dialog`, `ui_axis`) to `SoftHMI.spec` `hidden_imports` (`H19`) `[Model: Gemini Hydrogen]`
-  - [x] Include `plc_worker.py` and `aphyt_patch.py` alongside `tools/plc_tag_checker.py` in `package_release.ps1` or remove the runtime dependency (`M12`) `[Model: Gemini Hydrogen]`
-- [x] **Test Suite Quality & Coverage (`tests/conftest.py`, `tests/`) `[Model: Gemini Hydrogen]`:**
-  - [x] Add shared `qapp` and `wait_until` fixtures in `tests/conftest.py` (`M12`) `[Model: Gemini Hydrogen]`
-  - [x] Add direct tests for `drive_diag_dialog.py`, Wave 2 role/lifecycle fixes, and `SequenceRunner` long dwells/sticky flags (`M12`) `[Model: Gemini Hydrogen]`
-- [x] **Spanish i18n Completeness (`main.py`, `ui_i18n.py`) `[Model: Gemini Hydrogen]`:**
-  - [x] Keep translated Spanish status/alarm labels intact across `_on_telemetry_updated()` ticks in `main.py` (`M10`) `[Model: Gemini Hydrogen]`
-  - [x] Translate dialog body controls (not just window titles) across dialogs (`M10`) `[Model: Gemini Hydrogen]`
-- [x] **PLC Tooling, ST/TSV Parity & Docs (`tools/smc2_tool.py`, `sysmac_plc/`, `plc_worker.py`, `aphyt_patch.py`, `smc2_dialog.py`, `TODO.md`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
-  - [x] Update `tools/smc2_tool.py` `op_sync` to preserve target Sysmac XML version/GUIDs and detect multi-POU local variable collisions (`H17`) `[Model: Gemini Neon]`
-  - [x] Wire `fbMoveAbs` diagnostic outputs, add symmetric SDO `Busy` interlocks, clamp velocity `>= 1.0`, add `HMI_Act_FollowErr` & `HMI_SDO_StrData` to TSVs, poll `HMI_Sts_TravelBlocked` in Python, update `Section0_Ladder_Guide.md` (49 tags + `fbMoveAbs`/E-Stop), and sync `GlobalVariables_Sysmac.tsv` (`29` `Standard (HMI_*)` tags) (`M11`, `L5`) `[Model: Gemini Neon → Gemini Hydrogen]`
-  - [x] Add `aphyt_patch.py` version check (`L2`), remove duplicate `_refresh_pairing_status` in `smc2_dialog.py` (`L4`), and clean up broken PDF link / `v1.2.0` vs `v1.3.0` label drift in `TODO.md` (`L6`) `[Model: Gemini Hydrogen]`
-- [x] **CIP Poll Batching & Core Module Refactoring (`plc_worker.py`, `main.py`, `smc2_dialog.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
-  - [x] Batch or stagger non-critical CIP tag reads in `plc_worker.py` so normal poll ticks stay within the 100 ms budget (`M3`) `[Model: Gemini Neon]`
-  - [x] Split oversized modules along clean boundaries: `plc_worker.py` → `tag_profiles.py`, `motion_simulator.py`, `sdo_mailbox.py`; `main.py` → `ui_customization.py`, `ui_units.py`, `ui_smc2_drives.py`; `smc2_dialog.py` → `drive_params_dialog.py` (`H20`) `[Model: Gemini Neon → Gemini Hydrogen]`
+- [x] **CI & Dependency Hygiene (`.github/workflows/ci.yml`, `requirements-dev.txt`) ``:**
+  - [x] Change CI pip `cache-dependency-path` from `requirements-dev.txt` to `requirements*.txt` and add `timeout-minutes: 15` (`H18`) ``
+  - [x] Pin versions in `requirements-dev.txt` and add `pyinstaller` (`M12`) ``
+- [x] **PyInstaller Spec & Release Packaging (`SoftHMI.spec`, `package_release.ps1`) ``:**
+  - [x] Add the 8 missing root modules (`aphyt_patch`, `axis_dialog`, `axis_manager`, `drive_snapshots`, `lab_report`, `plc_worker`, `tag_watch_dialog`, `ui_axis`) to `SoftHMI.spec` `hidden_imports` (`H19`) ``
+  - [x] Include `plc_worker.py` and `aphyt_patch.py` alongside `tools/plc_tag_checker.py` in `package_release.ps1` or remove the runtime dependency (`M12`) ``
+- [x] **Test Suite Quality & Coverage (`tests/conftest.py`, `tests/`) ``:**
+  - [x] Add shared `qapp` and `wait_until` fixtures in `tests/conftest.py` (`M12`) ``
+  - [x] Add direct tests for `drive_diag_dialog.py`, Wave 2 role/lifecycle fixes, and `SequenceRunner` long dwells/sticky flags (`M12`) ``
+- [x] **Spanish i18n Completeness (`main.py`, `ui_i18n.py`) ``:**
+  - [x] Keep translated Spanish status/alarm labels intact across `_on_telemetry_updated()` ticks in `main.py` (`M10`) ``
+  - [x] Translate dialog body controls (not just window titles) across dialogs (`M10`) ``
+- [x] **PLC Tooling, ST/TSV Parity & Docs (`tools/smc2_tool.py`, `sysmac_plc/`, `plc_worker.py`, `aphyt_patch.py`, `smc2_dialog.py`, `TODO.md`) ``:**
+  - [x] Update `tools/smc2_tool.py` `op_sync` to preserve target Sysmac XML version/GUIDs and detect multi-POU local variable collisions (`H17`) ``
+  - [x] Wire `fbMoveAbs` diagnostic outputs, add symmetric SDO `Busy` interlocks, clamp velocity `>= 1.0`, add `HMI_Act_FollowErr` & `HMI_SDO_StrData` to TSVs, poll `HMI_Sts_TravelBlocked` in Python, update `Section0_Ladder_Guide.md` (49 tags + `fbMoveAbs`/E-Stop), and sync `GlobalVariables_Sysmac.tsv` (`29` `Standard (HMI_*)` tags) (`M11`, `L5`) ``
+  - [x] Add `aphyt_patch.py` version check (`L2`), remove duplicate `_refresh_pairing_status` in `smc2_dialog.py` (`L4`), and clean up broken PDF link / `v1.2.0` vs `v1.3.0` label drift in `TODO.md` (`L6`) ``
+- [x] **CIP Poll Batching & Core Module Refactoring (`plc_worker.py`, `main.py`, `smc2_dialog.py`) ``:**
+  - [x] Batch or stagger non-critical CIP tag reads in `plc_worker.py` so normal poll ticks stay within the 100 ms budget (`M3`) ``
+  - [x] Split oversized modules along clean boundaries: `plc_worker.py` → `tag_profiles.py`, `motion_simulator.py`, `sdo_mailbox.py`; `main.py` → `ui_customization.py`, `ui_units.py`, `ui_smc2_drives.py`; `smc2_dialog.py` → `drive_params_dialog.py` (`H20`) ``
 
 ### Physical PLC Bench Updates (`Section0` in Sysmac Studio)
-- [ ] **P0 — Inline ST Watchdog, E-Stop Clear & Parameter Clamp (Before Rung 0) `[Model: Manual / Hardware]`:** Monitor `HMI_Heartbeat` (`1s` TON), clear `HMI_Cmd_ServoOn` + momentary motion commands on `wd_trip OR HMI_Sts_EStop`, compute `cmd_vel := LIMIT(1.0, ABS(HMI_Param_TargetVel), 500000.0)`, and add `R_TRIG` edges (`rtHome`, `rtMoveRel`, `rtMoveAbs`)
-- [ ] **P0 — Rung 7 `fbStop` (`MC_Stop`) `[Model: Manual / Hardware]`:** Wire `Execute := HMI_Cmd_Stop OR wd_trip OR HMI_Sts_EStop` and `Deceleration := MAX(1000.0, cmd_dec * 2.0)` so HMI `STOP` / `Esc` halts motion
-- [ ] **P0 — Update Rungs 1, 2, 4, 5 & Axis Velocity Cap `[Model: Manual / Hardware]`:** OR `HMI_Cmd_ServoOn` on Rung 1, add `/MFaultLvl.Active` + `/DrvAlarm` + `/HMI_Sts_EStop` on Rung 2, gate Rung 4 with `rtHome.Q` & `cmdOk` (stop auto-homing on power-on), gate Rung 5 with `rtMoveRel.Q` & travel clamp, and cap `MC_Axis000` `MaxVelocity`/`MaxJogVelocity` to `500,000`
-- [ ] **P1 — Rungs 6, 8, 8b & Rung 9 Telemetry Feedback `[Model: Manual / Hardware]`:** Add `fbReset` (`MC_Reset`), `fbJog` (`MC_MoveJog`), `fbMoveAbs` (`MC_MoveAbsolute`), and Rung 9 Inline ST copying `MC_Axis000.Act.*`, `Details.Homed`, `DrvStatus.*`, `MFaultLvl.*`, `HMI_Sts_PLCRun`, `HMI_Sts_ECATOk`, and latched `HMI_Sts_TravelBlocked`
-- [ ] **P2 — Rung 10 CoE SDO Mailbox (Optional) `[Model: Manual / Hardware]`:** Add `EC_CoESDORead` / `EC_CoESDOWrite` with `sdoBuf := 0` before reads and symmetric `Busy` interlocks
+- [ ] **P0 — Inline ST Watchdog, E-Stop Clear & Parameter Clamp (Before Rung 0) ``:** Monitor `HMI_Heartbeat` (`1s` TON), clear `HMI_Cmd_ServoOn` + momentary motion commands on `wd_trip OR HMI_Sts_EStop`, compute `cmd_vel := LIMIT(1.0, ABS(HMI_Param_TargetVel), 500000.0)`, and add `R_TRIG` edges (`rtHome`, `rtMoveRel`, `rtMoveAbs`)
+- [ ] **P0 — Rung 7 `fbStop` (`MC_Stop`) ``:** Wire `Execute := HMI_Cmd_Stop OR wd_trip OR HMI_Sts_EStop` and `Deceleration := MAX(1000.0, cmd_dec * 2.0)` so HMI `STOP` / `Esc` halts motion
+- [ ] **P0 — Update Rungs 1, 2, 4, 5 & Axis Velocity Cap ``:** OR `HMI_Cmd_ServoOn` on Rung 1, add `/MFaultLvl.Active` + `/DrvAlarm` + `/HMI_Sts_EStop` on Rung 2, gate Rung 4 with `rtHome.Q` & `cmdOk` (stop auto-homing on power-on), gate Rung 5 with `rtMoveRel.Q` & travel clamp, and cap `MC_Axis000` `MaxVelocity`/`MaxJogVelocity` to `500,000`
+- [ ] **P1 — Rungs 6, 8, 8b & Rung 9 Telemetry Feedback ``:** Add `fbReset` (`MC_Reset`), `fbJog` (`MC_MoveJog`), `fbMoveAbs` (`MC_MoveAbsolute`), and Rung 9 Inline ST copying `MC_Axis000.Act.*`, `Details.Homed`, `DrvStatus.*`, `MFaultLvl.*`, `HMI_Sts_PLCRun`, `HMI_Sts_ECATOk`, and latched `HMI_Sts_TravelBlocked`
+- [ ] **P2 — Rung 10 CoE SDO Mailbox (Optional) ``:** Add `EC_CoESDORead` / `EC_CoESDOWrite` with `sdoBuf := 0` before reads and symmetric `Busy` interlocks
 
 ---
 
@@ -334,79 +332,79 @@ See **Phase 11** below for the atomic, dependency-ordered tasks, target files, a
 ---
 
 ## Phase 11: v1.5.0 — Native Pure-Python Sync CIP Transport (`NativeCipTransport`)
-*Zero-dependency synchronous EtherNet/IP CIP transport (`socket`/`struct`) for Omron NJ301-1100 (`44818/TCP`), engineered to drop in seamlessly behind a shared `PlcTransport` interface alongside the existing `aphyt` backend. Model tags follow the Phase 7/8/10 convention (`[Model: Gemini Neon]` = protocol framing/codecs/concurrency; `[Model: Gemini Hydrogen]` = config/UI/CLI/packaging/tests; `[Model: Gemini Neon → Gemini Hydrogen]` = design with Neon, implement/test with Hydrogen; `[Model: Manual / Hardware]` = live NJ301 bench).*
+*Zero-dependency synchronous EtherNet/IP CIP transport (`socket`/`struct`) for Omron NJ301-1100 (`44818/TCP`), engineered to drop in seamlessly behind a shared `PlcTransport` interface alongside the existing `aphyt` backend. Model tags follow the Phase 7/8/10 convention (`` = protocol framing/codecs/concurrency; `` = config/UI/CLI/packaging/tests; `` = design with Neon, implement/test with Hydrogen; `` = live NJ301 bench).*
 
 ### 11.1 Transport Abstraction & `AphytCipTransport` Seam (Completed)
-- [x] **Define `PlcTransport` Protocol & Factory (`plc_transport.py`) `[Model: Gemini Neon]`:**
+- [x] **Define `PlcTransport` Protocol & Factory (`plc_transport.py`) ``:**
   - [x] Specify `PlcTransport` interface (`connect(ip, connect_timeout=3.0, reply_timeout=5.0)`, `close()`, `is_connected()`, `refresh_variables()`, `list_user_variables()`, `get_variable_types()`, `read_tag(name)`, `read_tags(names) -> dict[str, Any]`, `write_tag(name, value)`) and `TransportError` / `TagNotFoundError` exceptions
   - [x] Implement `create_transport(backend: str = "aphyt") -> PlcTransport` supporting `"aphyt"` and `"native_cip"` (with clean `ValueError` on unknown backend)
-- [x] **Implement `AphytCipTransport` Wrapper (`plc_transport.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
+- [x] **Implement `AphytCipTransport` Wrapper (`plc_transport.py`) ``:**
   - [x] Wrap `aphyt.omron.NSeries` + [aphyt_patch.py](../src/aphyt_patch.py) inside `AphytCipTransport`, preserving `connect_explicit`, `register_session`, `update_variable_dictionary`, `unregister_session`, `close_explicit`, and single-tag `read_tags()` fallback
-- [x] **Refactor `PlcWorker` to Use `PlcTransport` (`plc_worker.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
+- [x] **Refactor `PlcWorker` to Use `PlcTransport` (`plc_worker.py`) ``:**
   - [x] Accept `connection_backend: str = "aphyt"` on `PlcWorker.__init__` and route `_connect_live()`, `_disconnect_live()`, `_read_live_tags()`, `_write_single()`, `_write_heartbeat()`, `_emit_discovered_symbols()`, `_step_sdo_queue()`, `_step_sdo_write_queue()`, `_step_drive_scan()`, and `_step_diag_requests()` through `self._transport`
   - [x] Use `self._transport.read_tags(...)` in `_read_live_tags()` so `NativeCipTransport` automatically batches core/optional reads via `0x0A` while `AphytCipTransport` remains 100% unchanged
   - [x] Keep `self._eip` compatibility or update existing `mocked aphyt` unit tests cleanly without breaking any Phase 1–10 tests
 
 ### 11.2 Native EtherNet/IP Framing & Omron CIP Codec (`native_cip.py`) (Completed)
-- [x] **EtherNet/IP Encapsulation & TCP Framing (`native_cip.py`) `[Model: Gemini Neon]`:**
+- [x] **EtherNet/IP Encapsulation & TCP Framing (`native_cip.py`) ``:**
   - [x] Implement 24-byte EtherNet/IP encapsulation header pack/unpack (`command`, `length`, `session_handle`, `status`, `sender_context`, `options`) and deterministic `socket.create_connection` + `recv_exact()` with `SO_TCP_NODELAY` and socket close on timeout/partial frame
   - [x] Implement `RegisterSession` (`0x65`), `UnregisterSession` (`0x66`), and `SendRRData` (`0x6F`) UCMM Common Packet Format (Null Address Item `0x0000` + Unconnected Data Item `0x00B2`)
   - [x] Enforce bounded retry loop (max 3 retries, 30–90 ms backoff) on CIP General Status `0x02` (Resource Unavailable), mirroring [aphyt_patch.py](../src/aphyt_patch.py)
-- [x] **CIP Path & Omron Data Type Codec (`native_cip.py`) `[Model: Gemini Neon]`:**
+- [x] **CIP Path & Omron Data Type Codec (`native_cip.py`) ``:**
   - [x] Implement ANSI Extended Symbolic Segment (`0x91` + length + ASCII tag + even-byte pad) and Logical Class/Instance (`0x20`/`0x24`) path builders
   - [x] Implement little-endian encode/decode for all SoftHMI & NJ301 IEC types: `BOOL` (`0xC1`), `SINT` (`0xC2`), `INT` (`0xC3`), `DINT` (`0xC4`), `LINT` (`0xC5`), `USINT` (`0xC6`), `UINT` (`0xC7`), `UDINT` (`0xC8`), `ULINT` (`0xC9`), `REAL` (`0xCA`), `LREAL` (`0xCB`), `STRING` (`0xD0` 2-byte length prefix), `BYTE` (`0xD1`), `WORD` (`0xD2`), `DWORD` (`0xD3`), `LWORD` (`0xD4`)
 
 ### 11.3 Symbolic Read/Write (`0x4C`/`0x4D`), `0x0A` Batching & Symbol Discovery (Completed)
-- [x] **Single-Tag Read (`0x4C`) & Typed Write (`0x4D`) (`native_cip.py`, `plc_transport.py`) `[Model: Gemini Neon]`:**
+- [x] **Single-Tag Read (`0x4C`) & Typed Write (`0x4D`) (`native_cip.py`, `plc_transport.py`) ``:**
   - [x] Implement `read_tag(name)` (`0x4C`, `elem_count=1`) decoding CIP data type code + payload (and 2-byte `WORD`/`UINT` handling compatible with `_cip_to_int`)
   - [x] Implement `write_tag(name, value)` (`0x4D`) using cached PLC variable type code from symbol discovery (with `0x4C` or `GetAttributeAll` type lookup fallback for uncached tags)
-- [x] **Multiple Service Packet (`0x0A`) Batch Reader (`native_cip.py`, `plc_transport.py`) `[Model: Gemini Neon]`:**
+- [x] **Multiple Service Packet (`0x0A`) Batch Reader (`native_cip.py`, `plc_transport.py`) ``:**
   - [x] Pack `0x4C` sub-requests into `0x0A` Multiple Service Packet frames respecting the NJ301 UCMM `502`-byte request/reply budget (auto-chunking into minimal frames per poll cycle)
   - [x] Handle CIP `0x1E` (Embedded Service Error) cleanly: return valid values for succeeding sub-tags and surface per-tag status (`0x05` Path Destination Unknown, etc.) so missing optional tags are detected without failing the whole batch
-- [x] **Omron Symbol Dictionary Discovery (`native_cip.py`, `plc_transport.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
+- [x] **Omron Symbol Dictionary Discovery (`native_cip.py`, `plc_transport.py`) ``:**
   - [x] Query Omron Tag Name Server (`Class 0x6A` / `GET_INSTANCE_LIST_EX2` `0x5F`) and Variable Object (`GetAttributeAll` `0x01`) to populate user-published variable names, canonical casing, and IEC/CIP type names for `TagWatchDialog`, `TagAuditDialog`, and `plc_tag_checker.py`
 
 ### 11.4 Config Persistence, Backend Selector, Audit Tools & Packaging (Completed)
-- [x] **Persist `connection_backend` Setting (`config_manager.py`) `[Model: Gemini Hydrogen]`:**
+- [x] **Persist `connection_backend` Setting (`config_manager.py`) ``:**
   - [x] Add `"connection_backend": "aphyt"` to `DEFAULT_CONFIG` and validate against `("aphyt", "native_cip")` in `_merge_config_dict()` (preserving bundle export/import compatibility)
-- [x] **UI Backend Selector & i18n (`hmi_designer.py`, `main.py`, `ui_customization.py`, `i18n.py`) `[Model: Gemini Hydrogen]`:**
+- [x] **UI Backend Selector & i18n (`hmi_designer.py`, `main.py`, `ui_customization.py`, `i18n.py`) ``:**
   - [x] Add `Connection Backend` (`aphyt (Default)` / `Native Sync CIP (0x0A Batch)`) selector in `HmiDesignerDialog` (Engineer-gated, applied while disconnected) without regressing `1024×720` layout clearance
   - [x] Add EN/ES translations in `i18n.py` and log active backend in `PlcWorker` startup/connection messages (`softhmi.plc`)
-- [x] **Audit Tools & PyInstaller Spec (`tag_audit_dialog.py`, `tools/plc_tag_checker.py`, `SoftHMI.spec`, `package_release.ps1`) `[Model: Gemini Hydrogen]`:**
+- [x] **Audit Tools & PyInstaller Spec (`tag_audit_dialog.py`, `tools/plc_tag_checker.py`, `SoftHMI.spec`, `package_release.ps1`) ``:**
   - [x] Route `run_tag_audit()` (`tag_audit_dialog.py`) and `tools/plc_tag_checker.py` through `create_transport(backend)` and add `--backend` CLI option
   - [x] Add `plc_transport` and `native_cip` to `SoftHMI.spec` `hidden_imports` and `package_release.ps1`
 
 ### 11.5 Loopback Mock CIP Server & Transport Parity Test Suite (Completed)
-- [x] **Build In-Process Loopback Mock NJ301 CIP Server (`tests/test_native_cip.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
+- [x] **Build In-Process Loopback Mock NJ301 CIP Server (`tests/test_native_cip.py`) ``:**
   - [x] Implement a lightweight `socketserver` / `threading` TCP mock server speaking `0x65` `RegisterSession`, `0x66` `UnregisterSession`, `0x6F` `SendRRData`, `0x4C`, `0x4D`, `0x0A` (including `0x1E` partial errors), `0x02` busy retry, and `0x6A`/`0x5F` symbol listing
   - [x] Verify framing, all IEC/CIP types (`BOOL`, `WORD`, `UINT`, `DINT`, `UDINT`, `LREAL`, `STRING`), timeout cleanup on stalled sockets, and `0x0A` multi-chunk batching
-- [x] **Transport Parity & `PlcWorker` Integration Tests (`tests/test_plc_transport.py`) `[Model: Gemini Hydrogen]`:**
+- [x] **Transport Parity & `PlcWorker` Integration Tests (`tests/test_plc_transport.py`) ``:**
   - [x] Verify `AphytCipTransport` vs `NativeCipTransport` parity across `PlcWorker` (live poll, parameter readback, SDO mailbox tags, `TagAuditDialog`, `plc_tag_checker.py`)
   - [x] Verify `config_manager.py` round-trip, `SoftHMI.spec` hidden imports, `ruff check .`, and full `pytest -q` pass
 
 ### 11.6 Live NJ301-1100 Hardware Verification & Rollout
-- [ ] **Bench Verification on `192.168.250.1` `[Model: Manual / Hardware]`:**
+- [ ] **Bench Verification on `192.168.250.1` ``:**
   - [x] Run `tools/plc_tag_checker.py --ip 192.168.250.1 --backend native_cip` and confirm `48/48` `Test Ladder (Section0)` tags + `HMI_Sts_EStop` discovery *(verified `48/48` + `HMI_Sts_EStop` + `63` globals + `0x0A` batching, 2026-12-17)*
   - [ ] Benchmark poll cycle latency (`poll_ms`) of `NativeCipTransport` (`0x0A` batching) vs `AphytCipTransport` over 5+ minutes of jog/move/SDO operations and verify clean disconnect/reconnect on Ethernet cable pull *(50-cycle 32-tag live benchmark on `192.168.250.1`, 2026-12-17: `NativeCipTransport` `avg=26.94 ms` / `p95=30.04 ms` vs `AphytCipTransport` `avg=98.21 ms` / `p95=103.14 ms` — **3.65× faster**; 5-min soak & physical cable-pull test pending)*
 
 ---
 
 ## Phase 12: v1.5.0 — Dynamic 3-Axis Live Control, Overview Dashboard & PLC Templates (Completed)
-- [x] **Simultaneous Live Multi-Axis Polling & G5 Status Parity (`axis_manager.py`, `tag_profiles.py`, `plc_worker.py`, `sdo_mailbox.py`) `[Model: Gemini Neon]`:**
+- [x] **Simultaneous Live Multi-Axis Polling & G5 Status Parity (`axis_manager.py`, `tag_profiles.py`, `plc_worker.py`, `sdo_mailbox.py`) ``:**
   - [x] Poll summary telemetry (`pos`, `vel`, `torque`, `servo_on`, `homed`, `busy`, `fault`, `error_id`) for all configured axes simultaneously (`0x0A` batching on `NativeCipTransport`, round-robin on `aphyt`)
   - [x] Resolve `HMI_Act_FollowErr` and optional live G5 status tags (`HMI_Sts_G5Warning`, `HMI_Sts_CiA402Mode`, `HMI_Sts_TorqueLim`) per axis prefix, with SDO-cached live fallback from `sdo_mailbox.py`
   - [x] Add thread-safe `stop_all_axes()`, `servo_off_all_axes()`, `enqueue_write_for_axis()`, `enqueue_pulse_for_axis()`, and `enqueue_move_relative_for_axis()` (with `MultiAxisSimulator.write()` per-axis routing)
-- [x] **Dynamic Multi-Axis Overview Dialog, Trend Overlay & Sequences (`multi_axis_dialog.py`, `ui_axis.py`, `ui_telemetry.py`, `main.py`, `sequence_runner.py`, `ui_sequence.py`, `i18n.py`) `[Model: Gemini Hydrogen]`:**
-  - [x] Add `MultiAxisOverviewDialog` rendering 1..N axis cards dynamically with live state, per-axis Servo/Home/Stop/Select, and global `STOP ALL` / `SERVO OFF ALL` `[Model: Gemini Hydrogen]`
-  - [x] Add compact `All Axes...` and `STOP ALL` axis-bar buttons visible when `len(axes) > 1` (verified `1024×720` clearance in EN & ES) `[Model: Gemini Hydrogen]`
-  - [x] Add Tab 2 `All Axes Vel` (`chk_show_all_axes_trend`) multi-axis velocity overlay curves with aligned buffers across axis switch, unit change, and CSV replay `[Model: Gemini Hydrogen]`
-  - [x] Add optional `axis_id` routing to `SequenceStep` / `SequenceRunner` for multi-axis recipes without active-axis switching `[Model: Gemini Hydrogen]`
-- [x] **3-Axis Sysmac PLC Templates & Generator (`sysmac_plc/FB_HMI_Axis.st`, `sysmac_plc/HMI_MultiAxis_3Axes_Example.st`, `tools/smc2_tool.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
-  - [x] Create W508-compliant reusable `FB_HMI_Axis` Function Block ST template and 3-axis POU example `[Model: Gemini Neon]`
-  - [x] Add `gen-multiaxis` CLI subcommand to `tools/smc2_tool.py` generating deduplicated N-axis Sysmac Global Variable TSVs verified with `sync` & `verify_archive()` `[Model: Gemini Hydrogen]`
-- [x] **Read-Only Omron FINS/UDP Diagnostic Client & CLI (`fins_diag.py`, `tools/fins_diag_tool.py`, `tests/test_fins_diag.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
-  - [x] Implement zero-dependency `FinsDiagnosticClient` (`9600/UDP`) for tagless `0601` CPU status/mode, `0701` BCD PLC clock, `2102` error log, and `0101` `DM`/`CIO`/`WR`/`HR`/`AR` word reads `[Model: Gemini Neon]`
-  - [x] Add standalone CLI [tools/fins_diag_tool.py](../tools/fins_diag_tool.py), packaging hooks, and `MockOmronFinsUdpServer` loopback tests `[Model: Gemini Hydrogen]`
+- [x] **Dynamic Multi-Axis Overview Dialog, Trend Overlay & Sequences (`multi_axis_dialog.py`, `ui_axis.py`, `ui_telemetry.py`, `main.py`, `sequence_runner.py`, `ui_sequence.py`, `i18n.py`) ``:**
+  - [x] Add `MultiAxisOverviewDialog` rendering 1..N axis cards dynamically with live state, per-axis Servo/Home/Stop/Select, and global `STOP ALL` / `SERVO OFF ALL` ``
+  - [x] Add compact `All Axes...` and `STOP ALL` axis-bar buttons visible when `len(axes) > 1` (verified `1024×720` clearance in EN & ES) ``
+  - [x] Add Tab 2 `All Axes Vel` (`chk_show_all_axes_trend`) multi-axis velocity overlay curves with aligned buffers across axis switch, unit change, and CSV replay ``
+  - [x] Add optional `axis_id` routing to `SequenceStep` / `SequenceRunner` for multi-axis recipes without active-axis switching ``
+- [x] **3-Axis Sysmac PLC Templates & Generator (`sysmac_plc/FB_HMI_Axis.st`, `sysmac_plc/HMI_MultiAxis_3Axes_Example.st`, `tools/smc2_tool.py`) ``:**
+  - [x] Create W508-compliant reusable `FB_HMI_Axis` Function Block ST template and 3-axis POU example ``
+  - [x] Add `gen-multiaxis` CLI subcommand to `tools/smc2_tool.py` generating deduplicated N-axis Sysmac Global Variable TSVs verified with `sync` & `verify_archive()` ``
+- [x] **Read-Only Omron FINS/UDP Diagnostic Client & CLI (`fins_diag.py`, `tools/fins_diag_tool.py`, `tests/test_fins_diag.py`) ``:**
+  - [x] Implement zero-dependency `FinsDiagnosticClient` (`9600/UDP`) for tagless `0601` CPU status/mode, `0701` BCD PLC clock, `2102` error log, and `0101` `DM`/`CIO`/`WR`/`HR`/`AR` word reads ``
+  - [x] Add standalone CLI [tools/fins_diag_tool.py](../tools/fins_diag_tool.py), packaging hooks, and `MockOmronFinsUdpServer` loopback tests ``
 
 ---
 
@@ -419,64 +417,64 @@ See **Phase 11** below for the atomic, dependency-ordered tasks, target files, a
 - **Architecture Decision:** Build USB Direct with pluggable Win32 `SetupAPI`/`CreateFile` (coexists with official Omron drivers and Sysmac Studio / CX-Drive) plus optional `WinUSB`/`pyusb` bulk backends and a `MockUsbTransport` for offline CI testing.
 
 ### 13.1 Windows USB Discovery & Driver Health Inspector (`usb_discovery.py`) (Completed)
-- [x] **Define Omron USB Hardware Catalog & Device Model (`usb_discovery.py`) `[Model: Gemini Hydrogen]`:**
-  - [x] Define `OmronUsbDevice` dataclass (`vid`, `pid`, `device_kind`, `friendly_name`, `instance_id`, `driver_service`, `driver_version`, `problem_code`, `interface_path`, `ready`) and known `VID_0590` catalog (`PID_0085` Accurax G5 Servo, `PID_005B` SYSMAC PLC, `PID_004E` NS HMI, plus generic `VID_0590` NJ301 fallback) `[Model: Gemini Hydrogen]`
-  - [x] Implement driver health evaluator (`check_driver_health()`) flagging `PTUDS7`, `NSX_CUSB`, `WinUSB`, or `Missing/Error` with local `Drivers/` install guidance (never bundling `Drivers/`) `[Model: Gemini Hydrogen]`
-- [x] **Implement Win32 SetupAPI / CfgMgr32 Enumerator (`usb_discovery.py`) `[Model: Gemini Neon]`:**
-  - [x] Implement zero-dependency `ctypes` bindings for `setupapi.dll` (`SetupDiGetClassDevsW`, `SetupDiEnumDeviceInfo`, `SetupDiGetDeviceRegistryPropertyW`, `SetupDiEnumDeviceInterfaces`, `SetupDiGetDeviceInterfaceDetailW`) and `cfgmgr32.dll` (`CM_Get_DevNode_Status`) `[Model: Gemini Neon]`
-  - [x] Filter present USB devices by `VID_0590`, resolve Device Interface symbolic paths for `PTUDS7` (`{1EB03B55-83D1-43ff-952B-8997FD50E0C1}`) and `NSX_CUSB` (`\DosDevices\OMR*`), and degrade gracefully on non-Windows hosts `[Model: Gemini Neon]`
-- [x] **Add Offline Discovery Tests (`tests/test_usb_direct.py`) `[Model: Gemini Hydrogen]`:**
-  - [x] Test `VID_0590` parsing, `PID_0085` / `PID_005B` / `PID_004E` / unknown-NJ301 classification, and healthy vs. missing-driver status using mocked SetupAPI records `[Model: Gemini Hydrogen]`
+- [x] **Define Omron USB Hardware Catalog & Device Model (`usb_discovery.py`) ``:**
+  - [x] Define `OmronUsbDevice` dataclass (`vid`, `pid`, `device_kind`, `friendly_name`, `instance_id`, `driver_service`, `driver_version`, `problem_code`, `interface_path`, `ready`) and known `VID_0590` catalog (`PID_0085` Accurax G5 Servo, `PID_005B` SYSMAC PLC, `PID_004E` NS HMI, plus generic `VID_0590` NJ301 fallback) ``
+  - [x] Implement driver health evaluator (`check_driver_health()`) flagging `PTUDS7`, `NSX_CUSB`, `WinUSB`, or `Missing/Error` with local `Drivers/` install guidance (never bundling `Drivers/`) ``
+- [x] **Implement Win32 SetupAPI / CfgMgr32 Enumerator (`usb_discovery.py`) ``:**
+  - [x] Implement zero-dependency `ctypes` bindings for `setupapi.dll` (`SetupDiGetClassDevsW`, `SetupDiEnumDeviceInfo`, `SetupDiGetDeviceRegistryPropertyW`, `SetupDiEnumDeviceInterfaces`, `SetupDiGetDeviceInterfaceDetailW`) and `cfgmgr32.dll` (`CM_Get_DevNode_Status`) ``
+  - [x] Filter present USB devices by `VID_0590`, resolve Device Interface symbolic paths for `PTUDS7` (`{1EB03B55-83D1-43ff-952B-8997FD50E0C1}`) and `NSX_CUSB` (`\DosDevices\OMR*`), and degrade gracefully on non-Windows hosts ``
+- [x] **Add Offline Discovery Tests (`tests/test_usb_direct.py`) ``:**
+  - [x] Test `VID_0590` parsing, `PID_0085` / `PID_005B` / `PID_004E` / unknown-NJ301 classification, and healthy vs. missing-driver status using mocked SetupAPI records ``
 
 ### 13.2 Pluggable USB Direct Transport Layer (`usb_transport.py`) (Completed)
-- [x] **Define `UsbDirectTransport` Protocol & Errors (`usb_transport.py`) `[Model: Gemini Neon]`:**
-  - [x] Specify `UsbDirectTransport` protocol (`open`, `close`, `is_open`, `write`, `read`, `transact`, `ioctl`, `reset_pipes`) and `UsbTransportError` / `UsbTimeoutError` / `UsbDriverNotReadyError` exceptions `[Model: Gemini Neon]`
-  - [x] Implement `create_usb_transport(backend)` factory supporting `"win32"`, `"pyusb"`, and `"mock"` `[Model: Gemini Hydrogen]`
-- [x] **Implement Win32 Overlapped Handle, Optional PyUSB & Mock Transports (`usb_transport.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
-  - [x] Implement `Win32DeviceHandleTransport` using `ctypes` `CreateFileW` (`FILE_FLAG_OVERLAPPED`), `ReadFile`, `WriteFile`, `DeviceIoControl`, and `CancelIoEx` with deterministic timeouts for native `PTUsbDrvS7.sys` / `NSX_CUSB.sys` handles `[Model: Gemini Neon]`
-  - [x] Implement optional lazy-imported `PyUsbBulkTransport` (`pyusb` / `libusb` bulk OUT/IN endpoints when WinUSB is bound via Zadig) `[Model: Gemini Neon]`
-  - [x] Implement `MockUsbTransport` with scripted request/response hooks and timeout/error injection for offline CI tests `[Model: Gemini Hydrogen]`
+- [x] **Define `UsbDirectTransport` Protocol & Errors (`usb_transport.py`) ``:**
+  - [x] Specify `UsbDirectTransport` protocol (`open`, `close`, `is_open`, `write`, `read`, `transact`, `ioctl`, `reset_pipes`) and `UsbTransportError` / `UsbTimeoutError` / `UsbDriverNotReadyError` exceptions ``
+  - [x] Implement `create_usb_transport(backend)` factory supporting `"win32"`, `"pyusb"`, and `"mock"` ``
+- [x] **Implement Win32 Overlapped Handle, Optional PyUSB & Mock Transports (`usb_transport.py`) ``:**
+  - [x] Implement `Win32DeviceHandleTransport` using `ctypes` `CreateFileW` (`FILE_FLAG_OVERLAPPED`), `ReadFile`, `WriteFile`, `DeviceIoControl`, and `CancelIoEx` with deterministic timeouts for native `PTUsbDrvS7.sys` / `NSX_CUSB.sys` handles ``
+  - [x] Implement optional lazy-imported `PyUsbBulkTransport` (`pyusb` / `libusb` bulk OUT/IN endpoints when WinUSB is bound via Zadig) ``
+  - [x] Implement `MockUsbTransport` with scripted request/response hooks and timeout/error injection for offline CI tests ``
 
 ### 13.3 Accurax G5 Direct USB Protocol (`g5_usb_direct.py`) (Completed)
-- [x] **Implement G5 CN7 USB Framing & Checksum Codec (`g5_usb_direct.py`) `[Model: Gemini Neon]`:**
-  - [x] Implement G5 / MINAS A5 CN7 packet framing, checksum verification, retry/timeout handling, and transport IOCTL/bulk dispatch hooks (wire trace verified in 13.6) `[Model: Gemini Neon]`
-  - [x] Reuse [g5_catalog.py](../src/g5_catalog.py), [g5_decoders.py](../src/g5_decoders.py), and [error_codes.py](../src/error_codes.py) to decode model identity, Unit Version, statuswords (`6041h`/`4000h`/`60FDh`), and `Main.Sub` alarms `[Model: Gemini Hydrogen]`
-- [x] **Implement Standalone Bench Drive Operations (`g5_usb_direct.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
-  - [x] Implement read-only drive identity read, full `Pn*` parameter dump, alarm/history read, and export directly into [drive_snapshots.py](../src/drive_snapshots.py) format without needing an NJ301 PLC `[Model: Gemini Hydrogen]`
-  - [x] Implement Servo-OFF-interlocked parameter write & EEPROM save gated behind an explicit `allow_hardware_writes` safety flag (locked OFF until Phase 13.6 bench trace passes) `[Model: Gemini Neon]`
+- [x] **Implement G5 CN7 USB Framing & Checksum Codec (`g5_usb_direct.py`) ``:**
+  - [x] Implement G5 / MINAS A5 CN7 packet framing, checksum verification, retry/timeout handling, and transport IOCTL/bulk dispatch hooks (wire trace verified in 13.6) ``
+  - [x] Reuse [g5_catalog.py](../src/g5_catalog.py), [g5_decoders.py](../src/g5_decoders.py), and [error_codes.py](../src/error_codes.py) to decode model identity, Unit Version, statuswords (`6041h`/`4000h`/`60FDh`), and `Main.Sub` alarms ``
+- [x] **Implement Standalone Bench Drive Operations (`g5_usb_direct.py`) ``:**
+  - [x] Implement read-only drive identity read, full `Pn*` parameter dump, alarm/history read, and export directly into [drive_snapshots.py](../src/drive_snapshots.py) format without needing an NJ301 PLC ``
+  - [x] Implement Servo-OFF-interlocked parameter write & EEPROM save gated behind an explicit `allow_hardware_writes` safety flag (locked OFF until Phase 13.6 bench trace passes) ``
 
 ### 13.4 Omron PLC Direct USB Diagnostics & Bench Probe (`plc_usb_direct.py`, `tools/usb_direct_tool.py`) (Completed)
-- [x] **Implement FINS-over-USB Framing for `NSX_CUSB` (`plc_usb_direct.py`) `[Model: Gemini Neon]`:**
-  - [x] Wrap [fins_diag.py](../src/fins_diag.py) commands (`0601` CPU status, `0701` clock, `2102` error log, `0101` `DM`/`CIO`/`WR`/`HR` reads) over `UsbDirectTransport` for `PID_005B` (`NSX_CUSB.sys`) `[Model: Gemini Neon]`
-  - [x] Add safe read-only **USB Bench Probe** (`probe_usb_device()`) inspecting device descriptors, interface paths, and driver readiness without issuing unsafe writes `[Model: Gemini Neon]`
-- [x] **Build Standalone USB Direct CLI (`tools/usb_direct_tool.py`) `[Model: Gemini Hydrogen]`:**
-  - [x] Implement subcommands `scan`, `driver-check`, `probe`, `g5-info`, `g5-dump --output <snapshot.json>`, and `plc-status` with clear exit codes (`0`/`1`/`2`) `[Model: Gemini Hydrogen]`
-  - [x] Add unit tests for CLI subcommands and `MockUsbTransport` protocol round-trips in `tests/test_usb_direct.py` `[Model: Gemini Hydrogen]`
+- [x] **Implement FINS-over-USB Framing for `NSX_CUSB` (`plc_usb_direct.py`) ``:**
+  - [x] Wrap [fins_diag.py](../src/fins_diag.py) commands (`0601` CPU status, `0701` clock, `2102` error log, `0101` `DM`/`CIO`/`WR`/`HR` reads) over `UsbDirectTransport` for `PID_005B` (`NSX_CUSB.sys`) ``
+  - [x] Add safe read-only **USB Bench Probe** (`probe_usb_device()`) inspecting device descriptors, interface paths, and driver readiness without issuing unsafe writes ``
+- [x] **Build Standalone USB Direct CLI (`tools/usb_direct_tool.py`) ``:**
+  - [x] Implement subcommands `scan`, `driver-check`, `probe`, `g5-info`, `g5-dump --output <snapshot.json>`, and `plc-status` with clear exit codes (`0`/`1`/`2`) ``
+  - [x] Add unit tests for CLI subcommands and `MockUsbTransport` protocol round-trips in `tests/test_usb_direct.py` ``
 
 ### 13.5 In-App USB Direct Dialog, i18n, Packaging & Offline Tests (`usb_direct_dialog.py`, `ui_diagnostics.py`, `i18n.py`, `SoftHMI.spec`, `package_release.ps1`) (Completed)
-- [x] **Build Engineer-Gated USB Direct Dialog (`usb_direct_dialog.py`, `ui_diagnostics.py`, `i18n.py`) `[Model: Gemini Hydrogen]`:**
-  - [x] Create non-modal `UsbDirectDialog` listing live Omron USB devices (`VID_0590`), driver status badges, **Refresh**, **Probe**, **Dump G5 Snapshot → Drive Params**, and **Read PLC USB Status** `[Model: Gemini Hydrogen]`
-  - [x] Wire Engineer-gated launcher in Tab 3 Diagnostics + EN/ES translations in [i18n.py](../src/i18n.py) while verifying zero regression on `1024×720` clearance (EN & ES, normal & `touch_mode=True`) `[Model: Gemini Hydrogen]`
-- [x] **Update Packaging & Verify Offline Suite (`SoftHMI.spec`, `package_release.ps1`, `tests/test_usb_direct.py`) `[Model: Gemini Hydrogen]`:**
-  - [x] Add `usb_discovery`, `usb_transport`, `g5_usb_direct`, `plc_usb_direct`, and `usb_direct_dialog` to [SoftHMI.spec](../scripts/SoftHMI.spec) and standalone CLI deps to [package_release.ps1](../scripts/package_release.ps1) (verifying `Drivers/` is never packaged or committed) `[Model: Gemini Hydrogen]`
-  - [x] Add GUI/dialog & packaging tests in `tests/test_usb_direct.py` and verify `ruff check .` + full `pytest -q` pass `[Model: Gemini Hydrogen]`
+- [x] **Build Engineer-Gated USB Direct Dialog (`usb_direct_dialog.py`, `ui_diagnostics.py`, `i18n.py`) ``:**
+  - [x] Create non-modal `UsbDirectDialog` listing live Omron USB devices (`VID_0590`), driver status badges, **Refresh**, **Probe**, **Dump G5 Snapshot → Drive Params**, and **Read PLC USB Status** ``
+  - [x] Wire Engineer-gated launcher in Tab 3 Diagnostics + EN/ES translations in [i18n.py](../src/i18n.py) while verifying zero regression on `1024×720` clearance (EN & ES, normal & `touch_mode=True`) ``
+- [x] **Update Packaging & Verify Offline Suite (`SoftHMI.spec`, `package_release.ps1`, `tests/test_usb_direct.py`) ``:**
+  - [x] Add `usb_discovery`, `usb_transport`, `g5_usb_direct`, `plc_usb_direct`, and `usb_direct_dialog` to [SoftHMI.spec](../scripts/SoftHMI.spec) and standalone CLI deps to [package_release.ps1](../scripts/package_release.ps1) (verifying `Drivers/` is never packaged or committed) ``
+  - [x] Add GUI/dialog & packaging tests in `tests/test_usb_direct.py` and verify `ruff check .` + full `pytest -q` pass ``
 
 ### 13.6 Live Hardware Bench Capture & Verification
-- [ ] **Capture Physical USB Descriptors & Wire Traces `[Model: Manual / Hardware]`:**
-  - [ ] Connect physical NJ301-1100 and `R88D-KN02H-ECT` (CN7) via USB, run `tools/usb_direct_tool.py scan` and `probe`, and record exact NJ301 PID and driver bindings `[Model: Manual / Hardware]` *(2026-12-17 partial scan: NJ301 `VID=0x0590 PID=0x0088` `usbser` `COM9` recorded; G5 `VID=0x0590 PID=0x0085` `PTUDS7` blocked by Windows Code 39 driver load failure — `probe` pending)*
-  - [ ] Capture read-only Wireshark/USBPcap traces during CX-Drive (`PTUsbDrvS7.sys`) and Sysmac Studio (`NSX_CUSB.sys`) sessions to confirm exact IOCTL codes and handshake bytes `[Model: Manual / Hardware]`
-- [ ] **Bench Read-Only Validation Before Enabling Writes `[Model: Manual / Hardware]`:**
-  - [ ] Verify `tools/usb_direct_tool.py g5-dump` matches `.smc2` / live CoE SDO parameter values 100% on `R88D-KN02H-ECT` `[Model: Manual / Hardware]`
-  - [ ] Verify `tools/usb_direct_tool.py plc-status` against physical NJ301-1100 USB port before unlocking any USB write command `[Model: Manual / Hardware]`
+- [ ] **Capture Physical USB Descriptors & Wire Traces ``:**
+  - [ ] Connect physical NJ301-1100 and `R88D-KN02H-ECT` (CN7) via USB, run `tools/usb_direct_tool.py scan` and `probe`, and record exact NJ301 PID and driver bindings `` *(2026-12-17 partial scan: NJ301 `VID=0x0590 PID=0x0088` `usbser` `COM9` recorded; G5 `VID=0x0590 PID=0x0085` `PTUDS7` blocked by Windows Code 39 driver load failure — `probe` pending)*
+  - [ ] Capture read-only Wireshark/USBPcap traces during CX-Drive (`PTUsbDrvS7.sys`) and Sysmac Studio (`NSX_CUSB.sys`) sessions to confirm exact IOCTL codes and handshake bytes ``
+- [ ] **Bench Read-Only Validation Before Enabling Writes ``:**
+  - [ ] Verify `tools/usb_direct_tool.py g5-dump` matches `.smc2` / live CoE SDO parameter values 100% on `R88D-KN02H-ECT` ``
+  - [ ] Verify `tools/usb_direct_tool.py plc-status` against physical NJ301-1100 USB port before unlocking any USB write command ``
 
 ### 13.7 Accurax G5 USB "Disable CN1 I/O" Bench Helper (`g5_usb_direct.py`, `g5_catalog.py`, `tools/usb_direct_tool.py`, `usb_direct_dialog.py`) (Completed)
-- [x] **CN1 I/O Disable Preset & Safe Restore Flow (`g5_usb_direct.py`, `g5_catalog.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
-  - [x] Register `3401h`–`3407h`, `3410h`, and `6065h` in `g5_catalog.py` and define the bench-verified CN1-disable preset: `3504.00`/`Pn504 = 1` (disable POT/NOT Error `38.0`, Attr `C`), `3400.00`–`3407.00`/`Pn400.0–Pn407.2 = 0x00000000` (all 8 CN1 inputs `0: Disabled - Contact NO` across Pos/Speed/Torque; defaults `94h/81h/82h/22h/28h/21h/20h/2Eh`, Attr `C`), `3410.00`/`Pn410.0–Pn410.2 = 0x00000000` (disable CN1 Output 1 `BKIR` default `03h`, Attr `C`; keep `3411.00`/`Pn411` `READY` intact), optional `6065.00`/`Pn739 = 2097152` (`8 × 262,144 pls` Following Error Window, Attr `A`, default `100000`), EEPROM save (`1010:01` = `0x65766173`), and Config (`4100h` = `0x666E6F63`) `[Model: Gemini Neon]`
-  - [x] Implement `apply_no_cn1_preset(widen_following_error=False, backup_path=...)` and `restore_snapshot()` on `G5UsbDirectClient` with automatic pre-write `DriveSnapshot` backup, Servo-OFF interlock (`validate_sdo_write`), and `allow_hardware_writes` gate (unlocked after Phase 13.6 trace verification) `[Model: Gemini Neon → Gemini Hydrogen]`
-- [x] **CLI Command, Engineer-Gated UI Action & Tests (`tools/usb_direct_tool.py`, `usb_direct_dialog.py`, `i18n.py`, `tests/test_usb_direct.py`) `[Model: Gemini Hydrogen]`:**
-  - [x] Add `g5-disable-cn1 [--widen-following-error] [--backup <snapshot.json>] [--apply-writes]` CLI subcommand in `tools/usb_direct_tool.py` with dry-run preview by default and explicit CN8 STO jumper + 24 VDC holding brake safety reminders `[Model: Gemini Hydrogen]`
-  - [x] Add Engineer-gated **"Disable CN1 I/O (Bench Setup)"** action, optional Following Error Window checkbox, & double-confirmation dialog in `UsbDirectDialog` with EN/ES translations in `i18n.py`, auto-backup notice, and post-write power-cycle prompt `[Model: Gemini Hydrogen]`
-  - [x] Add offline tests in `tests/test_usb_direct.py` covering auto-backup, Servo-ON refusal, `allow_hardware_writes=False` guard, `3400`–`3407`/`3410`/`3504`/`6065` writes, and snapshot restore (`ruff check .` + `pytest -q`) `[Model: Gemini Hydrogen]`
+- [x] **CN1 I/O Disable Preset & Safe Restore Flow (`g5_usb_direct.py`, `g5_catalog.py`) ``:**
+  - [x] Register `3401h`–`3407h`, `3410h`, and `6065h` in `g5_catalog.py` and define the bench-verified CN1-disable preset: `3504.00`/`Pn504 = 1` (disable POT/NOT Error `38.0`, Attr `C`), `3400.00`–`3407.00`/`Pn400.0–Pn407.2 = 0x00000000` (all 8 CN1 inputs `0: Disabled - Contact NO` across Pos/Speed/Torque; defaults `94h/81h/82h/22h/28h/21h/20h/2Eh`, Attr `C`), `3410.00`/`Pn410.0–Pn410.2 = 0x00000000` (disable CN1 Output 1 `BKIR` default `03h`, Attr `C`; keep `3411.00`/`Pn411` `READY` intact), optional `6065.00`/`Pn739 = 2097152` (`8 × 262,144 pls` Following Error Window, Attr `A`, default `100000`), EEPROM save (`1010:01` = `0x65766173`), and Config (`4100h` = `0x666E6F63`) ``
+  - [x] Implement `apply_no_cn1_preset(widen_following_error=False, backup_path=...)` and `restore_snapshot()` on `G5UsbDirectClient` with automatic pre-write `DriveSnapshot` backup, Servo-OFF interlock (`validate_sdo_write`), and `allow_hardware_writes` gate (unlocked after Phase 13.6 trace verification) ``
+- [x] **CLI Command, Engineer-Gated UI Action & Tests (`tools/usb_direct_tool.py`, `usb_direct_dialog.py`, `i18n.py`, `tests/test_usb_direct.py`) ``:**
+  - [x] Add `g5-disable-cn1 [--widen-following-error] [--backup <snapshot.json>] [--apply-writes]` CLI subcommand in `tools/usb_direct_tool.py` with dry-run preview by default and explicit CN8 STO jumper + 24 VDC holding brake safety reminders ``
+  - [x] Add Engineer-gated **"Disable CN1 I/O (Bench Setup)"** action, optional Following Error Window checkbox, & double-confirmation dialog in `UsbDirectDialog` with EN/ES translations in `i18n.py`, auto-backup notice, and post-write power-cycle prompt ``
+  - [x] Add offline tests in `tests/test_usb_direct.py` covering auto-backup, Servo-ON refusal, `allow_hardware_writes=False` guard, `3400`–`3407`/`3410`/`3504`/`6065` writes, and snapshot restore (`ruff check .` + `pytest -q`) ``
 
 ---
 
@@ -492,32 +490,32 @@ See **Phase 11** below for the atomic, dependency-ordered tasks, target files, a
 ## Phase 15: v1.7.0 — Bench Usability, In-App FINS & 3-Axis Stage Visualizer (Completed)
 
 ### 15.1 G5 USB Snapshot Restore CLI & Dialog (`g5-restore`) (Completed)
-- [x] **CLI `g5-restore` Subcommand (`tools/usb_direct_tool.py`, `tools/README.md`) `[Model: Gemini Hydrogen]`:**
-  - [x] Add `g5-restore --input <snapshot.json> [--backend ...] [--target ...] [--no-save-eeprom] [--apply-writes] [--unlock-hardware-writes]` with dry-run parameter preview by default and Servo-OFF / `allow_hardware_writes` interlocks `[Model: Gemini Hydrogen]`
-  - [x] Document `g5-restore` rollback workflow alongside `g5-disable-cn1` in [tools/README.md](../tools/README.md) `[Model: Gemini Hydrogen]`
-- [x] **In-App Restore Action & Tests (`src/usb_direct_dialog.py`, `src/i18n.py`, `tests/test_usb_direct.py`) `[Model: Gemini Hydrogen]`:**
-  - [x] Add Engineer-gated **"Restore G5 Snapshot..."** button in `UsbDirectDialog` (JSON file picker, parameter-count confirmation dialog, `restore_snapshot()` call, and post-write power-cycle notice) `[Model: Gemini Hydrogen]`
-  - [x] Add EN/ES translations in [src/i18n.py](../src/i18n.py) and offline CLI/GUI restore tests in [tests/test_usb_direct.py](../tests/test_usb_direct.py) (`ruff check .` + `pytest -q`) `[Model: Gemini Hydrogen]`
+- [x] **CLI `g5-restore` Subcommand (`tools/usb_direct_tool.py`, `tools/README.md`) ``:**
+  - [x] Add `g5-restore --input <snapshot.json> [--backend ...] [--target ...] [--no-save-eeprom] [--apply-writes] [--unlock-hardware-writes]` with dry-run parameter preview by default and Servo-OFF / `allow_hardware_writes` interlocks ``
+  - [x] Document `g5-restore` rollback workflow alongside `g5-disable-cn1` in [tools/README.md](../tools/README.md) ``
+- [x] **In-App Restore Action & Tests (`src/usb_direct_dialog.py`, `src/i18n.py`, `tests/test_usb_direct.py`) ``:**
+  - [x] Add Engineer-gated **"Restore G5 Snapshot..."** button in `UsbDirectDialog` (JSON file picker, parameter-count confirmation dialog, `restore_snapshot()` call, and post-write power-cycle notice) ``
+  - [x] Add EN/ES translations in [src/i18n.py](../src/i18n.py) and offline CLI/GUI restore tests in [tests/test_usb_direct.py](../tests/test_usb_direct.py) (`ruff check .` + `pytest -q`) ``
 
 ### 15.2 In-App FINS/UDP PLC Diagnostics Dialog (`src/fins_diag_dialog.py`, `src/ui_diagnostics.py`) (Completed)
-- [x] **Build Non-Modal `FinsDiagDialog` & Async `QThread` Worker (`src/fins_diag_dialog.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
-  - [x] Execute `FinsDiagnosticClient` queries (`0601` CPU status/mode, `0701` PLC clock, `2102` CPU error log, `0101` `DM`/`CIO`/`WR`/`HR`/`AR` word reads) in a background `QThread` (with synthetic NJ301 response in Simulation Mode) so the GUI never blocks `[Model: Gemini Neon]`
-  - [x] Render CPU mode pill (`RUN`/`MONITOR`/`PROGRAM`), PLC clock, error-log table, and interactive memory viewer (`AREA:ADDR:COUNT` displaying hex, unsigned, and signed 16-bit values) `[Model: Gemini Hydrogen]`
-- [x] **Wire Tab 3 Launcher, Packaging & Tests (`src/ui_diagnostics.py`, `src/i18n.py`, `scripts/SoftHMI.spec`, `tests/test_fins_diag.py`) `[Model: Gemini Hydrogen]`:**
-  - [x] Add compact **PLC FINS Info** button in Tab 3 Diagnostics (preserving `1024×720` clearance in EN & ES) and register `fins_diag_dialog` in [scripts/SoftHMI.spec](../scripts/SoftHMI.spec) `[Model: Gemini Hydrogen]`
-  - [x] Add Simulation Mode + loopback `MockOmronFinsUdpServer` dialog tests in [tests/test_fins_diag.py](../tests/test_fins_diag.py) `[Model: Gemini Hydrogen]`
+- [x] **Build Non-Modal `FinsDiagDialog` & Async `QThread` Worker (`src/fins_diag_dialog.py`) ``:**
+  - [x] Execute `FinsDiagnosticClient` queries (`0601` CPU status/mode, `0701` PLC clock, `2102` CPU error log, `0101` `DM`/`CIO`/`WR`/`HR`/`AR` word reads) in a background `QThread` (with synthetic NJ301 response in Simulation Mode) so the GUI never blocks ``
+  - [x] Render CPU mode pill (`RUN`/`MONITOR`/`PROGRAM`), PLC clock, error-log table, and interactive memory viewer (`AREA:ADDR:COUNT` displaying hex, unsigned, and signed 16-bit values) ``
+- [x] **Wire Tab 3 Launcher, Packaging & Tests (`src/ui_diagnostics.py`, `src/i18n.py`, `scripts/SoftHMI.spec`, `tests/test_fins_diag.py`) ``:**
+  - [x] Add compact **PLC FINS Info** button in Tab 3 Diagnostics (preserving `1024×720` clearance in EN & ES) and register `fins_diag_dialog` in [scripts/SoftHMI.spec](../scripts/SoftHMI.spec) ``
+  - [x] Add Simulation Mode + loopback `MockOmronFinsUdpServer` dialog tests in [tests/test_fins_diag.py](../tests/test_fins_diag.py) ``
 
 ### 15.3 Dynamic 3-Axis X-Y / X-Y-Z Stage & Trajectory Visualizer (`src/stage_visualizer.py`, `src/stage_visualizer_dialog.py`) (Completed)
-- [x] **Pure-Python 3-Axis Projection & Trajectory Buffer (`src/stage_visualizer.py`) `[Model: Gemini Neon]`:**
-  - [x] Create zero-Qt trajectory ring buffer and orthogonal (`X-Y`, `X-Z`) + isometric `3D→2D` projection helpers tracking live `(X, Y, Z)` positions from multi-axis telemetry, software travel limits, and planned `SequenceStep` waypoints `[Model: Gemini Neon]`
-- [x] **Interactive `StageVisualizerDialog`, Packaging & Tests (`src/stage_visualizer_dialog.py`, `src/ui_axis.py`, `src/i18n.py`, `scripts/SoftHMI.spec`, `tests/test_stage_visualizer.py`) `[Model: Gemini Hydrogen]`:**
-  - [x] Render live toolhead marker, trail history, travel-limit bounding box, view-mode selector (`Top X-Y` / `Side X-Z` / `Isometric 3D`), **Clear Trail** button, and axis legend `[Model: Gemini Hydrogen]`
-  - [x] Wire **Stage View...** launcher in `MultiAxisOverviewDialog` / axis bar (`len(axes) >= 2`), add EN/ES keys in [src/i18n.py](../src/i18n.py), register in [scripts/SoftHMI.spec](../scripts/SoftHMI.spec), and add unit + GUI tests in `tests/test_stage_visualizer.py` (`1024×720` verified) `[Model: Gemini Hydrogen]`
+- [x] **Pure-Python 3-Axis Projection & Trajectory Buffer (`src/stage_visualizer.py`) ``:**
+  - [x] Create zero-Qt trajectory ring buffer and orthogonal (`X-Y`, `X-Z`) + isometric `3D→2D` projection helpers tracking live `(X, Y, Z)` positions from multi-axis telemetry, software travel limits, and planned `SequenceStep` waypoints ``
+- [x] **Interactive `StageVisualizerDialog`, Packaging & Tests (`src/stage_visualizer_dialog.py`, `src/ui_axis.py`, `src/i18n.py`, `scripts/SoftHMI.spec`, `tests/test_stage_visualizer.py`) ``:**
+  - [x] Render live toolhead marker, trail history, travel-limit bounding box, view-mode selector (`Top X-Y` / `Side X-Z` / `Isometric 3D`), **Clear Trail** button, and axis legend ``
+  - [x] Wire **Stage View...** launcher in `MultiAxisOverviewDialog` / axis bar (`len(axes) >= 2`), add EN/ES keys in [src/i18n.py](../src/i18n.py), register in [scripts/SoftHMI.spec](../scripts/SoftHMI.spec), and add unit + GUI tests in `tests/test_stage_visualizer.py` (`1024×720` verified) ``
 
 ### 15.4 Classroom Demo Recipes, Cross-Platform Linux CI & Stage Screenshot (`v1.7.0-beta.1`) (Completed)
-- [x] **Built-in Classroom Sequence Demo Recipes & Waypoint Sync (`src/sequence_runner.py`, `src/ui_sequence.py`, `src/ui_axis.py`, `src/i18n.py`) `[Model: Gemini Hydrogen]`:** Added `get_builtin_demo_recipes()` (`Single-Axis Indexing`, `3-Axis Pick & Place`, `Endurance Back-and-Forth`), Tab 4 `Demo Recipes` menu (`btn_seq_demo`, EN/ES, role-gated), and live `StageVisualizerDialog` planned-waypoint sync (`1024×720` verified)
-- [x] **Cross-Platform Linux CI Job (`.github/workflows/ci.yml`, `src/designer_launcher.py`, `tests/test_estop_and_lite.py`) `[Model: Gemini Hydrogen]`:** Added `test-linux` (`ubuntu-latest`) running `ruff check .` + `pytest -q` under offscreen Qt6 while preserving Windows `test` branch-protection status check
-- [x] **3-Axis Stage Visualizer Screenshot (`assets/screenshots/stage_visualizer.png`, `README.md`, `README.es.md`) `[Model: Gemini Hydrogen]`:** Captured live Simulation Mode 3D isometric trajectory screenshot and embedded it in bilingual READMEs
+- [x] **Built-in Classroom Sequence Demo Recipes & Waypoint Sync (`src/sequence_runner.py`, `src/ui_sequence.py`, `src/ui_axis.py`, `src/i18n.py`) ``:** Added `get_builtin_demo_recipes()` (`Single-Axis Indexing`, `3-Axis Pick & Place`, `Endurance Back-and-Forth`), Tab 4 `Demo Recipes` menu (`btn_seq_demo`, EN/ES, role-gated), and live `StageVisualizerDialog` planned-waypoint sync (`1024×720` verified)
+- [x] **Cross-Platform Linux CI Job (`.github/workflows/ci.yml`, `src/designer_launcher.py`, `tests/test_estop_and_lite.py`) ``:** Added `test-linux` (`ubuntu-latest`) running `ruff check .` + `pytest -q` under offscreen Qt6 while preserving Windows `test` branch-protection status check
+- [x] **3-Axis Stage Visualizer Screenshot (`assets/screenshots/stage_visualizer.png`, `README.md`, `README.es.md`) ``:** Captured live Simulation Mode 3D isometric trajectory screenshot and embedded it in bilingual READMEs
 
 ### 15.5 Automated `v1.7.0-beta.1` Release Verification (`.github/workflows/release.yml`) (Completed)
 - [x] Tag and push `v1.7.0-beta.1` after Windows + Linux CI pass on `main`, and verify `.github/workflows/release.yml` publishes `SoftHMI-Lite.exe` + `SoftHMI_Lite_Release_*.zip` (run `49664371461` succeeded in `3m7s`)
@@ -527,90 +525,90 @@ See **Phase 11** below for the atomic, dependency-ordered tasks, target files, a
 ## Phase 16: v1.8.0 Backlog — USB Direct Tools Expansion (`UsbDirectDialog`, `G5UsbDirectClient`, `PlcUsbDirectClient`, `FinsDiagDialog`, `tools/usb_direct_tool.py`)
 
 ### 16.1 Dialog UX, Async Worker & Offline Classroom Bench (`src/usb_direct_dialog.py`, `src/drive_snapshots.py`, `src/i18n.py`) (Completed)
-- [x] **Async `QThread` USB Worker & Progress/Cancel (`src/usb_direct_dialog.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
-  - [x] Move USB probe, `Pn*` dump, preset write, and snapshot restore off the GUI thread into a cancellable `QThread` worker with progress bar so timeouts never freeze the HMI `[Model: Gemini Neon → Gemini Hydrogen]`
-- [x] **USB Hot-Plug Auto-Refresh (`src/usb_direct_dialog.py`) `[Model: Gemini Hydrogen]`:**
-  - [x] Refresh `tbl_devices` automatically on cable plug/unplug while the dialog is open (2 s active poll or Windows `WM_DEVICECHANGE`) `[Model: Gemini Hydrogen]`
-- [x] **Offline "Mock USB Bench" Simulation Toggle (`src/usb_direct_dialog.py`, `src/usb_transport.py`, `src/i18n.py`) `[Model: Gemini Hydrogen]`:**
-  - [x] Add a Simulation/Classroom toggle loading synthetic NJ301 (`NSX_CUSB`) + Accurax G5 (`PTUsbDrvS7`) devices backed by `MockUsbTransport` so students can practice USB probing, CN1-disable dry runs, and snapshot restore without hardware `[Model: Gemini Hydrogen]`
-- [x] **Pre-Restore & `.smc2` Visual Parameter Diff Preview (`src/usb_direct_dialog.py`, `src/drive_snapshots.py`) `[Model: Gemini Hydrogen]`:**
-  - [x] Display a color-coded *"Current Drive vs. Backup / `.smc2`"* diff table before committing `restore_snapshot()` or comparing a live CN7 USB dump against a Sysmac `.smc2` project `[Model: Gemini Hydrogen]`
+- [x] **Async `QThread` USB Worker & Progress/Cancel (`src/usb_direct_dialog.py`) ``:**
+  - [x] Move USB probe, `Pn*` dump, preset write, and snapshot restore off the GUI thread into a cancellable `QThread` worker with progress bar so timeouts never freeze the HMI ``
+- [x] **USB Hot-Plug Auto-Refresh (`src/usb_direct_dialog.py`) ``:**
+  - [x] Refresh `tbl_devices` automatically on cable plug/unplug while the dialog is open (2 s active poll or Windows `WM_DEVICECHANGE`) ``
+- [x] **Offline "Mock USB Bench" Simulation Toggle (`src/usb_direct_dialog.py`, `src/usb_transport.py`, `src/i18n.py`) ``:**
+  - [x] Add a Simulation/Classroom toggle loading synthetic NJ301 (`NSX_CUSB`) + Accurax G5 (`PTUsbDrvS7`) devices backed by `MockUsbTransport` so students can practice USB probing, CN1-disable dry runs, and snapshot restore without hardware ``
+- [x] **Pre-Restore & `.smc2` Visual Parameter Diff Preview (`src/usb_direct_dialog.py`, `src/drive_snapshots.py`) ``:**
+  - [x] Display a color-coded *"Current Drive vs. Backup / `.smc2`"* diff table before committing `restore_snapshot()` or comparing a live CN7 USB dump against a Sysmac `.smc2` project ``
 
 ### 16.2 Accurax G5 CN7 Standalone Commissioning (`src/g5_usb_direct.py`, `src/usb_direct_dialog.py`, `src/g5_catalog.py`, `tools/usb_direct_tool.py`) (Completed)
-- [x] **Searchable Full `Pn*` Parameter Editor (`src/usb_direct_dialog.py`, `src/g5_catalog.py`, `src/g5_usb_direct.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
-  - [x] Add a searchable/filterable `Pn*` parameter grid over CN7 USB with Servo-OFF & `allow_hardware_writes` interlocks plus one-click **Save EEPROM (`1010:01`)**, **Apply Config (`4100:00`)**, and **Factory Restore (`1011:01`)** `[Model: Gemini Neon → Gemini Hydrogen]`
-- [x] **Additional One-Click Bench Presets (`src/g5_usb_direct.py`, `src/usb_direct_dialog.py`, `tools/usb_direct_tool.py`) `[Model: Gemini Hydrogen]`:**
-  - [x] Add **Safe Bench Torque Cap (30%)** (`60E0h`/`60E1h = 300`) and **Restore Factory CN1 I/O Defaults** (`3504h=0`, `3400h–3407h` & `3410h` restored to Omron factory defaults `94h/81h/82h/22h/28h/21h/20h/2Eh` & `03h`) `[Model: Gemini Hydrogen]`
-- [x] **Live G5 CN7 Status & Alarm History Tab (`src/usb_direct_dialog.py`, `src/g5_usb_direct.py`, `src/error_codes.py`) `[Model: Gemini Hydrogen]`:**
-  - [x] Surface `read_drive_info()` and `G5_USB_CMD_ALARM_HISTORY` (`0x20`) in a dedicated status tab showing active `E.xx` fault + EN/ES corrective action, CiA 402/STO/CN1 status bits, and drive alarm history `[Model: Gemini Hydrogen]`
-- [x] **3-Drive Clone Workflow (`src/g5_usb_direct.py`, `src/usb_direct_dialog.py`, `tools/usb_direct_tool.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
-  - [x] Add **Clone Drive 1 → Drives 2 & 3** helper that dumps a source drive over CN7 USB, strips node/serial identity fields, backs up the target drive automatically, and applies matching tuning/I/O config `[Model: Gemini Neon → Gemini Hydrogen]`
-- [x] **Low-Speed, Torque-Capped USB Bench Test Run / Jog *(Phase 13.6+)* (`src/g5_usb_direct.py`, `src/usb_direct_dialog.py`) `[Model: Gemini Neon]`:**
-  - [x] Add optional hold-to-run CN7 USB test jog capped at `≤ 30%` torque and `≤ 100 RPM` to verify `U/V/W` phasing, encoder direction, and 24 VDC brake release before EtherCAT wiring *(gated behind `[Model: Manual / Hardware]` live trace verification)* `[Model: Gemini Neon]`
+- [x] **Searchable Full `Pn*` Parameter Editor (`src/usb_direct_dialog.py`, `src/g5_catalog.py`, `src/g5_usb_direct.py`) ``:**
+  - [x] Add a searchable/filterable `Pn*` parameter grid over CN7 USB with Servo-OFF & `allow_hardware_writes` interlocks plus one-click **Save EEPROM (`1010:01`)**, **Apply Config (`4100:00`)**, and **Factory Restore (`1011:01`)** ``
+- [x] **Additional One-Click Bench Presets (`src/g5_usb_direct.py`, `src/usb_direct_dialog.py`, `tools/usb_direct_tool.py`) ``:**
+  - [x] Add **Safe Bench Torque Cap (30%)** (`60E0h`/`60E1h = 300`) and **Restore Factory CN1 I/O Defaults** (`3504h=0`, `3400h–3407h` & `3410h` restored to Omron factory defaults `94h/81h/82h/22h/28h/21h/20h/2Eh` & `03h`) ``
+- [x] **Live G5 CN7 Status & Alarm History Tab (`src/usb_direct_dialog.py`, `src/g5_usb_direct.py`, `src/error_codes.py`) ``:**
+  - [x] Surface `read_drive_info()` and `G5_USB_CMD_ALARM_HISTORY` (`0x20`) in a dedicated status tab showing active `E.xx` fault + EN/ES corrective action, CiA 402/STO/CN1 status bits, and drive alarm history ``
+- [x] **3-Drive Clone Workflow (`src/g5_usb_direct.py`, `src/usb_direct_dialog.py`, `tools/usb_direct_tool.py`) ``:**
+  - [x] Add **Clone Drive 1 → Drives 2 & 3** helper that dumps a source drive over CN7 USB, strips node/serial identity fields, backs up the target drive automatically, and applies matching tuning/I/O config ``
+- [x] **Low-Speed, Torque-Capped USB Bench Test Run / Jog *(Phase 13.6+)* (`src/g5_usb_direct.py`, `src/usb_direct_dialog.py`) ``:**
+  - [x] Add optional hold-to-run CN7 USB test jog capped at `≤ 30%` torque and `≤ 100 RPM` to verify `U/V/W` phasing, encoder direction, and 24 VDC brake release before EtherCAT wiring *(gated behind `` live trace verification)* ``
 
 ### 16.3 NJ301 PLC Direct USB (`NSX_CUSB`) Expansions (`src/fins_diag_dialog.py`, `src/plc_usb_direct.py`, `src/usb_direct_dialog.py`) (Completed)
-- [x] **Unify `FinsDiagDialog` with `Direct USB (NSX_CUSB)` Transport (`src/fins_diag_dialog.py`, `src/plc_usb_direct.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
-  - [x] Add a transport selector (`Ethernet FINS/UDP` vs. `Direct USB NSX_CUSB`) so `FinsDiagDialog` can read CPU status (`0601`), PLC clock (`0701`), error log (`2102`), and `DM`/`CIO`/`WR`/`HR` memory over the front-panel USB cable `[Model: Gemini Neon → Gemini Hydrogen]`
-- [x] **PLC EtherNet/IP IP Recovery & Auto-Fill (`src/plc_usb_direct.py`, `src/usb_direct_dialog.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
-  - [x] Read the NJ301's configured EtherNet/IP IP address over USB and offer a one-click **"Copy IP to Main HMI"** action `[Model: Gemini Neon → Gemini Hydrogen]`
+- [x] **Unify `FinsDiagDialog` with `Direct USB (NSX_CUSB)` Transport (`src/fins_diag_dialog.py`, `src/plc_usb_direct.py`) ``:**
+  - [x] Add a transport selector (`Ethernet FINS/UDP` vs. `Direct USB NSX_CUSB`) so `FinsDiagDialog` can read CPU status (`0601`), PLC clock (`0701`), error log (`2102`), and `DM`/`CIO`/`WR`/`HR` memory over the front-panel USB cable ``
+- [x] **PLC EtherNet/IP IP Recovery & Auto-Fill (`src/plc_usb_direct.py`, `src/usb_direct_dialog.py`) ``:**
+  - [x] Read the NJ301's configured EtherNet/IP IP address over USB and offer a one-click **"Copy IP to Main HMI"** action ``
 
 ### 16.4 Live Bench Bring-Up Trace Logger (Phase 13.6 Aid) (`src/usb_transport.py`, `tools/usb_direct_tool.py`, `src/usb_direct_dialog.py`) (Offline Tooling Completed; Hardware Trace Pending)
-- [x] **Built-in Hex Frame & Win32 IOCTL Trace Logger (`src/usb_transport.py`, `tools/usb_direct_tool.py`, `src/usb_direct_dialog.py`) `[Model: Gemini Hydrogen]`:**
-  - [x] Add `--trace` CLI flag and toggleable hex trace log in `UsbDirectDialog` writing raw TX/RX frames and Win32 IOCTL results to `logs/usb_trace_*.log` `[Model: Gemini Hydrogen]`
-- [ ] **Physical NJ301 + Accurax G5 USB Trace Verification (`[Model: Manual / Hardware]`)**:
-  - [ ] Capture and verify live `PTUsbDrvS7` & `NSX_CUSB` framing on physical bench hardware before unlocking `allow_hardware_writes=True` `[Model: Manual / Hardware]`
+- [x] **Built-in Hex Frame & Win32 IOCTL Trace Logger (`src/usb_transport.py`, `tools/usb_direct_tool.py`, `src/usb_direct_dialog.py`) ``:**
+  - [x] Add `--trace` CLI flag and toggleable hex trace log in `UsbDirectDialog` writing raw TX/RX frames and Win32 IOCTL results to `logs/usb_trace_*.log` ``
+- [ ] **Physical NJ301 + Accurax G5 USB Trace Verification (``)**:
+  - [ ] Capture and verify live `PTUsbDrvS7` & `NSX_CUSB` framing on physical bench hardware before unlocking `allow_hardware_writes=True` ``
 
 ---
 
 ## Phase 17: v1.8.x Audit Remediation (`v1.8.0-beta.1` Post-Merge Hardening)
-*Derived from the post-merge audit of `v1.8.0-beta.1` (`4711184`). Broken into small, atomic subtasks sized for `[Model: Gemini Hydrogen]`, reserving `[Model: Gemini Neon]` strictly for subtle `QThread`/dead-man-jog concurrency and Win32 overlapped-I/O memory-lifetime invariants (3 subtasks total).*
+*Derived from the post-merge audit of `v1.8.0-beta.1` (`4711184`). Broken into small, atomic subtasks sized for ``, reserving `` strictly for subtle `QThread`/dead-man-jog concurrency and Win32 overlapped-I/O memory-lifetime invariants (3 subtasks total).*
 
-### Wave A — Safety, Threading & Protocol Correctness (3 `[Model: Gemini Neon]` + 6 `[Model: Gemini Hydrogen]`) (Completed)
-- [x] **A.1a `UsbDirectDialog` `QThread` Close & `reject()` Lifecycle (`src/usb_direct_dialog.py`) (`C1`) `[Model: Gemini Neon]`:**
+### Wave A — Safety, Threading & Protocol Correctness (3 `` + 6 ``) (Completed)
+- [x] **A.1a `UsbDirectDialog` `QThread` Close & `reject()` Lifecycle (`src/usb_direct_dialog.py`) (`C1`) ``:**
   - [x] Override `reject()` and guard `closeEvent()` / `hideEvent()` with `_closing` & `shiboken6.isValid(self)` so `_on_worker_finished` never respawns threads on a closed dialog; detach/clean up timed-out workers
-- [x] **A.1b `FinsDiagDialog` `_FinsQueryThread` Cancellation & `reject()` (`src/fins_diag_dialog.py`) (`C1`) `[Model: Gemini Hydrogen]`:**
+- [x] **A.1b `FinsDiagDialog` `_FinsQueryThread` Cancellation & `reject()` (`src/fins_diag_dialog.py`) (`C1`) ``:**
   - [x] Add cancellation flag/check, clear `self._thread = None` on finish, and handle `reject()` cleanly in `_FinsQueryThread` / `FinsDiagDialog`
-- [x] **A.2a USB Bench Jog Dead-Man Release & Event Filter (`src/usb_direct_dialog.py`) (`C2`) `[Model: Gemini Neon]`:**
+- [x] **A.2a USB Bench Jog Dead-Man Release & Event Filter (`src/usb_direct_dialog.py`) (`C2`) ``:**
   - [x] Install an `eventFilter` on `UsbDirectDialog` and jog buttons to stop jog on `WindowDeactivate`, `FocusOut`, `Hide`, `Leave`, and tab switches; drain `_pending_jog_stop` even when cancelled; only set `_jog_active = True` when `_start_async_op()` succeeds; disable jog buttons while busy; send synchronous jog-stop on dialog close
-- [x] **A.2b Pre-Jog Drive Status & STO Interlock (`src/g5_usb_direct.py`) (`C2`) `[Model: Gemini Hydrogen]`:**
+- [x] **A.2b Pre-Jog Drive Status & STO Interlock (`src/g5_usb_direct.py`) (`C2`) ``:**
   - [x] Check live drive status/STO state before commanding `bench_test_jog()` and refuse jog if faulted or STO is active
-- [x] **A.3a Omron G5 `PnXYZ` ↔ CoE `0x3XYZ` Hex Indexing (`src/smc2_reader.py`, `src/g5_catalog.py`) (`H1`) `[Model: Gemini Hydrogen]`:**
+- [x] **A.3a Omron G5 `PnXYZ` ↔ CoE `0x3XYZ` Hex Indexing (`src/smc2_reader.py`, `src/g5_catalog.py`) (`H1`) ``:**
   - [x] Align `pn_to_coe()` and `list_writable_g5_usb_params()` to Omron G5 BCD/hex CoE indexing (`Pn410 = 0x3410`, `Pn312 = 0x3312`, `Pn014 = 0x3014`, resolving `0x3013`/`0x3014`/`0x3312`/`0x3410` mismatch)
-- [x] **A.3b CN7 Frame Codec Guards & Dead Constant Cleanup (`src/g5_usb_direct.py`) (`M`) `[Model: Gemini Hydrogen]`:**
+- [x] **A.3b CN7 Frame Codec Guards & Dead Constant Cleanup (`src/g5_usb_direct.py`) (`M`) ``:**
   - [x] Enforce `len(data) <= 255` in `pack_g5_frame()`, validate reply `node_id`/status in `_transact_cmd()`, decode `U32` unsigned in `read_parameter()`, and remove unused `G5_SAFE_TORQUE_CAP_30_PRESET`
-- [x] **A.4a Win32 Overlapped I/O `ctypes` Signatures & `CancelIoEx` Safety (`src/usb_transport.py`) (`H2`) `[Model: Gemini Neon]`:**
+- [x] **A.4a Win32 Overlapped I/O `ctypes` Signatures & `CancelIoEx` Safety (`src/usb_transport.py`) (`H2`) ``:**
   - [x] Define explicit `argtypes`/`restype` (`c_void_p`) for all `kernel32` calls (`CreateEventW`, `CloseHandle`, `CancelIoEx`, `GetOverlappedResult`, `WriteFile`, `ReadFile`, `DeviceIoControl`), check `NULL` event handles, and wait on `GetOverlappedResult(..., True)` after `CancelIoEx` before freeing overlapped buffers
-- [x] **A.4b `_Overlapped` Deduplication, `PyUsb` Cleanup & `interface_path` (`src/usb_transport.py`, `src/usb_discovery.py`) (`M`) `[Model: Gemini Hydrogen]`:**
+- [x] **A.4b `_Overlapped` Deduplication, `PyUsb` Cleanup & `interface_path` (`src/usb_transport.py`, `src/usb_discovery.py`) (`M`) ``:**
   - [x] Deduplicate `_Overlapped` in `src/usb_transport.py`, close leaked `dev` handles on partial failure in `PyUsbBulkTransport.open()`, and populate/handle `interface_path` safely in `src/usb_discovery.py`
-- [x] **A.5 Cross-Thread Mock Checkbox Snapshot & Safe `WM_DEVICECHANGE` (`src/usb_direct_dialog.py`) (`H4`) `[Model: Gemini Hydrogen]`:**
+- [x] **A.5 Cross-Thread Mock Checkbox Snapshot & Safe `WM_DEVICECHANGE` (`src/usb_direct_dialog.py`) (`H4`) ``:**
   - [x] Snapshot `chk_mock_bench.isChecked()` on the GUI thread before spawning `_UsbOperationThread`, and guard `nativeEvent` `QTimer.singleShot` with `self` context, `shiboken6.isValid(self)`, `isVisible()`, and `_worker` idle check
 
-### Wave B — Security, Packaging, Layout & Cleanup (All `[Model: Gemini Hydrogen]`) (Completed)
-- [x] **B.1 Release Zip CLI Dependencies (`src/smc2_reader.py`, `scripts/package_release.ps1`) (`H3`) `[Model: Gemini Hydrogen]`:**
+### Wave B — Security, Packaging, Layout & Cleanup (All ``) (Completed)
+- [x] **B.1 Release Zip CLI Dependencies (`src/smc2_reader.py`, `scripts/package_release.ps1`) (`H3`) ``:**
   - [x] Import `DEFAULT_TAG_PROFILE, TAG_PROFILES` from `tag_profiles` (not `plc_worker`) in [src/smc2_reader.py](../src/smc2_reader.py) and add `app_paths.py` to `$ToolDep` in [scripts/package_release.ps1](../scripts/package_release.ps1) so packaged CLI tools run without `ModuleNotFoundError`
-- [x] **B.2 Role Downgrade Guard for Open `UsbDirectDialog` (`src/ui_admin.py`, `src/usb_direct_dialog.py`) (`H5`) `[Model: Gemini Hydrogen]`:**
+- [x] **B.2 Role Downgrade Guard for Open `UsbDirectDialog` (`src/ui_admin.py`, `src/usb_direct_dialog.py`) (`H5`) ``:**
   - [x] Close or lock open `self._usb_direct_dialog` whenever `set_user_role()` downgrades below Engineer
-- [x] **B.3 Safe `Copy IP to Main HMI` Connected Guard (`src/ui_diagnostics.py`, `src/usb_direct_dialog.py`) (`H5`) `[Model: Gemini Hydrogen]`:**
+- [x] **B.3 Safe `Copy IP to Main HMI` Connected Guard (`src/ui_diagnostics.py`, `src/usb_direct_dialog.py`) (`H5`) ``:**
   - [x] Block `_on_usb_plc_ip_recovered()` while `self.worker is not None` and return status so `UsbDirectDialog` never reports false copy success
-- [x] **B.4 USB Write & Factory Restore Confirmations (`src/usb_direct_dialog.py`) (`H6`) `[Model: Gemini Hydrogen]`:**
+- [x] **B.4 USB Write & Factory Restore Confirmations (`src/usb_direct_dialog.py`) (`H6`) ``:**
   - [x] Require typed `"RESTORE"` double-confirmation on USB Factory Restore (`1011:01`), add confirmation prompts for `Write Edited` / `Save EEPROM` / `Apply Config`, and respect Mock Bench `dry_run` in `_on_clone_drive_clicked`
-- [x] **B.5 Atomic Snapshot Saves & Timestamped Backups (`src/drive_snapshots.py`, `src/usb_direct_dialog.py`) (`H6`) `[Model: Gemini Hydrogen]`:**
+- [x] **B.5 Atomic Snapshot Saves & Timestamped Backups (`src/drive_snapshots.py`, `src/usb_direct_dialog.py`) (`H6`) ``:**
   - [x] Make `save_drive_snapshot()` atomic (`os.replace`) and use timestamped backup filenames
-- [x] **B.6 Tab 3 Toolbar Placement & `1024×720` Dialog Wrapping (`main.py`, `src/usb_direct_dialog.py`, `src/fins_diag_dialog.py`) (`H7`) `[Model: Gemini Hydrogen]`:**
+- [x] **B.6 Tab 3 Toolbar Placement & `1024×720` Dialog Wrapping (`main.py`, `src/usb_direct_dialog.py`, `src/fins_diag_dialog.py`) (`H7`) ``:**
   - [x] Insert `btn_usb_direct` and `btn_fins_diag` into `layout_plc_tools_bar` (not `grp_alarm_log`'s outer `QVBoxLayout`) in [main.py](../main.py), and wrap wide button rows in `UsbDirectDialog` & `FinsDiagDialog` so zero widgets clip or overlap at `1024×720` in EN & ES
-- [x] **B.7 CLI Dead-Code & Dialog Helper Deduplication (`tools/usb_direct_tool.py`, `src/usb_direct_dialog.py`) (`M`) `[Model: Gemini Hydrogen]`:**
+- [x] **B.7 CLI Dead-Code & Dialog Helper Deduplication (`tools/usb_direct_tool.py`, `src/usb_direct_dialog.py`) (`M`) ``:**
   - [x] Remove duplicate unreachable `if args.cmd == "g5-clone":` block in [tools/usb_direct_tool.py](../tools/usb_direct_tool.py) and extract shared device-selection / transport-context helpers in [src_usb/usb_direct_dialog.py](../src_usb/usb_direct_dialog.py)
 
-### Wave C — i18n, Docs & Hardening Tests (All `[Model: Gemini Hydrogen]`) (Completed)
-- [x] **C.1 Externalize Hardcoded Strings & Fix i18n Keys (`src/i18n.py`, `src/usb_direct_dialog.py`, `src/fins_diag_dialog.py`, `src/ui_diagnostics.py`) (`M`) `[Model: Gemini Hydrogen]`:**
+### Wave C — i18n, Docs & Hardening Tests (All ``) (Completed)
+- [x] **C.1 Externalize Hardcoded Strings & Fix i18n Keys (`src/i18n.py`, `src/usb_direct_dialog.py`, `src/fins_diag_dialog.py`, `src/ui_diagnostics.py`) (`M`) ``:**
   - [x] Externalize remaining hardcoded English strings in `UsbDirectDialog`, `FinsDiagDialog`, and `ui_diagnostics.py`, fix literal `&&` in `dlg.stage_viz.title`, and remove or wire unused `restore_confirm_*` keys
-- [x] **C.2 Live Retranslation of Open USB & FINS Dialogs (`src/ui_customization.py`, `src/usb_direct_dialog.py`, `src/fins_diag_dialog.py`) (`M`) `[Model: Gemini Hydrogen]`:**
+- [x] **C.2 Live Retranslation of Open USB & FINS Dialogs (`src/ui_customization.py`, `src/usb_direct_dialog.py`, `src/fins_diag_dialog.py`) (`M`) ``:**
   - [x] Retranslate/sync open `UsbDirectDialog` and `FinsDiagDialog` instances in `apply_language()`
-- [x] **C.3 Update Docs for Phase 16 / `v1.8.0-beta.1` (`README.md`, `README.es.md`, `tools/README.md`, `docs/TODO.md`) (`M`) `[Model: Gemini Hydrogen]`:**
+- [x] **C.3 Update Docs for Phase 16 / `v1.8.0-beta.1` (`README.md`, `README.es.md`, `tools/README.md`, `docs/TODO.md`) (`M`) ``:**
   - [x] Document Phase 16 USB Direct & FINS-over-USB capabilities in [README.md](../README.md), [README.es.md](../README.es.md), and [tools/README.md](../tools/README.md), and clean up stale Phase 16 heading/status labels
-- [x] **C.4 Protocol, Transport & CLI Hardening Tests (`tests/test_usb_direct.py`, `tests/test_fins_diag.py`) (`M`) `[Model: Gemini Hydrogen]`:**
+- [x] **C.4 Protocol, Transport & CLI Hardening Tests (`tests/test_usb_direct.py`, `tests/test_fins_diag.py`) (`M`) ``:**
   - [x] Add tests covering `PnXYZ` hex mapping, `Win32`/`PyUSB` guards & non-Windows fallback, `PlcUsbDirectClient.read_error_log()`, malformed FINS/G5 packets, atomic snapshot saves, and CLI exit-code error cases
-- [x] **C.5 Dialog Lifecycle, Safety & Layout Hardening Tests (`tests/test_usb_direct.py`, `tests/test_fins_diag.py`) (`M`) `[Model: Gemini Hydrogen]`:**
+- [x] **C.5 Dialog Lifecycle, Safety & Layout Hardening Tests (`tests/test_usb_direct.py`, `tests/test_fins_diag.py`) (`M`) ``:**
   - [x] Add tests covering `UsbDirectDialog` & `FinsDiagDialog` `Esc`/close lifecycle, jog-stop dead-man release, role-downgrade lock/close, `Copy IP` connected guard, and `1024×720` EN/ES geometry clearance
 
 ---
@@ -618,32 +616,32 @@ See **Phase 11** below for the atomic, dependency-ordered tasks, target files, a
 ## Phase 18: Feature Freeze — Connection Mode Selector & Standalone USB App Spin-Out
 *Feature freeze policy: No new HMI features after 18.1; focus shifts to physical hardware commissioning, bugfixes, and spinning out the USB utilities into a dedicated standalone app.*
 
-### 18.1 Top-Bar Connection Mode Selector (`cbo_conn_mode`) `[Model: Gemini Hydrogen]`
+### 18.1 Top-Bar Connection Mode Selector (`cbo_conn_mode`) ``
 - [x] **Replace visible `chk_sim_mode` with `cbo_conn_mode` (`main.py`, `src/i18n.py`, `src/ui_admin.py`, `src/ui_customization.py`):** Offer `Simulation`, `EtherNet/IP (Native)`, and `EtherNet/IP (aphyt)` in a compact top-bar dropdown, keeping `chk_sim_mode` hidden and bi-directionally synced for backwards compatibility, role gating, HMI Designer sync, and EN/ES live retranslation (`tests/test_wave3_quality.py`)
 
 ### 18.2 Standalone USB Bench App Spin-Out (`SoftHMI-USB.exe`)
-- [x] **18.2a Standalone USB App Shell (`usb_bench_main.py`) `[Model: Gemini Hydrogen]`:** Create standalone Qt entrypoint hosting `UsbDirectDialog` + USB `FinsDiagDialog` launcher, EN/ES switcher, dark QSS styling, and `--smoke-test` flag with zero `pyqtgraph`/`numpy`/CIP imports
-- [x] **18.2b Standalone Packaging (`scripts/SoftHMI-USB.spec`, `scripts/build_exe.ps1`, `scripts/package_release.ps1`) `[Model: Gemini Hydrogen]`:** Add `-UsbBench` build/package target producing `dist/SoftHMI-USB.exe` (excluding `pyqtgraph`, `numpy`, Qt Designer, `aphyt`) with `--smoke-test` verification
-- [x] **18.2c Slim Main Operator HMI (`main.py`, `src/ui_diagnostics.py`, `src/ui_admin.py`, `src/ui_customization.py`, `scripts/SoftHMI.spec`) `[Model: Gemini Hydrogen]`:** Remove `btn_usb_direct` / `_usb_direct_dialog` from the main operator HMI (retaining Ethernet FINS/UDP `FinsDiagDialog`) and update `SoftHMI.spec` + affected GUI tests
-- [x] **18.2d Standalone USB App Tests & Docs (`tests/test_usb_bench_app.py`, `README.md`, `README.es.md`, `tools/README.md`) `[Model: Gemini Hydrogen]`:** Add headless smoke/EN-ES/`1024×720` tests for `usb_bench_main.py` and document `SoftHMI.exe` vs `SoftHMI-USB.exe` in bilingual READMEs
-- [x] **18.2f Separate `src_usb/` Source Folder & Decouple `FinsDiagDialog` (`src_usb/`, `src/fins_diag_dialog.py`, `scripts/SoftHMI.spec`, `.github/workflows/release.yml`) `[Model: Gemini Neon]`:** Move the 5 USB modules into `src_usb/`, make USB imports optional in `src/fins_diag_dialog.py` so `SoftHMI.exe` is 100% USB-free, and build/publish `SoftHMI-USB.exe` in `release.yml`
-- [ ] **18.2e Hardware Trace Verification (`[Model: Manual / Hardware]`):** Capture and verify live `PTUsbDrvS7` & `NSX_CUSB` framing on physical NJ301 + `R88D-KN02H-ECT` hardware (Phase 13.6) before enabling live USB hardware writes
+- [x] **18.2a Standalone USB App Shell (`usb_bench_main.py`) ``:** Create standalone Qt entrypoint hosting `UsbDirectDialog` + USB `FinsDiagDialog` launcher, EN/ES switcher, dark QSS styling, and `--smoke-test` flag with zero `pyqtgraph`/`numpy`/CIP imports
+- [x] **18.2b Standalone Packaging (`scripts/SoftHMI-USB.spec`, `scripts/build_exe.ps1`, `scripts/package_release.ps1`) ``:** Add `-UsbBench` build/package target producing `dist/SoftHMI-USB.exe` (excluding `pyqtgraph`, `numpy`, Qt Designer, `aphyt`) with `--smoke-test` verification
+- [x] **18.2c Slim Main Operator HMI (`main.py`, `src/ui_diagnostics.py`, `src/ui_admin.py`, `src/ui_customization.py`, `scripts/SoftHMI.spec`) ``:** Remove `btn_usb_direct` / `_usb_direct_dialog` from the main operator HMI (retaining Ethernet FINS/UDP `FinsDiagDialog`) and update `SoftHMI.spec` + affected GUI tests
+- [x] **18.2d Standalone USB App Tests & Docs (`tests/test_usb_bench_app.py`, `README.md`, `README.es.md`, `tools/README.md`) ``:** Add headless smoke/EN-ES/`1024×720` tests for `usb_bench_main.py` and document `SoftHMI.exe` vs `SoftHMI-USB.exe` in bilingual READMEs
+- [x] **18.2f Separate `src_usb/` Source Folder & Decouple `FinsDiagDialog` (`src_usb/`, `src/fins_diag_dialog.py`, `scripts/SoftHMI.spec`, `.github/workflows/release.yml`) ``:** Move the 5 USB modules into `src_usb/`, make USB imports optional in `src/fins_diag_dialog.py` so `SoftHMI.exe` is 100% USB-free, and build/publish `SoftHMI-USB.exe` in `release.yml`
+- [ ] **18.2e Hardware Trace Verification (``):** Capture and verify live `PTUsbDrvS7` & `NSX_CUSB` framing on physical NJ301 + `R88D-KN02H-ECT` hardware (Phase 13.6) before enabling live USB hardware writes
 
 ### 18.3 Post-`v1.8.0-beta.2` Audit Remediation (Hygiene & Packaging) (Completed)
-*Derived from the post-`v1.8.0-beta.2` project audit (`658c829`). All subtasks are atomic and sized for `[Model: Gemini Hydrogen]` per the Task Decomposition & Model Rule.*
-- [x] **18.3a Update `CHANGELOG.md` for `v1.8.0-beta.2` (`CHANGELOG.md`) `[Model: Gemini Hydrogen]`:** Document Phase 17 hardening, Phase 18.1 (`cbo_conn_mode`), Phase 18.2 (`SoftHMI-USB.exe` & `src_usb/` split), Tab 2 peak-stats overlap fix, and Stage Visualizer auto-fit scaling
-- [x] **18.3b Upgrade GitHub Actions to Node 24-Compatible Versions (`.github/workflows/ci.yml`, `.github/workflows/release.yml`) `[Model: Gemini Hydrogen]`:** Bump `actions/checkout`, `actions/setup-python`, and `actions/upload-artifact` to Node 24-compatible major versions to eliminate runner deprecation annotations
-- [x] **18.3c Slim `-UsbBench` Release Zip (`scripts/package_release.ps1`) `[Model: Gemini Hydrogen]`:** Exclude non-USB CIP CLI tools (`plc_tag_checker.py`, `native_cip.py`, `plc_transport.py`, `aphyt_patch.py`) when packaging `-UsbBench` so `SoftHMI_USB_Release_*.zip` is strictly USB/FINS-focused
-- [x] **18.3d Prune Unused i18n Keys (`src/i18n.py`) `[Model: Gemini Hydrogen]`:** Remove `btn.usb_direct`, `dlg.usb_direct.ip_copy_blocked_connected`, and `dlg.usb_direct.ip_copy_blocked_role` left unused after spinning `UsbDirectDialog` out of the main HMI, preserving 100% EN↔ES parity
-- [x] **18.3e Extended Lint Cleanup (`src/axis_dialog.py`, `tools/smc2_tool.py`, `src/native_cip.py`, `src/ui_customization.py`) `[Model: Gemini Hydrogen]`:** Resolve `ruff --select B` warnings (`B023` loop-var binding in `axis_dialog.py`, `B008` default-arg call in `smc2_tool.py`, and `zip(..., strict=True)` `B905` in `native_cip.py`/`ui_customization.py`)
-- [x] **18.3f Optional `.smc2` XML Parser Hardening (`src/smc2_reader.py`, `tools/smc2_tool.py`, `requirements.txt`) `[Model: Gemini Hydrogen]`:** Switch `xml.etree.ElementTree` parsing to `defusedxml` (or add safe XML entity guards) if untrusted `.smc2` archives will be opened (`S314`)
+*Derived from the post-`v1.8.0-beta.2` project audit (`658c829`). All subtasks are atomic and sized for `` per the Task Decomposition & Model Rule.*
+- [x] **18.3a Update `CHANGELOG.md` for `v1.8.0-beta.2` (`CHANGELOG.md`) ``:** Document Phase 17 hardening, Phase 18.1 (`cbo_conn_mode`), Phase 18.2 (`SoftHMI-USB.exe` & `src_usb/` split), Tab 2 peak-stats overlap fix, and Stage Visualizer auto-fit scaling
+- [x] **18.3b Upgrade GitHub Actions to Node 24-Compatible Versions (`.github/workflows/ci.yml`, `.github/workflows/release.yml`) ``:** Bump `actions/checkout`, `actions/setup-python`, and `actions/upload-artifact` to Node 24-compatible major versions to eliminate runner deprecation annotations
+- [x] **18.3c Slim `-UsbBench` Release Zip (`scripts/package_release.ps1`) ``:** Exclude non-USB CIP CLI tools (`plc_tag_checker.py`, `native_cip.py`, `plc_transport.py`, `aphyt_patch.py`) when packaging `-UsbBench` so `SoftHMI_USB_Release_*.zip` is strictly USB/FINS-focused
+- [x] **18.3d Prune Unused i18n Keys (`src/i18n.py`) ``:** Remove `btn.usb_direct`, `dlg.usb_direct.ip_copy_blocked_connected`, and `dlg.usb_direct.ip_copy_blocked_role` left unused after spinning `UsbDirectDialog` out of the main HMI, preserving 100% EN↔ES parity
+- [x] **18.3e Extended Lint Cleanup (`src/axis_dialog.py`, `tools/smc2_tool.py`, `src/native_cip.py`, `src/ui_customization.py`) ``:** Resolve `ruff --select B` warnings (`B023` loop-var binding in `axis_dialog.py`, `B008` default-arg call in `smc2_tool.py`, and `zip(..., strict=True)` `B905` in `native_cip.py`/`ui_customization.py`)
+- [x] **18.3f Optional `.smc2` XML Parser Hardening (`src/smc2_reader.py`, `tools/smc2_tool.py`, `requirements.txt`) ``:** Switch `xml.etree.ElementTree` parsing to `defusedxml` (or add safe XML entity guards) if untrusted `.smc2` archives will be opened (`S314`)
 - *Note on Large Monoliths:* `src_usb/usb_direct_dialog.py` (1,980 lines), `main.py` (1,632 lines), and `src/plc_worker.py` (1,586 lines) are intentionally left unsplit under the Phase 18 feature freeze unless touched by future bugfixes.
 
 ---
 
 ## Phase 19: v1.8.x Post-Audit Remediation — Motion Safety, Protocol Integrity & System Hardening
 
-*Feature freeze remains in effect (no new HMI features; large monoliths remain unsplit). Merged from the post-Phase-18.3 source, protocol, and security audits (`8e9cdf9`). Optimized for `[Model: Gemini Hydrogen]` (26 subtasks across Waves A–D & F), reserving `[Model: Gemini Neon]` strictly for `PlcWorker` queue concurrency (`A.2a`) and independent raw-byte CIP fixture authoring (`D.1a`).*
+*Feature freeze remains in effect (no new HMI features; large monoliths remain unsplit). Merged from the post-Phase-18.3 source, protocol, and security audits (`8e9cdf9`). Optimized for `` (26 subtasks across Waves A–D & F), reserving `` strictly for `PlcWorker` queue concurrency (`A.2a`) and independent raw-byte CIP fixture authoring (`D.1a`).*
 
 ### Phase 19 Implementation Authorization Gate
 
@@ -663,73 +661,73 @@ Until the hardware gate is met:
 ### Wave A — Motion Safety, PLC Watchdog & Sequence Correctness
 
 #### A.1 Multi-Axis Command Routing (`C7`)
-- [x] **A.1a Worker Strict Axis Lookup (`src/plc_worker.py`) `[Model: Gemini Hydrogen]`:** Remove `self.tags` fallback in `__WRITE_AXIS_KEY__`, `__PULSE_AXIS_KEY__`, and `__EXEC_MOVE_AXIS__`; reject unknown `axis_id` with an explicit error log and no write.
-- [x] **A.1b Sequence Missing-Axis Fault (`src/sequence_runner.py`) `[Model: Gemini Hydrogen]`:** Remove primary-axis telemetry fallback when an explicit `step.axis_id` is missing; raise an axis-specific sequence fault and abort execution.
-- [x] **A.1c Multi-Axis Safety Regression Tests (`tests/test_wave4_safety.py`) `[Model: Gemini Hydrogen]`:** Add tests proving an invalid `MC_Axis002` command or sequence step never writes to `MC_Axis000` (`NotificationTimeoutSeconds=60`).
+- [x] **A.1a Worker Strict Axis Lookup (`src/plc_worker.py`) ``:** Remove `self.tags` fallback in `__WRITE_AXIS_KEY__`, `__PULSE_AXIS_KEY__`, and `__EXEC_MOVE_AXIS__`; reject unknown `axis_id` with an explicit error log and no write.
+- [x] **A.1b Sequence Missing-Axis Fault (`src/sequence_runner.py`) ``:** Remove primary-axis telemetry fallback when an explicit `step.axis_id` is missing; raise an axis-specific sequence fault and abort execution.
+- [x] **A.1c Multi-Axis Safety Regression Tests (`tests/test_wave4_safety.py`) ``:** Add tests proving an invalid `MC_Axis002` command or sequence step never writes to `MC_Axis000` (`NotificationTimeoutSeconds=60`).
 
 **Acceptance:** An invalid `MC_Axis002` request must never generate a command targeting `MC_Axis000` or another configured axis.
 
 #### A.2 Priority Stop & Jog-Clear Preemption (`M17`)
-- [x] **A.2a `PlcWorker` Priority Queue & Stop Flush (`src/plc_worker.py`) `[Model: Gemini Neon]`:** Replace FIFO `self._write_queue` (`queue.Queue`) with `queue.PriorityQueue` using a monotonic tie-breaker so `cmd_stop`, jog clears (`cmd_jog_fwd`/`cmd_jog_rev` `False`), `__STOP_ALL_AXES__`, and `__SERVO_OFF_ALL_AXES__` run at priority `0` ahead of routine writes (priority `1`), and flush queued `__EXEC_MOVE__`/`__EXEC_MOVE_AXIS__`/`__START_JOG__` items on stop while preserving `_interruptible_sleep` and `_scheduled_resets` safety.
-- [x] **A.2b Stop Preemption Regression Tests (`tests/test_wave1_safety.py`, `tests/test_wave4_safety.py`) `[Model: Gemini Hydrogen]`:** Add unit tests proving a queued stop preempts pending parameter/move writes and prevents queued moves from firing after stop (`NotificationTimeoutSeconds=60`).
+- [x] **A.2a `PlcWorker` Priority Queue & Stop Flush (`src/plc_worker.py`) ``:** Replace FIFO `self._write_queue` (`queue.Queue`) with `queue.PriorityQueue` using a monotonic tie-breaker so `cmd_stop`, jog clears (`cmd_jog_fwd`/`cmd_jog_rev` `False`), `__STOP_ALL_AXES__`, and `__SERVO_OFF_ALL_AXES__` run at priority `0` ahead of routine writes (priority `1`), and flush queued `__EXEC_MOVE__`/`__EXEC_MOVE_AXIS__`/`__START_JOG__` items on stop while preserving `_interruptible_sleep` and `_scheduled_resets` safety.
+- [x] **A.2b Stop Preemption Regression Tests (`tests/test_wave1_safety.py`, `tests/test_wave4_safety.py`) ``:** Add unit tests proving a queued stop preempts pending parameter/move writes and prevents queued moves from firing after stop (`NotificationTimeoutSeconds=60`).
 
 **Acceptance:** `MC_Stop` and jog-release commands must preempt pending routine writes and cancel queued moves.
 
-#### A.3 Numeric Condition Evaluation (`src/sequence_runner.py`, `tests/test_sequence_and_readback.py`) (`H21`) `[Model: Gemini Hydrogen]`
+#### A.3 Numeric Condition Evaluation (`src/sequence_runner.py`, `tests/test_sequence_and_readback.py`) (`H21`) ``
 - [x] Fix `evaluate_condition()` so numeric values are not converted into Booleans during comparison (preserve Boolean semantics for actual Boolean tags; support `0`, `1`, negative, and float values across `==`, `!=`, `>`, `>=`, `<`, `<=`) and add tests (`NotificationTimeoutSeconds=60`).
 
 **Acceptance:** `5000 >= 0` and `2 > 1` must evaluate `True` without breaking Boolean tag conditions.
 
-#### A.4 Sequence Jump Watchdog (`src/sequence_runner.py`, `tests/test_sequence_and_readback.py`) (`H22`) `[Model: Gemini Hydrogen]`
+#### A.4 Sequence Jump Watchdog (`src/sequence_runner.py`, `tests/test_sequence_and_readback.py`) (`H22`) ``
 - [x] Add a maximum consecutive `JumpIf` count and a sequence-wide elapsed-time watchdog not reset by `_begin_step()`, reset only on `start()`, faulting and safely aborting on expiration; add tests (`NotificationTimeoutSeconds=60`).
 
 **Acceptance:** An unconditional or permanently true jump loop must terminate deterministically with a sequence fault.
 
-#### A.5 PLC Watchdog Latch & `startpg` Interlock (`sysmac_plc/HMI_Interface.st`, `sysmac_plc/FB_HMI_Axis.st`, `sysmac_plc/Section0_Ladder_Guide.md`) (`M18`) `[Model: Gemini Hydrogen]` *(Hardware-Gated)*
+#### A.5 PLC Watchdog Latch & `startpg` Interlock (`sysmac_plc/HMI_Interface.st`, `sysmac_plc/FB_HMI_Axis.st`, `sysmac_plc/Section0_Ladder_Guide.md`) (`M18`) `` *(Hardware-Gated)*
 - [ ] Latch `wd_trip` until `HMI_Cmd_Reset` is pulsed (keeping `fbStop` active) and clear `startpg` on `wd_trip` or explicitly document `startpg` as a hardware-maintained selector; mirror in `FB_HMI_Axis.st` where applicable.
 
 **Acceptance:** A heartbeat timeout leaves the axis stopped and requires explicit operator reset before motion can resume.
 
 ### Wave B — Native CIP Protocol Integrity *(Hardware-Gated)*
 
-#### B.1 EtherNet/IP Response Correlation (`src/native_cip.py`, `tests/test_native_cip.py`) (`H23`) `[Model: Gemini Hydrogen]`
+#### B.1 EtherNet/IP Response Correlation (`src/native_cip.py`, `tests/test_native_cip.py`) (`H23`) ``
 - [ ] Validate encapsulation `reply_cmd`, `reply_session` (handling `RegisterSession`), `sender_context`, and `reply_status` in `_transact_eip()`; reject mismatches with `TransportError` and add mismatch tests (`NotificationTimeoutSeconds=60`).
 
 **Acceptance:** No unexpected EtherNet/IP encapsulation response may be accepted as a successful transaction.
 
-#### B.2 CIP Service Response Validation (`src/native_cip.py`, `tests/test_native_cip.py`) (`H24`) `[Model: Gemini Hydrogen]`
+#### B.2 CIP Service Response Validation (`src/native_cip.py`, `tests/test_native_cip.py`) (`H24`) ``
 - [ ] Validate `reply.reply_service == (request_service | 0x80)` in `_execute_cip()`, preserving embedded service error (`0x1E`) handling; add mismatched service tests (`NotificationTimeoutSeconds=60`).
 
 **Acceptance:** A CIP response with an unexpected service code must not be treated as a successful response.
 
-#### B.3 Strict STRING Payload Validation (`src/native_cip.py`, `tests/test_native_cip.py`) (`H25`) `[Model: Gemini Hydrogen]`
+#### B.3 Strict STRING Payload Validation (`src/native_cip.py`, `tests/test_native_cip.py`) (`H25`) ``
 - [ ] Verify `len(payload) >= 2 + str_len` in `decode_cip_value()` for `CIP_STRING`, validate UTF-8 decoding behavior, and add zero-length, max-length, truncated, and malformed string tests (`NotificationTimeoutSeconds=60`).
 
 **Acceptance:** Invalid or truncated strings must never silently produce apparently valid diagnostic values.
 
 ### Wave C — Discovery, Parser & Memory/Bounds Hardening
 
-#### C.1 Tag Discovery Integrity (`src/native_cip.py`, `tests/test_native_cip.py`) (`M13`) `[Model: Gemini Hydrogen]` *(Hardware-Gated)*
+#### C.1 Tag Discovery Integrity (`src/native_cip.py`, `tests/test_native_cip.py`) (`M13`) `` *(Hardware-Gated)*
 - [ ] Reject short Tag Name Server responses, detect incomplete symbol enumeration, preserve the previous valid symbol dictionary until a full refresh succeeds, and add interrupted-discovery tests (`NotificationTimeoutSeconds=60`).
 
 **Acceptance:** Incomplete discovery must fail cleanly without overwriting a previously valid symbol dictionary.
 
-#### C.2 Multiple Service Packet Offset Validation (`src/native_cip.py`, `tests/test_native_cip.py`) (`M14`) `[Model: Gemini Hydrogen]` *(Hardware-Gated)*
+#### C.2 Multiple Service Packet Offset Validation (`src/native_cip.py`, `tests/test_native_cip.py`) (`M14`) `` *(Hardware-Gated)*
 - [ ] Validate all MSP offsets against the offset-table boundary (`>= 2 + 2 * reply_count` and `<= len(reply.data)`), require strictly ascending non-overlapping offsets, validate each embedded response boundary, and add malformed-packet tests (`NotificationTimeoutSeconds=60`).
 
 **Acceptance:** Malformed Multiple Service Packet responses must be rejected without interpreting unrelated bytes as valid CIP responses.
 
-#### C.3 Symbolic Tag Path Validation (`src/native_cip.py`, `tests/test_native_cip.py`) (`M15`) `[Model: Gemini Hydrogen]` *(Hardware-Gated)*
+#### C.3 Symbolic Tag Path Validation (`src/native_cip.py`, `tests/test_native_cip.py`) (`M15`) `` *(Hardware-Gated)*
 - [ ] Replace permissive `re.split(r"\[|\]|\.", clean)` in `build_symbolic_path()` with strict grammar validation rejecting unmatched brackets, empty segments, trailing chars after array indexes, and non-numeric indexes while preserving valid nested struct/array paths; add tests (`NotificationTimeoutSeconds=60`).
 
 **Acceptance:** Invalid user-provided tag paths must be rejected before generating CIP packets.
 
-#### C.4 Win32 `DeviceIoControl` `out_size` Guard & IRP Drain (`src_usb/usb_transport.py`, `tests/test_usb_direct.py`) (`M19`) `[Model: Gemini Hydrogen]`
+#### C.4 Win32 `DeviceIoControl` `out_size` Guard & IRP Drain (`src_usb/usb_transport.py`, `tests/test_usb_direct.py`) (`M19`) ``
 - [x] Reject negative `out_size` (`ValueError`) in `Win32DeviceHandleTransport.ioctl()` before passing `nOutBufferSize` to `DeviceIoControl`, call `CancelIoEx` + blocking `GetOverlappedResult(..., True)` on any non-`WAIT_OBJECT_0` exit in `_wait_overlapped()`, and add mocked-`kernel32` tests (`NotificationTimeoutSeconds=60`).
 
 **Acceptance:** Negative `out_size` cannot wrap to an unsigned `DWORD` buffer overflow, and failed waits always drain pending IRPs before freeing buffers.
 
-#### C.5 Bounded `.smc2` ZIP Decompression & `defusedxml` Pin (`src/smc2_reader.py`, `tools/smc2_tool.py`, `requirements.txt`, `THIRD_PARTY_NOTICES.md`, `tests/test_smc2_import_and_sdo.py`, `tests/test_smc2_tool.py`) (`M20`) `[Model: Gemini Hydrogen]`
+#### C.5 Bounded `.smc2` ZIP Decompression & `defusedxml` Pin (`src/smc2_reader.py`, `tools/smc2_tool.py`, `requirements.txt`, `THIRD_PARTY_NOTICES.md`, `tests/test_smc2_import_and_sdo.py`, `tests/test_smc2_tool.py`) (`M20`) ``
 - [x] Enforce per-entry (`25 MB`) and cumulative (`100 MB`) uncompressed size caps on `.xml` members before `zf.read()` in `src/smc2_reader.py` and `tools/smc2_tool.py`, pin `defusedxml` in `requirements.txt` (and document in `THIRD_PARTY_NOTICES.md`), and add oversized-member tests (`NotificationTimeoutSeconds=60`).
 
 **Acceptance:** Malformed or high-ratio `.smc2` archives fail with `Smc2ReadError` instead of exhausting memory.
@@ -737,34 +735,34 @@ Until the hardware gate is met:
 ### Wave D — Independent Verification, Auth & Release Hygiene
 
 #### D.1 Independent CIP Protocol Fixtures (`M16`) *(Hardware-Gated)*
-- [ ] **D.1a Author Independent Golden Wire Fixtures (`tests/fixtures/native_cip/`) `[Model: Gemini Neon]`:** Construct raw-byte EtherNet/IP encapsulation, Omron Read/Write Tag, STRING/numeric, MSP, and malformed/truncated fixtures from spec and live NJ301 captures without using `native_cip.py` encoders.
-- [ ] **D.1b Wire Fixture Parametrization Tests (`tests/test_native_cip.py`) `[Model: Gemini Hydrogen]`:** Load and assert all golden and malformed fixtures in pytest (`NotificationTimeoutSeconds=60`).
+- [ ] **D.1a Author Independent Golden Wire Fixtures (`tests/fixtures/native_cip/`) ``:** Construct raw-byte EtherNet/IP encapsulation, Omron Read/Write Tag, STRING/numeric, MSP, and malformed/truncated fixtures from spec and live NJ301 captures without using `native_cip.py` encoders.
+- [ ] **D.1b Wire Fixture Parametrization Tests (`tests/test_native_cip.py`) ``:** Load and assert all golden and malformed fixtures in pytest (`NotificationTimeoutSeconds=60`).
 
 **Acceptance:** Codec tests must detect shared encoder/decoder mistakes that the loopback emulator could conceal.
 
-#### D.2 Protocol Conformance Documentation (`docs/NATIVE_CIP_CONFORMANCE.md`, `docs/TODO.md`) (`L7`) `[Model: Gemini Hydrogen]` *(Hardware-Gated)*
+#### D.2 Protocol Conformance Documentation (`docs/NATIVE_CIP_CONFORMANCE.md`, `docs/TODO.md`) (`L7`) `` *(Hardware-Gated)*
 - [ ] Document supported CIP services, datatype mappings, NJ301 limitations, fixture provenance, and emulator vs. physical PLC verification status.
 
 **Acceptance:** Protocol capabilities and verification status are clearly distinguished from unverified hardware assumptions.
 
 #### D.3 Auth & Setup Bundle Hardening (`L8`)
-- [x] **D.3a PBKDF2 Iteration Cap & 600k Default (`src/user_roles.py`, `tests/test_user_roles.py`) `[Model: Gemini Hydrogen]`:** Enforce `10_000 <= iters <= 2_000_000` in `verify_pin()`, bump `PIN_PBKDF2_ITERATIONS` to `600_000` for new hashes (keeping existing `100_000` hashes valid), and add tests (`NotificationTimeoutSeconds=60`).
-- [x] **D.3b Setup Bundle PIN Import Guard (`src/ui_admin.py`, `tests/test_wave2_security_lifecycle.py`) `[Model: Gemini Hydrogen]`:** Preserve local PINs unless explicitly confirmed when importing a setup bundle in `import_setup_bundle()`, and add regression tests (`NotificationTimeoutSeconds=60`).
+- [x] **D.3a PBKDF2 Iteration Cap & 600k Default (`src/user_roles.py`, `tests/test_user_roles.py`) ``:** Enforce `10_000 <= iters <= 2_000_000` in `verify_pin()`, bump `PIN_PBKDF2_ITERATIONS` to `600_000` for new hashes (keeping existing `100_000` hashes valid), and add tests (`NotificationTimeoutSeconds=60`).
+- [x] **D.3b Setup Bundle PIN Import Guard (`src/ui_admin.py`, `tests/test_wave2_security_lifecycle.py`) ``:** Preserve local PINs unless explicitly confirmed when importing a setup bundle in `import_setup_bundle()`, and add regression tests (`NotificationTimeoutSeconds=60`).
 
 **Acceptance:** Tampered iteration counts cannot hang login, new hashes meet OWASP PBKDF2 guidance, and imported bundles do not silently overwrite local PINs.
 
-#### D.4 SDO Mailbox Reset Failure Logging (`src/sdo_mailbox.py`, `tests/test_sdo_write.py`) (`L9`) `[Model: Gemini Hydrogen]`
+#### D.4 SDO Mailbox Reset Failure Logging (`src/sdo_mailbox.py`, `tests/test_sdo_write.py`) (`L9`) ``
 - [x] Replace the 10 silent `except Exception: pass` blocks in `src/sdo_mailbox.py` with `log.debug(...)` / `log.warning(...)` and verify in tests (`NotificationTimeoutSeconds=60`).
 
 **Acceptance:** Failed SDO mailbox resets are logged to `logs/softhmi.log` rather than silently discarded.
 
 #### D.5 Supply-Chain Action Pinning & Release Checksums (`L10`)
-- [x] **D.5a Pin GitHub Actions to Commit SHAs (`.github/workflows/ci.yml`, `.github/workflows/release.yml`) `[Model: Gemini Hydrogen]`:** Pin `actions/checkout`, `actions/setup-python`, `actions/upload-artifact`, and `softprops/action-gh-release` to full commit SHAs with `# vX` comments.
-- [x] **D.5b Build Pinning & Release Checksums (`scripts/build_exe.ps1`, `scripts/package_release.ps1`, `.github/workflows/release.yml`) `[Model: Gemini Hydrogen]`:** Install `pyinstaller` from `requirements-dev.txt` in `build_exe.ps1`, and generate/publish `SHA256SUMS.txt` in `package_release.ps1` and `release.yml`.
+- [x] **D.5a Pin GitHub Actions to Commit SHAs (`.github/workflows/ci.yml`, `.github/workflows/release.yml`) ``:** Pin `actions/checkout`, `actions/setup-python`, `actions/upload-artifact`, and `softprops/action-gh-release` to full commit SHAs with `# vX` comments.
+- [x] **D.5b Build Pinning & Release Checksums (`scripts/build_exe.ps1`, `scripts/package_release.ps1`, `.github/workflows/release.yml`) ``:** Install `pyinstaller` from `requirements-dev.txt` in `build_exe.ps1`, and generate/publish `SHA256SUMS.txt` in `package_release.ps1` and `release.yml`.
 
 **Acceptance:** CI/release workflows use immutable action SHAs, builds use pinned PyInstaller, and every release publishes verifiable SHA-256 checksums.
 
-### Wave E — Hardware Verification Gate *(Tracked in Phases 2, 3, 13.6 & 18.2e — `[Model: Manual / Hardware]`)*
+### Wave E — Hardware Verification Gate *(Tracked in Phases 2, 3, 13.6 & 18.2e — ``)*
 
 Open physical commissioning items remain mandatory release gates and must not be marked complete from simulation or loopback tests alone:
 - [x] Native CIP live verification against NJ301 (Phase 3) *(verified 2026-12-17: `NativeCipTransport` `48/48` tags, `63` globals, `0x0A` batching, 50-transaction wire capture, FINS/UDP `RUN`, `HMI_Interface.st` Sysmac build fixes, `axis_configs_from_smc2` primary-axis prefix fix, and live `R88D-KN02H-ECT` Node 2 `ECAT OP` / `SERVO ON` / motion; noted 20-bit `262,144 pls/rev` scaling)*
@@ -775,38 +773,38 @@ Open physical commissioning items remain mandatory release gates and must not be
 
 *Replaces dependency on legacy Omron kernel drivers (`PTUsbDrvS7.sys`, `NSX_CUSB.sys`) blocked by Windows 11 Core Isolation (HVCI). Uses Microsoft's inbox `WinUSB.sys` + `PyUsbBulkTransport` (`pyusb`/`libusb`), laying the exact foundation needed for Linux (`usbfs`) next. Hardware writes remain gated behind `allow_hardware_writes=False` until live read-only verification passes.*
 
-#### F.1 Core-Isolation Diagnostics & Zadig WinUSB Guide (`src_usb/usb_discovery.py`, `docs/WINUSB_SETUP.md`, `tests/test_usb_direct.py`) `[Model: Gemini Hydrogen]`
+#### F.1 Core-Isolation Diagnostics & Zadig WinUSB Guide (`src_usb/usb_discovery.py`, `docs/WINUSB_SETUP.md`, `tests/test_usb_direct.py`) ``
 - [x] Update `evaluate_driver_health()` in `src_usb/usb_discovery.py` to detect HVCI/driver-load problem codes (e.g., `CM_PROB_FAILED_START` / code `39` & `52`) and recommend binding `WinUSB` via Zadig rather than reinstalling legacy Omron `.sys` drivers.
 - [x] Add `docs/WINUSB_SETUP.md` documenting step-by-step Zadig `WinUSB` binding for `VID_0590&PID_0085` (G5 `CN7`) and `PID_005B` (NJ301), how to revert in Device Manager when CX-Drive / Sysmac Studio is needed, and the NJ301 Ethernet (`NativeCipTransport`) zero-driver alternative.
 
 **Acceptance:** Code `39`/`52` driver failures report actionable `WinUSB` guidance, and `docs/WINUSB_SETUP.md` covers binding, reverting, and Ethernet fallback.
 
-#### F.2 Auto-Route `WINUSB` Devices to `PyUsbBulkTransport` (`src_usb/usb_transport.py`, `src_usb/usb_direct_dialog.py`, `tools/usb_direct_tool.py`, `tests/test_usb_direct.py`) `[Model: Gemini Hydrogen]`
+#### F.2 Auto-Route `WINUSB` Devices to `PyUsbBulkTransport` (`src_usb/usb_transport.py`, `src_usb/usb_direct_dialog.py`, `tools/usb_direct_tool.py`, `tests/test_usb_direct.py`) ``
 - [x] Route discovered devices with `driver_service` in `("WINUSB", "LIBUSBK", "LIBUSB0")` automatically to `PyUsbBulkTransport` (`f"{vid:04X}:{pid:04X}"`) instead of `Win32DeviceHandleTransport` (`CreateFileW`), since `WinUSB` requires `libusb` / `WinUsb_*` calls rather than raw `ReadFile`/`WriteFile`.
 - [x] Add unit tests verifying automatic `pyusb` routing vs. `win32` routing (`NotificationTimeoutSeconds=60`).
 
 **Acceptance:** Devices bound to `WinUSB`/`libusbK`/`libusb0` never attempt raw `CreateFileW` opens and route to `PyUsbBulkTransport`.
 
-#### F.3 `PyUsbBulkTransport` Hardening & Endpoint Inspector (`src_usb/usb_transport.py`, `tools/usb_direct_tool.py`, `tests/test_usb_direct.py`) `[Model: Gemini Hydrogen]`
+#### F.3 `PyUsbBulkTransport` Hardening & Endpoint Inspector (`src_usb/usb_transport.py`, `tools/usb_direct_tool.py`, `tests/test_usb_direct.py`) ``
 - [x] Resolve bundled `libusb-1.0.dll` explicitly via `usb.backend.libusb1.get_backend(find_library=...)` (checking `sys._MEIPASS` in frozen `SoftHMI-USB.exe`).
 - [x] Add `control_transfer()` and `describe_endpoints()` (read-only interface/endpoint dump for bench bring-up), support optional `VID:PID@bus:addr` targeting for multi-drive benches, and replace `self._dev.reset()` in `reset_pipes()` with targeted `clear_halt()` on `ep_in`/`ep_out`.
 - [x] Add mocked-`pyusb` unit tests (`NotificationTimeoutSeconds=60`).
 
 **Acceptance:** `PyUsbBulkTransport` locates `libusb-1.0.dll` in dev and frozen builds, inspects endpoints read-only, and clears pipe halts without resetting the USB device.
 
-#### F.4 `SoftHMI-USB.exe` Packaging & License Notices (`requirements-usb.txt`, `scripts/SoftHMI-USB.spec`, `scripts/build_exe.ps1`, `THIRD_PARTY_NOTICES.md`) `[Model: Gemini Hydrogen]`
+#### F.4 `SoftHMI-USB.exe` Packaging & License Notices (`requirements-usb.txt`, `scripts/SoftHMI-USB.spec`, `scripts/build_exe.ps1`, `THIRD_PARTY_NOTICES.md`) ``
 - [x] Create `requirements-usb.txt` pinning `pyusb` (BSD-3) and `libusb-package` (MIT wrapper shipping LGPLv2.1 `libusb-1.0.dll`) so the main `SoftHMI.exe` build stays 100% USB-free.
 - [x] Bundle `libusb-1.0.dll` dynamically in `scripts/SoftHMI-USB.spec` and document `pyusb` / `libusb` licenses in `THIRD_PARTY_NOTICES.md`; verify `SoftHMI-USB.exe --smoke-test` (`NotificationTimeoutSeconds=60`). *(offline spec/notices/tests verified; live `build_exe.ps1 -UsbBench` requires installing `requirements-usb.txt` with network access)*
 
 **Acceptance:** `SoftHMI.exe` remains 100% free of USB/libusb dependencies while `SoftHMI-USB.exe` bundles `libusb-1.0.dll` with compliant notices.
 
-#### F.5 Live Windows WinUSB Read-Only Bench Verification `[Model: Manual / Hardware]` *(Hardware-Gated)*
+#### F.5 Live Windows WinUSB Read-Only Bench Verification `` *(Hardware-Gated)*
 - [ ] With Windows Core Isolation **ON**, bind `VID_0590&PID_0085` (Accurax G5 `CN7`) to `WinUSB` via Zadig (or F.6 1-click once `WDI_SIMPLE_SHA256` is pinned) and run `tools/usb_direct_tool.py scan` and `probe --trace` to capture exact bulk IN/OUT endpoints and any required control-transfer init sequence.
 - [ ] Verify `tools/usb_direct_tool.py g5-dump` matches `.smc2` / live EtherCAT CoE SDO values 100% before considering `allow_hardware_writes=True`.
 
 **Acceptance:** Live read-only `g5-dump` over `WinUSB` matches `.smc2` and EtherCAT SDO readback 100% with Core Isolation enabled.
 
-#### F.6 1-Click In-App `libwdi` WinUSB Driver Binder & Revert (`src_usb/winusb_installer.py`, `src_usb/usb_direct_dialog.py`, `tools/usb_direct_tool.py`, `scripts/SoftHMI-USB.spec`, `tests/test_winusb_installer.py`) `[Model: Gemini Hydrogen]`
+#### F.6 1-Click In-App `libwdi` WinUSB Driver Binder & Revert (`src_usb/winusb_installer.py`, `src_usb/usb_direct_dialog.py`, `tools/usb_direct_tool.py`, `scripts/SoftHMI-USB.spec`, `tests/test_winusb_installer.py`) ``
 - [x] Add `src_usb/winusb_installer.py` wrapping `wdi-simple.exe` (`pbatard/libwdi`, LGPLv3) via one-shot elevated `ShellExecuteExW("runas")` so SoftHMI stays non-elevated while binding Microsoft's inbox `WinUSB.sys` without manual Zadig setup.
 - [x] Enforce a strict Omron allowlist (`VID = 0x0590`, `PID in {0x0085, 0x005B, 0x004E}` — excluding `0x0088` CDC `usbser.sys`), verify pinned SHA-256 of `wdi-simple.exe` before launch, close any open `PyUsbBulkTransport` handle first, treat UAC cancel (`ERROR_CANCELLED = 1223`) cleanly, and log installer output to `%LOCALAPPDATA%\SoftHMI\winusb_install.log`.
 - [x] Add `revert_driver(dev)` running elevated `pnputil /remove-device "<instance_id>"` followed by `pnputil /scan-devices` so CX-Drive / Sysmac Studio can reclaim `PTUDS7` / `NSX_CUSB` in one click.
@@ -828,19 +826,19 @@ Open physical commissioning items remain mandatory release gates and must not be
 
 *Full specification documented in [docs/SMC2_LADDER_SPEC.md](SMC2_LADDER_SPEC.md), derived from empirical Sysmac Studio v1.30–v1.60 `F7` builds (`SoftHMI_3Wire_Ladder_POC_v3.smc2`, `SoftHMI_3Wire_Servo_Ladder_v4.smc2` — 0 Errors, 48/48 `Standard (HMI_*)` + 5 3-wire `Publish Only` globals, zero ST POUs).*
 
-- [x] **20.1 `VAR_EXTERNAL` Sync & Audit Profile Support (`tools/smc2_tool.py`) `[Model: Gemini Hydrogen]`:**
+- [x] **20.1 `VAR_EXTERNAL` Sync & Audit Profile Support (`tools/smc2_tool.py`) ``:**
   - Extend `op_sync()` scope to accept `external` (targeting `Program0`'s `d926a489-*.xml` `<VariableGroup Name="VAR_EXTERNAL">`), automatically mirroring user `VAR_GLOBAL` tags referenced by generated Ladder rungs while excluding system `_EC_*` variables (such as `_EC_PDActive`).
   - Add `--profile` support (or auto-detect `Standard (HMI_*)` vs. `Test Ladder (Section0)`) in `smc2_tool.py audit` so pure-Ladder `Standard (HMI_*)` projects report `48/48` `[PASS]`.
-- [x] **20.2 `LadderBuilder` v1.30 XML Generator (`tools/smc2_tool.py`) `[Model: Gemini Hydrogen]`:**
+- [x] **20.2 `LadderBuilder` v1.30 XML Generator (`tools/smc2_tool.py`) ``:**
   - Implement `LadderBuilder` with `add_series_rung(comment, contacts, coil_var, set_coil=False, reset_coil=False)`, `add_fb_rung(comment, contacts, fb_def, fb_inst, in_pins, out_pins, out_coil_var)`, and `add_move_rung(comment, in_var, out_var, data_type)`.
   - Enforce `<Comment z:Id="3" />` string interning, `z:Size = N_elements + N_edges`, `<ReduceSizeFormat />` edge serialization, `<ConsecutiveLastId>` tracking, native `<PositiveTransitionSensing>true</PositiveTransitionSensing>` edge contacts, and `SectionUsingMCOrMcr` update (`true` → `false` when `MC`/`MCR` is removed).
-- [x] **20.3 `build-ladder` CLI Subcommand & Templates (`tools/smc2_tool.py`) `[Model: Gemini Hydrogen]`:**
+- [x] **20.3 `build-ladder` CLI Subcommand & Templates (`tools/smc2_tool.py`) ``:**
   - Add `python tools/smc2_tool.py build-ladder <base.smc2> -o <out.smc2> --template 3wire|servo|3wire-servo` generating pure-series Stop-dominant & Fault-dominant 3-wire rungs, `MC_Power` / `MC_Reset` / `MC_Stop` / `MC_Home` / `MC_MoveJog` / `MC_MoveRelative` / `MC_MoveAbsolute`, and `MOVE` telemetry rungs, and automatically running archive + `read_smc2()` validation.
-- [x] **20.4 Pure-Ladder Generator Tests (`tests/test_smc2_tool.py`) `[Model: Gemini Hydrogen]`:**
+- [x] **20.4 Pure-Ladder Generator Tests (`tests/test_smc2_tool.py`) ``:**
   - Verify `VAR_EXTERNAL` sync (including `_EC_*` exclusion), `z:Size = N_elements + N_edges`, `<Comment z:Id="3">` interning, `SectionUsingMCOrMcr` update, and `build-ladder` templates (`NotificationTimeoutSeconds=60`).
-- [x] **20.5 Optional v1.40+ NDJSON Ladder Backend & Parallel Branch Testing (`tools/smc2_tool.py`) `[Model: Gemini Neon → Gemini Hydrogen]`:**
+- [x] **20.5 Optional v1.40+ NDJSON Ladder Backend & Parallel Branch Testing (`tools/smc2_tool.py`) ``:**
   - Add `NdjsonLadderBuilder` (`CLs` + `VLs`) for patching v1.40–v1.60 `[SLWD version=1.0]` archives and complete cross-version parallel OR branch testing (promising early findings; default to pure-series + Set/Reset coils in v1.30 XML until verified).
-- [ ] **20.6 Sysmac Studio `F7` & Live NJ301 Bench Verification `[Model: Manual / Hardware]`:**
+- [ ] **20.6 Sysmac Studio `F7` & Live NJ301 Bench Verification ``:**
   - Open generated `.smc2` projects in Sysmac Studio v1.30–v1.60, verify `Build Controller (F7)` = 0 Errors, and test 3-wire Start/Stop + SoftHMI motion on live NJ301 (`192.168.250.1`).
 
 ---
