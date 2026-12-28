@@ -31,7 +31,14 @@ from motion_simulator import (
     MultiAxisSimulator,
     ThreeServoSequenceSimulator,
 )  # noqa: F401
-from plc_transport import DEFAULT_BACKEND, AphytCipTransport, PlcTransport, TagNotFoundError, create_transport
+from plc_transport import (
+    DEFAULT_BACKEND,
+    AphytCipTransport,
+    PlcTransport,
+    TagNotFoundError,
+    TransportError,
+    create_transport,
+)
 from sdo_mailbox import SdoMailboxMixin
 from tag_profiles import (  # noqa: F401
     CIA402_MODE_TAG,
@@ -89,6 +96,8 @@ class PlcWorker(SdoMailboxMixin, QThread):
     RECONNECT_INITIAL_S = 1.0
     RECONNECT_MAX_S = 10.0
     SHUTDOWN_STOP_HOLD_S = 0.30
+    LIVE_CONNECT_TIMEOUT_S = 3.0
+    LIVE_REPLY_TIMEOUT_S = 3.0
 
     _PRIORITY_SAFETY = 0
     _PRIORITY_NORMAL = 1
@@ -175,6 +184,7 @@ class PlcWorker(SdoMailboxMixin, QThread):
         self._rebuild_axis_safety_maps()
         self._heartbeat_fail_count: int = 0
         self._force_reconnect: bool = False
+        self._pending_servo_off_all: bool = False
         self._inactive_axes_live_raw: dict[str, dict[str, Any]] = {}
         self._inactive_axis_cursor: int = 0
         self._live_sdo_status_by_node: dict[int, dict[str, Any]] = {}
@@ -886,7 +896,9 @@ class PlcWorker(SdoMailboxMixin, QThread):
         with self._write_queue_lock:
             while True:
                 try:
-                    self._write_queue.get_nowait()
+                    _priority, _seq, tag_name, _payload = self._write_queue.get_nowait()
+                    if tag_name == "__SERVO_OFF_ALL_AXES__":
+                        self._pending_servo_off_all = True
                 except queue.Empty:
                     break
         self._scheduled_resets.clear()
@@ -897,6 +909,13 @@ class PlcWorker(SdoMailboxMixin, QThread):
         self._drive_scan = None
         self._diag_req_queue.clear()
         self._diag_req_active = None
+
+    def _has_priority_safety_queued(self) -> bool:
+        with self._write_queue_lock:
+            return any(item[0] == self._PRIORITY_SAFETY for item in self._write_queue.queue)
+
+    def _should_abort_discovery(self) -> bool:
+        return (not self._running) or self._has_priority_safety_queued()
 
     def _sleep_stoppable(self, seconds: float) -> None:
         """Sleep in 20 ms slices, waking only on stop_worker() (safe for backoff)."""
@@ -921,6 +940,9 @@ class PlcWorker(SdoMailboxMixin, QThread):
             log.info("Reconnect attempt %d to %s", attempt, self.ip_address)
             if self._connect_live():
                 self._clear_transient_queues()
+                if self._pending_servo_off_all:
+                    self._pending_servo_off_all = False
+                    self._handle_servo_off_all_axes()
                 self.connection_changed.emit("connected", f"● CONNECTED ({self.ip_address})")
                 self.log_message.emit(f"Reconnected to PLC after {attempt} attempt(s).")
                 return True
@@ -1000,6 +1022,8 @@ class PlcWorker(SdoMailboxMixin, QThread):
 
     def _drain_write_queue(self) -> None:
         while True:
+            if not self.sim_mode and self._force_reconnect:
+                break
             try:
                 with self._write_queue_lock:
                     _priority, _seq, tag_name, payload = self._write_queue.get_nowait()
@@ -1415,7 +1439,10 @@ class PlcWorker(SdoMailboxMixin, QThread):
             return
 
         try:
-            self._transport.refresh_variables()
+            if getattr(self._transport, "backend_name", "") == "native_cip":
+                self._transport.refresh_variables(should_abort=self._should_abort_discovery)
+            else:
+                self._transport.refresh_variables()
             names = self._transport.list_user_variables()
             var_types = self._transport.get_variable_types()
             symbols = []
@@ -1523,6 +1550,7 @@ class PlcWorker(SdoMailboxMixin, QThread):
             return True
 
         if self._transport is None:
+            self._force_reconnect = True
             return False
         resolved = self._resolve_live_tag(tag_name)
         t0 = time.monotonic()
@@ -1559,6 +1587,8 @@ class PlcWorker(SdoMailboxMixin, QThread):
             cmd_log.info("WRITE %s (plc=%s) = %r (%.1f ms)%s", tag_name, resolved, value, dt_ms, status_suffix)
             return ok
         except Exception as exc:
+            if self._transport is None or not getattr(self._transport, "is_connected", lambda: True)():
+                self._force_reconnect = True
             cmd_log.error("WRITE FAILED %s (plc=%s) = %r: %s", tag_name, resolved, value, exc)
             self.log_message.emit(f"Write failed ({tag_name}): {exc}")
             return False
@@ -1590,7 +1620,19 @@ class PlcWorker(SdoMailboxMixin, QThread):
             self._active_axis_id,
         )
         try:
-            transport.connect(self.ip_address, connect_timeout=3.0, reply_timeout=5.0)
+            if getattr(transport, "backend_name", "") == "native_cip":
+                transport.connect(
+                    self.ip_address,
+                    connect_timeout=self.LIVE_CONNECT_TIMEOUT_S,
+                    reply_timeout=self.LIVE_REPLY_TIMEOUT_S,
+                    should_abort=lambda: not self._running,
+                )
+            else:
+                transport.connect(
+                    self.ip_address,
+                    connect_timeout=self.LIVE_CONNECT_TIMEOUT_S,
+                    reply_timeout=self.LIVE_REPLY_TIMEOUT_S,
+                )
             self._populate_canonical_tags(transport)
             remapped = {
                 t_name: self._resolve_live_tag(t_name)
@@ -1780,6 +1822,11 @@ class PlcWorker(SdoMailboxMixin, QThread):
         if opt_pairs:
             try:
                 batch_vals = self._transport.read_tags([res for _, _, res, _ in opt_pairs])
+            except TransportError as exc:
+                if not self._canonical_tags:
+                    self.log_message.emit(f"Optional tag batch transport error: {exc}")
+                    return None
+                batch_vals = {}
             except Exception:
                 batch_vals = {}
             for key, logical_tag, resolved, is_safety in opt_pairs:

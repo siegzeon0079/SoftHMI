@@ -230,8 +230,8 @@ def test_optional_tag_blacklist_only_on_tag_not_found_batched_and_unbatched() ->
 
 def test_batched_fallback_and_estop_only_blacklist_tag_not_found() -> None:
     worker = _make_two_axis_worker()
-    worker._canonical_tags = {}
     core_tags = _core_tags(worker)
+    worker._canonical_tags = {t.lower(): t for t in core_tags}
 
     class BatchFailsPerTagNotFound:
         supports_batch_read = True

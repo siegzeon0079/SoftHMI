@@ -13,6 +13,7 @@ import re
 import socket
 import struct
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -38,6 +39,12 @@ SVC_MULTIPLE_SERVICE_PACKET = 0x0A
 SVC_READ_TAG = 0x4C
 SVC_WRITE_TAG = 0x4D
 SVC_GET_INSTANCE_LIST_EX2 = 0x5F
+_IDEMPOTENT_CIP_SERVICES = frozenset({
+    SVC_READ_TAG,
+    SVC_GET_INSTANCE_LIST_EX2,
+    SVC_GET_ATTRIBUTE_ALL,
+    SVC_MULTIPLE_SERVICE_PACKET,
+})
 
 # CIP general status codes
 CIP_STATUS_OK = 0x00
@@ -413,7 +420,13 @@ class NativeCipTransport:
             except OSError as exc:
                 log.debug("Native CIP socket close ignored: %s", exc)
 
-    def connect(self, ip: str, connect_timeout: float = 3.0, reply_timeout: float = 5.0) -> None:
+    def connect(
+        self,
+        ip: str,
+        connect_timeout: float = 3.0,
+        reply_timeout: float = 5.0,
+        should_abort: Callable[[], bool] | None = None,
+    ) -> None:
         """Open TCP connection, register EtherNet/IP session, and load Omron symbol table."""
         self.close()
         self._reply_timeout = max(0.05, float(reply_timeout))
@@ -432,7 +445,7 @@ class NativeCipTransport:
             if session_handle == 0:
                 raise TransportError("PLC returned zero session handle on RegisterSession.")
             self._session_handle = session_handle
-            self.refresh_variables()
+            self.refresh_variables(should_abort=should_abort)
             if self._sock is not None:
                 self._sock.settimeout(min(self._poll_timeout, self._reply_timeout))
         except Exception:
@@ -502,6 +515,7 @@ class NativeCipTransport:
                 f"EtherNet/IP session mismatch: expected 0x{self._session_handle:08X}, got 0x{reply_session:08X}."
             )
         if reply_status != 0:
+            self._close_socket_only()
             raise TransportError(
                 f"EtherNet/IP encapsulation error status=0x{reply_status:08X} for command 0x{reply_cmd:04X}."
             )
@@ -523,7 +537,11 @@ class NativeCipTransport:
                     f"CIP reply service mismatch: expected 0x{expected_reply_service:02X}, "
                     f"got 0x{reply.reply_service:02X}."
                 )
-            if reply.general_status == CIP_STATUS_RESOURCE_UNAVAILABLE and attempt < MAX_BUSY_RETRIES:
+            if (
+                reply.general_status == CIP_STATUS_RESOURCE_UNAVAILABLE
+                and cip_request[0] in _IDEMPOTENT_CIP_SERVICES
+                and attempt < MAX_BUSY_RETRIES
+            ):
                 time.sleep(BUSY_RETRY_BASE_S * (attempt + 1))
                 continue
             if reply.general_status == CIP_STATUS_OK or (
@@ -575,7 +593,7 @@ class NativeCipTransport:
             sub_replies.append(parse_cip_reply(reply.data[start:end]))
         return sub_replies
 
-    def refresh_variables(self) -> None:
+    def refresh_variables(self, should_abort: Callable[[], bool] | None = None) -> None:
         """Query Omron Tag Name Server (``0x6A``/``0x5F``) and resolve variable data types."""
         if not self.is_connected():
             raise TransportError("NativeCipTransport is not connected.")
@@ -590,6 +608,8 @@ class NativeCipTransport:
             sock.settimeout(self._reply_timeout)
         try:
             for _page in range(MAX_SYMBOL_LIST_PAGES):
+                if should_abort is not None and should_abort():
+                    raise TransportError("Tag discovery aborted.")
                 req_data = struct.pack("<IIH", current_instance, 100, 2)
                 req = build_cip_request(SVC_GET_INSTANCE_LIST_EX2, tns_path, req_data)
                 reply = self._execute_cip(req)
@@ -629,12 +649,16 @@ class NativeCipTransport:
             self._tag_types.clear()
             self._tag_types_lower.clear()
             self._tag_type_names.clear()
-            self._discover_variable_types(discovered)
+            self._discover_variable_types(discovered, should_abort=should_abort)
         finally:
             if self._sock is not None:
                 self._sock.settimeout(min(self._poll_timeout, self._reply_timeout))
 
-    def _discover_variable_types(self, names: list[str]) -> None:
+    def _discover_variable_types(
+        self,
+        names: list[str],
+        should_abort: Callable[[], bool] | None = None,
+    ) -> None:
         if not names:
             return
         chunks: list[list[tuple[str, bytes]]] = []
@@ -659,6 +683,8 @@ class NativeCipTransport:
             chunks.append(cur_chunk)
 
         for chunk in chunks:
+            if should_abort is not None and should_abort():
+                raise TransportError("Tag type discovery aborted.")
             if len(chunk) == 1:
                 name, sub_req = chunk[0]
                 try:
@@ -671,6 +697,8 @@ class NativeCipTransport:
                     sub_replies = self._execute_multiple_service([req for _, req in chunk])
                 except TransportError:
                     for name, sub_req in chunk:
+                        if should_abort is not None and should_abort():
+                            raise TransportError("Tag type discovery aborted.") from None
                         try:
                             self._record_attr_all_type(name, self._execute_cip(sub_req))
                         except TagNotFoundError:
