@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
+import shiboken6
 from PySide6.QtCore import QThread, Signal, Slot
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QCloseEvent, QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -195,6 +196,9 @@ class TagAuditDialog(QDialog):
         self._connection_backend = connection_backend
         self._last_result: dict[str, Any] = {}
         self._audit_thread: _TagAuditThread | None = None
+        self._finishing_threads: list[_TagAuditThread] = []
+        self._detached_threads: list[_TagAuditThread] = []
+        self._closing: bool = False
 
         root = QVBoxLayout(self)
         root.setSpacing(10)
@@ -259,13 +263,28 @@ class TagAuditDialog(QDialog):
             parent=self,
         )
         thread.audit_finished.connect(self._on_async_audit_finished)
-        thread.finished.connect(thread.deleteLater)
+        thread.finished.connect(lambda t=thread: self._on_qthread_finished(t))
         self._audit_thread = thread
         thread.start()
 
+    def _on_qthread_finished(self, th: _TagAuditThread) -> None:
+        if th in self._finishing_threads:
+            self._finishing_threads.remove(th)
+        if th in self._detached_threads:
+            self._detached_threads.remove(th)
+        if self._audit_thread is th:
+            self._audit_thread = None
+        if shiboken6.isValid(th):
+            th.deleteLater()
+
     @Slot(dict)
     def _on_async_audit_finished(self, res: dict[str, Any]) -> None:
+        th = self._audit_thread
         self._audit_thread = None
+        if th is not None and shiboken6.isValid(th) and th.isRunning() and th not in self._finishing_threads:
+            self._finishing_threads.append(th)
+        if self._closing or not shiboken6.isValid(self):
+            return
         self.btn_rerun.setEnabled(True)
         self._apply_audit_result(res)
 
@@ -309,10 +328,41 @@ class TagAuditDialog(QDialog):
                     item.setForeground(color)
                 self.tbl_tags.setItem(r_idx, c_idx, item)
 
+    def _shutdown_thread(self) -> None:
+        self._closing = True
+        candidates: list[_TagAuditThread] = []
+        if self._audit_thread is not None:
+            candidates.append(self._audit_thread)
+        for t_fin in self._finishing_threads:
+            if t_fin not in candidates:
+                candidates.append(t_fin)
+        self._audit_thread = None
+        self._finishing_threads.clear()
+
+        for th in candidates:
+            if not shiboken6.isValid(th):
+                continue
+            try:
+                th.audit_finished.disconnect(self._on_async_audit_finished)
+            except Exception:
+                pass
+            if th.isRunning():
+                if not th.wait(3500):
+                    th.setParent(None)
+                    if th not in self._detached_threads:
+                        self._detached_threads.append(th)
+                elif shiboken6.isValid(th):
+                    th.deleteLater()
+            else:
+                th.deleteLater()
+
     def done(self, result: int) -> None:
-        if self._audit_thread is not None and self._audit_thread.isRunning():
-            self._audit_thread.wait(1500)
+        self._shutdown_thread()
         super().done(result)
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        self._shutdown_thread()
+        super().closeEvent(event)
 
     @Slot()
     def _on_copy_missing(self) -> None:

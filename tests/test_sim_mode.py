@@ -581,6 +581,10 @@ def main() -> int:
         print("[PASS] 10. Clean shutdown")
         return 0
     finally:
+        try:
+            app.aboutToQuit.disconnect(ctrl.shutdown)
+        except (RuntimeError, TypeError):
+            pass
         ctrl.shutdown()
         tmp_cfg_dir.cleanup()
         if created_csv is not None and created_csv.exists():

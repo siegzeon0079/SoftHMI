@@ -243,14 +243,26 @@ class SequenceTabMixin:
         if stage_dlg is not None and shiboken6.isValid(stage_dlg):
             stage_dlg.set_sequence_steps([s.to_dict() for s in self._seq_steps])
 
+    @Slot()
+    def _on_seq_up_clicked(self) -> None:
+        self._move_seq_step(-1)
+
+    @Slot()
+    def _on_seq_down_clicked(self) -> None:
+        self._move_seq_step(1)
+
     def _rebuild_demo_recipe_menu(self, lang: str | None = None) -> None:
-        if not hasattr(self, "btn_seq_demo"):
+        if not hasattr(self, "btn_seq_demo") or not shiboken6.isValid(self.btn_seq_demo):
             return
+        old_menu = self.btn_seq_demo.menu()
         menu = QMenu(self.btn_seq_demo)
         for key in DEMO_RECIPE_KEYS:
             act = menu.addAction(t(f"seq.demo.{key}", lang=lang))
             act.triggered.connect(lambda _checked=False, rkey=key: self.load_demo_recipe(rkey))
         self.btn_seq_demo.setMenu(menu)
+        if old_menu is not None and shiboken6.isValid(old_menu):
+            old_menu.clear()
+            old_menu.deleteLater()
 
     def load_demo_recipe(self, recipe_key: str) -> None:
         """Load one of the built-in classroom demo sequence recipes into Tab 4."""

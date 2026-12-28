@@ -74,10 +74,18 @@ class LocalTelemetryServer:
         self._accept_thread: threading.Thread | None = None
         self._handler_threads: list[threading.Thread] = []
         self._clients: set[socket.socket] = set()
+        self._accepted_sockets: set[socket.socket] = set()
         self._clients_lock = threading.Lock()
         self._threads_lock = threading.Lock()
         self._stopping = threading.Event()
         self._started = threading.Event()
+
+    def __enter__(self) -> "LocalTelemetryServer":
+        self.start()
+        return self
+
+    def __exit__(self, _exc_type: object, _exc_val: object, _exc_tb: object) -> None:
+        self.stop()
 
     @property
     def url(self) -> str:
@@ -106,39 +114,62 @@ class LocalTelemetryServer:
         self._accept_thread = threading.Thread(target=self._accept_loop, name="telemetry-accept", daemon=True)
         self._accept_thread.start()
 
+    def _wake_accept_loop(self, port: int) -> None:
+        wake_host = "::1" if self.host == "::1" else "127.0.0.1"
+        try:
+            with socket.create_connection((wake_host, port), timeout=0.05):
+                pass
+        except OSError:
+            pass
+
     def stop(self) -> None:
         if not self._started.is_set():
             return
 
         self._stopping.set()
         listener = self._listen_socket
+        wake_port = self.port
+        if listener is not None:
+            self._wake_accept_loop(wake_port)
+
+        accept_thread = self._accept_thread
+        self._accept_thread = None
+        if accept_thread is not None:
+            accept_thread.join(timeout=2.0)
+
         self._listen_socket = None
         if listener is not None:
             try:
-                listener.shutdown(socket.SHUT_RDWR)
+                listener.close()
             except OSError:
                 pass
-            listener.close()
 
         with self._clients_lock:
-            clients = list(self._clients)
-        for client in clients:
+            accepted = list(self._accepted_sockets)
+        for client in accepted:
             try:
                 client.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
-            client.close()
 
-        if self._accept_thread is not None:
-            self._accept_thread.join(timeout=2.0)
         with self._threads_lock:
             threads = list(self._handler_threads)
         for thread in threads:
             thread.join(timeout=2.0)
 
-        self._started.clear()
         with self._clients_lock:
+            stragglers = list(self._accepted_sockets)
             self._clients.clear()
+            self._accepted_sockets.clear()
+        for client in stragglers:
+            try:
+                client.close()
+            except OSError:
+                pass
+
+        with self._threads_lock:
+            self._handler_threads = [t for t in self._handler_threads if t.is_alive()]
+        self._started.clear()
 
     def broadcast(self, values: dict[str, float], time_ms: float | None = None) -> int:
         payload = build_telemetry_frame(values, time_ms)
@@ -171,7 +202,23 @@ class LocalTelemetryServer:
             except OSError:
                 break
 
+            if self._stopping.is_set():
+                try:
+                    client.close()
+                except OSError:
+                    pass
+                break
+
             client.settimeout(0.5)
+            with self._clients_lock:
+                if self._stopping.is_set():
+                    try:
+                        client.close()
+                    except OSError:
+                        pass
+                    break
+                self._accepted_sockets.add(client)
+
             thread = threading.Thread(
                 target=self._handle_client,
                 args=(client,),
@@ -186,7 +233,16 @@ class LocalTelemetryServer:
         try:
             request = bytearray()
             while b"\r\n\r\n" not in request:
-                chunk = client.recv(4096)
+                if self._stopping.is_set():
+                    return
+                try:
+                    chunk = client.recv(4096)
+                except TimeoutError:
+                    if self._stopping.is_set():
+                        return
+                    continue
+                except OSError:
+                    return
                 if not chunk:
                     return
                 request.extend(chunk)
@@ -216,7 +272,12 @@ class LocalTelemetryServer:
                 "Connection: Upgrade\r\n"
                 f"Sec-WebSocket-Accept: {accept}\r\n\r\n"
             ).encode("ascii")
-            client.sendall(response)
+            try:
+                client.sendall(response)
+            except OSError:
+                return
+            if self._stopping.is_set():
+                return
             with self._clients_lock:
                 self._clients.add(client)
 
@@ -235,7 +296,12 @@ class LocalTelemetryServer:
                 client.close()
             except OSError:
                 pass
+            current = threading.current_thread()
+            with self._threads_lock:
+                if current in self._handler_threads:
+                    self._handler_threads.remove(current)
 
     def _remove_client(self, client: socket.socket) -> None:
         with self._clients_lock:
             self._clients.discard(client)
+            self._accepted_sockets.discard(client)

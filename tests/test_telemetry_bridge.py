@@ -1,6 +1,7 @@
 import json
 import socket
 import struct
+import threading
 import time
 
 import pytest
@@ -153,3 +154,55 @@ def test_handshake_completes_before_client_registration():
     assert client.registration_was_empty_during_send is True
     assert b"101 Switching Protocols" in client.sent
     assert server.client_count == 0
+
+
+def test_concurrent_stop_during_accept_and_active_clients():
+    request = (
+        b"GET / HTTP/1.1\r\n"
+        b"Host: 127.0.0.1\r\n"
+        b"Upgrade: websocket\r\n"
+        b"Connection: Upgrade\r\n"
+        b"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+        b"Sec-WebSocket-Version: 13\r\n\r\n"
+    )
+    def _connect_spam(port: int, stop_ev: threading.Event, socks: list[socket.socket]) -> None:
+        while not stop_ev.is_set():
+            try:
+                sock = socket.create_connection(("127.0.0.1", port), timeout=0.1)
+                sock.sendall(request)
+                socks.append(sock)
+            except OSError:
+                break
+
+    for _ in range(6):
+        with LocalTelemetryServer(port=0) as server:
+            opened: list[socket.socket] = []
+            stop_clients = threading.Event()
+            connector = threading.Thread(
+                target=_connect_spam,
+                args=(server.port, stop_clients, opened),
+                daemon=True,
+            )
+            connector.start()
+            # Also hold a half-open pre-handshake socket to verify pre-upgrade sockets unblock cleanly on stop()
+            partial = socket.create_connection(("127.0.0.1", server.port), timeout=1.0)
+            partial.sendall(b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n")
+            opened.append(partial)
+            time.sleep(0.02)
+
+            t0 = time.monotonic()
+            server.stop()
+            stop_elapsed = time.monotonic() - t0
+
+            stop_clients.set()
+            connector.join(timeout=1.0)
+            for sock in opened:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+
+            assert stop_elapsed < 1.5
+            assert server.client_count == 0
+            leaked = [th.name for th in threading.enumerate() if th.name.startswith("telemetry-")]
+            assert leaked == []

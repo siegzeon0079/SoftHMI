@@ -214,6 +214,7 @@ class FinsDiagDialog(QDialog):
             create_usb_transport if usb_transport_factory is None else usb_transport_factory
         )
         self._thread: _FinsQueryThread | None = None
+        self._finishing_threads: list[_FinsQueryThread] = []
         self._detached_threads: list[_FinsQueryThread] = []
         self._closing: bool = False
 
@@ -452,12 +453,26 @@ class FinsDiagDialog(QDialog):
             parent=self,
         )
         th.finished_result.connect(self._on_thread_finished)
+        th.finished.connect(lambda t=th: self._on_qthread_finished(t))
         self._thread = th
         th.start()
 
+    def _on_qthread_finished(self, th: _FinsQueryThread) -> None:
+        if th in self._finishing_threads:
+            self._finishing_threads.remove(th)
+        if th in self._detached_threads:
+            self._detached_threads.remove(th)
+        if self._thread is th:
+            self._thread = None
+        if shiboken6.isValid(th):
+            th.deleteLater()
+
     @Slot(dict)
     def _on_thread_finished(self, res: dict[str, Any]) -> None:
+        th = self._thread
         self._thread = None
+        if th is not None and shiboken6.isValid(th) and th.isRunning() and th not in self._finishing_threads:
+            self._finishing_threads.append(th)
         if self._closing or not shiboken6.isValid(self):
             return
         self.cbo_transport.setEnabled(True)
@@ -519,8 +534,18 @@ class FinsDiagDialog(QDialog):
 
     def _shutdown_thread(self) -> None:
         self._closing = True
-        th = self._thread
-        if th is not None:
+        candidates: list[_FinsQueryThread] = []
+        if self._thread is not None:
+            candidates.append(self._thread)
+        for t_fin in self._finishing_threads:
+            if t_fin not in candidates:
+                candidates.append(t_fin)
+        self._thread = None
+        self._finishing_threads.clear()
+
+        for th in candidates:
+            if not shiboken6.isValid(th):
+                continue
             try:
                 th.finished_result.disconnect(self._on_thread_finished)
             except Exception:
@@ -529,14 +554,12 @@ class FinsDiagDialog(QDialog):
                 th.request_cancel()
                 if not th.wait(2500):
                     th.setParent(None)
-                    self._detached_threads.append(th)
-                    th.finished.connect(
-                        lambda t=th: (
-                            self._detached_threads.remove(t) if t in self._detached_threads else None,
-                            t.deleteLater(),
-                        )
-                    )
-            self._thread = None
+                    if th not in self._detached_threads:
+                        self._detached_threads.append(th)
+                elif shiboken6.isValid(th):
+                    th.deleteLater()
+            else:
+                th.deleteLater()
 
     def reject(self) -> None:
         self._shutdown_thread()

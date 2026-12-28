@@ -667,8 +667,8 @@ class SoftHMIController(
         self.btn_seq_add.clicked.connect(self._on_seq_add_clicked)
         self.btn_seq_teach.clicked.connect(self._on_seq_teach_clicked)
         self.btn_seq_remove.clicked.connect(self._on_seq_remove_clicked)
-        self.btn_seq_up.clicked.connect(lambda: self._move_seq_step(-1))
-        self.btn_seq_down.clicked.connect(lambda: self._move_seq_step(1))
+        self.btn_seq_up.clicked.connect(self._on_seq_up_clicked)
+        self.btn_seq_down.clicked.connect(self._on_seq_down_clicked)
         self.btn_seq_run.clicked.connect(self._on_seq_run_clicked)
         self.btn_seq_stop.clicked.connect(self._on_seq_stop_clicked)
         self.btn_seq_save.clicked.connect(self._on_seq_save_clicked)
@@ -1234,11 +1234,23 @@ class SoftHMIController(
         self._shutting_down = True
         self._stop_3d_telemetry_server()
         self._close_modeless_dialogs()
+        if hasattr(self, "_ui_watcher") and shiboken6.isValid(self._ui_watcher):
+            watched = list(self._ui_watcher.files()) + list(self._ui_watcher.directories())
+            if watched:
+                self._ui_watcher.removePaths(watched)
+            self._ui_watcher.blockSignals(True)
+            self._ui_watcher.deleteLater()
         if shiboken6.isValid(self.window):
             self.window.removeEventFilter(self)
             if self._save_on_exit:
                 self._save_ui_to_config()
         self._disconnect()
+        self._release_window_widgets(
+            demo_btn=getattr(self, "btn_seq_demo", None),
+            plot_widget=getattr(self, "plot_widget", None),
+        )
+        if shiboken6.isValid(self.window):
+            self.window.close()
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         if not shiboken6.isValid(watched) or not shiboken6.isValid(self.window):

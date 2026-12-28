@@ -74,17 +74,25 @@ class CustomizationMixin:
             is_connected=bool(self.worker is not None and self.worker.isRunning()),
             parent=self.window,
         )
-        dlg.customization_applied.connect(
-            lambda cfg, d=dlg: self._apply_designer_changes(
-                cfg, d.get_lock_pin(), d.get_engineer_pin(), d.get_connection_backend()
-            )
-        )
+        self._designer_dialog = dlg
+        dlg.customization_applied.connect(self._on_designer_customization_applied)
         dlg.reset_requested.connect(self.reset_ui_customization)
         dlg.open_qt_designer_requested.connect(self._launch_external_qt_designer)
         dlg.export_setup_requested.connect(self._on_export_setup_clicked)
         dlg.import_setup_requested.connect(self._on_import_setup_clicked)
-        self._designer_dialog = dlg
         dlg.show()
+
+    @Slot(dict)
+    def _on_designer_customization_applied(self, cfg: dict[str, Any]) -> None:
+        dlg = self._designer_dialog
+        if dlg is None or not shiboken6.isValid(dlg):
+            return
+        self._apply_designer_changes(
+            cfg,
+            dlg.get_lock_pin(),
+            dlg.get_engineer_pin(),
+            dlg.get_connection_backend(),
+        )
 
     def _apply_designer_changes(
         self,
@@ -611,19 +619,48 @@ class CustomizationMixin:
             "_fins_diag_dialog",
             "_stage_visualizer_dialog",
             "_lab_dialog",
+            "_nahmi_layout_dialog",
         ):
             dlg = getattr(self, attr, None)
             if dlg is not None and shiboken6.isValid(dlg):
                 try:
                     dlg.close()
+                    dlg.deleteLater()
                 except Exception:
                     pass
             setattr(self, attr, None)
+
+    def _release_window_widgets(
+        self,
+        *,
+        demo_btn: Any = None,
+        plot_widget: Any = None,
+    ) -> None:
+        """Break Python<->Qt signal/closure cycles on a window's sequence menu and trend plot."""
+        if demo_btn is not None and shiboken6.isValid(demo_btn):
+            old_menu = demo_btn.menu()
+            if old_menu is not None and shiboken6.isValid(old_menu):
+                old_menu.clear()
+        if plot_widget is not None and shiboken6.isValid(plot_widget):
+            try:
+                scene = plot_widget.scene()
+                if scene is not None:
+                    scene.sigMouseMoved.disconnect(self._on_trend_mouse_moved)
+            except (RuntimeError, TypeError):
+                pass
+            try:
+                plot_item = plot_widget.getPlotItem()
+                if plot_item is not None and plot_item.vb is not None:
+                    plot_item.vb.sigResized.disconnect(self._sync_right_viewbox)
+            except (RuntimeError, TypeError):
+                pass
 
     @Slot()
     def reload_ui(self) -> bool:
         """Reload main_window.ui and styles.qss safely without restarting the app."""
         old_window = self.window
+        old_demo_btn = getattr(self, "btn_seq_demo", None)
+        old_plot = getattr(self, "plot_widget", None)
         was_visible = old_window.isVisible()
         self._close_modeless_dialogs()
         self._disconnect()
@@ -668,6 +705,10 @@ class CustomizationMixin:
             self.btn_reload_ui.setText(t("btn.reload_ui"))
             if was_visible:
                 self.window.show()
+            self._release_window_widgets(
+                demo_btn=old_demo_btn,
+                plot_widget=old_plot,
+            )
             if shiboken6.isValid(old_window):
                 old_window.close()
                 old_window.deleteLater()
