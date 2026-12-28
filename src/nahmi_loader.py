@@ -91,6 +91,8 @@ class HmiControl:
     access_level: str = ""
     events: list[HmiEvent] = field(default_factory=list)
     animations: list[HmiAnimation] = field(default_factory=list)
+    has_explicit_width: bool = True
+    has_explicit_height: bool = True
 
 
 @dataclass
@@ -314,12 +316,12 @@ def _walk_hmi_controls(
             continue
         left = offset_x + _as_float(item.get("Left"), 0.0)
         top = offset_y + _as_float(item.get("Top"), 0.0)
-        width = _as_float(item.get("Width"), 120.0)
-        height = _as_float(item.get("Height"), 36.0)
-        if width <= 0:
-            width = 120.0
-        if height <= 0:
-            height = 36.0
+        raw_w = _as_float(item.get("Width"), 0.0)
+        raw_h = _as_float(item.get("Height"), 0.0)
+        has_explicit_w = item.get("Width") is not None and raw_w > 0
+        has_explicit_h = item.get("Height") is not None and raw_h > 0
+        width = raw_w if has_explicit_w else 120.0
+        height = raw_h if has_explicit_h else 36.0
 
         fill = color_to_hex(item.get("Fill")) or color_to_hex(item.get("Background"))
         stroke = color_to_hex(item.get("Stroke")) or color_to_hex(item.get("BorderBrush"))
@@ -346,6 +348,8 @@ def _walk_hmi_controls(
                 access_level=str(item.get("AccessLevel") or ""),
                 events=_parse_hmi_events(item.get("Events")),
                 animations=_parse_hmi_animations(item.get("Animations")),
+                has_explicit_width=has_explicit_w,
+                has_explicit_height=has_explicit_h,
             )
         )
 
@@ -365,10 +369,21 @@ def _parse_hmi_screen(
 
     width = _as_float(data.get("Width"), 0.0)
     height = _as_float(data.get("Height"), 0.0)
-    if width <= 0:
-        width = max((c.left + c.width for c in controls), default=1280.0)
-    if height <= 0:
-        height = max((c.top + c.height for c in controls), default=800.0)
+    if width <= 0 or height <= 0:
+        margin = 12.0
+        positive_ctrls = [c for c in controls if c.left + c.width > 0 and c.top + c.height > 0]
+        if width <= 0:
+            if positive_ctrls:
+                max_x = max(c.left + c.width for c in positive_ctrls)
+                width = max(160.0, min(2560.0, max_x + margin))
+            else:
+                width = 1280.0
+        if height <= 0:
+            if positive_ctrls:
+                max_y = max(c.top + c.height for c in positive_ctrls)
+                height = max(100.0, min(1600.0, max_y + margin))
+            else:
+                height = 800.0
     width = max(width, 100.0)
     height = max(height, 100.0)
 

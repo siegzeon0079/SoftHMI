@@ -11,7 +11,7 @@ from collections.abc import Callable
 from typing import Any
 
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QPainter, QPaintEvent, QPen, QResizeEvent
+from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPaintEvent, QPen, QResizeEvent
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -200,6 +200,10 @@ class NahmiScreenCanvas(QWidget):
         self._offset_x = 0.0
         self._offset_y = 0.0
         self._bg_color = screen.background or _FALLBACK_BG
+        # Clipped inner page container enforces [0, width] x [0, height] clipping
+        self._page_frame = QWidget(self)
+        self._page_frame.setObjectName("nahmi_page_frame")
+        self._page_frame.setStyleSheet(f"QWidget#nahmi_page_frame {{ background-color: {self._bg_color}; border: 1px solid {_FALLBACK_BORDER}; }}")
         self.setMinimumSize(320, 200)
         self._build_controls()
 
@@ -217,18 +221,21 @@ class NahmiScreenCanvas(QWidget):
 
     def _create_widget(self, ctrl: HmiControl, kind: str, actions: list[HmiAction]) -> QWidget:
         stroke = ctrl.stroke or _FALLBACK_BORDER
+        parent = self._page_frame
 
         if kind == "Button":
-            btn = QPushButton(ctrl.text or ctrl.name or "Button", self)
+            display_text = ctrl.text or ctrl.name or ""
+            btn = QPushButton(display_text, parent)
             bg = ctrl.fill or _FALLBACK_BTN_BG
-            fg = _contrast_text_color(bg)
+            fg = _contrast_text_color(bg) if ctrl.text else _FALLBACK_MUTED
             has_stub = any(_action_kind(a) == "CallSubroutine" for a in actions)
             if has_stub and not any(_action_kind(a) in ("ShowPage", "ClosePage", "ResetVariable") for a in actions):
                 btn.setProperty("vbStub", True)
                 stroke = "#F59E0B"
+            font_css = "font-size: 10px; padding: 1px 2px;" if ctrl.width < 90 else "padding: 2px 4px;"
             btn.setStyleSheet(
                 f"QPushButton {{ background-color: {bg}; color: {fg}; "
-                f"border: 1px solid {stroke}; border-radius: 4px; padding: 2px; }}"
+                f"border: 1px solid {stroke}; border-radius: 4px; {font_css} }}"
                 f"QPushButton:pressed {{ border-width: 2px; }}"
             )
             btn.clicked.connect(lambda _checked=False, c=ctrl, acts=actions: self._on_button_clicked(c, acts))
@@ -240,12 +247,12 @@ class NahmiScreenCanvas(QWidget):
                 off_color=ctrl.fill or _FALLBACK_LAMP_OFF,
                 on_color=_resolve_on_color(ctrl),
                 stroke_color=stroke,
-                parent=self,
+                parent=parent,
             )
             return lamp
 
         if kind == "DataDisplay":
-            lbl = QLabel(ctrl.text or "---", self)
+            lbl = QLabel(ctrl.text or "", parent)
             bg = ctrl.fill or _FALLBACK_DISPLAY_BG
             fg = _FALLBACK_DISPLAY_FG if not ctrl.fill else _contrast_text_color(bg)
             lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
@@ -257,23 +264,37 @@ class NahmiScreenCanvas(QWidget):
             return lbl
 
         if kind == "Label":
-            lbl = QLabel(ctrl.text or ctrl.name, self)
+            is_fallback_text = not bool(ctrl.text)
+            lbl = QLabel(ctrl.text or "", parent)
             lbl.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
             lbl.setWordWrap(True)
             if ctrl.fill:
-                fg = _contrast_text_color(ctrl.fill)
-                lbl.setStyleSheet(f"QLabel {{ background-color: {ctrl.fill}; color: {fg}; }}")
+                fg = _contrast_text_color(ctrl.fill) if not is_fallback_text else _FALLBACK_MUTED
+                border_css = f"border: 1px solid {ctrl.stroke};" if ctrl.stroke else "border: none;"
+                lbl.setStyleSheet(f"QLabel {{ background-color: {ctrl.fill}; color: {fg}; {border_css} padding: 0px 2px; }}")
+            elif ctrl.stroke:
+                fg = _FALLBACK_TEXT if not is_fallback_text else _FALLBACK_MUTED
+                lbl.setStyleSheet(f"QLabel {{ background: transparent; color: {fg}; border: 1px solid {ctrl.stroke}; padding: 0px 2px; }}")
             else:
-                lbl.setStyleSheet(f"QLabel {{ color: {_FALLBACK_TEXT}; background: transparent; }}")
+                fg = _FALLBACK_TEXT if not is_fallback_text else _FALLBACK_MUTED
+                lbl.setStyleSheet(f"QLabel {{ color: {fg}; background: transparent; border: none; padding: 0px 2px; }}")
             return lbl
 
         if kind in ("AlarmViewer", "RecipeViewer", "Trend", "Container", "Rectangle", "Ellipse", "Triangle", "Line"):
-            frame = QFrame(self)
-            bg = ctrl.fill or (_FALLBACK_SURFACE if kind in ("AlarmViewer", "RecipeViewer", "Trend") else "transparent")
-            radius = "20px" if kind == "Ellipse" else "3px"
-            frame.setStyleSheet(
-                f"QFrame {{ background-color: {bg}; border: 1px solid {stroke}; border-radius: {radius}; }}"
-            )
+            frame = QFrame(parent)
+            is_hairline = kind in ("Rectangle", "Line") and (ctrl.width <= 2 or ctrl.height <= 2)
+            if is_hairline:
+                line_color = ctrl.fill or ctrl.stroke or _FALLBACK_BORDER
+                frame.setStyleSheet(f"QFrame {{ background-color: {line_color}; border: none; }}")
+            else:
+                bg = ctrl.fill or (_FALLBACK_SURFACE if kind in ("AlarmViewer", "RecipeViewer", "Trend") else "transparent")
+                radius = "20px" if kind == "Ellipse" else "3px"
+                border_css = f"border: 1px solid {ctrl.stroke};" if ctrl.stroke else (
+                    f"border: 1px solid {_FALLBACK_BORDER};" if kind in ("AlarmViewer", "RecipeViewer", "Trend") else "border: none;"
+                )
+                frame.setStyleSheet(
+                    f"QFrame {{ background-color: {bg}; {border_css} border-radius: {radius}; }}"
+                )
             if kind in ("AlarmViewer", "RecipeViewer", "Trend"):
                 inner = QLabel(ctrl.text or f"[{kind}]", frame)
                 inner.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -283,10 +304,10 @@ class NahmiScreenCanvas(QWidget):
                 lay.addWidget(inner)
             return frame
 
-        # Default fallback control
-        lbl = QLabel(ctrl.text or ctrl.name or kind, self)
+        # Default fallback control (muted placeholder text, no noisy type badge)
+        lbl = QLabel(ctrl.text or "", parent)
         bg = ctrl.fill or _FALLBACK_SURFACE
-        fg = _contrast_text_color(bg)
+        fg = _contrast_text_color(bg) if ctrl.text else _FALLBACK_MUTED
         lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lbl.setStyleSheet(
             f"QLabel {{ background-color: {bg}; color: {fg}; border: 1px solid {stroke}; border-radius: 3px; }}"
@@ -306,16 +327,34 @@ class NahmiScreenCanvas(QWidget):
         ww = max(1.0, float(self.width()))
         wh = max(1.0, float(self.height()))
         self._scale = min(ww / sw, wh / sh)
-        draw_w = sw * self._scale
-        draw_h = sh * self._scale
+        draw_w = max(1, int(round(sw * self._scale)))
+        draw_h = max(1, int(round(sh * self._scale)))
         self._offset_x = (ww - draw_w) / 2.0
         self._offset_y = (wh - draw_h) / 2.0
+        self._page_frame.setGeometry(int(round(self._offset_x)), int(round(self._offset_y)), draw_w, draw_h)
 
-        for widget, ctrl, _kind, _tag in self._items:
-            x = int(round(self._offset_x + ctrl.left * self._scale))
-            y = int(round(self._offset_y + ctrl.top * self._scale))
-            w = max(8, int(round(ctrl.width * self._scale)))
-            h = max(8, int(round(ctrl.height * self._scale)))
+        for widget, ctrl, kind, _tag in self._items:
+            # Hide controls completely outside [0, sw] x [0, sh]
+            if ctrl.left + ctrl.width <= 0 or ctrl.top + ctrl.height <= 0 or ctrl.left >= sw or ctrl.top >= sh:
+                widget.setVisible(False)
+                continue
+            widget.setVisible(True)
+
+            logical_w = ctrl.width
+            logical_h = ctrl.height
+            if kind == "Label" and (not ctrl.has_explicit_width or not ctrl.has_explicit_height):
+                fm = QFontMetrics(widget.font())
+                rect = fm.boundingRect(ctrl.text or "")
+                if not ctrl.has_explicit_width:
+                    logical_w = max(8.0, float(rect.width() + 8))
+                if not ctrl.has_explicit_height:
+                    logical_h = max(12.0, float(rect.height() + 4))
+
+            x = int(round(ctrl.left * self._scale))
+            y = int(round(ctrl.top * self._scale))
+            min_px = 1 if kind in ("Rectangle", "Line") else 8
+            w = max(min_px, int(round(logical_w * self._scale)))
+            h = max(min_px, int(round(logical_h * self._scale)))
             widget.setGeometry(x, y, w, h)
 
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802
@@ -326,11 +365,6 @@ class NahmiScreenCanvas(QWidget):
         del event
         painter = QPainter(self)
         painter.fillRect(self.rect(), QColor("#0F172A"))
-        draw_w = max(1.0, float(self.screen.width) * self._scale)
-        draw_h = max(1.0, float(self.screen.height) * self._scale)
-        painter.setPen(QPen(QColor(_FALLBACK_BORDER), 1.0))
-        painter.setBrush(QColor(self._bg_color))
-        painter.drawRect(int(round(self._offset_x)), int(round(self._offset_y)), int(round(draw_w)), int(round(draw_h)))
 
     def widgets_for_control(self, name: str) -> list[QWidget]:
         """Return native child widgets matching ``HmiControl.name`` (test/inspection helper)."""
