@@ -441,3 +441,164 @@ def test_inactive_axis_jog_press_then_release_drops_stale_true(use_raw_tag: bool
     assert (ax1["cmd_jog_fwd"], False) in writes
     assert writes[0] == (ax1["cmd_jog_fwd"], False)
     assert (ax0["cmd_jog_fwd"], True) in writes
+
+
+# --------------------------------------------------------------------------- 5. T10b.1 shutdown stop drain
+
+
+def _make_disconnect_host(worker: Any) -> _DummySeqHost:
+    host = _DummySeqHost(worker)
+    host._active_role = "engineer"
+    host._pending_toggle_writes = {}
+    for attr in (
+        "_stop_csv_recording",
+        "_stop_3d_telemetry_server",
+        "_set_motion_controls_enabled",
+        "_sync_sim_mode_ui",
+        "_set_status_pill",
+        "_reset_lamps",
+        "_reset_drive_diag_indicators",
+        "_sync_tag_watch_permissions",
+        "_sync_drive_scanner_permissions",
+        "_sync_drive_params_permissions",
+        "_sync_drive_diag_permissions",
+        "_sync_tuning_permissions",
+        "_sync_maintenance_permissions",
+        "_sync_commissioning_permissions",
+    ):
+        setattr(host, attr, MagicMock())
+    for attr in ("chk_3d_telemetry", "chk_sim_mode", "statusbar", "btn_connect", "cbo_conn_mode", "cbo_tag_profile"):
+        setattr(host, attr, MagicMock())
+    host.chk_sim_mode.isChecked.return_value = False
+    return host
+
+
+def test_shutdown_drains_stop_all_axes_before_clearing_outputs_sim(monkeypatch: pytest.MonkeyPatch) -> None:
+    worker = _make_worker(sim_mode=True)
+    ax0 = worker._axis_tags["MC_Axis000"]
+    ax1 = worker._axis_tags["MC_Axis001"]
+    events: list[tuple[str, Any]] = []
+
+    orig_handle_stop = worker._handle_stop_all_axes
+    orig_safe_clear = worker._safe_shutdown_outputs
+
+    def record_stop() -> None:
+        orig_handle_stop()
+        events.append(("stop_all", {
+            "ax0_stop": worker._simulator._sims["MC_Axis000"].read_all()[ax0["cmd_stop"]],
+            "ax1_stop": worker._simulator._sims["MC_Axis001"].read_all()[ax1["cmd_stop"]],
+        }))
+
+    def record_clear() -> None:
+        events.append(("safe_shutdown", None))
+        orig_safe_clear()
+
+    monkeypatch.setattr(worker, "_handle_stop_all_axes", record_stop)
+    monkeypatch.setattr(worker, "_safe_shutdown_outputs", record_clear)
+    monkeypatch.setattr("plc_worker.time.sleep", lambda s: events.append(("sleep", s)))
+
+    worker.enqueue_write("cmd_jog_fwd", True)
+    worker.stop_all_axes()
+    worker.stop_worker()
+    worker.run()
+
+    assert events[0] == ("stop_all", {"ax0_stop": True, "ax1_stop": True})
+    assert events[1] == ("sleep", worker.SHUTDOWN_STOP_HOLD_S)
+    assert events[2] == ("safe_shutdown", None)
+    assert worker._simulator._sims["MC_Axis000"].read_all()[ax0["cmd_stop"]] is False
+    assert worker._simulator._sims["MC_Axis001"].read_all()[ax1["cmd_stop"]] is False
+    assert worker._simulator._sims["MC_Axis000"].read_all()[ax0["cmd_jog_fwd"]] is False
+
+
+def test_shutdown_drains_stop_all_axes_before_clearing_outputs_live(monkeypatch: pytest.MonkeyPatch) -> None:
+    worker = _make_worker(sim_mode=False)
+    ax0 = worker._axis_tags["MC_Axis000"]
+    ax1 = worker._axis_tags["MC_Axis001"]
+    events: list[tuple[str, Any]] = []
+
+    transport = MagicMock()
+    transport.write_tag.side_effect = lambda tag, val: events.append(("write", tag, val))
+    transport.close.side_effect = lambda: events.append(("close", None))
+
+    def fake_connect() -> bool:
+        worker._transport = transport
+        return True
+
+    monkeypatch.setattr(worker, "_connect_live", fake_connect)
+    monkeypatch.setattr("plc_worker.time.sleep", lambda s: events.append(("sleep", s)))
+
+    worker.enqueue_write("cmd_jog_fwd", True)
+    worker.stop_all_axes()
+    worker.stop_worker()
+    worker.run()
+
+    stop_ax0_idx = events.index(("write", ax0["cmd_stop"], True))
+    stop_ax1_idx = events.index(("write", ax1["cmd_stop"], True))
+    sleep_idx = events.index(("sleep", worker.SHUTDOWN_STOP_HOLD_S))
+    clear_ax0_idx = events.index(("write", ax0["cmd_stop"], False))
+    clear_ax1_idx = events.index(("write", ax1["cmd_stop"], False))
+    close_idx = events.index(("close", None))
+
+    assert stop_ax0_idx < sleep_idx < clear_ax0_idx < close_idx
+    assert stop_ax1_idx < sleep_idx < clear_ax1_idx < close_idx
+    assert ("write", ax0["cmd_jog_fwd"], True) not in events
+
+
+def test_shutdown_skips_stop_drain_when_transport_offline(monkeypatch: pytest.MonkeyPatch) -> None:
+    worker = _make_worker(sim_mode=False)
+    worker._transport = None
+    sleeps: list[float] = []
+    handle_called = False
+
+    def fake_stop() -> None:
+        nonlocal handle_called
+        handle_called = True
+
+    monkeypatch.setattr(worker, "_handle_stop_all_axes", fake_stop)
+    monkeypatch.setattr("plc_worker.time.sleep", lambda s: sleeps.append(s))
+
+    worker.stop_all_axes()
+    worker._drain_pending_shutdown_stops()
+
+    assert handle_called is False
+    assert sleeps == []
+    assert worker._write_queue.empty()
+
+
+def test_disconnect_without_active_sequence_queues_stop_all_before_stop_worker() -> None:
+    import main as main_mod
+
+    call_order: list[str] = []
+    worker = MagicMock()
+    worker.stop_all_axes.side_effect = lambda: call_order.append("stop_all_axes")
+    worker.stop_worker.side_effect = lambda: call_order.append("stop_worker")
+    worker.wait.return_value = True
+
+    host = _make_disconnect_host(worker)
+    assert host._seq_runner.is_running is False
+
+    main_mod.SoftHMIController._disconnect(host)  # type: ignore[arg-type]
+
+    assert call_order == ["stop_all_axes", "stop_worker"]
+    worker.stop_all_axes.assert_called_once()
+    worker.stop_worker.assert_called_once()
+
+
+def test_disconnect_mid_sequence_calls_stop_all_once_before_stop_worker() -> None:
+    import main as main_mod
+
+    call_order: list[str] = []
+    worker = MagicMock()
+    worker.stop_all_axes.side_effect = lambda: call_order.append("stop_all_axes")
+    worker.stop_worker.side_effect = lambda: call_order.append("stop_worker")
+    worker.wait.return_value = True
+
+    host = _make_disconnect_host(worker)
+    host._seq_runner.start([SequenceStep("Dwell", dwell_s=5.0, axis_id="MC_Axis001")], now=0.0)
+
+    main_mod.SoftHMIController._disconnect(host)  # type: ignore[arg-type]
+
+    assert host._seq_runner.state == "STOPPED"
+    assert call_order == ["stop_all_axes", "stop_worker"]
+    worker.stop_all_axes.assert_called_once()
+    worker.stop_worker.assert_called_once()
