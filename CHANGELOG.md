@@ -5,6 +5,7 @@ All notable changes to **SoftHMI** are documented in this file.
 ## [Unreleased]
 
 ### Fixed / Safety
+- **T10c — Tri-State `60FDh` / STO & Drive-Diag Freshness (`4f72faf`):** Added explicit `sto_known` and `sto_age_s` tracking on `TelemetrySnapshot`, recorded per-probe SDO failures/timeouts as `None` without overwriting cached `60FDh` state, updated STO indicators to distinguish `UNKNOWN`, fresh `SAFE`, `STALE`, and `ACTIVE`, filtered `_on_drive_io_updated()` by active `ecat_node`, and reset drive-diag indicators on disconnect and axis change.
 - **T10b — Sequence Fault-to-Stop & Complete Stop/Jog Queue Flush (`f18bf7b`):** Dispatched `stop_all_axes()` on `SequenceRunner` `RUNNING -> FAULTED` transitions and active-sequence aborts (manual stop, ESC, axis switch, disconnect); extended `PlcWorker` motion/jog queue flushes across generic/per-axis write and pulse commands while scoping single-axis stops to their target axis and clearing per-axis jog commands on stop.
 
 ## v1.9.0 — 2026-12-28
