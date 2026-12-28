@@ -112,6 +112,28 @@ class HmiControl:
     animations: list[HmiAnimation] = field(default_factory=list)
     has_explicit_width: bool = True
     has_explicit_height: bool = True
+    rotation_angle: float = 0.0
+
+
+def is_orthogonal_rotation(angle: float) -> bool:
+    """Return True if ``angle`` is an orthogonal ±90° / 270° rotation."""
+    return abs((angle % 180.0) - 90.0) < 1.0
+
+
+def control_bounding_box(
+    ctrl: HmiControl,
+    *,
+    width_override: float | None = None,
+    height_override: float | None = None,
+) -> tuple[float, float, float, float]:
+    """Return ``(left, top, width, height)`` applying center-preserving ±90° rotation."""
+    w = ctrl.width if width_override is None else width_override
+    h = ctrl.height if height_override is None else height_override
+    if is_orthogonal_rotation(ctrl.rotation_angle):
+        cx = ctrl.left + w / 2.0
+        cy = ctrl.top + h / 2.0
+        return (cx - h / 2.0, cy - w / 2.0, h, w)
+    return (ctrl.left, ctrl.top, w, h)
 
 
 @dataclass
@@ -378,6 +400,7 @@ def _walk_hmi_controls(
                 animations=_parse_hmi_animations(item.get("Animations")),
                 has_explicit_width=has_explicit_w,
                 has_explicit_height=has_explicit_h,
+                rotation_angle=_as_float(item.get("RotationAngle"), 0.0),
             )
         )
 
