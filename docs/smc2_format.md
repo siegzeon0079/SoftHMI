@@ -160,7 +160,21 @@ Parsers must verify `_EN=Variables` before extracting rows, as non-variable SLWD
 
 ## NA-HMI Projects
 
-Archives containing an Omron NA-series HMI include `DeviceHmiInfo`, `LocalisationResourcesModel`, `SecuritySettingsModel`, `ScaleTransformationModel`, `OperationLogModel`, `.xaml` layouts, embedded image assets (`.png`, `.gif`, `.jpg`), `CodeEditorModel` (VB.NET code-behind for `HmiPage|VisualBasicPage`), and JSON page definitions (`HmiPage|GraphicalPage` with `PageIndex`, `Width`, `Height`, `Background`, `ChildControls`, and `PageElementIdentifier`).
+Archives containing an Omron NA-series HMI include `DeviceHmiInfo`, `LocalisationResourcesModel`, `SecuritySettingsModel`, `ScaleTransformationModel`, `OperationLogModel`, `.xaml` layouts, embedded image assets (`.png`, `.gif`, `.jpg`), `CodeEditorModel` (VB.NET code-behind for `HmiPage|VisualBasicPage`), and JSON page definitions (`HmiPage|GraphicalPage`).
+
+### Currently Decoded (`project.py`, `hmi_svg.py`)
+
+- **Inventory (`HmiInventory`):** Tracks `present`, `devices`, `graphical_pages`, `vb_pages`, `alarms_count`, `recipes_count`, `data_logs_count`, `xaml_count`, `asset_count`, and parsed `screens`.
+- **Screen Parsing (`_parse_hmi_screen` → `HmiScreen`):** Extracts `Name`, `PageIndex`, `Width`, `Height` (falling back to control extents or `1280×800`), and `Background` (or `Fill`) converted to hex via `_color_to_hex()`.
+- **Recursive Controls (`_walk_hmi_controls` → `HmiControl`):** Walks nested `ChildControls` accumulating parent `(Left, Top)` offsets, normalizing positive `(Width, Height)` (default `120×36`), reading `Name`, `ResourceKey` (or `$type`), `Fill`/`Background`, `Stroke`/`BorderBrush`, and resolving `Text` via `_resolve_hmi_text()` against the `LocalisationResourcesModel` string lookup table (`loc_map`).
+- **SVG Wireframes (`hmi_svg.py`):** `_widget_kind()` classifies `resource_key` (or `name`) into `Triangle`, `Ellipse`, `Line`, `Button`, `Label`, `AlarmViewer`, `RecipeViewer`, `Trend`, `Indicator`, `DataDisplay`, `Container`, `Rectangle`, or `Control`, with ISA-101 fallback palettes (`_fallback_palette()`).
+
+### Not Yet Decoded
+
+- Control-to-PLC tag bindings and NA-to-NJ/NX variable maps
+- Declarative actions (`ShowPage`, `SetVariable`, etc.)
+- `CodeEditorModel` VB.NET source text
+- Structured alarm, recipe, and data-log row tables (only counts are inventoried)
 
 ## Defensive Parsing Guidelines
 
@@ -170,3 +184,20 @@ Real-world and early/generated `.smc2` archives can contain incomplete or malfor
 2. **Tolerance for Empty/Missing Sections:** Treat 0-byte `.xml` members, missing `.manifest`/`.oem` files, or absent hardware/motion sections as normal empty states rather than fatal errors.
 3. **Binary & Extensionless Skipping:** Skip extensionless UUID blobs and non-text IDE state files without attempting XML or UTF-8 decoding.
 4. **Long-Path Resilience:** Surface clear `OSError` / `FileNotFoundError` diagnostics on Windows `MAX_PATH` violations when opening deeply nested archive paths.
+
+### Safety & Decompression Bounds (`limits.py`)
+
+To guard against ZIP-bomb and zlib-bomb inputs, `src/open_smc2/limits.py` defines pure-stdlib upper bounds enforced during archive loading (`load_smc2()`):
+
+| Constant | Value | Scope |
+| :--- | :--- | :--- |
+| `MAX_DECOMPRESSED_BYTES` | `128 MiB` | Maximum bytes per ZIP member or zlib stream |
+| `MAX_ZIP_TOTAL_BYTES` | `256 MiB` | Maximum cumulative uncompressed bytes across an archive |
+| `MAX_ZIP_MEMBERS` | `10,000` | Maximum non-directory ZIP member count |
+| `MAX_ZIP_DEPTH` | `3` | Maximum nested archive depth constant |
+
+Helpers:
+- `check_zip_limits(zf)` — rejects archives exceeding `max_members` or declared cumulative `info.file_size` (`max_total_bytes`), raising `ValueError`.
+- `read_zip_member_bounded(zf, member_or_info, *, max_bytes=MAX_DECOMPRESSED_BYTES)` — reads `max_bytes + 1` bytes and raises `ValueError` if exceeded.
+- `decompress_zlib_bounded(data, *, max_bytes=MAX_DECOMPRESSED_BYTES)` — uses `zlib.decompressobj().decompress(data, max_length=max_bytes + 1)` and raises `ValueError` if output exceeds `max_bytes` or `unconsumed_tail` remains.
+- **Running Cumulative Tracking (`load_smc2()`):** Calls `check_zip_limits(zf)` before iterating members, reads each member via `read_zip_member_bounded(zf, info)`, increments `total_read += len(data)`, and raises `ValueError` if `total_read > MAX_ZIP_TOTAL_BYTES`.
