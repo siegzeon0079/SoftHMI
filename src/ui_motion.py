@@ -63,12 +63,14 @@ class MotionControlMixin:
 
     @Slot()
     def _on_stop_clicked(self) -> None:
+        was_running = self._seq_runner.is_running
         self._abort_sequence("Aborted by MC_Stop")
         if self.worker is None:
             return
-        self.worker.enqueue_write("cmd_jog_fwd", False)
-        self.worker.enqueue_write("cmd_jog_rev", False)
-        self.worker.enqueue_pulse("cmd_stop")
+        if not was_running:
+            self.worker.enqueue_write("cmd_jog_fwd", False)
+            self.worker.enqueue_write("cmd_jog_rev", False)
+            self.worker.enqueue_pulse("cmd_stop")
         self._append_alarm("WARN", "CMD", "MC_Stop commanded.")
 
     @Slot()

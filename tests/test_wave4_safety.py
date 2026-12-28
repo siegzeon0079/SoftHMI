@@ -139,6 +139,8 @@ def test_multiaxis_stop_preempts_pending_writes_and_scopes_move_flush() -> None:
 
     ax0_move_rel = worker._axis_tags["MC_Axis000"]["cmd_move_rel"]
     ax1_move_rel = worker._axis_tags["MC_Axis001"]["cmd_move_rel"]
+    ax1_jog_fwd = worker._axis_tags["MC_Axis001"]["cmd_jog_fwd"]
+    ax1_jog_rev = worker._axis_tags["MC_Axis001"]["cmd_jog_rev"]
     ax1_stop = worker._axis_tags["MC_Axis001"]["cmd_stop"]
 
     # Per-axis stop on MC_Axis001 preempts routine writes and flushes MC_Axis001's move, not MC_Axis000's
@@ -148,7 +150,7 @@ def test_multiaxis_stop_preempts_pending_writes_and_scopes_move_flush() -> None:
     worker.enqueue_pulse_for_axis("MC_Axis001", "cmd_stop", 0.30)
     worker._drain_write_queue()
 
-    assert writes[0] == (ax1_stop, True)
+    assert writes[:3] == [(ax1_jog_fwd, False), (ax1_jog_rev, False), (ax1_stop, True)]
     assert (ax0_move_rel, True) in writes
     assert not any(tag == ax1_move_rel for tag, _ in writes)
 

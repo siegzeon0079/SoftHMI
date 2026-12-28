@@ -92,6 +92,7 @@ class PlcWorker(SdoMailboxMixin, QThread):
     _PRIORITY_SAFETY = 0
     _PRIORITY_NORMAL = 1
     _MOTION_FLUSH_COMMANDS = frozenset({"__EXEC_MOVE__", "__EXEC_MOVE_AXIS__", "__START_JOG__"})
+    _MOTION_START_KEYS = frozenset({"cmd_jog_fwd", "cmd_jog_rev", "cmd_move_rel", "cmd_move_abs", "cmd_home"})
 
     def __init__(
         self,
@@ -310,6 +311,17 @@ class PlcWorker(SdoMailboxMixin, QThread):
                 return "rev"
         return None
 
+    def _is_motion_start_tag(self, tag_key_or_name: str, axis_id: str | None = None) -> bool:
+        """Return True if ``tag_key_or_name`` is a logical motion-start key or its resolved PLC tag."""
+        if tag_key_or_name in self._MOTION_START_KEYS:
+            return True
+        tmap = self._axis_tags.get(str(axis_id)) if axis_id is not None else self.tags
+        if not tmap and axis_id == self._active_axis_id:
+            tmap = self.tags
+        if not tmap:
+            return False
+        return any(tag_key_or_name == tmap.get(k) for k in self._MOTION_START_KEYS if tmap.get(k))
+
     def _flush_queued_motion_locked(self, axis_id: str | None = None) -> int:
         """Remove queued motion commands from ``_write_queue`` (caller holds ``_write_queue_lock``)."""
         kept: list[tuple[int, int, str, Any]] = []
@@ -328,6 +340,36 @@ class PlcWorker(SdoMailboxMixin, QThread):
                     drop = isinstance(payload, dict) and str(payload.get("axis_id", "")) == axis_id
                 elif axis_id == self._active_axis_id:
                     drop = True
+            elif cmd == "__WRITE_KEY__" and isinstance(payload, tuple) and len(payload) == 2:
+                key_or_raw, val = payload
+                if (
+                    (axis_id is None or axis_id == self._active_axis_id)
+                    and bool(val)
+                    and self._is_motion_start_tag(key_or_raw, axis_id=self._active_axis_id)
+                ):
+                    drop = True
+            elif cmd == "__PULSE_KEY__" and isinstance(payload, tuple) and len(payload) == 2:
+                key_or_raw, _duration_s = payload
+                if (axis_id is None or axis_id == self._active_axis_id) and self._is_motion_start_tag(
+                    key_or_raw, axis_id=self._active_axis_id
+                ):
+                    drop = True
+            elif cmd == "__WRITE_AXIS_KEY__" and isinstance(payload, tuple) and len(payload) == 3:
+                item_axis_id, key_or_raw, val = payload
+                item_aid = str(item_axis_id)
+                if (
+                    (axis_id is None or item_aid == axis_id)
+                    and bool(val)
+                    and self._is_motion_start_tag(key_or_raw, axis_id=item_aid)
+                ):
+                    drop = True
+            elif cmd == "__PULSE_AXIS_KEY__" and isinstance(payload, tuple) and len(payload) == 3:
+                item_axis_id, key_or_raw, _duration_s = payload
+                item_aid = str(item_axis_id)
+                if (axis_id is None or item_aid == axis_id) and self._is_motion_start_tag(
+                    key_or_raw, axis_id=item_aid
+                ):
+                    drop = True
             if drop:
                 flushed += 1
             else:
@@ -340,10 +382,12 @@ class PlcWorker(SdoMailboxMixin, QThread):
 
     def _flush_queued_jog_locked(self, direction: str, axis_id: str | None = None) -> int:
         """Remove queued jog-start commands for ``direction`` (caller holds ``_write_queue_lock``)."""
-        if axis_id is not None and axis_id != self._active_axis_id:
-            return 0
         jog_key = "cmd_jog_fwd" if direction == "fwd" else "cmd_jog_rev"
-        jog_tag = self.tags.get(jog_key)
+        target_aid = str(axis_id) if axis_id is not None else None
+        active_tmap = self._axis_tags.get(self._active_axis_id) or self.tags
+        active_jog_tag = active_tmap.get(jog_key)
+        target_tmap = self._axis_tags.get(target_aid) if target_aid is not None else None
+        target_jog_tag = target_tmap.get(jog_key) if target_tmap else None
         kept: list[tuple[int, int, str, Any]] = []
         flushed = 0
         while True:
@@ -353,12 +397,30 @@ class PlcWorker(SdoMailboxMixin, QThread):
                 break
             _prio, _seq, cmd, payload = item
             drop = False
+            matches_active = target_aid is None or target_aid == self._active_axis_id
             if cmd == "__START_JOG__" and isinstance(payload, dict) and payload.get("direction") == direction:
-                drop = True
+                if matches_active:
+                    drop = True
             elif cmd == "__WRITE_KEY__" and isinstance(payload, tuple) and len(payload) == 2:
                 key_or_raw, val = payload
-                if bool(val) and (key_or_raw == jog_key or (jog_tag is not None and key_or_raw == jog_tag)):
+                if (
+                    matches_active
+                    and bool(val)
+                    and (key_or_raw == jog_key or (active_jog_tag is not None and key_or_raw == active_jog_tag))
+                ):
                     drop = True
+            elif cmd == "__WRITE_AXIS_KEY__" and isinstance(payload, tuple) and len(payload) == 3:
+                item_axis_id, key_or_raw, val = payload
+                item_aid = str(item_axis_id)
+                if (target_aid is None or item_aid == target_aid) and bool(val):
+                    item_tmap = self._axis_tags.get(item_aid)
+                    item_jog_tag = (
+                        target_jog_tag
+                        if target_aid == item_aid
+                        else (item_tmap.get(jog_key) if item_tmap else None)
+                    )
+                    if key_or_raw == jog_key or (item_jog_tag is not None and key_or_raw == item_jog_tag):
+                        drop = True
             if drop:
                 flushed += 1
             else:
@@ -413,6 +475,7 @@ class PlcWorker(SdoMailboxMixin, QThread):
                 (tag_key_or_name, value),
                 priority=self._PRIORITY_SAFETY,
                 flush_motion=True,
+                flush_axis_id=self._active_axis_id,
             )
             return
         jog_dir = self._jog_direction_for_tag(tag_key_or_name)
@@ -421,6 +484,7 @@ class PlcWorker(SdoMailboxMixin, QThread):
                 "__WRITE_KEY__",
                 (tag_key_or_name, value),
                 priority=self._PRIORITY_SAFETY,
+                flush_axis_id=self._active_axis_id,
                 flush_jog_dir=jog_dir,
             )
             return
@@ -434,6 +498,7 @@ class PlcWorker(SdoMailboxMixin, QThread):
                 (tag_key_or_name, float(duration_s)),
                 priority=self._PRIORITY_SAFETY,
                 flush_motion=True,
+                flush_axis_id=self._active_axis_id,
             )
             return
         self._put_write("__PULSE_KEY__", (tag_key_or_name, float(duration_s)))
@@ -913,7 +978,7 @@ class PlcWorker(SdoMailboxMixin, QThread):
         resolved_tag = self.tags.get(key_or_raw, key_or_raw)
         if self._is_stop_tag(key_or_raw) and bool(val):
             with self._write_queue_lock:
-                self._flush_queued_motion_locked()
+                self._flush_queued_motion_locked(axis_id=self._active_axis_id)
         ok = self._write_single(resolved_tag, val)
         jog_clear_tags = {self.tags[k] for k in ("cmd_jog_fwd", "cmd_jog_rev") if k in self.tags}
         if not ok and resolved_tag in jog_clear_tags and val is False:
@@ -925,7 +990,7 @@ class PlcWorker(SdoMailboxMixin, QThread):
         is_stop = self._is_stop_tag(key_or_raw)
         if is_stop:
             with self._write_queue_lock:
-                self._flush_queued_motion_locked()
+                self._flush_queued_motion_locked(axis_id=self._active_axis_id)
         if not is_stop and any(r[1] == resolved_tag for r in self._scheduled_resets):
             cmd_log.debug("Ignored duplicate in-flight pulse for %s", resolved_tag)
             return
@@ -1169,7 +1234,8 @@ class PlcWorker(SdoMailboxMixin, QThread):
         tmap = self._resolve_axis_tmap(axis_id, "__PULSE_AXIS_KEY__")
         if tmap is None:
             return
-        if self._is_stop_tag(key_or_raw, axis_id=str(axis_id)):
+        is_stop = self._is_stop_tag(key_or_raw, axis_id=str(axis_id))
+        if is_stop:
             with self._write_queue_lock:
                 self._flush_queued_motion_locked(axis_id=str(axis_id))
         resolved_tag = tmap.get(key_or_raw, key_or_raw)
@@ -1177,6 +1243,11 @@ class PlcWorker(SdoMailboxMixin, QThread):
             sim = self._simulator._sims.get(str(axis_id))
             if sim is not None:
                 with self._sim_lock:
+                    if is_stop:
+                        for j_key in ("cmd_jog_fwd", "cmd_jog_rev"):
+                            j_tag = tmap.get(j_key)
+                            if j_tag:
+                                sim.write(j_tag, False)
                     sim.write(resolved_tag, True)
                 self._schedule_dedup_reset(
                     time.monotonic() + float(duration_s),
@@ -1184,13 +1255,19 @@ class PlcWorker(SdoMailboxMixin, QThread):
                     False,
                     retries=0,
                 )
-        elif self._write_single(resolved_tag, True):
-            self._schedule_dedup_reset(
-                time.monotonic() + float(duration_s),
-                resolved_tag,
-                False,
-                retries=0,
-            )
+        else:
+            if is_stop:
+                for j_key in ("cmd_jog_fwd", "cmd_jog_rev"):
+                    j_tag = tmap.get(j_key)
+                    if j_tag and (not self._canonical_tags or j_tag.lower() in self._canonical_tags):
+                        self._write_single(j_tag, False)
+            if self._write_single(resolved_tag, True):
+                self._schedule_dedup_reset(
+                    time.monotonic() + float(duration_s),
+                    resolved_tag,
+                    False,
+                    retries=0,
+                )
 
     def _handle_exec_move_axis(self, payload: Any) -> None:
         spec = payload

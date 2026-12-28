@@ -144,18 +144,18 @@ class SequenceTabMixin:
         self._abort_sequence("Stopped by operator", send_stop=True)
 
     def _abort_sequence(self, reason: str, *, send_stop: bool = False) -> None:
-        if self._seq_runner.is_running:
+        was_running = self._seq_runner.is_running
+        if was_running:
             self._seq_runner.stop(reason)
             self.lbl_seq_status.setText(self._seq_runner.status_message)
             self._refresh_sequence_table()
             self._append_alarm("WARN", "SEQ", self._seq_runner.status_message)
-        if send_stop and self.worker is not None:
-            self.worker.enqueue_write("cmd_jog_fwd", False)
-            self.worker.enqueue_write("cmd_jog_rev", False)
-            self.worker.enqueue_pulse("cmd_stop")
+        if (send_stop or was_running) and self.worker is not None:
+            self.worker.stop_all_axes()
 
     def _tick_sequence_runner(self, snap: TelemetrySnapshot) -> None:
         prev_idx = self._seq_runner.current_index
+        prev_state = self._seq_runner.state
         cmd = self._seq_runner.tick(snap)
         if cmd is not None and self.worker is not None:
             target_axis = str(cmd.get("axis_id", "") or "").strip()
@@ -187,6 +187,8 @@ class SequenceTabMixin:
         if self._seq_runner.current_index != prev_idx or not self._seq_runner.is_running:
             self._refresh_sequence_table()
         if self._seq_runner.state in ("COMPLETED", "FAULTED"):
+            if self._seq_runner.state == "FAULTED" and prev_state == "RUNNING" and self.worker is not None:
+                self.worker.stop_all_axes()
             if self._seq_runner.state == "COMPLETED" and hasattr(self, "_lab_tracker"):
                 self._lab_tracker.record_event("sequence_completed")
             lvl = "INFO" if self._seq_runner.state == "COMPLETED" else "FAULT"
