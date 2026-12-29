@@ -4,6 +4,9 @@ All notable changes to **SoftHMI** are documented in this file.
 
 ## [Unreleased]
 
+### Tests
+- **T13b — `T12` Outage-STOP Test Race & Watchdog Cleanup (`71d167a`):** Stopped the sim `PlcWorker` before `_clear_transient_queues()` in `test_esc_during_outage_aborts_sequence_and_preserves_stop` to eliminate 16-core `xdist` contention, and cancelled watchdog timers in `pytest_unconfigure()`.
+
 ## [1.9.1] — 2026-12-28
 
 ### Tests
