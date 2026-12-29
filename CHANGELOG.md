@@ -8,6 +8,7 @@ All notable changes to **SoftHMI** are documented in this file.
 - **T10g — Test Stability (`76fe0cd`):** Stabilized telemetry concurrent-stop burst and E-stop waits.
 
 ### Fixed
+- **T10j — Simulator Standard Move Deceleration Ramp (`7ff673e`):** Applied the discrete-time deceleration ramp and arrival velocity gate to simulator standard moves (`MC_MoveAbsolute` / `MC_MoveRelative`) in `src/motion_simulator.py`, removing the `5.0 pls/s` approach floor and cumulative position rounding drift.
 - **T10h — Axis-Bound STOP/Jog-Release Queue & `eventFilter` Window Guard (`622ecec`):** Bound queued STOP and jog-release commands to the synchronously requested axis under the queue lock so safety-priority stops cannot target the previous axis after `select_axis()`, and guarded `SoftHMIController.eventFilter` against a missing window during init/teardown.
 - **T10i — Simulator Homing Deceleration Ramp (`2ceec88`):** Added a discrete-time deceleration ramp on simulator homing approach in `src/motion_simulator.py`.
 - **T10f — Full-Suite `pytest` Exit Hang (`0d2392c`):** Fixed `TelemetryBridge` Win32 socket/thread teardown, Qt/Python shutdown cycle cleanup, and dialog `QThread`/timer teardown so `pytest` exits cleanly.

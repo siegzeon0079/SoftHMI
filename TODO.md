@@ -12,7 +12,7 @@
 - **`T7`–`T8e` (Offline Tooling & Simulator Polish):** Sim-mode-only named fault injector & UI (`T8a`/`T8a.2`), opt-in local 3D telemetry bridge for `smc2-3d-viewer` (`T8b`), and offline simulator/UI polish through `T8e`.
 - **`T9`–`T9.6` (`v1.9.0` @ `7aacd00`, `main` @ `43f385e`):** Completed `T9`–`T9.6` runtime, diagnostics, and release-readiness deliverables.
 - **`S1a`–`S11c` & `DOC1` (`.smc2` Tooling, Utility GUI & Docs):** `tools/smc2/` modularization (`S8`), Ladder SVG renderer & `export-code` (`S7`), tag-contract checker & semantic diff (`S9`), read-only `sim3d` metadata inspector (`S10`), standalone `SMC2 Utility` GUI (`S11a`/`S11b`), Hardware & Rack Topology inspector (`v1.8.0` / `S11c`), and README/tool-guide cleanup (`DOC1`).
-- **`T10` (Runtime Safety & Security Hardening — Complete, `T10d` deferred):** Completed `T10a`–`T10c`, `T10e`, `T10f` (`0d2392c`), and `T10g` (`76fe0cd`).
+- **`T10` (Runtime Safety & Security Hardening — Complete, `T10d` deferred):** Completed `T10a`–`T10c`, `T10e`, `T10f` (`0d2392c`), `T10g` (`76fe0cd`), `T10h` (`622ecec`), `T10i` (`2ceec88`), and `T10j` (`7ff673e`).
 
 ---
 
@@ -28,7 +28,7 @@
 - [x] **T10g (P3)** — Stabilize telemetry concurrent-stop burst and E-stop waits (`76fe0cd`).
 - [x] **T10h (P2)** — Bind queued STOP and jog-release commands to the requested axis under queue lock (`622ecec`).
 - [x] **T10i (P3)** — Discrete-time deceleration ramp on simulator homing approach (`2ceec88`).
-- [ ] **T10j (P3)** — Apply the same discrete-time arrival ramp to standard moves in `src/motion_simulator.py` (`main.py` `eventFilter` window guard already complete in `622ecec`).
+- [x] **T10j (P3)** — Discrete-time deceleration ramp and arrival velocity gate on simulator standard moves in `src/motion_simulator.py` (`7ff673e`; `main.py` `eventFilter` window guard complete in `622ecec`).
 
 ---
 
