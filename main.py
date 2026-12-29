@@ -970,6 +970,8 @@ class SoftHMIController(
             if self.worker is not None:
                 self.worker.request_symbol_list()
         if not is_online:
+            if self._seq_runner.is_running:
+                self._abort_sequence(f"Connection lost ({status_key})")
             self._refresh_hw_topology_offline()
         level = "ALARM" if status_key == "error" else "INFO"
         self._append_alarm(level, "COMM", status_text.replace("● ", ""))
