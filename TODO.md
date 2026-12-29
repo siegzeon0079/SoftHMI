@@ -30,6 +30,7 @@
 - [x] **T10i (P3)** — Discrete-time deceleration ramp on simulator homing approach (`2ceec88`).
 - [x] **T10j (P3)** — Discrete-time deceleration ramp and arrival velocity gate on simulator standard moves in `src/motion_simulator.py` (`7ff673e`; `main.py` `eventFilter` window guard complete in `622ecec`).
 - [x] **T11** — Parallel `pytest-xdist` execution (~124s serial → ~31–37s parallel across 16 cores, `470 passed`, zero serial groups needed), deterministic polling in slow tests, and CI xdist pin cleanup (`a52c0de`, `c55104a`).
+- [x] **T12** — Abort running sequence on connection loss (never auto-resuming on reconnect) and preserve outage `STOP` / `stop_all_axes` commands across `_clear_transient_queues()` so they dispatch first on reconnect (`1e338a6`).
 
 ---
 

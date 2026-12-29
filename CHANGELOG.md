@@ -9,6 +9,7 @@ All notable changes to **SoftHMI** are documented in this file.
 - **T10g — Test Stability (`76fe0cd`):** Stabilized telemetry concurrent-stop burst and E-stop waits.
 
 ### Fixed
+- **T12 — Sequence Abort on Connection Loss & Outage STOP Preservation (`1e338a6`):** Aborted running sequences on connection loss in `SoftHMIController._on_connection_changed()` (never auto-resuming on reconnect) and preserved outage `STOP` commands (`_pending_stop_all` / `_pending_stop_axes`) across `_clear_transient_queues()` to dispatch first upon reconnect.
 - **T10j — Simulator Standard Move Deceleration Ramp (`7ff673e`):** Applied the discrete-time deceleration ramp and arrival velocity gate to simulator standard moves (`MC_MoveAbsolute` / `MC_MoveRelative`) in `src/motion_simulator.py`, removing the `5.0 pls/s` approach floor and cumulative position rounding drift.
 - **T10h — Axis-Bound STOP/Jog-Release Queue & `eventFilter` Window Guard (`622ecec`):** Bound queued STOP and jog-release commands to the synchronously requested axis under the queue lock so safety-priority stops cannot target the previous axis after `select_axis()`, and guarded `SoftHMIController.eventFilter` against a missing window during init/teardown.
 - **T10i — Simulator Homing Deceleration Ramp (`2ceec88`):** Added a discrete-time deceleration ramp on simulator homing approach in `src/motion_simulator.py`.
