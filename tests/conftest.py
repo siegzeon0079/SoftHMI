@@ -101,8 +101,8 @@ def pytest_runtest_teardown(item: Any, nextitem: Any) -> None:
         _TEST_TIMER = None
 
 
-def pytest_sessionfinish(session: Any, exitstatus: int) -> None:
-    """Cancel active timers and deterministically stop servers, threads, timers, and Qt widgets before Py_FinalizeEx."""
+def _cancel_watchdog_timers() -> None:
+    """Cancel any armed suite or per-test watchdog timers."""
     global _SUITE_TIMER, _TEST_TIMER
     if _TEST_TIMER is not None:
         _TEST_TIMER.cancel()
@@ -110,6 +110,16 @@ def pytest_sessionfinish(session: Any, exitstatus: int) -> None:
     if _SUITE_TIMER is not None:
         _SUITE_TIMER.cancel()
         _SUITE_TIMER = None
+
+
+def pytest_unconfigure(config: Any) -> None:
+    """Cancel watchdog timers on abnormal or xdist worker teardown."""
+    _cancel_watchdog_timers()
+
+
+def pytest_sessionfinish(session: Any, exitstatus: int) -> None:
+    """Cancel active timers and deterministically stop servers, threads, timers, and Qt widgets before Py_FinalizeEx."""
+    _cancel_watchdog_timers()
 
     for obj in list(gc.get_objects()):
         cls_name = type(obj).__name__
