@@ -38,7 +38,7 @@ def wait_until(app: QApplication, predicate, timeout_s: float = 3.5, desc: str =
         app.processEvents()
         if predicate():
             return
-        time.sleep(0.02)
+        time.sleep(0.01)
     raise AssertionError(f"Timed out waiting for: {desc}")
 
 
@@ -106,7 +106,13 @@ def main() -> int:
         ctrl.spin_decel.setValue(20000.0)
         pos_before_fwd = float(ctrl.lcd_actual_pos.value())
         ctrl.btn_jog_fwd.pressed.emit()
-        pump_events(app, 0.45)
+        wait_until(
+            app,
+            lambda: float(ctrl.lcd_actual_vel.value()) > 0.0
+            and float(ctrl.lcd_actual_pos.value()) > pos_before_fwd,
+            timeout_s=1.5,
+            desc="Jog Forward motion",
+        )
         vel_fwd = float(ctrl.lcd_actual_vel.value())
         pos_during_fwd = float(ctrl.lcd_actual_pos.value())
         ctrl.btn_jog_fwd.released.emit()
@@ -123,7 +129,13 @@ def main() -> int:
         # 4. Jog Reverse (momentary pressed/released)
         pos_before_rev = float(ctrl.lcd_actual_pos.value())
         ctrl.btn_jog_rev.pressed.emit()
-        pump_events(app, 0.45)
+        wait_until(
+            app,
+            lambda: float(ctrl.lcd_actual_vel.value()) < 0.0
+            and float(ctrl.lcd_actual_pos.value()) < pos_before_rev,
+            timeout_s=1.5,
+            desc="Jog Reverse motion",
+        )
         vel_rev = float(ctrl.lcd_actual_vel.value())
         pos_during_rev = float(ctrl.lcd_actual_pos.value())
         ctrl.btn_jog_rev.released.emit()
@@ -142,12 +154,12 @@ def main() -> int:
         ctrl.spin_target_pos.setValue(4000.0)
         ctrl.spin_target_vel.setValue(10000.0)
         ctrl.btn_move_rel.click()
-        pump_events(app, 0.25)
         wait_until(
             app,
             lambda: ctrl.lbl_sts_busy.text() == "IDLE"
             and ctrl.led_move_done.property("state") == "green"
-            and ctrl.lbl_fb_mv_done.text() == "TRUE",
+            and ctrl.lbl_fb_mv_done.text() == "TRUE"
+            and abs((float(ctrl.lcd_actual_pos.value()) - pos_start_rel) - 4000.0) <= 50.0,
             timeout_s=3.0,
             desc="Relative move settle and mv_D",
         )
@@ -158,7 +170,6 @@ def main() -> int:
 
         # 6. Home Axis -> Hm_D turns green
         ctrl.btn_home.click()
-        pump_events(app, 0.25)
         wait_until(
             app,
             lambda: ctrl.lbl_sts_homed.text() == "HOMED"
@@ -192,8 +203,15 @@ def main() -> int:
         print(f"[PASS] 7. MC_Stop halted axis at {stopped_pos:.1f} pls")
 
         # 8. Overtravel Fault (>5,000,000 pls) & Reset + Alarm Log check
-        pump_events(app, 0.35)
         assert ctrl.worker is not None and ctrl.worker._simulator is not None
+        stop_tag = ctrl.worker.tags["cmd_stop"]
+        wait_until(
+            app,
+            lambda: not ctrl.worker._simulator.tags.get(stop_tag, False)
+            and not ctrl.worker._simulator.active_sim._stopping,
+            timeout_s=1.5,
+            desc="MC_Stop pulse cleared before overtravel test",
+        )
         act_pos_tag = ctrl.worker.tags["act_pos"]
         ctrl.worker._simulator.tags[act_pos_tag] = 4_995_000.0
         ctrl.spin_target_pos.setValue(20_000.0)
@@ -219,7 +237,13 @@ def main() -> int:
         print("[PASS] 8. Overtravel Fault (0x5430), Alarm Log, & MC_Reset cleared")
 
         # 8b. Simulated G5 Overload Fault (0x1600) + decoded banner + Reset
-        pump_events(app, 0.35)
+        reset_tag = ctrl.worker.tags["cmd_reset"]
+        wait_until(
+            app,
+            lambda: not ctrl.worker._simulator.tags.get(reset_tag, False),
+            timeout_s=1.5,
+            desc="MC_Reset pulse cleared before G5 overload test",
+        )
         ctrl.btn_sim_fault_drive.click()
         wait_until(
             app,
@@ -240,8 +264,16 @@ def main() -> int:
 
         # 9. Tab 2 Telemetry, PyQtGraph buffers, ServoMotorGaugeWidget & CSV recorder
         ctrl.btn_record_csv.click()
-        pump_events(app, 0.35)
         created_csv = ctrl._csv_path
+        wait_until(
+            app,
+            lambda: created_csv is not None
+            and created_csv.exists()
+            and len(created_csv.read_text(encoding="utf-8").strip().splitlines()) >= 2
+            and len(ctrl._time_buf) >= 10,
+            timeout_s=2.0,
+            desc="CSV rows and trend buffer populated",
+        )
         ctrl.btn_record_csv.click()
         assert created_csv is not None and created_csv.exists(), "CSV file should be created"
         csv_lines = created_csv.read_text(encoding="utf-8").strip().splitlines()
@@ -274,7 +306,6 @@ def main() -> int:
         ctrl.spin_accel.setValue(20.0)
         ctrl.spin_decel.setValue(20.0)
         ctrl.btn_move_rel.click()
-        pump_events(app, 0.25)
         wait_until(
             app,
             lambda: ctrl.lbl_sts_busy.text() == "IDLE" and abs(float(ctrl.lcd_actual_pos.value()) - 4.0) <= 0.1,
@@ -313,7 +344,12 @@ def main() -> int:
             desc="Simulated EtherCAT link loss 0x6420",
         )
         ctrl.btn_sim_toggle_ecat.click()
-        pump_events(app, 0.2)
+        wait_until(
+            app,
+            lambda: bool(ctrl.worker and ctrl.worker._simulator and ctrl.worker._simulator.active_sim.tags.get(ctrl.worker._simulator.active_sim.t["sts_ecat_ok"], False)),
+            timeout_s=1.5,
+            desc="EtherCAT link restored",
+        )
         ctrl.btn_reset.click()
         wait_until(
             app,
@@ -396,7 +432,7 @@ def main() -> int:
         # 9e. Non-fullscreen windowed layout geometry check (zero button overlaps & no clipping)
         ctrl.window.resize(1024, 720)
         ctrl.show()
-        pump_events(app, 0.15)
+        app.processEvents()
         header_frame = ctrl.lbl_conn_status.parentWidget()
         units_frame = ctrl.btn_reload_ui.parentWidget()
         assert header_frame is not None and units_frame is not None
@@ -445,7 +481,7 @@ def main() -> int:
         cfg_touch = dict(ctrl._config["ui_customization"])
         cfg_touch["touch_mode"] = True
         ctrl.apply_ui_customization(cfg_touch, persist=False)
-        pump_events(app, 0.15)
+        app.processEvents()
         for i, b1 in enumerate(power_buttons):
             for b2 in power_buttons[i + 1 :]:
                 assert not b1.geometry().intersects(b2.geometry()), (
@@ -494,21 +530,20 @@ def main() -> int:
             desc="Servo enabled for sequence & lab tools",
         )
         ctrl._on_jog_fwd_pressed()
-        pump_events(app, 0.3)
-        ctrl._on_jog_fwd_released()
         wait_until(
             app,
             lambda: ctrl._peak_vel_pls > 0.0,
             timeout_s=1.5,
             desc="Peak velocity captured",
         )
+        ctrl._on_jog_fwd_released()
         ctrl.btn_pause_trend.click()
         assert ctrl._trend_paused is True
         ctrl.btn_pause_trend.click()
         assert ctrl._trend_paused is False
         ctrl.btn_reset_peaks.click()
         assert ctrl._peak_vel_pls == 0.0 and ctrl._peak_torque == 0.0
-        created_png = ROOT_DIR / "logs" / "test_sim_trend.png"
+        created_png = Path(tmp_cfg_dir.name) / "test_sim_trend.png"
         ctrl.export_trend_png(created_png)
         assert created_png.exists() and created_png.stat().st_size > 100
         print("[PASS] 9f. Tab 2 Lab Telemetry Tools (Pause Trend, Peak Hold/Reset, Export PNG)")
@@ -551,17 +586,23 @@ def main() -> int:
         ctrl.spin_accel.setValue(25_000.0)
         ctrl.spin_decel.setValue(25_000.0)
         ctrl.btn_move_rel.click()
-        pump_events(app, 0.25)
         wait_until(
             app,
-            lambda: ctrl.lbl_sts_busy.text() == "IDLE" and abs(float(ctrl.lcd_actual_pos.value()) - 2_500.0) <= 50.0,
+            lambda: ctrl.lbl_sts_busy.text() == "IDLE"
+            and ctrl.lbl_fb_mv_done.text() == "TRUE"
+            and abs(float(ctrl.lcd_actual_pos.value()) - 2_500.0) <= 50.0,
             timeout_s=3.0,
             desc="MC_MoveAbsolute to 2500 pls",
         )
-        pump_events(app, 0.35)
+        move_abs_tag = ctrl.worker.tags["cmd_move_abs"]
+        wait_until(
+            app,
+            lambda: not ctrl.worker._simulator.tags.get(move_abs_tag, False),
+            timeout_s=1.5,
+            desc="MC_MoveAbsolute pulse cleared",
+        )
         ctrl.spin_target_pos.setValue(500.0)
         ctrl.btn_move_rel.click()
-        pump_events(app, 0.25)
         wait_until(
             app,
             lambda: ctrl.lbl_sts_busy.text() == "IDLE" and abs(float(ctrl.lcd_actual_pos.value()) - 500.0) <= 50.0,

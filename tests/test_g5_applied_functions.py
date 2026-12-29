@@ -60,13 +60,18 @@ def test_limits_mismatch_and_backlash_write(tmp_path: Path) -> None:
         dlg.spin_backlash_tc.setValue(150)
         dlg.btn_apply_limits_backlash.click()
 
-        deadline = time.monotonic() + 2.5
-        while time.monotonic() < deadline:
-            app.processEvents()
-            time.sleep(0.03)
-
         assert ctrl.worker is not None and ctrl.worker._simulator is not None
         sim = ctrl.worker._simulator.active_sim
+        deadline = time.monotonic() + 2.5
+        while time.monotonic() < deadline and not (
+            sim.read_sdo(0x607D, 2) == (True, 1_000_000, "")
+            and sim.read_sdo(0x3704, 0) == (True, 1, "")
+            and sim.read_sdo(0x3705, 0) == (True, 42, "")
+            and sim.read_sdo(0x3706, 0) == (True, 150, "")
+        ):
+            app.processEvents()
+            time.sleep(0.01)
+
         assert sim.read_sdo(0x607D, 2) == (True, 1_000_000, "")
         assert sim.read_sdo(0x3704, 0) == (True, 1, "")
         assert sim.read_sdo(0x3705, 0) == (True, 42, "")

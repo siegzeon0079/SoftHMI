@@ -31,7 +31,7 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --disable-pip-version-check uv
-          uv pip install --system -r requirements-dev.txt pytest-xdist
+          uv pip install --system -r requirements-dev.txt
       - name: Lint
         run: ruff check .
       - name: Tests

@@ -115,12 +115,12 @@ def test_drive_params_mode_torque_tab_and_tlimt_pill(tmp_path: Path) -> None:
         dlg.spin_trq_lim_fwd.setValue(5.0)
         dlg.spin_trq_lim_rev.setValue(5.0)
         dlg.btn_apply_torque_limits.click()
-        deadline = time.monotonic() + 2.0
-        while time.monotonic() < deadline:
-            app.processEvents()
-            time.sleep(0.03)
-
         assert ctrl.worker is not None and ctrl.worker._simulator is not None
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline and ctrl.worker._simulator.active_sim.read_sdo(0x60E0, 0) != (True, 50, ""):
+            app.processEvents()
+            time.sleep(0.01)
+
         assert ctrl.worker._simulator.active_sim.read_sdo(0x60E0, 0) == (True, 50, "")
 
         # Jog forward to trigger TLIMT pill on Tab 1
