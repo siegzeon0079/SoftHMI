@@ -100,6 +100,7 @@ class MotionSimulator:
         self._last_move_abs = False
         self._last_home = False
         self._move_remaining = 0.0
+        self._move_target = 0.0
         self._move_active = False
         self._move_done = False
         self._move_aborted = False
@@ -605,6 +606,7 @@ class MotionSimulator:
                     self._home_aborted = True
                 self._homing_active = False
                 self._move_remaining = target_dist
+                self._move_target = pos + target_dist
             elif move_abs_rising and abs(target_dist - pos) > 0.001:
                 self._move_active = True
                 self._move_done = False
@@ -613,6 +615,7 @@ class MotionSimulator:
                     self._home_aborted = True
                 self._homing_active = False
                 self._move_remaining = target_dist - pos
+                self._move_target = target_dist
 
         # Compute desired velocity
         desired_vel = 0.0
@@ -651,15 +654,22 @@ class MotionSimulator:
                 )
                 desired_vel = math.copysign(home_speed, dist_to_zero)
         elif self._move_active:
-            if abs(self._move_remaining) <= 0.5:
+            dist_to_target = self._move_target - pos
+            if abs(dist_to_target) <= 0.5 and abs(vel) <= param_decel * dt:
+                pos = self._move_target
+                self._move_remaining = 0.0
+                vel = 0.0
                 self._move_active = False
                 self._move_done = True
-                self._move_remaining = 0.0
                 desired_vel = 0.0
             else:
-                ramp_speed = math.sqrt(2.0 * param_decel * abs(self._move_remaining))
-                cmd_speed = min(target_vel, max(5.0, ramp_speed))
-                desired_vel = math.copysign(cmd_speed, self._move_remaining)
+                half_dv = 0.5 * param_decel * dt
+                ramp_speed = min(
+                    target_vel,
+                    -half_dv
+                    + math.sqrt(half_dv * half_dv + 2.0 * param_decel * abs(dist_to_target)),
+                )
+                desired_vel = math.copysign(ramp_speed, dist_to_target)
 
         # Apply acceleration / deceleration limits
         if self._stopping or not servo_on:
@@ -693,14 +703,23 @@ class MotionSimulator:
                 self._home_done = True
                 self.tags[self.t["sts_homed"]] = True
         elif self._move_active:
-            if abs(delta_pos) >= abs(self._move_remaining):
-                delta_pos = self._move_remaining
+            dist_to_target = self._move_target - pos
+            reaches_target = (
+                dist_to_target == 0.0
+                or (dist_to_target > 0.0 and pos + delta_pos >= self._move_target)
+                or (dist_to_target < 0.0 and pos + delta_pos <= self._move_target)
+            )
+            if (abs(dist_to_target) <= 0.5 or reaches_target) and abs(
+                vel_before
+            ) <= param_decel * dt:
+                pos = self._move_target
+                vel = 0.0
+                delta_pos = 0.0
                 self._move_remaining = 0.0
                 self._move_active = False
                 self._move_done = True
-                vel = 0.0
             else:
-                self._move_remaining -= delta_pos
+                self._move_remaining = self._move_target - (pos + delta_pos)
 
         pos += delta_pos
 
