@@ -588,7 +588,9 @@ def main() -> int:
         ctrl.btn_move_rel.click()
         wait_until(
             app,
-            lambda: ctrl.lbl_sts_busy.text() == "IDLE" and abs(float(ctrl.lcd_actual_pos.value()) - 2_500.0) <= 50.0,
+            lambda: ctrl.lbl_sts_busy.text() == "IDLE"
+            and ctrl.lbl_fb_mv_done.text() == "TRUE"
+            and abs(float(ctrl.lcd_actual_pos.value()) - 2_500.0) <= 50.0,
             timeout_s=3.0,
             desc="MC_MoveAbsolute to 2500 pls",
         )

@@ -119,6 +119,7 @@ SoftHMI v1.8.0 adds the read-only **Hardware & Rack Topology** inspector, includ
 $env:QT_QPA_PLATFORM='offscreen'
 .venv\Scripts\python.exe -m pytest -q
 # Parallel multi-core run (requires pytest-xdist from requirements-dev.txt)
+# On low-core or heavily loaded machines, set SOFTHMI_TEST_TIMEOUT=60 to avoid tripping the 30s per-test watchdog.
 .venv\Scripts\python.exe -m pytest -n auto --dist loadgroup -q
 # Override watchdogs if needed: --test-timeout=60 --suite-timeout=300 (or 0 to disable)
 
