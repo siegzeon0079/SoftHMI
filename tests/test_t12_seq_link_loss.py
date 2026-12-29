@@ -249,6 +249,11 @@ def test_esc_during_outage_aborts_sequence_and_preserves_stop(tmp_path: Path) ->
         assert ctrl._seq_runner.is_running is False
         assert ctrl.worker is not None
 
+        # Pause/stop the sim worker thread so it cannot race and drain
+        # __STOP_ALL_AXES__ before _clear_transient_queues() runs.
+        ctrl.worker.stop_worker()
+        assert ctrl.worker.wait(2000) is True
+
         # Enqueue a pre-outage motion command then trigger outage STOP
         ctrl.worker.enqueue_move_relative(1_000.0, 5_000.0, 10_000.0, 10_000.0, 0.0)
         ctrl._on_stop_all_axes_clicked()
