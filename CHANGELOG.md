@@ -4,6 +4,9 @@ All notable changes to **SoftHMI** are documented in this file.
 
 ## [Unreleased]
 
+### Performance
+- **T11b — `Project.tables()` & `.oem` POU-Map Caching (`5e25377`):** Added identity-keyed per-entry caching in `Project.tables()` and `Project._oem_var_table_to_pou()` (`tools/smc2/models.py`) so unchanged XML/SLWD/OEM archive members are not redundantly re-decoded and regex-parsed during batched `op_add_var()` / CLI operations, cutting `test_s5_f7_validation_generator_ld_st_mixed` from `17.99s` to `5.42s` and `test_s3_add_st_pou_mixed_project_and_externals` from `7.84s` to `1.46s` (isolated).
+
 ### Tests
 - **T13b — `T12` Outage-STOP Test Race & Watchdog Cleanup (`71d167a`):** Stopped the sim `PlcWorker` before `_clear_transient_queues()` in `test_esc_during_outage_aborts_sequence_and_preserves_stop` to eliminate 16-core `xdist` contention, and cancelled watchdog timers in `pytest_unconfigure()`.
 
