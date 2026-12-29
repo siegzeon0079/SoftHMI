@@ -260,6 +260,8 @@ class Project:
         self.edited: dict[str, bytes] = {}
         self.added: dict[str, bytes] = {}
         self.removed: set[str] = set()
+        self._oem_pou_map_cache: tuple[tuple[bytes, ...], dict[str, str]] | None = None
+        self._table_cache: dict[str, tuple[bytes, VarTable | None]] = {}
 
     def _iter_entries(self) -> list[tuple[str, bytes]]:
         entries: list[tuple[str, bytes]] = []
@@ -286,11 +288,19 @@ class Project:
     # -- .oem & variable tables ------------------------------------------
     def _oem_var_table_to_pou(self) -> dict[str, str]:
         """Map child ``<Entity type="Variables" id="...">`` UUIDs (lowercase) to Program names."""
-        mapping: dict[str, str] = {}
+        oem_raws: list[bytes] = []
         for info in self.infos:
             if not info.filename.lower().endswith(".oem"):
                 continue
-            raw = self.edited.get(info.filename, self.data[info.filename])
+            oem_raws.append(self.edited.get(info.filename, self.data[info.filename]))
+        if (
+            self._oem_pou_map_cache is not None
+            and len(self._oem_pou_map_cache[0]) == len(oem_raws)
+            and all(a is b for a, b in zip(self._oem_pou_map_cache[0], oem_raws, strict=True))
+        ):
+            return self._oem_pou_map_cache[1]
+        mapping: dict[str, str] = {}
+        for raw in oem_raws:
             try:
                 root = _safe_xml_fromstring(raw)
             except ET.ParseError:
@@ -308,6 +318,7 @@ class Project:
                         vid = child.attrib.get("id", "").strip().lower()
                         if vid:
                             mapping[vid] = prog_name
+        self._oem_pou_map_cache = (tuple(oem_raws), mapping)
         return mapping
 
     def tables(self) -> list[VarTable]:
@@ -316,10 +327,29 @@ class Project:
         for name, raw in self._iter_entries():
             if not name.lower().endswith((".xml", ".slwd")):
                 continue
+            cached = self._table_cache.get(name)
+            if cached is not None and cached[0] is raw:
+                ct = cached[1]
+                if ct is not None:
+                    pou_name = "" if ct.is_global else id_to_pou.get(Path(name).stem.lower(), "")
+                    tables.append(
+                        VarTable(
+                            ct.entry,
+                            ct.group,
+                            ct.is_global,
+                            ct.text,
+                            ct.bom,
+                            list(ct.vars),
+                            pou_name=pou_name,
+                            is_slwd=ct.is_slwd,
+                        )
+                    )
+                continue
             bom = raw.startswith(b"\xef\xbb\xbf")
             try:
                 text = raw.decode("utf-8-sig")
             except UnicodeDecodeError:
+                self._table_cache[name] = (raw, None)
                 continue
             from .slwd import _parse_slwd_var_objects, is_slwd_text
 
@@ -328,31 +358,57 @@ class Project:
                 is_global = primary_group == "VAR_GLOBAL"
                 stem = Path(name).stem.lower()
                 pou_name = "" if is_global else id_to_pou.get(stem, "")
+                tbl = VarTable(
+                    name,
+                    primary_group,
+                    is_global,
+                    text,
+                    bom,
+                    slwd_vars,
+                    pou_name=pou_name,
+                    is_slwd=True,
+                )
+                self._table_cache[name] = (raw, tbl)
                 tables.append(
                     VarTable(
-                        name,
-                        primary_group,
-                        is_global,
-                        text,
-                        bom,
-                        slwd_vars,
+                        tbl.entry,
+                        tbl.group,
+                        tbl.is_global,
+                        tbl.text,
+                        tbl.bom,
+                        list(tbl.vars),
                         pou_name=pou_name,
                         is_slwd=True,
                     )
                 )
                 continue
             if not name.lower().endswith(".xml"):
+                self._table_cache[name] = (raw, None)
                 continue
             m = GROUP_RE.search(text)
             if not m or "<VariableGroup" not in text[:2000]:
+                self._table_cache[name] = (raw, None)
                 continue
             group = m.group(1)
             if group not in ("VAR_GLOBAL", "VAR"):
+                self._table_cache[name] = (raw, None)
                 continue
             is_global = group == "VAR_GLOBAL"
             stem = Path(name).stem.lower()
             pou_name = "" if is_global else id_to_pou.get(stem, "")
-            tables.append(VarTable(name, group, is_global, text, bom, _parse_vars(text), pou_name=pou_name))
+            tbl = VarTable(name, group, is_global, text, bom, _parse_vars(text), pou_name=pou_name)
+            self._table_cache[name] = (raw, tbl)
+            tables.append(
+                VarTable(
+                    tbl.entry,
+                    tbl.group,
+                    tbl.is_global,
+                    tbl.text,
+                    tbl.bom,
+                    list(tbl.vars),
+                    pou_name=pou_name,
+                )
+            )
         return tables
 
     def global_table(self) -> VarTable:
