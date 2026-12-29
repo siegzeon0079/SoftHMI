@@ -186,6 +186,8 @@ class PlcWorker(SdoMailboxMixin, QThread):
         self._heartbeat_fail_count: int = 0
         self._force_reconnect: bool = False
         self._pending_servo_off_all: bool = False
+        self._pending_stop_all: bool = False
+        self._pending_stop_axes: set[str] = set()
         self._inactive_axes_live_raw: dict[str, dict[str, Any]] = {}
         self._inactive_axis_cursor: int = 0
         self._live_sdo_status_by_node: dict[int, dict[str, Any]] = {}
@@ -927,6 +929,27 @@ class PlcWorker(SdoMailboxMixin, QThread):
         if hold_s > 0.0 and (self.sim_mode or (self._transport is not None and not self._force_reconnect)):
             time.sleep(hold_s)
 
+    def _record_pending_outage_stop(self, tag_name: str, payload: Any) -> None:
+        """Preserve stop commands across reconnect queue flushes."""
+        if tag_name == "__STOP_ALL_AXES__":
+            self._pending_stop_all = True
+            return
+        if tag_name == "__PULSE_AXIS_KEY__" and isinstance(payload, tuple) and len(payload) >= 2:
+            axis_id, key_or_raw = str(payload[0]), payload[1]
+            if self._is_stop_tag(key_or_raw, axis_id=axis_id):
+                self._pending_stop_axes.add(axis_id)
+            return
+        if tag_name == "__WRITE_AXIS_KEY__" and isinstance(payload, tuple) and len(payload) >= 3:
+            axis_id, key_or_raw, val = str(payload[0]), payload[1], payload[2]
+            if self._is_stop_tag(key_or_raw, axis_id=axis_id) and bool(val):
+                self._pending_stop_axes.add(axis_id)
+            return
+        if bool(payload):
+            for axis_id, tmap in self._axis_tags.items():
+                if tmap.get("cmd_stop") == tag_name:
+                    self._pending_stop_axes.add(axis_id)
+                    return
+
     def _clear_transient_queues(self) -> None:
         """Discard all queued writes, scheduled resets, and pending SDO/diag requests."""
         with self._write_queue_lock:
@@ -935,6 +958,8 @@ class PlcWorker(SdoMailboxMixin, QThread):
                     _priority, _seq, tag_name, _payload = self._write_queue.get_nowait()
                     if tag_name == "__SERVO_OFF_ALL_AXES__":
                         self._pending_servo_off_all = True
+                    else:
+                        self._record_pending_outage_stop(tag_name, _payload)
                 except queue.Empty:
                     break
         self._scheduled_resets.clear()
@@ -976,6 +1001,15 @@ class PlcWorker(SdoMailboxMixin, QThread):
             log.info("Reconnect attempt %d to %s", attempt, self.ip_address)
             if self._connect_live():
                 self._clear_transient_queues()
+                if self._pending_stop_all:
+                    self._pending_stop_all = False
+                    self._pending_stop_axes.clear()
+                    self._handle_stop_all_axes()
+                elif self._pending_stop_axes:
+                    pending_axes = sorted(self._pending_stop_axes)
+                    self._pending_stop_axes.clear()
+                    for axis_id in pending_axes:
+                        self._handle_pulse_axis_key((axis_id, "cmd_stop", 0.30, True))
                 if self._pending_servo_off_all:
                     self._pending_servo_off_all = False
                     self._handle_servo_off_all_axes()
