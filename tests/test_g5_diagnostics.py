@@ -84,8 +84,15 @@ def test_plc_worker_sim_diag_history_and_resets() -> None:
         worker.inject_sim_fault(0x1600, drive_fault=True)
         deadline = time.monotonic() + 1.5
         while time.monotonic() < deadline:
+            sim = worker._simulator.active_sim if worker._simulator is not None else None
+            if (
+                sim is not None
+                and sim._active_warning == 0xFFA0
+                and int(sim.tags.get(sim.t["sts_error_id"], 0) or 0) == 0x1600
+            ):
+                break
             app.processEvents()
-            time.sleep(0.03)
+            time.sleep(0.01)
 
         worker.refresh_drive_io_status(1)
         worker.enqueue_diag_history_read(1)

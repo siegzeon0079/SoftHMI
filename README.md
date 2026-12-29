@@ -118,6 +118,8 @@ SoftHMI v1.8.0 adds the read-only **Hardware & Rack Topology** inspector, includ
 .venv\Scripts\ruff.exe check .
 $env:QT_QPA_PLATFORM='offscreen'
 .venv\Scripts\python.exe -m pytest -q
+# Parallel multi-core run (requires pytest-xdist from requirements-dev.txt)
+.venv\Scripts\python.exe -m pytest -n auto --dist loadgroup -q
 # Override watchdogs if needed: --test-timeout=60 --suite-timeout=300 (or 0 to disable)
 
 # Rebuild full dist\SoftHMI.exe, Lite, or standalone SoftHMI-USB.exe (close any running exe first!)

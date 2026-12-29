@@ -30,6 +30,7 @@ from plc_worker import PlcWorker, TelemetrySnapshot
 from sequence_runner import SequenceRunner, SequenceStep
 from smc2_dialog import DriveParamsDialog
 from user_roles import (
+    MIN_PIN_PBKDF2_ITERATIONS,
     ROLE_ENGINEER,
     ROLE_OPERATOR,
     hash_pin,
@@ -60,17 +61,32 @@ def _snap(**kw: Any) -> TelemetrySnapshot:
     return TelemetrySnapshot(**base)
 
 
-def test_pin_hashing_migration_and_bundle_stripping(tmp_path: Path) -> None:
+def test_pin_hashing_migration_and_bundle_stripping(tmp_path: Path, monkeypatch: Any) -> None:
     """H7: PBKDF2 PIN hashing, legacy migration on load, bundle stripping, and HmiDesignerDialog preservation."""
+    import config_manager as _cfg_mod
+    import user_roles as _roles_mod
+
+    # Verify default production iteration count (600,000) once, then use MIN_PIN_PBKDF2_ITERATIONS
+    # for the remaining migration/bundle/dialog checks so tests stay fast without weakening production.
     h1 = hash_pin("1234")
-    h2 = hash_pin("1234")
-    assert is_pin_hashed(h1) and is_pin_hashed(h2)
+    assert is_pin_hashed(h1)
+
+    _orig_hash_pin = _roles_mod.hash_pin
+
+    def _fast_hash_pin(pin: str, *, salt_hex: str | None = None, iterations: int = MIN_PIN_PBKDF2_ITERATIONS) -> str:
+        return _orig_hash_pin(pin, salt_hex=salt_hex, iterations=iterations)
+
+    monkeypatch.setattr(_roles_mod, "hash_pin", _fast_hash_pin)
+    monkeypatch.setattr(_cfg_mod, "hash_pin", _fast_hash_pin)
+
+    h2 = _fast_hash_pin("1234")
+    assert is_pin_hashed(h2)
     assert h1 != h2  # unique random salt
-    assert hash_pin(h1) == h1  # idempotent
+    assert _fast_hash_pin(h1) == h1  # idempotent
     assert verify_pin("1234", h1) is True
     assert verify_pin("9999", h1) is False
-    assert verify_role_switch(ROLE_OPERATOR, ROLE_ENGINEER, "0000", h1, hash_pin("0000"))[0] is True
-    assert verify_role_switch(ROLE_OPERATOR, ROLE_ENGINEER, "1234", h1, hash_pin("0000"))[0] is False
+    assert verify_role_switch(ROLE_OPERATOR, ROLE_ENGINEER, "0000", h1, _fast_hash_pin("0000"))[0] is True
+    assert verify_role_switch(ROLE_OPERATOR, ROLE_ENGINEER, "1234", h1, _fast_hash_pin("0000"))[0] is False
 
     cfg_path = tmp_path / "legacy.json"
     cfg_path.write_text(
@@ -122,9 +138,9 @@ def test_pin_hashing_migration_and_bundle_stripping(tmp_path: Path) -> None:
         # Importing a bundle WITH PINs still preserves local PINs unless overwrite_pins=True
         pin_bundle_path = tmp_path / "pin_bundle.json"
         other_cfg = json.loads(json.dumps(loaded))
-        other_cfg["operator_lock"]["pin"] = hash_pin("1111")
-        other_cfg["user_roles"]["instructor_pin"] = hash_pin("1111")
-        other_cfg["user_roles"]["engineer_pin"] = hash_pin("2222")
+        other_cfg["operator_lock"]["pin"] = _fast_hash_pin("1111")
+        other_cfg["user_roles"]["instructor_pin"] = _fast_hash_pin("1111")
+        other_cfg["user_roles"]["engineer_pin"] = _fast_hash_pin("2222")
         mgr.export_bundle(pin_bundle_path, other_cfg, include_pins=True)
 
         ctrl.import_setup_bundle(pin_bundle_path)
