@@ -5,6 +5,7 @@ All notable changes to **SoftHMI** are documented in this file.
 ## [Unreleased]
 
 ### Tests
+- **T11 — Parallel `pytest-xdist` & Slow-Test Optimization (`a52c0de`, `c55104a`):** Pinned `pytest-xdist==3.9.0` in `requirements-dev.txt`, isolated `tests/test_sim_mode.py` PNG export into a temp directory, replaced blind waits in the slowest tests with deterministic polling (and tightened the `MC_MoveAbsolute` pulse-clear check), documented `pytest -n auto --dist loadgroup -q` and `SOFTHMI_TEST_TIMEOUT=60` in `README.md`/`README.es.md`, and removed the duplicate unpinned `pytest-xdist` install in `.github/workflows/ci.yml`.
 - **T10g — Test Stability (`76fe0cd`):** Stabilized telemetry concurrent-stop burst and E-stop waits.
 
 ### Fixed

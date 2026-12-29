@@ -118,6 +118,9 @@ SoftHMI v1.8.0 agrega el inspector de solo lectura **Hardware y Topología de Ra
 .venv\Scripts\ruff.exe check .
 $env:QT_QPA_PLATFORM='offscreen'
 .venv\Scripts\python.exe -m pytest -q
+# Ejecución paralela multinúcleo (requiere pytest-xdist de requirements-dev.txt)
+# En equipos con pocos núcleos o alta carga, defina SOFTHMI_TEST_TIMEOUT=60 para evitar activar el watchdog de 30s por prueba.
+.venv\Scripts\python.exe -m pytest -n auto --dist loadgroup -q
 # Ajuste los watchdogs si es necesario: --test-timeout=60 --suite-timeout=300 (o 0 para desactivar)
 
 # Recompilar dist\SoftHMI.exe, Lite o SoftHMI-USB.exe independiente (¡cierre cualquier exe abierto antes!)

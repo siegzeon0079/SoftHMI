@@ -29,6 +29,7 @@
 - [x] **T10h (P2)** — Bind queued STOP and jog-release commands to the requested axis under queue lock (`622ecec`).
 - [x] **T10i (P3)** — Discrete-time deceleration ramp on simulator homing approach (`2ceec88`).
 - [x] **T10j (P3)** — Discrete-time deceleration ramp and arrival velocity gate on simulator standard moves in `src/motion_simulator.py` (`7ff673e`; `main.py` `eventFilter` window guard complete in `622ecec`).
+- [x] **T11** — Parallel `pytest-xdist` execution (~124s serial → ~31–37s parallel across 16 cores, `470 passed`, zero serial groups needed), deterministic polling in slow tests, and CI xdist pin cleanup (`a52c0de`, `c55104a`).
 
 ---
 
